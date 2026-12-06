@@ -3,10 +3,10 @@
 mod's own); it never reads the game's raster.
 
     python tools/region_paint.py polygon OUT.json --region R (--points "X,Z X,Z X,Z ..." | --polygon POLY.json)
-                                 [--into OLD.json] [--grid G]
+                                 [--into OLD.json] [--grid G | --chart CHART.json]
     python tools/region_paint.py mask OUT.json --region R --image MASK.png --affine A,B,C,D,E,F
-                                 [--channel N] [--threshold T] [--into OLD.json] [--grid G]
-    python tools/region_paint.py info PAINT.json [--grid G]
+                                 [--channel N] [--threshold T] [--into OLD.json] [--grid G | --chart CHART.json]
+    python tools/region_paint.py info PAINT.json [--grid G | --chart CHART.json]
 
 R: a region of the mod's own by name, "@region:<name>", or a game region's number (docs/region-paint.md). X,Z: world meters, in one quoted
 argument, or a JSON file of [[x, z], ...]. A polygon paints
@@ -18,6 +18,8 @@ existing paint file, so later shapes paint over earlier ones (one file can hold 
 The grid (--grid): "world" (default), the game's world raster, 2000 x 2000 cells of 10 m, where a point's cell is
 col = trunc(trunc(x) / 10) + 1000 and row = trunc(trunc(z) / 10) + 1000 (rounded toward zero, as the game's lookup
 does; the cells at 1000 are 20 m wide, from -10 to 10). Or "W,H": a raster of another size centered the same way.
+Or --chart CHART.json: a chart raster past the world raster (a mod's zone/chart.json, docs/region-paint.md "Past the
+world raster"), whose cell is col = floor((x - x0) / cell), row = floor((z - z0) / cell) from the manifest's origin.
 
 Masks read 8-bit PGM/PPM files as they are, and other images (PNG...) through Pillow.
 """
@@ -29,8 +31,21 @@ import sys
 
 
 class Grid:
-    def __init__(self, spec):
-        if spec in (None, 'world'):
+    def __init__(self, spec, chart=None):
+        self.origin = None
+        if chart:
+            if spec:
+                raise SystemExit('give --grid or --chart, not both')
+            with open(chart, encoding='utf-8') as f:
+                m = json.load(f)
+            if not (isinstance(m, dict) and set(m) == {'origin', 'cell', 'size'}):
+                raise SystemExit('%s: a chart manifest has exactly "origin", "cell" and "size"' % chart)
+            self.origin = tuple(float(v) for v in m['origin'])
+            self.cell = int(m['cell'])
+            self.w, self.h = (int(v) for v in m['size'])
+            if len(self.origin) != 2 or not all(math.isfinite(v) for v in self.origin) or not 0 < self.cell <= 1000                     or not (0 < self.w <= 16384 and 0 < self.h <= 16384):
+                raise SystemExit('%s: origin is [x0, z0], cell 1..1000, size 1..16384 each' % chart)
+        elif spec in (None, 'world'):
             self.w = self.h = 2000
         else:
             self.w, self.h = (int(v) for v in spec.split(','))
@@ -39,9 +54,13 @@ class Grid:
 
     def col(self, x):
         """The column of world x (clamped to the raster's edge, as the game does)."""
+        if self.origin:
+            return min(max(math.floor((x - self.origin[0]) / self.cell), 0), self.w - 1)
         return min(max(int(math.trunc(x) / 10) + self.w // 2, 0), self.w - 1)
 
     def row(self, z):
+        if self.origin:
+            return min(max(math.floor((z - self.origin[1]) / self.cell), 0), self.h - 1)
         return min(max(int(math.trunc(z) / 10) + self.h // 2, 0), self.h - 1)
 
     @staticmethod
@@ -50,9 +69,13 @@ class Grid:
         return 0.0 if k == 0 else 10.0 * k + (5.0 if k > 0 else -5.0)
 
     def x_of(self, col):
+        if self.origin:
+            return self.origin[0] + (col + 0.5) * self.cell
         return self.center(col - self.w // 2)
 
     def z_of(self, row):
+        if self.origin:
+            return self.origin[1] + (row + 0.5) * self.cell
         return self.center(row - self.h // 2)
 
 
@@ -227,6 +250,7 @@ def main(argv=None):
         p.add_argument('--region', required=True)
         p.add_argument('--into')
         p.add_argument('--grid')
+        p.add_argument('--chart')
         if name == 'polygon':
             p.add_argument('--points')
             p.add_argument('--polygon')
@@ -238,8 +262,9 @@ def main(argv=None):
     p = sub.add_parser('info')
     p.add_argument('paint')
     p.add_argument('--grid')
+    p.add_argument('--chart')
     a = ap.parse_args(argv)
-    grid = Grid(a.grid)
+    grid = Grid(a.grid, a.chart)
     if a.cmd == 'info':
         cells = load(a.paint, grid)
         by = {}

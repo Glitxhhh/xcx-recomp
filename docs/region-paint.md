@@ -127,6 +127,11 @@ places farther out gets its regions from a chart: a second map of its own placem
   `size`: columns (x) and rows (z), each 1 to 16384. Each key once, no other key. A cell covers
   `[origin + col * cell, origin + (col + 1) * cell)`; there is no centre rule as on the world map.
 - `zone/chart/<any>.json` are paint files in the format above (`size` checked against the chart's), painting the chart.
+  Row = z, column = x, as on the world map, but by this floor rule from the manifest, not the world map's rounding
+  toward zero. `tools/region_paint.py ... --chart zone/chart.json` writes them by this rule:
+  ```
+  python tools/region_paint.py polygon ice.json --region "@region:glacier" --chart chart.json --points "38000,-2000 42000,-2000 42000,2000 38000,2000"
+  ```
 - The chart of the highest enabled mod that has a `zone/chart.json` is used. The paint files of every enabled mod are
   put on it lowest priority first, each mod's in name order, so a higher mod's cell wins.
 - A cell no paint file sets holds 0 and answers as before (the world map's edge cell). Inside the world map the chart

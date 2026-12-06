@@ -333,6 +333,22 @@ class AuthorTool(unittest.TestCase):
         self.assertEqual(paint['size'], [2000, 2000])
         self.assertEqual(paint['runs'], [[997, 1010, 4, 24], [998, 1010, 4, 24], [999, 1010, 4, 24]])
 
+    def test_chart_grid(self):
+        # a chart from its manifest: cells of 20 m from (30000, -100), floor rule
+        man = self.dir / 'chart.json'
+        man.write_text('{"origin": [30000, -100], "cell": 20, "size": [50, 10]}')
+        g = self.rp.Grid(None, str(man))
+        self.assertEqual([g.col(x) for x in (29990, 30000, 30019.9, 30020, 30999)], [0, 0, 0, 1, 49])
+        self.assertEqual([g.row(z) for z in (-100, -80.1, -80, 99)], [0, 0, 1, 9])
+        self.assertEqual((g.x_of(0), g.z_of(1)), (30010.0, -70.0))
+        paint, _ = self.run_tool('polygon', '--region', '7', '--chart', str(man), '--points',
+                                 '30040,-100 30100,-100 30100,-60 30040,-60')
+        self.assertEqual(paint['size'], [50, 10])
+        self.assertEqual(paint['runs'], [[0, 2, 3, 7], [1, 2, 3, 7]])
+        man.write_text('{"origin": [30000, -100], "cell": 20, "size": [50, 10], "extra": 1}')
+        with self.assertRaises(SystemExit):
+            self.rp.Grid(None, str(man))
+
     def test_polygon_into_and_names(self):
         _, first = self.run_tool('polygon', '--region', '24', '--points', '0,0 100,0 100,30 0,30')
         paint, _ = self.run_tool('polygon', '--region', '@region:reef', '--into', str(first), '--points',
