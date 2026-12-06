@@ -112,4 +112,25 @@ python tools/region_paint.py info all.json
   start-up.
 - The game reads the map at start-up, so a paint change applies at the next start.
 - One byte per cell: region ids 0 to 255, as the far regions ([regions.md](regions.md)).
-- Only the world map `zone/zone0001.atr`. A region outside it (past 10 km) has no cells to paint.
+- Only the world map `zone/zone0001.atr`. A region outside it (past 10 km) is painted on a chart instead (below).
+
+## Past the world raster
+
+The world map covers 20 x 20 km around Mira's origin, and a point outside it reads the map's edge cell. Land a mod
+places farther out gets its regions from a chart: a second map of its own placement.
+
+- `zone/chart.json` in the mod says where the chart lies:
+  ```json
+  {"origin": [29600, -10400], "cell": 10, "size": [2080, 2080]}
+  ```
+  `origin`: the world x and z of cell (0, 0)'s corner, in metres. `cell`: the cell's size in whole metres (1 to 1000).
+  `size`: columns (x) and rows (z), each 1 to 16384. Each key once, no other key. A cell covers
+  `[origin + col * cell, origin + (col + 1) * cell)`; there is no centre rule as on the world map.
+- `zone/chart/<any>.json` are paint files in the format above (`size` checked against the chart's), painting the chart.
+- The chart of the highest enabled mod that has a `zone/chart.json` is used. The paint files of every enabled mod are
+  put on it lowest priority first, each mod's in name order, so a higher mod's cell wins.
+- A cell no paint file sets holds 0 and answers as before (the world map's edge cell). Inside the world map the chart
+  is never asked.
+- Built at the first lookup past the world map and again when the enabled mods change; lines start `far zone:`.
+  `XCX_FAR_ZONE=0` turns charts off.
+- Memory: one byte per cell (2080 x 2080 = 4.3 MB).

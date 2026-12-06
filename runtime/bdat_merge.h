@@ -326,6 +326,11 @@ int bdat_raster_paint(uint8_t *cells, uint32_t width, uint32_t height, const uin
                       BdatRegionName names, void *nctx, int mod, uint8_t *owner, uint8_t mark, uint32_t *lost,
                       BdatPaintCount *count, char *why, size_t cap);
 
+// A far raster's manifest (zone/chart.json, runtime/far_zone.c): {"origin": [x0, z0], "cell": c, "size": [w, h]}.
+// 1 read, 0 not (the reason in why).
+int bdat_chart_manifest(const uint8_t *json, size_t size, double origin[2], uint32_t *cell, uint32_t *width,
+                        uint32_t *height, char *why, size_t cap);
+
 // The world raster of every mod in mods (highest priority first) put on the game's (base): per mod, lowest priority
 // first, the cells its whole copy changes (if it has one), then its paint files (the json of its BdatInput, in name
 // order), so a higher mod's cell wins. Returns the raster (malloc'd, size in *out_n), or NULL with the reason in why

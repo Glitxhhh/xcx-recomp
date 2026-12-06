@@ -4453,6 +4453,40 @@ done:
     return ok;
 }
 
+// A far raster's manifest (zone/chart.json; runtime/far_zone.c, docs/region-paint.md "Past the world raster"):
+// {"origin": [x0, z0], "cell": c, "size": [w, h]}, each key once and no other: origin in metres (cell (0, 0)'s corner),
+// c a whole number of metres 1..1000, w and h 1..16384.
+int bdat_chart_manifest(const uint8_t *json, size_t size, double origin[2], uint32_t *cell, uint32_t *width,
+                        uint32_t *height, char *why, size_t cap) {
+    Arena arena = {0};
+    int ok = 0;
+    if (size > 4096 || !utf8_ok(json, size)) {
+        snprintf(why, cap, "it is not a short JSON file");
+        return 0;
+    }
+    JParse jp = {(const char *)json, (const char *)json + size, 0, 0, &arena};
+    const JNode *root = jvalue(&jp);
+    jws(&jp);
+    if (!root || jp.p != jp.end || root->type != J_OBJ || root->len != 3) {
+        snprintf(why, cap, "it is not {\"origin\": [x, z], \"cell\": c, \"size\": [w, h]}");
+        goto done;
+    }
+    const JNode *o = jget(root, "origin", 6), *c = jget(root, "cell", 4), *s = jget(root, "size", 4);
+    uint32_t w = 0, h = 0, cl = 0;
+    if (!o || o->type != J_ARR || o->len != 2 || o->items[0]->type != J_NUM || o->items[1]->type != J_NUM ||
+        !c || !paint_uint(c, &cl) || cl < 1 || cl > 1000 || !s || s->type != J_ARR || s->len != 2 ||
+        !paint_uint(s->items[0], &w) || !paint_uint(s->items[1], &h) || !w || !h || w > 16384 || h > 16384) {
+        snprintf(why, cap, "it is not {\"origin\": [x, z], \"cell\": 1..1000, \"size\": [1..16384, 1..16384]}");
+        goto done;
+    }
+    for (int k = 0; k < 2; k++) origin[k] = o->items[k]->isint ? (double)o->items[k]->i : o->items[k]->d;
+    *cell = cl, *width = w, *height = h;
+    ok = 1;
+done:
+    afree(&arena);
+    return ok;
+}
+
 // A mod's paint files in the order of their names, letter case aside (the folder's case differs between systems).
 static int paint_by_stem(const void *a, const void *b) {
     const unsigned char *x = (const unsigned char *)((const BdatJson *const *)a)[0]->stem,
