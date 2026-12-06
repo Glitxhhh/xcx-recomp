@@ -349,6 +349,49 @@ class AuthorTool(unittest.TestCase):
         with self.assertRaises(SystemExit):
             self.rp.Grid(None, str(man))
 
+    def test_chart_mask_glacier_form(self):
+        # the glacier's path: mask pixel -> bake (7 m pixels from -7168) -> chart (turned 28.8 deg, mirrored, moved to
+        # (40000, 0)), composed into one affine and painted on a chart by its floor rule
+        try:
+            import numpy  # noqa: F401
+        except ImportError:
+            self.skipTest('needs numpy')
+        man = self.dir / 'glacier.json'
+        man.write_text('{"origin": [29600, -10400], "cell": 10, "size": [2080, 2080]}')
+        c, s = math.cos(math.radians(28.8)), math.sin(math.radians(28.8))
+        off = 1024   # this 16 x 16 mask is pixels 1024..1039 of the 2048-pixel bake
+        bx0 = by0 = -7168.0 + 7 * off
+        A, B, C = 7 * c, 7 * s, c * bx0 + s * by0 + 40000
+        D, E, F = 7 * s, -7 * c, s * bx0 - c * by0
+        img = bytearray(16 * 16)
+        for py in range(8, 11):
+            for px in range(5, 8):   # a 3 x 3 block of land: 21 m across, whatever the turn
+                img[py * 16 + px] = 255
+        pgm = self.dir / 'glacier.pgm'
+        pgm.write_bytes(b'P5 16 16 255\n' + bytes(img))
+        paint, _ = self.run_tool('mask', '--region', '9', '--chart', str(man), '--image', str(pgm),
+                                 '--affine', ','.join(repr(v) for v in (A, B, C, D, E, F)))
+        got = {(r, col) for r, col0, n, v in paint['runs'] for col in range(col0, col0 + n)}
+        # expected: the cells whose centre maps back (the affine's inverse) onto a land pixel
+        det = A * E - B * D
+        want = set()
+        for r in range(2080):
+            z = -10400 + (r + 0.5) * 10
+            if abs(z - (D * 6.5 + E * 9.5 + F)) > 40:
+                continue
+            for col in range(2080):
+                x = 29600 + (col + 0.5) * 10
+                if abs(x - (A * 6.5 + B * 9.5 + C)) > 40:
+                    continue
+                px = (E * (x - C) - B * (z - F)) / det
+                py = (-D * (x - C) + A * (z - F)) / det
+                if 5 <= px < 8 and 8 <= py < 11:
+                    want.add((r, col))
+        self.assertEqual(got, want)
+        # the block's middle texel lands in the chart cell under it
+        tx, tz = A * 6.5 + B * 9.5 + C, D * 6.5 + E * 9.5 + F
+        self.assertIn((math.floor((tz + 10400) / 10), math.floor((tx - 29600) / 10)), got)
+
     def test_polygon_into_and_names(self):
         _, first = self.run_tool('polygon', '--region', '24', '--points', '0,0 100,0 100,30 0,30')
         paint, _ = self.run_tool('polygon', '--region', '@region:reef', '--into', str(first), '--points',
