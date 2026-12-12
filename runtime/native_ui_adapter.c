@@ -55,6 +55,11 @@ static int screen_ours(void) {
         if (card_route(card) == OWN_EXT) return 1;
     return 0;
 }
+// The Online modes in which an add-on's route is ours: Co-op, and Hybrid (the add-on beside simulated online). One place for the rule.
+static int route_is_coop(void) {
+    int mode = online_mode();
+    return mode == ONLINE_COOP || mode == ONLINE_HYBRID;
+}
 // What the Online rows of the main menu see while an add-on's session is up (online_ext_on, set by the add-on's online_ext_session; this file
 // keeps no session flag of its own). The game asks two questions of each row, "in an online squad?" (main+0xc8960, hook 7) and "online
 // state ready?" (main+0xc8908, hook 10), and offline both answer no, so the rows stay greyed. Both are answered through the answer table
@@ -79,8 +84,7 @@ static const struct { uint32_t check, site; const char *why; } session_rows[] = 
 };
 static void session_rows_register(int ours) {
     static int done; // the route is fixed once; a second call (the test fixture changes routes) adds nothing
-    int mode = online_mode();
-    if (done || !ours || (mode != ONLINE_COOP && mode != ONLINE_HYBRID)) return;
+    if (done || !ours || !route_is_coop()) return;
     done = 1;
     int owner = session_answer_owner("native ui");
     if (owner < 0) return;
@@ -90,8 +94,7 @@ static void session_rows_register(int ours) {
 // Hooks 7 and 10 outside the details screen: the table's answer for this caller, or the game's own. Only with the route ours; the table
 // answers "keep" at once while no add-on's session is on.
 static int session_hook(uint32_t check, Cpu *c) {
-    int mode = online_mode();
-    if (mode != ONLINE_COOP && mode != ONLINE_HYBRID) return 0;
+    if (!route_is_coop()) return 0;
     int answer = session_answer_call(c, check);
     if (answer == SESSION_KEEP) return 0;
     c->x[0] = (uint64_t)answer;
@@ -528,8 +531,7 @@ static void details_status_apply(Cpu *c, uint64_t view) {
 // A session of the add-on is up (online_ext_on, the one writer: the add-on's online_ext_session) and the Online mode gives it the join card: the card
 // asks for no passcode, it goes to the add-on at once and the details screen opens for the session the player is in.
 static int session_card(void) {
-    int mode = online_mode();
-    return online_ext_on() && (mode == ONLINE_COOP || mode == ONLINE_HYBRID) && card_route(MOD_NATIVE_PLAY_PRIVATE) == OWN_EXT && details_enabled();
+    return online_ext_on() && route_is_coop() && card_route(MOD_NATIVE_PLAY_PRIVATE) == OWN_EXT && details_enabled();
 }
 static int waiting_option = -1;
 static uint64_t waiting_since; // kern_now_ns() when the wait began
@@ -733,8 +735,7 @@ static void squad_message(Cpu *c) {
 // through here, so the caller test goes first. It does not need a card: an add-on that serves only some cards still opens the entry.
 static int story_hook(Cpu *c) {
     if (c->x[30] != MAIN + 0x8383e8 || c->x[0] != 0x2280 || c->x[1] != 0) return 0;
-    int mode = online_mode();
-    if (mode != ONLINE_COOP && mode != ONLINE_HYBRID) return 0;
+    if (!route_is_coop()) return 0;
     c->x[0] = 1;
     return 1;
 }
