@@ -235,7 +235,7 @@ typedef struct {
     const char *name;                                  // for the log and the Online mode row
     unsigned options;                                  // 1u << OPT_* for each Online option served
     int  (*create)(char *passcode, int passcode_cap);  // Create Private Squad: 1 = created, passcode filled in
-    int  (*join)(const char *passcode);                // Play in Private Squad: 1 = joined, 0 = failed, 2 = pending
+    int  (*join)(const char *passcode);                // the join card: 1 = joined, 0 = failed, 2 = pending; "" when the session is already up
     int  (*friends)(void);                             // Play with Friends: 1 = session started
     void (*leave)(void);                               // the player left the add-on's squad
     unsigned flags;                                    // ONLINE_ADDON_DETAILS: the add-on has a details screen
@@ -274,7 +274,8 @@ What it does:
    times out (below); the details screen's Leave button calls it too; nothing calls it when the player leaves the squad any other way yet. `create` is given a
    buffer for the squad's passcode, `passcode_cap` bytes long (the buffer's size, not a player count: the party size
    stays the add-on's own). `join` gets the passcode the player typed in the recomp's own text entry (1 to
-   `ONLINE_ADDON_PASSCODE_MAX` = 64 letters, digits or hyphens); `create`'s buffer holds the same length and is shown by the details screen
+   `ONLINE_ADDON_PASSCODE_MAX` = 64 letters, digits or hyphens), or `""` while the add-on's session is already up (`online_ext_on()`, Online mode
+   Co-op or Hybrid): that is no passcode, so the add-on must not look it up as one; it answers 1 (the player is in that session) or 0. `create`'s buffer holds the same length and is shown by the details screen
    when the add-on has one. `create` answers 1 (created), 0 (failed) or 2 (pending: still setting up), and `join` 1 (joined),
    0 (failed) or 2 (pending: still connecting to the host). After a 2, the add-on answers with
    `online_addon_report(wait, ok, text)` (`runtime/host.h`; `wait` is the number `online_addon_wait()` returns inside

@@ -368,7 +368,7 @@ typedef struct {
     const char *name;                                  // for the log
     unsigned options;                                  // 1u << OPT_* for each Online option served
     int  (*create)(char *passcode, int passcode_cap);  // the create card: 1 = created, 0 = failed, 2 = pending; the buffer holds ONLINE_ADDON_PASSCODE_MAX characters and a NUL
-    int  (*join)(const char *passcode);                // the join card: 1 = joined, 0 = failed, 2 = pending; the passcode the player typed
+    int  (*join)(const char *passcode);                // the join card: 1 = joined, 0 = failed, 2 = pending; the passcode the player typed, or "" when the add-on's session is already up (online_ext_on): then it is no passcode to look up, answer 1 (that session) or 0
     int  (*friends)(void);                             // Play with Friends: 1 = session started
     void (*leave)(void);                               // drop the pending create or join: called once when its wait times out, and by the details screen's Leave button
     unsigned flags;                                    // ONLINE_ADDON_* bits; read only when size covers it, 0 for an add-on built without it
