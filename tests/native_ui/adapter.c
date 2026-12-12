@@ -507,6 +507,8 @@ int main(void){
     ext_on_now=0;mode_now=ONLINE_COOP;calls=fake_calls[3];before=spawns;assert(open_entry()&&spawns==before+1&&fake_calls[3]==calls&&player_answers(0,"")&&poll_state()&&view_state()==0); // no session: the entry
     ext_on_now=1;mode_now=ONLINE_SIMULATED;assert(open_entry()&&spawns==before+2&&fake_calls[3]==calls&&player_answers(0,"")&&poll_state()&&view_state()==0); // another Online mode: the entry
     mode_now=ONLINE_OFF;assert(open_entry()&&spawns==before+3&&player_answers(0,"")&&poll_state()&&view_state()==0);
+    { static OnlineAddon bare;bare=fake_addon;addon_test_override=&bare;mode_now=ONLINE_COOP;ext_on_now=1; // an add-on without `details`, in Co-op with its session up: the entry opens, the add-on is not asked with an empty text
+      assert(open_entry()&&spawns==before+4&&fake_calls[3]==calls&&player_answers(0,"")&&poll_state()&&view_state()==0);addon_test_override=&dets; }
     mode_now=ONLINE_COOP;ext_on_now=0;fake_ret[3]=2; }
   // The in-squad mode's button is the return button: no start. Create's own buffer (handler 1) is what the screen shows; nothing reported: an empty field.
   { d=(OnlineAddonDetails){.mode=ONLINE_ADDON_MODE_IN_SQUAD};unsigned starts=fake_starts;
