@@ -27,6 +27,7 @@
 //   feature <name>           "feature <found> <owner>" (mod_state_feature)
 //   cap <name> <0|1>         registers or switches a capability: "cap <name> <on>" (mod_capability_set)
 //   needs <folder>           "needs <unmet> <what it lacks, or ->" (mod_requires_unmet)
+//   publish                  writes mods/capabilities.txt (mod_capabilities_publish): "publish"
 //   loads                    "loads <mod_state_loads()> <mod_state_current()>"
 // The item box's collectible list (runtime/collect_box.c, which each present runs after mod_state_update):
 //   boxreset                 the game points the list at its block in the game data (a load or a New Game does)
@@ -336,6 +337,9 @@ int main(int argc, char **argv) {
         } else if (!strcmp(cmd, "cap") && sscanf(line, "%*s %127s %lu", a, &u1) == 2) {
             mod_capability_set(a, (int)u1);
             printf("cap %s %d\n", a, mod_capability_on(a));
+        } else if (!strcmp(cmd, "publish")) {
+            mod_capabilities_publish();
+            printf("publish\n");
         } else if (!strcmp(cmd, "needs") && sscanf(line, "%*s %127s", a) == 1) {
             char why[200];
             int unmet = mod_requires_unmet(a, why, sizeof why);
