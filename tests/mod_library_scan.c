@@ -76,6 +76,12 @@ int bdat_merge_settle_rows(const char *mount, const char *key, const BdatModFile
     return 1;
 }
 // nor a merge made ahead for the next start
+// No requirements here (runtime/mod_state.c's mod_requires_unmet): every mod on is loaded.
+int mod_requires_unmet(const char *folder, char *why, size_t cap) {
+    (void)folder;
+    if (why && cap) why[0] = 0;
+    return 0;
+}
 int bdat_merge_prepare(const char *mount, const char *key, const BdatModFiles *mods, int n) {
     (void)mount; (void)key; (void)mods; (void)n;
     return 0;
