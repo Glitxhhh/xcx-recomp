@@ -2,8 +2,8 @@
 
 A region mod adds a map region of its own to Mira: land, its name on the map and in the region banner, hexagons with a
 survey rate and rewards, rows in the map's panels, collection points, an Enemy Index checkbox, an enemy of its own and
-its picture on the minimap. It ships none of the game's files: only data rows, tables and files of its own, which the
-game combines with its own copies and with every other enabled region mod while it runs.
+its picture on the minimap and the map screen. It ships none of the game's files: only data rows, tables and files of
+its own, which the game combines with its own copies and with every other enabled region mod while it runs.
 
 This guide makes one such mod from start to finish, **Ashen Shoal**: a small island on the open sea west of Primordia.
 Each step shows the file the mod ships, or the tool command that writes it with the tool's own output, and links the
@@ -21,7 +21,7 @@ The table lists every step:
 | [6. Collection points](#6-collection-points) | a region set, its records as JSON | [regions.md](regions.md), [placement-files.md](placement-files.md) |
 | [7. Enemy Index](#7-enemy-index) | one data row | [regions.md](regions.md) |
 | [8. An enemy of its own](#8-an-enemy-of-its-own) | enemy rows, a spawn group as JSON | [mod-enemies.md](mod-enemies.md), [placement-files.md](placement-files.md) |
-| [9. The minimap](#9-the-minimap) | minimap tiles | [regions.md](regions.md) |
+| [9. The minimap and the map screen](#9-the-minimap-and-the-map-screen) | minimap and map screen tiles | [regions.md](regions.md) |
 | [10. Where it sits in the lists](#10-where-it-sits-in-the-lists) | `after` in `mod.json` | [regions.md](regions.md) |
 | [11. Install and check](#11-install-and-check) | a `mods/<id>/` folder | [installer.md](installer.md) |
 
@@ -462,7 +462,7 @@ group on them shows only once the party has been on the continent's cells near i
 is ([mod-enemies.md](mod-enemies.md), "Where it spawns"). The Cinder Evello is Ashen Shoal's all the same: its Index
 entry and the region's checkbox say so.
 
-## 9. The minimap
+## 9. The minimap and the map screen
 
 The field minimap draws 256 x 256 pixel tiles of 2 m. A mod ships its own, outside its
 RomFS, as `<mod>/minimap/<col>_<row>.dds` (the folder's name in lowercase), where the tile under (x, z) is column
@@ -470,7 +470,13 @@ RomFS, as `<mod>/minimap/<col>_<row>.dds` (the folder's name in lowercase), wher
 touches four tiles, `minimap/6_34.dds`, `6_35.dds`, `7_34.dds` and `7_35.dds` (87,556 bytes each), drawn in the game's
 minimap color (16, 88, 120) as a faint fill with a stronger coastline and encoded with a BC7 encoder of your choice. A
 tile over a cell the game has replaces the game's picture there. Rules and limits: [regions.md](regions.md), "The
-minimap's picture". The map screen's picture (Y) is not changed by tiles.
+minimap's picture".
+
+The map screen (Y) has a grid of its own, 256 x 256 pixel tiles of about 4.866 m (1245.7 m a tile), in the folder
+`<mod>/mapscreen/`: the tile under (x, z) is column `floor((x + 14948) / 1245.7)`, row `floor((z + 13703) / 1245.7)`, in
+the same DDS form. Ashen Shoal touches two, `mapscreen/6_17.dds` and `7_17.dds`. They lie inside the game's grid, and a
+mod's tile replaces the game's whole picture of its cell, so each is painted in full: the island and the sea around it.
+Rules and limits: [regions.md](regions.md), "The map screen".
 
 ## 10. Where it sits in the lists
 
@@ -490,6 +496,7 @@ mods/
   ashen-shoal/
     mod.json
     minimap/                 6_34.dds 6_35.dds 7_34.dds 7_35.dds
+    mapscreen/               6_17.dds 7_17.dds
     romfs/
       bdat/common/           BTL_EnBook.json BTL_EnBookZone.json CHR_EnList.json FLD_FieldNameList.json
                              FLD_NameCondition.json FLD_RegionSet-ashen-shoal.json FLD_WeatherRefer.json
@@ -504,12 +511,13 @@ mods/
 
 Copy the folder into `mods/` whole and add its line to `romfs-enabled.txt` with the game closed, or turn it on in the
 Mods tab and restart the game before playing on. Data tables, map pieces and the region map are read at start-up, while
-placement records (steps 6 and 8) and minimap tiles are taken up at the next map load, before the data they go with (the
-enemy row, the region, the land) is in the game. A change to the mod's files likewise applies at the next start.
+placement records (steps 6 and 8) and minimap and map screen tiles are taken up at the next map load, before the data
+they go with (the enemy row, the region, the land) is in the game. A change to the mod's files likewise applies at the
+next start.
 
-Setup's **Add archive** and the game's Mods tab take an archive's `romfs/` folder and, from beside it, `mod.json` and
-`minimap/` ([installer.md](installer.md), "Mods"). Setup up to 0.1.23 unpacks only `romfs/`: with it, copy `mod.json`
-and `minimap/` into `mods/<id>/` by hand.
+Setup's **Add archive** and the game's Mods tab take an archive's `romfs/` folder and, from beside it, `mod.json`,
+`minimap/` and `mapscreen/` ([installer.md](installer.md), "Mods"). Setup up to 0.1.23 unpacks only `romfs/`: with it,
+copy `mod.json`, `minimap/` and `mapscreen/` into `mods/<id>/` by hand.
 
 What to look at after a start:
 
@@ -525,10 +533,10 @@ What to look at after a start:
   line for every name that got no number and every file left out, and the placement combines (for step 6, once the
   party reaches the island: `bdat merge: gimmick/20240/arrangement_itempopdata.gimk: no game copy; an empty base`, then
   `combined from 1 mod`, or `the merge made before` on later starts).
-- **In the game**: the island's name in the banner and the map's header, its hexagon on the Segments tab, its row in
-  Region Intel (hold ZL on the map) and Map Shortcuts (X), its page in the Survey Reward List, its points, its
-  checkbox in the Enemy Index filter, and the Cinder Evello on Primordia: once defeated, its Index entry lists it
-  under Ashen Shoal.
+- **In the game**: the island's name in the banner and the map's header, its picture on the minimap and on the map
+  screen's Map tab, its hexagon on the Segments tab, its row in Region Intel (hold ZL on the map) and Map Shortcuts
+  (X), its page in the Survey Reward List, its points, its checkbox in the Enemy Index filter, and the Cinder Evello on
+  Primordia: once defeated, its Index entry lists it under Ashen Shoal.
 
 ## Cost
 
@@ -544,8 +552,6 @@ What a region mod can't do yet without the game's own content:
 
 - **Land.** The recomp has no tool that makes terrain, props or navmesh from the mod's own models or heights: they come
   from the author's own map tools. Collision can be written from the mod's triangles (step 5).
-- **The map screen's picture.** The map (Y) draws the game's own picture under a new region; minimap tiles (step 9)
-  cover only the field minimap.
 - **Enemies on the region's own cells.** Nothing spawns while the party is on a far region's cells, and a region set
   holds no enemy file: a region's enemies stand on a continent's cells (step 8), or on its own cells next to a
   continent's, where they stay once they have spawned while the party was on the continent's cells (a party that
