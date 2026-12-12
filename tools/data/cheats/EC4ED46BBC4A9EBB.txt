@@ -1,6 +1,6 @@
 [Xenoblade Chronicles X: Definitive Edition 2.0.0 TID: 0100453019AA8000 BID: EC4ED46BBC4A9EBB]
 [Cheat codes by pspmaster, TomSwitch, ranma99vn, Nic87, zzpong and WiduraGoez, collected by Muezaa]
-[Made for 1.0.2, whose addresses 2.0.0 keeps; names cleaned up for the XCX Recomp, codes unchanged except four, listed in docs/cheats.md]
+[Made for 1.0.2, whose addresses 2.0.0 keeps; names cleaned up for the XCX Recomp, codes unchanged except four, plus three EXP rates of the recomp's own, listed in docs/cheats.md]
 
 {Master Code}
 04000000 00415240 B90D7680
