@@ -34,6 +34,12 @@
 // - Leaving a mod's land: the file records the player's region and the last position outside every mod region
 //   ("regions" in mod.json). A save made on a mod's land and loaded with that mod off would put the player in the
 //   sea or a void; the party is moved to that last position instead.
+// - FrontierNav sites of mods ("sites" in mod.json): the game saves a site's state (found, its probe) in its own save
+//   data by site number, and a mod's site may have another number in another start (mod-ids.txt lost, another
+//   computer's records). So the file records every mod site by mod id and name, with its number and its bytes in that
+//   save; a load puts the bytes at the number the site has now (apply_sites), and a number whose recorded site is
+//   elsewhere now goes back to "not found": a site never gets another site's state. The game reads its site table once,
+//   at start-up, so the sites and their numbers are the ones of the start, whatever mods are switched later.
 //
 // - For the runtime (mod_state.h, "Runtime values and features"): a mod's mod.json may name features ("features":
 //   ["example.extra-rules"]) that runtime code turns on while that mod is enabled, and runtime code keeps
@@ -58,6 +64,10 @@
 #define GAMEDATA_PTR (MAIN_BASE + 0x1DC1408ull)   // the game data object (null until a save is loaded)
 #define GD_SAVE_TIME 0x95688u                     // the save's time, Unix seconds (u32)
 #define GD_POSITION 0x95560u                      // the party's positions, vec4 16 bytes apart; the first is the player
+#define GD_FN_SITES 0x9A204u                      // the FrontierNav sites' states, SITE_BYTES per FnetVeinList row: byte
+                                                  // 0 signed, -2 not found, 0 found, above 0 its probe
+#define SITE_BYTES 3u
+#define SITES_SIZE (SITE_BYTES * (MOD_SITE_LAST + 1))
 #define REGION_PTR (MAIN_BASE + 0x1df5968ull)     // the current region: *(this) + 0xb0
 #define LEADER_POS (MAIN_BASE + 0x1f97ea0ull)     // a copy of the party leader's position, rewritten every frame
 #define STATE_FORMAT 1
@@ -82,6 +92,9 @@ typedef struct {
 typedef struct { char owner[64], name[96]; uint32_t value, gen; uint8_t runtime; } Value;   // runtime: a K_VALUE
 typedef struct { char owner[64]; char *raw; } Raw;                                    // a section kept as it is
 
+// A mod's FrontierNav site: its number, and (in a save's records) its bytes in that save
+typedef struct { char owner[64], name[96]; uint32_t number; uint8_t state[SITE_BYTES]; } Site;
+
 static PlatMutex lock = PLAT_MUTEX_INIT;
 static int off = -1, ready;
 static Mod *mods;
@@ -92,6 +105,13 @@ static Value *vals;
 static int nvals, capvals;
 static Raw *raws;               // sections of mods that are off, and parts this runtime doesn't know (owner "")
 static int nraws, capraws;
+static Site *sites;             // the mods' sites in the game's site table: those of the start (sites_known)
+static int nsites, capsites, sites_known;
+static Site *site_recs;         // the sites the loaded state records, of mods that are off too
+static int nsite_recs, capsite_recs;
+static uint8_t sites_loaded[SITES_SIZE];        // the site states as the load brought them, before apply_sites
+static uint32_t sites_loaded_time;              // the save time of that save
+static int sites_moved;         // apply_sites changed them: again when the game loads the same save once more
 static char *enabled_list;      // romfs-enabled.txt as the mods were last read from it
 static uint32_t manifests_ids;  // mod_ids_generation() when they were read (their numbers)
 static uint32_t stamp;          // the save time the state belongs to
@@ -544,6 +564,22 @@ int mod_manifest_read(const char *folder, ModManifest *m) {
     return 1;
 }
 
+// Region e of mod id was given number num: the discovery flag the region gets when its region row names none (type 1,
+// 0xFE00 + num: runtime/regions.c region_flag) is the mod's "discovered/<region>", as if its mod.json declared it. The
+// region keeps it under another number, and the next region given this number doesn't start found. A flag the mod
+// declares by that name is this one too: they share the value (docs/mod-state.md says so).
+static void region_found_flag(const char *id, const ModIdDecl *e, uint32_t num) {
+    Decl d = {{0}, {0}, K_FLAG, 1, MOD_REGION_FOUND(num)};
+    snprintf(d.owner, sizeof d.owner, "%s", id);
+    if (snprintf(d.name, sizeof d.name, "discovered/%s", e->name) >= (int)sizeof d.name) {
+        rt_log("mods: %s's region \"%s\": its name is too long for its discovery flag's name; a flag its row doesn't "
+               "name is kept by number under _undeclared", id, e->name);
+        return;
+    }
+    decls = grow(decls, &capdecls, ndecls + 1, sizeof *decls);
+    decls[ndecls++] = d;
+}
+
 static void read_manifest(const char *folder) {
     ModManifest mf;
     if (mod_manifest_read(folder, &mf) != 1) return;
@@ -558,7 +594,7 @@ static void read_manifest(const char *folder) {
     }
     for (int i = 0; i < mf.nfeatures && m.nfeatures < MAX_FEATURES; i++)
         snprintf(m.features[m.nfeatures++], sizeof m.features[0], "%s", mf.features[i]);
-    int before = ndecls;
+    int before = ndecls, found = 0;
     for (int i = 0; i < mf.nfixed && m.nregions < MAX_REGIONS; i++) m.regions[m.nregions++] = mf.fixed[i];
     // the numbers the hand-out gave (runtime/mod_ids.c): every number here is the mod's own
     for (int i = 0; i < mf.n; i++) {
@@ -589,7 +625,17 @@ static void read_manifest(const char *folder) {
             decls[ndecls++] = d;
             continue;
         }
-        if (e->kind == BDAT_ID_ROW || e->kind == BDAT_ID_SITE) continue;   // the merge's alone
+        if (e->kind == BDAT_ID_SITE) {
+            if (sites_known || !mod_ids_number(m.id, BDAT_ID_SITE, e->name, &num) || num < MOD_SITE_FIRST ||
+                num > MOD_SITE_LAST) continue;
+            Site st = {{0}, {0}, num, {0}};
+            snprintf(st.owner, sizeof st.owner, "%s", m.id);
+            snprintf(st.name, sizeof st.name, "%s", e->name);
+            sites = grow(sites, &capsites, nsites + 1, sizeof *sites);
+            sites[nsites++] = st;
+            continue;
+        }
+        if (e->kind == BDAT_ID_ROW) continue;   // the merge's alone
         if (e->kind != BDAT_ID_REGION &&
             (!strncmp(e->name, "collect/", 8) || !strncmp(e->name, "collect-reward/", 15))) {
             // the names of the Collectopedia marks of the mod's rows (above): a flag or reward of that name would share
@@ -599,12 +645,21 @@ static void read_manifest(const char *folder) {
                    bdat_id_kind_name(e->kind), e->name);
             continue;
         }
+        if (e->kind == BDAT_ID_REWARD && !strncmp(e->name, "discovered/", 11)) {
+            // a region's discovery flag (region_found_flag) would share its stored value: claimed once the region is found
+            rt_log("mods: %s's reward \"%s\" is not kept by its name (names starting with discovered/ are the regions' "
+                   "discovery flags' own): its mark is kept by number under _undeclared", m.id, e->name);
+            continue;
+        }
         if (!mod_ids_number(m.id, e->kind, e->name, &num)) {
             rt_log("mods: %s's %s \"%s\" left out: it was given no number", m.id, bdat_id_kind_name(e->kind), e->name);
             continue;
         }
         if (e->kind == BDAT_ID_REGION) {
             if (m.nregions < MAX_REGIONS) m.regions[m.nregions++] = num;
+            int n = ndecls;
+            region_found_flag(m.id, e, num);
+            found += ndecls - n;
             continue;
         }
         Decl d = {{0}, {0}, (uint8_t)(e->kind == BDAT_ID_REWARD ? K_REWARD : K_FLAG), e->type, num};
@@ -623,7 +678,7 @@ static void read_manifest(const char *folder) {
     }
     mod_manifest_free(&mf);
     rt_log("mods: %s (%s, version %s): %d flag(s) and reward(s) in the mod state, %d region(s), %d feature(s)", m.id,
-           folder, m.version[0] ? m.version : "-", ndecls - before, m.nregions, m.nfeatures);
+           folder, m.version[0] ? m.version : "-", ndecls - before - found, m.nregions, m.nfeatures);
     mods = grow(mods, &capmods, nmods + 1, sizeof *mods);
     mods[nmods++] = m;
 }
@@ -658,6 +713,7 @@ static void init_once(void) {
     ready = 1;
     enabled_list = read_enabled_list();
     load_manifests(enabled_list);
+    sites_known = 1;   // the game's site table is merged right after, from the same list, and never read again
 }
 
 // ---- stored values
@@ -737,12 +793,14 @@ static void clear_state(uint32_t g) {
         if (vals[i].gen >= g) vals[n++] = vals[i];
     nvals = n;
     while (nraws) drop_raw(nraws - 1);
+    nsite_recs = 0;
     have_player = 0;   // the spot outside mod land stays: it is where the player was this session, not the save's
     player_owner[0] = 0;
 }
 
-// Anything of any mod: a mod with a mod.json, a stored value or a kept section (the lock held, or the present thread).
-static int active(void) { return nmods || nvals || nraws; }
+// Anything of any mod: a mod with a mod.json, a stored value, a kept section or a site (the lock held, or the present
+// thread).
+static int active(void) { return nmods || nvals || nraws || nsites || nsite_recs; }
 
 // ---- the game's hooks
 int mod_flag_get(Cpu *c) {
@@ -940,7 +998,152 @@ static int owners(char ***out) {
     return n;
 }
 
-static char *state_text(uint32_t save_time, const char *slot) {
+// ---- FrontierNav sites
+static Site *site_of(Site *list, int n, const char *owner, const char *name) {
+    for (int i = 0; i < n; i++)
+        if (!strcmp(list[i].owner, owner) && !strcmp(list[i].name, name)) return &list[i];
+    return NULL;
+}
+static int cmp_site(const void *a, const void *b) {
+    const Site *x = a, *y = b;
+    int c = strcmp(x->owner, y->owner);
+    return c ? c : strcmp(x->name, y->name);
+}
+
+// "sites": { "mods": { "<mod id>": { "<name>": [number, its bytes], ... }, ... }, "save_time": ... }: the sites of the
+// game's table with their bytes in the game data, then the records of the others (mods off at the start) as they were.
+// Without any, nothing. The save time is there a second time for a build that doesn't know this part and copies it into
+// a later save's file: those records are not that save's (read_sites).
+static void write_sites(Out *o, uint64_t gd, uint32_t save_time) {
+    Site *list = NULL;
+    int n = 0, cap = 0;
+    for (int i = 0; i < nsites; i++) {
+        list = grow(list, &cap, n + 1, sizeof *list);
+        list[n] = sites[i];
+        for (uint32_t b = 0; b < SITE_BYTES; b++)
+            list[n].state[b] = LD8(gd + GD_FN_SITES + SITE_BYTES * sites[i].number + b);
+        n++;
+    }
+    for (int i = 0; i < nsite_recs; i++) {
+        if (site_of(sites, nsites, site_recs[i].owner, site_recs[i].name)) continue;
+        list = grow(list, &cap, n + 1, sizeof *list);
+        list[n++] = site_recs[i];
+    }
+    if (!n) return;
+    qsort(list, (size_t)n, sizeof *list, cmp_site);
+    puts_(o, "  \"sites\": {\n    \"mods\": {");
+    for (int i = 0; i < n; i++) {
+        int same = i && !strcmp(list[i].owner, list[i - 1].owner);
+        if (!same) {
+            puts_(o, i ? "\n      },\n      " : "\n      ");
+            put_str(o, list[i].owner);
+            puts_(o, ": {");
+        }
+        puts_(o, same ? ",\n        " : "\n        ");
+        put_str(o, list[i].name);
+        putf(o, ": [%u, %u, %u, %u]", list[i].number, list[i].state[0], list[i].state[1], list[i].state[2]);
+    }
+    putf(o, "\n      }\n    },\n    \"save_time\": %u\n  },\n", save_time);
+    free(list);
+}
+
+// One mod's sites: { "<name>": [number, its bytes], ... }
+static void read_mod_sites(J *j, const char *owner) {
+    const char *k; int kn, first = 1;
+    if (!jlit(j, '{')) { j->bad = 1; return; }
+    while (!j->bad && jmember(j, &first, &k, &kn)) {
+        Site st;
+        memset(&st, 0, sizeof st);
+        snprintf(st.owner, sizeof st.owner, "%s", owner);
+        if (!jcopy(st.name, sizeof st.name, k, kn) || !jlit(j, '[')) { j->bad = 1; return; }
+        st.number = jnum(j);
+        for (uint32_t b = 0; b < SITE_BYTES && !j->bad; b++) {
+            uint32_t v = jlit(j, ',') ? jnum(j) : 256;
+            if (v > 255) j->bad = 1;
+            st.state[b] = (uint8_t)v;
+        }
+        if (!jlit(j, ']')) j->bad = 1;
+        if (j->bad || site_of(site_recs, nsite_recs, owner, st.name)) continue;
+        site_recs = grow(site_recs, &capsite_recs, nsite_recs + 1, sizeof *site_recs);
+        site_recs[nsite_recs++] = st;
+    }
+}
+
+// The file's "sites" part into the records; none when they are another save's than save_time.
+static void read_sites(J *j, uint32_t save_time) {
+    const char *k; int kn, first = 1;
+    uint32_t t = 0;
+    if (!jlit(j, '{')) { j->bad = 1; return; }
+    while (!j->bad && jmember(j, &first, &k, &kn)) {
+        if (jeq(k, kn, "save_time")) t = jnum(j);
+        else if (jeq(k, kn, "mods")) {
+            const char *mk; int mkn, mfirst = 1;
+            if (!jlit(j, '{')) { j->bad = 1; return; }
+            while (!j->bad && jmember(j, &mfirst, &mk, &mkn)) {
+                char owner[64];
+                if (!jcopy(owner, sizeof owner, mk, mkn)) { j->bad = 1; return; }
+                read_mod_sites(j, owner);
+            }
+        } else jskip(j);
+    }
+    if (t != save_time) nsite_recs = 0;
+}
+
+// The loaded save's mod sites to the numbers they have now, in the game data, before the world loads (the FrontierNav
+// manager is set up from these bytes then; nothing of the game reads them earlier, so no lock of the game's is
+// needed). A site's bytes come from its record. A number a record names goes back to "not found" unless a recorded
+// site has it now. Numbers no record names keep what the save holds: a save without records is left as it is.
+static void apply_sites(uint64_t gd) {
+    uint8_t now[SITES_SIZE], want[SITES_SIZE];
+    for (uint32_t i = 0; i < SITES_SIZE; i++) want[i] = now[i] = LD8(gd + GD_FN_SITES + i);
+    // The save's own bytes are seen at its first load only: after Return to Title the game data still holds this save
+    // with the sites moved (and what was played since) until the game loads it again.
+    uint32_t t = LD32(gd + GD_SAVE_TIME);
+    if (t != sites_loaded_time) {
+        memcpy(sites_loaded, now, sizeof now);
+        sites_loaded_time = t;
+    }
+    for (int i = 0; i < nsite_recs; i++) {
+        uint32_t n = site_recs[i].number;
+        if (n < MOD_SITE_FIRST || n > MOD_SITE_LAST) continue;
+        memset(&want[SITE_BYTES * n], 0, SITE_BYTES);
+        want[SITE_BYTES * n] = 0xfe;
+    }
+    for (int i = 0; i < nsites; i++) {
+        const Site *r = site_of(site_recs, nsite_recs, sites[i].owner, sites[i].name);
+        if (!r) continue;
+        memcpy(&want[SITE_BYTES * sites[i].number], r->state, SITE_BYTES);
+        if (r->number != sites[i].number)
+            rt_log("mods: FrontierNav site %s/%s was number %u in this save and is %u now: its state moves with it",
+                   r->owner, r->name, r->number, sites[i].number);
+    }
+    sites_moved = memcmp(want, sites_loaded, SITES_SIZE) != 0;
+    int emptied = 0;
+    for (uint32_t i = 0; i < SITES_SIZE; i++) {
+        if (want[i] == now[i]) continue;
+        ST8(gd + GD_FN_SITES + i, want[i]);
+        emptied += i % SITE_BYTES == 0 && want[i] == 0xfe && sites_loaded[i] != 0xfe;
+    }
+    if (emptied)
+        rt_log("mods: %d FrontierNav site number(s) go back to not found: the site whose state they held has another "
+               "number now, or its mod is off", emptied);
+}
+
+// After apply_sites, until the world loads: the title screen can load the same save again (it loads the newest one by
+// itself before the player picks), which puts the save's own bytes back, at the old numbers. Those exact bytes back
+// are moved again. A New Game's bytes (every site not found) are never taken for them; a save that found no site of
+// the game's or of a mod that was on looks the same, and is moved once only.
+static void reapply_sites(uint64_t gd) {
+    if (!sites_moved || romfs_mods_world_loads() != applied_world || LD32(gd + GD_SAVE_TIME) != stamp) return;
+    int found = 0;
+    for (uint32_t i = 0; i < SITES_SIZE; i++) {
+        if (LD8(gd + GD_FN_SITES + i) != sites_loaded[i]) return;
+        found |= i % SITE_BYTES == 0 && sites_loaded[i] != 0xfe;
+    }
+    if (found) apply_sites(gd);
+}
+
+static char *state_text(uint64_t gd, uint32_t save_time, const char *slot) {
     Out o = {0};
     putf(&o, "{\n  \"format\": %d,\n  \"mods\": {", STATE_FORMAT);
     char **own;
@@ -966,7 +1169,9 @@ static char *state_text(uint32_t save_time, const char *slot) {
             putf(&o, ", \"last_outside\": [%.3f, %.3f, %.3f]", last_outside[0], last_outside[1], last_outside[2]);
     }
     puts_(&o, "},\n");
-    putf(&o, "  \"save_time\": %u,\n  \"slot\": ", save_time);
+    putf(&o, "  \"save_time\": %u,\n", save_time);
+    write_sites(&o, gd, save_time);
+    puts_(&o, "  \"slot\": ");
     put_str(&o, slot);
     puts_(&o, ",\n");
     for (int r = 0; r < nraws; r++)
@@ -1016,7 +1221,7 @@ void mod_state_before_commit(const char *work_root) {
     uint64_t gd = LD64(GAMEDATA_PTR);
     plat_mutex_lock(&lock);
     init_once();
-    if (!gd || !nwritten || (!nmods && !nvals && !nraws)) {   // no slot written, or nothing of any mod: no file
+    if (!gd || !nwritten || !active()) {   // no slot written, or nothing of any mod: no file
         nwritten = 0;
         plat_mutex_unlock(&lock);
         return;
@@ -1045,7 +1250,7 @@ void mod_state_before_commit(const char *work_root) {
     int n = nwritten, on_land = player_owner[0] != 0;
     for (int i = 0; i < n; i++) {
         memcpy(slots[i], written[i], sizeof slots[i]);
-        texts[i] = state_text(t, written[i]);
+        texts[i] = state_text(gd, t, written[i]);
     }
     nwritten = 0;
     plat_mutex_unlock(&lock);
@@ -1158,6 +1363,8 @@ static int read_state(const char *path, uint32_t g) {
                     have_outside = !j.bad;
                 } else jskip(&j);
             }
+        } else if (jeq(k, kn, "sites")) {
+            read_sites(&j, t);
         } else if (jeq(k, kn, "format") || jeq(k, kn, "save_time") || jeq(k, kn, "slot") ||
                    jeq(k, kn, "written_by") || jeq(k, kn, "checksum")) {
             jskip(&j);
@@ -1216,7 +1423,8 @@ static void apply_pending(uint64_t gd) {
     force_apply = 0;
     applied_world = romfs_mods_world_loads();
     int ok = read_state(path, load_gen);
-    if (!ok) clear_state(load_gen);
+    if (ok) apply_sites(gd);
+    else clear_state(load_gen);
     loads++;
     stamp = now;
     stamp_world = stamp_world_now();
@@ -1403,6 +1611,7 @@ void mod_state_update(void) {
         if (outside) memcpy(sample_pos, pos, sizeof pos);
     }
     if (gd && pending[0]) apply_pending(gd);
+    if (gd) reapply_sites(gd);
     if (gd) {
         // A save time that differs with no save behind it: the game holds a save this state isn't for (one loaded
         // without a mod state file, or a New Game). After NEW_GAME_MS of that, without a save being
