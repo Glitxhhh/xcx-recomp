@@ -26,9 +26,9 @@ still there when they are turned on again.
   {
     "id": "ashen-shoal",
     "version": "1",
-    "regions": [ { "name": "ashen-shoal", "set": "ashen" }, { "name": "ashen-reef" } ],
-    "flags":   [ { "name": "discovered/ashen-reef", "type": 1 } ],
-    "rewards": [ { "name": "ashen-reef/5" } ]
+    "regions": [ { "name": "shoal", "set": "shoal" }, { "name": "reef" } ],
+    "flags":   [ { "name": "discovered/reef", "type": 1 } ],
+    "rewards": [ { "name": "reef/5" } ]
   }
   ```
 
@@ -95,7 +95,7 @@ renamed to `state-<slot>.json.bad`, so it is never overwritten.
   records every mod site by mod id and name, with its number and its state in that save:
 
   ```json
-  "sites": { "mods": { "ashen-shoal": { "fn/ashen-shoal": [110, 1, 0, 0] } }, "save_time": 1797025283 }
+  "sites": { "mods": { "ashen-shoal": { "relay": [110, 1, 0, 0] } }, "save_time": 1797025283 }
   ```
 
   When the save loads, each recorded site's state goes to the number the site has now, before the world loads. A number
