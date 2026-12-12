@@ -20,6 +20,8 @@ void rt_dispatch(Cpu *c){(void)c;abort();}
 static int route_table[OPT_COUNT],mode_now;int online_owner(int opt){return opt>=0&&opt<OPT_COUNT?route_table[opt]:OWN_GAME;}int online_mode(void){return mode_now;}
 static RtLoaded main_mod={"main",0x7000000000ull,0x3000000ull,0,0,0,0,0,0};const RtLoaded *ldr_module(int i){return i==0?&main_mod:NULL;} // the answer table's view of main
 static int ext_on_now;int online_ext_on(void){return ext_on_now;} // the one session flag: the add-on's online_ext_session (sim_online.c is not linked)
+static unsigned ext_gen_now;unsigned online_ext_generation(void){return ext_gen_now;} // and its session number: one more at each session's start
+static void session_begins(void){ext_on_now=1;ext_gen_now++;}
 static void set_routes(int quick,int friends,int create,int passcode){route_table[OPT_QUICK]=quick;route_table[OPT_FRIENDS]=friends;route_table[OPT_CREATE]=create;route_table[OPT_PASSCODE]=passcode;rt_native_ui_route_fixed();}
 static char rows_log[200];static unsigned rows_logs;
 void rt_log(const char *s,...){if(!strncmp(s,"native ui: message rows found",29)){va_list ap;va_start(ap,s);vsnprintf(rows_log,sizeof rows_log,s,ap);va_end(ap);rows_logs++;}} // the row search's line, to see which rows it looked for
@@ -513,6 +515,19 @@ int main(void){
     fake_ret[2]=1;assert(confirm_option_fake(0xb)&&state_hook(B+0x71631c)&&open_mode==ONLINE_ADDON_MODE_CREATED&&!strcmp(open_text,"31337"));fake_ret[2]=2;hook(2,B+0x78bab4,0,0,&r);ST8((uint64_t)view_page+0x94,0);
     assert(confirm_option_fake(0xb)&&mod_native_ui_addon_report(OPEN_WAIT,MOD_NATIVE_OK,NULL)&&!online_addon_report_details(OPEN_WAIT,&d)&&state_hook(B+0x71631c)&&!open_text[0]); // OK, then details: refused, the screen has none
     hook(2,B+0x78bab4,0,0,&r);ST8((uint64_t)view_page+0x94,0); }
+  // A session's code is that session's. Create in one session, then the join card in the next one shows no code of the old squad and copies nothing:
+  // (0) the session ended and another began, the adapter looked in between; (1) it ended and began again between two looks (the flag was up both times);
+  // (2) the same session: the code is shown again, the control.
+  { unsigned clips=clip_calls,opens=details_opens;
+    for(int v=0;v<3;++v){
+     session_begins();fake_ret[2]=1;assert(confirm_option_fake(0xb)&&state_hook(B+0x71631c)&&open_mode==ONLINE_ADDON_MODE_CREATED&&!strcmp(open_text,"31337"));fake_ret[2]=2;hook(2,B+0x78bab4,0,0,&r);ST8((uint64_t)view_page+0x94,0);
+     if(v==0){ext_on_now=0;session_begins();} // Leave, then the friends card: a new session with no code
+     else if(v==1)ext_gen_now++; // a session that ended and began again unseen
+     fake_ret[3]=1;ST8((uint64_t)view_page+0x94,0xe);dialog_answer=1;opens=details_opens;
+     assert(state_hook(B+0x71631c)&&view_state()==0xf&&state_hook(B+0x71631c)&&view_state()==0&&details_opens==opens+1&&open_mode==ONLINE_ADDON_MODE_IN_SQUAD);
+     assert(v==2?!strcmp(open_text,"31337"):!open_text[0]);assert(clip_calls==clips);
+     hook(2,B+0x78bab4,0,0,&r);ST8((uint64_t)view_page+0x94,0);ext_on_now=0;fake_ret[3]=2; }
+    mode_now=ONLINE_COOP; }
   // A long passcode does not fit the field: the field shows the add-on's short text (or nothing) and the whole code is on the clipboard.
   { const char *code="ABCDEFGH-12345";d=(OnlineAddonDetails){.passcode=code,.mode=ONLINE_ADDON_MODE_DEFAULT,.field="ABC-12"};unsigned clips=clip_calls;
     assert(confirm_option_fake(0xb)&&online_addon_report_details(OPEN_WAIT,&d)&&state_hook(B+0x71631c)&&!strcmp(open_text,"ABC-12")&&clip_calls==clips+1&&!strcmp(clip,code));hook(2,B+0x78bab4,0,0,&r);ST8((uint64_t)view_page+0x94,0);

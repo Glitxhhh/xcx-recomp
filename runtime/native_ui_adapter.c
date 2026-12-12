@@ -134,7 +134,11 @@ static atomic_int details_closing; // set by the close hook: the screen is still
 static atomic_uint_fast64_t details_view;
 static int details_mode;
 static unsigned details_timer_calls, details_input_calls;
-static char session_code[ONLINE_ADDON_PASSCODE_MAX + 1]; // the passcode the details screen showed last: what a join for a session already up shows again
+// The passcode the details screen showed last, and the add-on's session it belongs to (online_ext_generation): what a join for a session already up
+// shows again. A session can end and begin again between two looks of the adapter, so the number says whether it is still the same one.
+static char session_code[ONLINE_ADDON_PASSCODE_MAX + 1];
+static unsigned session_code_gen;
+static const char *session_code_now(void) { return online_ext_on() && session_code_gen == online_ext_generation() ? session_code : ""; }
 static int details_enabled(void) {
     const OnlineAddon *a = online_addon();
     return a && (a->flags & ONLINE_ADDON_DETAILS);
@@ -162,7 +166,7 @@ static int card_call(unsigned option, const char *text, unsigned wait) {
     int mode = option == MOD_NATIVE_CREATE_PRIVATE ? ONLINE_ADDON_MODE_CREATED : ONLINE_ADDON_MODE_JOINED;
     const char *source = option == MOD_NATIVE_CREATE_PRIVATE ? "add-on's create buffer" : "typed text";
     if (option == MOD_NATIVE_PLAY_PRIVATE && !(text && *text)) { // a join with no text is the one for a session that is already up: show it
-        pass = session_code;
+        pass = session_code_now();
         mode = ONLINE_ADDON_MODE_IN_SQUAD;
         source = "session code";
     }
@@ -198,7 +202,10 @@ static void details_show(Cpu *c, uint64_t view, int create) {
     ModNativeDetails d;
     mod_native_ui_details(&d);
     details_field(&d);
-    if (d.passcode[0]) snprintf(session_code, sizeof session_code, "%s", d.passcode);
+    if (d.passcode[0]) {
+        snprintf(session_code, sizeof session_code, "%s", d.passcode);
+        session_code_gen = online_ext_generation();
+    }
     details_mode = d.mode != ONLINE_ADDON_MODE_DEFAULT ? d.mode : create ? ONLINE_ADDON_MODE_CREATED : ONLINE_ADDON_MODE_JOINED;
     details_label_apply(d.label); // the add-on's own timer label, if it sent one
     // The original hides the squad screen with its "out" animation and clears view+0xb2 (the "shown" flag) before the open, and its state 0x11

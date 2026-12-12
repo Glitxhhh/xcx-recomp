@@ -418,6 +418,7 @@ enum { SESSION_NONE, SESSION_SIM, SESSION_EXT };
 int online_session(void);                                   // who holds the squad session now (SESSION_*)
 void online_ext_session(int on);                            // an external owner's session began (1) or ended (0)
 int online_ext_on(void);                                    // an external owner's session is on, whatever online_session says
+unsigned online_ext_generation(void);                       // which session of the add-on this is: one more each time one begins; a value kept for a session is the same only while that session is the one on
 // The answer table for the game's online checks (session_answers.c, docs/sim-online/coop.md): while online_ext_on,
 // owners' rows answer a check (the main offset of the function asked) per caller (the return address as a main
 // offset); no row = the game's own answer. The session test main+0x45e710 is asked through it by its entry hook.
