@@ -89,7 +89,7 @@ int plat_thread_spawn(PlatThreadFn fn,void *arg,const char *name,size_t stack){(
 void input_block(int on){if(on)blocks_on++;else blocks_off++;}
 // The prompt is the menu language's text for UI_NATIVE_JOIN_CODE_PROMPT: the fixture's menu language answers a non-ASCII text, to see it cross as UTF-16.
 static const char *menu_prompt="Join \xc3\xa9\xe5\x8a\xa0";static uint16_t entry_prompt[0x101];
-const char *menu_text(UiTextId id){return id==UI_NATIVE_JOIN_CODE_PROMPT?menu_prompt:"";}
+static const char *menu_label="In squad";const char *menu_text(UiTextId id){return id==UI_NATIVE_JOIN_CODE_PROMPT?menu_prompt:id==UI_NATIVE_IN_SQUAD_LABEL?menu_label:"";}
 size_t swkbd_utf8_to_utf16(const char *s,uint16_t *out,size_t cap){size_t k=0;for(const unsigned char *p=(const unsigned char *)s;*p&&k<cap;){if(*p<0x80){out[k++]=*p++;}else if(*p<0xe0){out[k++]=(uint16_t)(((p[0]&0x1f)<<6)|(p[1]&0x3f));p+=2;}else{out[k++]=(uint16_t)(((p[0]&0x0f)<<12)|((p[1]&0x3f)<<6)|(p[2]&0x3f));p+=3;}}return k;}
 int text_entry_run(const SwkbdRequest *req,uint16_t *out,size_t cap,size_t *n){memcpy(entry_prompt,req->prompt,sizeof entry_prompt);entry_max=req->max_len;entry_min=req->min_len;entry_game_presents=req->game_presents;size_t len=strlen(entry_text),k=len<cap?len:cap;for(size_t i=0;i<k;++i)out[i]=(uint8_t)entry_text[i];*n=k;return entry_confirmed;}
 static int player_answers(int confirmed,const char *text){if(!entry_fn)return 0;entry_confirmed=confirmed;entry_text=text;void (*f)(void *)=entry_fn;void *a=entry_arg;entry_fn=NULL;f(a);return 1;}
@@ -542,6 +542,22 @@ int main(void){
   // The timer label is a row of the message table: written while the screen is open, put back when it closes.
   { d=(OnlineAddonDetails){.passcode="1234",.mode=ONLINE_ADDON_MODE_DEFAULT,.label="Players:"};assert(confirm_option_fake(0xb)&&online_addon_report_details(OPEN_WAIT,&d)&&state_hook(B+0x71631c)&&row_says(MESSAGE_LABEL_ROW,"Players:"));
     Cpu c={0};ST32((uint64_t)close_page+0x70,1);c.x[19]=(uint64_t)close_page;c.x[30]=B+0x715d78;rt_native_ui_hook(9,&c);assert(row_says(MESSAGE_LABEL_ROW,NULL));hook(2,B+0x78bab4,0,0,&r);ST8((uint64_t)view_page+0x94,0); }
+  // The in-squad screen with no label and no status from the add-on: the menu's short label in the timer's label row and an empty countdown, put back when
+  // it closes. A label or status of the add-on's own wins. Other modes keep the screen's own. A menu text longer than the row is not written.
+  { Cpu c={0};ST32((uint64_t)close_page+0x70,1);c.x[19]=(uint64_t)close_page;c.x[30]=B+0x715d78;unsigned calls;
+    #define IN_SQUAD_OPEN(det) (d=(det),confirm_option_fake(0xb)&&online_addon_report_details(OPEN_WAIT,&d)&&state_hook(B+0x71631c))
+    #define IN_SQUAD_CLOSE() (rt_native_ui_hook(9,&c),hook(2,B+0x78bab4,0,0,&r),ST8((uint64_t)view_page+0x94,0))
+    assert(IN_SQUAD_OPEN(((OnlineAddonDetails){.mode=ONLINE_ADDON_MODE_IN_SQUAD}))&&row_says(MESSAGE_LABEL_ROW,"In squad"));
+    calls=status_calls;snprintf(status_text,sizeof status_text,"x");assert(hook(8,B+0x715ca4,(uint64_t)view_page,0,&r)&&status_calls==calls+1&&!status_text[0]);
+    IN_SQUAD_CLOSE();assert(row_says(MESSAGE_LABEL_ROW,NULL));
+    assert(IN_SQUAD_OPEN(((OnlineAddonDetails){.mode=ONLINE_ADDON_MODE_IN_SQUAD,.label="Players:",.status="2 / 4"}))&&row_says(MESSAGE_LABEL_ROW,"Players:"));
+    calls=status_calls;assert(hook(8,B+0x715ca4,(uint64_t)view_page,0,&r)&&status_calls==calls+1&&!strcmp(status_text,"2 / 4"));IN_SQUAD_CLOSE();
+    for(int m=ONLINE_ADDON_MODE_CREATED;m<=ONLINE_ADDON_MODE_JOINED;++m){ // created and joined: the screen's own label and countdown
+     assert(IN_SQUAD_OPEN(((OnlineAddonDetails){.mode=m}))&&row_says(MESSAGE_LABEL_ROW,NULL));calls=status_calls;assert(hook(8,B+0x715ca4,(uint64_t)view_page,0,&r)&&status_calls==calls);IN_SQUAD_CLOSE(); }
+    menu_label="A label longer than its row";assert(IN_SQUAD_OPEN(((OnlineAddonDetails){.mode=ONLINE_ADDON_MODE_IN_SQUAD}))&&row_says(MESSAGE_LABEL_ROW,NULL));IN_SQUAD_CLOSE();menu_label="In squad";
+    #undef IN_SQUAD_OPEN
+    #undef IN_SQUAD_CLOSE
+  }
   // A late details report after a timeout and a retry is refused: the retry's number settles it.
   { assert(confirm_option_fake(0xb));unsigned first=OPEN_WAIT;d=(OnlineAddonDetails){.passcode="1234",.mode=ONLINE_ADDON_MODE_DEFAULT};
     fake_now+=20000000000ull;assert(state_hook(B+0x71631c)&&view_state()==0x17);ST8((uint64_t)view_page+0x94,0);

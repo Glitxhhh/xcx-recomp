@@ -491,10 +491,14 @@ static void busy_set(Cpu *c, int on) {
 // the same calls the original makes to fill the pane (a variant holding the text, the pane found by name in the screen's layout, the pane's text setter)
 // are made with that text.
 static void details_label_apply(const char *label) {
+    // The in-squad screen has no countdown of its own to show: with no label from the add-on it gets the menu's short "in squad" (en, ru, zh-Hans),
+    // in the language of the menu. It must fit the row, which keeps the original's byte length.
+    if (!label[0] && details_mode == ONLINE_ADDON_MODE_IN_SQUAD) label = menu_text(UI_NATIVE_IN_SQUAD_LABEL);
     if (!label[0]) return;
     ensure_rows();
     unsigned k = MESSAGE_LABEL_ROW;
     if (!row_copies[k]) { rt_log("native ui: Details label not set: the timer label row was not found"); return; }
+    if (strlen(label) > message_text_row(k)->length) { rt_log("native ui: Details label not set: it is longer than the timer label row"); return; }
     for (unsigned i = 0; i < row_copies[k]; i++) message_text_write((uint8_t *)(uintptr_t)row_at[k][i], message_text_row(k)->length, label);
     snprintf(row_text[k], sizeof row_text[k], "%s", label);
 }
@@ -510,10 +514,12 @@ static _Alignas(16) uint8_t details_variant[0x80]; // the game's text variant (t
 static void details_status_apply(Cpu *c, uint64_t view) {
     ModNativeDetails d;
     mod_native_ui_details(&d);
-    if (!d.status[0] || !readable_writable(view, 0x30)) return;
+    // The in-squad screen with no status from the add-on shows an empty countdown, not the screen's own 00:00:00.
+    const char *status = d.status[0] ? d.status : details_mode == ONLINE_ADDON_MODE_IN_SQUAD ? "" : NULL;
+    if (!status || !readable_writable(view, 0x30)) return;
     uint64_t variant = (uint64_t)(uintptr_t)details_variant;
     call(c, 0x926058, 1, variant, 0, 0);                                    // the variant, empty
-    call(c, 0x9262cc, 2, variant, (uint64_t)(uintptr_t)d.status, 0);        // ... holding the text
+    call(c, 0x9262cc, 2, variant, (uint64_t)(uintptr_t)status, 0);          // ... holding the text
     uint64_t pane = call(c, 0x55f16c, 2, view + 0x28, MAIN + 0x1784196, 0); // the countdown pane, found by name in the layout
     uint64_t setter = call(c, 0x915110, 1, pane, 0, 0);
     call(c, 0x9172a0, 2, setter, variant, 0);                               // the pane's text setter
