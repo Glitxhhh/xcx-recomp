@@ -32,6 +32,7 @@ extern "C" {
 
 extern "C" {
 #include "cfg.h"
+#include "clipboard_text.h"
 #include "dev_state.h"   // the test plan's until / press / skipif conditions
 #include "cheats.h"
 #include "ov.h"
@@ -267,6 +268,11 @@ static void make_context(void) {
     io.LogFilename = nullptr;
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_NavEnableGamepad;
     io.BackendPlatformName = "xcx_menu";
+#ifndef _WIN32   // Windows: Dear ImGui's own handlers use the system clipboard; elsewhere it keeps text of its own
+    ImGuiPlatformIO &pio = ImGui::GetPlatformIO();
+    pio.Platform_GetClipboardTextFn = [](ImGuiContext *) { return clipboard_text_get(); };
+    pio.Platform_SetClipboardTextFn = [](ImGuiContext *, const char *text) { clipboard_text_set(text); };
+#endif
     style_init(g_base_style);
     ImGui::GetStyle() = g_base_style;
     g_ctx_ok = 1;

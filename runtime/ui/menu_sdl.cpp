@@ -33,6 +33,7 @@ static ImGuiKey key_of(SDL_Scancode sc) {
     case SDL_SCANCODE_PAGEDOWN: return ImGuiKey_PageDown;
     case SDL_SCANCODE_LSHIFT: case SDL_SCANCODE_RSHIFT: return ImGuiKey_LeftShift;
     case SDL_SCANCODE_LCTRL: case SDL_SCANCODE_RCTRL: return ImGuiKey_LeftCtrl;
+    case SDL_SCANCODE_V: return ImGuiKey_V;   // Ctrl+V pastes in the text entry
     case SDL_SCANCODE_Q: return ImGuiKey_Q;   // previous tab
     case SDL_SCANCODE_E: return ImGuiKey_E;   // next tab
     default: return ImGuiKey_None;

@@ -5,7 +5,8 @@
 // (ui/menu_sdl.cpp).
 //
 // SDL wants its video calls on the thread that initialised video, so this thread does them all: the others hand it
-// work through run_on_window (a user event and a wait) or post a user event. Video is initialised before the window
+// work through run_on_window (a user event and a wait) or post a user event; the clipboard waits a short while only
+// (plat_clipboard_get and plat_clipboard_set below). Video is initialised before the window
 // exists: the Vulkan instance asks for SDL's surface extensions first (gfx_window_vk_extensions), the window comes with
 // gfx_window_start (wsys_open).
 //
@@ -30,7 +31,7 @@
 
 static SDL_Window *g_win;
 static uint32_t g_ev_base;               // SDL_RegisterEvents: the user events below
-enum { EV_RUN, EV_SETTINGS, EV_CLOSE, EV_COUNT };
+enum { EV_RUN, EV_SETTINGS, EV_CLOSE, EV_CLIP, EV_COUNT };
 static PlatEvent g_video_ready;          // manual-reset: SDL video is up (or failed)
 static int g_video_ok;
 static PlatOnce g_thread_once = PLAT_ONCE_INIT;
@@ -54,6 +55,95 @@ static void run_on_window(void (*fn)(void *arg), void *arg) {
     SDL_Event e = {.user = {.type = g_ev_base + EV_RUN, .data1 = &r}};
     if (!SDL_PushEvent(&e)) rt_fatal("gfx: cannot reach the window thread (%s)", SDL_GetError());
     plat_event_wait(&r.done);
+}
+
+// ---- the system clipboard (platform.h): a request the window thread runs and the caller waits for at most CLIP_WAIT_NS.
+// SDL's own read can wait for the program that holds the text, which stalls this thread's events too; the caller gets
+// "nothing" after the wait instead of hanging with it. The request is on the heap and shared: whoever lets go of it
+// last frees it, so a caller that gave up leaves nothing behind for the window thread to trip over.
+#define CLIP_WAIT_NS 250000000ull
+typedef struct {
+    int set;               // 1 put text, 0 read it
+    int refs;              // the caller's and the window thread's
+    PlatEvent done;
+    char *text;            // set: a copy of the text; get: what was read, cut at cap - 1 bytes (window thread writes)
+    size_t cap;            // get: the caller's buffer size
+    int ok;                // window thread: the call worked
+} ClipReq;
+
+static void clip_release(ClipReq *r) {
+    if (__atomic_sub_fetch(&r->refs, 1, __ATOMIC_ACQ_REL)) return;
+    free(r->text);
+    free(r);
+}
+
+// Window thread.
+static void clip_run(ClipReq *r) {
+    if (r->set) {
+        r->ok = SDL_SetClipboardText(r->text);
+    } else {
+        char *s = SDL_GetClipboardText();   // "" when there is no text
+        size_t n = s ? strlen(s) : 0;
+        if (n > r->cap - 1) n = r->cap - 1;
+        r->text = s ? malloc(n + 1) : NULL;
+        if (r->text) memcpy(r->text, s, n), r->text[n] = 0, r->ok = 1;
+        SDL_free(s);
+    }
+    plat_event_set(&r->done);
+    clip_release(r);
+}
+
+// Lets the window thread run r and waits; 1 when it ran in time and worked, with its result in r. The caller keeps its
+// own reference and lets go of it after reading the result.
+static int clip_call(ClipReq *r) {
+    int in_time = 0;
+    if (!g_win) return 0;   // no window yet, no clipboard (a window's thread runs SDL's event loop)
+    if (plat_thread_id() == g_window_tid) {
+        r->refs++;
+        clip_run(r);
+        in_time = r->ok;
+    } else {
+        SDL_Event e = {.user = {.type = g_ev_base + EV_CLIP, .data1 = r}};
+        r->refs++;
+        if (SDL_PushEvent(&e)) in_time = plat_event_wait_ns(&r->done, CLIP_WAIT_NS);
+        else clip_release(r);
+    }
+    return in_time && r->ok;
+}
+
+static ClipReq *clip_new(int set, size_t cap) {
+    ClipReq *r = calloc(1, sizeof *r);
+    if (!r) return NULL;
+    r->set = set, r->cap = cap, r->refs = 1;
+    plat_event_init(&r->done, 1, 0);
+    return r;
+}
+
+int plat_clipboard_set(const char *utf8) {
+    ClipReq *r = clip_new(1, 0);
+    if (!r) return 0;
+    r->text = strdup(utf8);
+    if (!r->text) {
+        clip_release(r);
+        return 0;
+    }
+    int ok = clip_call(r);
+    clip_release(r);
+    return ok;
+}
+
+size_t plat_clipboard_get(char *out, size_t cap) {
+    if (!cap) return 0;
+    out[0] = 0;
+    ClipReq *r = clip_new(0, cap);
+    if (!r) return 0;
+    size_t n = 0;
+    if (clip_call(r) && r->text) {
+        n = strlen(r->text);
+        memcpy(out, r->text, n + 1);
+    }
+    clip_release(r);
+    return n;
 }
 
 static void post(int ev) {
@@ -164,6 +254,10 @@ static void handle(const SDL_Event *e) {
         RunReq *r = e->user.data1;
         r->fn(r->arg);
         plat_event_set(&r->done);
+        return;
+    }
+    if (e->type == g_ev_base + EV_CLIP) {
+        clip_run(e->user.data1);
         return;
     }
     if (e->type == g_ev_base + EV_SETTINGS) {
