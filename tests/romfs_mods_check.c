@@ -6,11 +6,14 @@
 // row, that bdat_merge_auto waits until the files have stayed put, and that a merge made ahead isn't made again and
 // again. Then the rules between file patches and whole copies (the test's mods hold f/...; a above b), the other parts'
 // claims on the archive's lookups (twenty parts, any number; asked when no mod has a file, and when no mod has any file
-// at all), and the world raster's paint files. Prints "ok <checks>" or a FAIL line per check that fails.
+// at all), the world raster's paint files, and a facial hair head mod's files: the game's in a build without the facial
+// hair hooks, a mod's in one with them (ROMFS_CHECK_BEARD_HOOKS=1: tests/romfs_mods_test.py links the check with the
+// avatar_beard_hooks_built gen.py writes into main_table.c). Prints "ok <checks>" or a FAIL line per check that fails.
 #include <stdarg.h>
 #include "../runtime/romfs_mods.c"
 
-// the log's lines, kept to look for one: the last of those about patches of placement files
+static char logged[4096];   // every log line since the check last cleared it, one per line
+// the last of the log's lines about patches of placement files
 static char gimk_patch_line[600];
 void rt_log(const char *fmt, ...) {
     char line[600];
@@ -19,6 +22,11 @@ void rt_log(const char *fmt, ...) {
     vsnprintf(line, sizeof line, fmt, ap);
     va_end(ap);
     if (strstr(line, "patch(es) of placement files")) snprintf(gimk_patch_line, sizeof gimk_patch_line, "%s", line);
+    size_t used = strlen(logged);
+    if (used + strlen(line) + 2 < sizeof logged) {
+        strcat(logged, line);
+        strcat(logged, "\n");
+    }
 }
 void rt_mods_shutdown(void) {}   // the platform file's exit path
 // the test hooks are off here (XCX_ROMFS_TRACE's call sits behind TEST_HOOKS_ON())
@@ -42,6 +50,14 @@ int bdat_merge_serve(const char *mount, const char *key, const BdatModFiles *mod
             snprintf(served_json[k][x], sizeof served_json[k][x], "%s", mods[k].json[x]);
     }
     return 0;
+}
+// Requirements (runtime/mod_state.c's mod_requires_unmet) stand in: mod needy needs "globe", on while globe_on; mod
+// badlist's requires is not a list of names (2, whatever is on).
+static int globe_on;
+int mod_requires_unmet(const char *folder, char *why, size_t cap) {
+    int unmet = !strcmp(folder, "badlist") ? 2 : !strcmp(folder, "needy") && !globe_on;
+    if (why && cap) snprintf(why, cap, "%s", unmet == 1 ? "globe" : "");
+    return unmet;
 }
 // Placement files: combined (a made-up path) only for the location file, as if the others could not be; what the
 // combine was given is kept for the checks.
@@ -377,6 +393,74 @@ int main(void) {
     plat_mutex_unlock_shared(&lock);
     verify(!romfs_mod_file("rom:/bdat/xx/common_ms.bdat", out, sizeof out) && served == before + 4,
            "a folder that is no language gets nothing");
+
+    // a mod whose requirement is unmet is left out as if turned off: its files aren't served and the loaded mods leave
+    // it out, while the list (the Mods tab's) keeps it; met again after a reload (a capability switched on), it is back
+    char ids[ROMFS_MODS_MAX][65];
+    put("romfs-enabled.txt", "a\nneedy\nb\n");
+    logged[0] = 0;
+    game_reads();
+    verify(strstr(logged, "romfs mods: needy left out: needs globe (unknown to this build, or off)") != NULL,
+           "the log says which mod is left out and what it needs");
+    verify(!romfs_mod_file("rom:/f/needy_only.bin", out, sizeof out), "an unmet mod's file is not served");
+    verify(romfs_mods_enabled(ids, ROMFS_MODS_MAX) == 2 && !strcmp(ids[0], "a") && !strcmp(ids[1], "b"),
+           "the loaded mods leave the unmet one out");
+    verify(romfs_mods_priority(ids, ROMFS_MODS_MAX) == 3 && !strcmp(ids[1], "needy"),
+           "the list still holds it in its place");
+    char why[200];
+    verify(romfs_mods_unmet("needy", why, sizeof why) == 1 && !strcmp(why, "globe") &&
+               romfs_mods_unmet("a", why, sizeof why) == 0,
+           "the rebuild's verdicts, with what is missing");
+    globe_on = 1;   // the requirement met now, but no rebuild yet: every reader keeps the file map's verdict
+    verify(romfs_mods_unmet("needy", NULL, 0) == 1 && romfs_mods_enabled(ids, ROMFS_MODS_MAX) == 2,
+           "until the next rebuild, the loaded mods are those the file map has");
+    // a mod listed since the last rebuild is asked directly
+    put("romfs-enabled.txt", "a\nneedy\nb\nbadlist\n");
+    verify(romfs_mods_unmet("badlist", NULL, 0) == 2, "a mod the last rebuild did not see: its mod.json is asked");
+    put("romfs-enabled.txt", "a\nneedy\nb\n");
+    romfs_mods_reload();
+    game_reads();
+    verify(romfs_mod_file("rom:/f/needy_only.bin", out, sizeof out) &&
+               ends(out, "/needy/romfs/f/needy_only.bin"),
+           "met again after a reload: its file is served");
+    verify(romfs_mods_enabled(ids, ROMFS_MODS_MAX) == 3 && !strcmp(ids[1], "needy"), "and it is loaded in its place");
+    // a requires that is not a list of names: left out whatever is on, with its own log line
+    put("romfs-enabled.txt", "badlist\na\n");
+    logged[0] = 0;
+    game_reads();
+    verify(!romfs_mod_file("rom:/f/badlist_only.bin", out, sizeof out),
+           "a mod whose requires is no list is not served");
+    verify(romfs_mods_enabled(ids, ROMFS_MODS_MAX) == 1 && !strcmp(ids[0], "a"), "nor loaded");
+    verify(strstr(logged, "romfs mods: badlist left out: its mod.json's requires is not a list of names") != NULL,
+           "and the log says why in its own words");
+    // a facial hair head mod (its manifest beside romfs/): its files are the game's in a build without the facial hair
+    // hooks (the runtime library's weak avatar_beard_hooks_built) and a mod's in one with them; the other mods' files
+    // are served either way, and the same folder without the manifest is an ordinary mod
+    const char *want = getenv("ROMFS_CHECK_BEARD_HOOKS");
+    int hooks = want && !strcmp(want, "1");
+    verify(avatar_beard_hooks_built() == hooks, "the build's facial hair hooks are the ones linked");
+    put("c/romfs/chr/fc/fc111002.wimdo", "c's head");
+    put("c/facial-hair-styles.txt", "xcx-facial-hair-styles 1\nupper 4\nlower 8\n");
+    put("romfs-enabled.txt", "a\nc\n");
+    game_reads();
+    char head[1026] = "chr/fc/fc111002.wimdo", other[1026] = "f/whole.bin";
+    if (hooks) {
+        verify(declines_key(head, 77) == (uint64_t)(uintptr_t)head, "with the hooks, a facial hair head mod's file is a mod's");
+        verify(romfs_mod_file("rom:/chr/fc/fc111002.wimdo", out, sizeof out) && strstr(out, "/c/romfs/chr/fc/fc111002.wimdo"),
+               "with the hooks, a direct open gets the head mod's file");
+    } else {
+        verify(declines_key(head, 77) == 77, "without the hooks, a facial hair head mod's file is the game's");
+        verify(!romfs_mod_file("rom:/chr/fc/fc111002.wimdo", out, sizeof out),
+               "without the hooks, a direct open gets the game's head too");
+    }
+    verify(declines_key(other, 77) == (uint64_t)(uintptr_t)other, "the other mods are served beside a facial hair head mod");
+    char manifest[4200];
+    snprintf(manifest, sizeof manifest, "%s/c/facial-hair-styles.txt", getenv("XCX_MOD_DIR"));
+    remove(manifest);
+    put("romfs-enabled.txt", "c\na\n");
+    game_reads();
+    snprintf(head, sizeof head, "chr/fc/fc111002.wimdo");
+    verify(declines_key(head, 77) == (uint64_t)(uintptr_t)head, "the same mod without its manifest is served");
 
     if (!failures) printf("ok %d\n", checks);
     return failures;
