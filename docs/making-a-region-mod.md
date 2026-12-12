@@ -528,7 +528,8 @@ mods/
 Copy the folder into `mods/` whole and add its line to `romfs-enabled.txt` with the game closed, or turn it on in the
 Mods tab and restart the game before playing on. Data tables, map pieces and the region map are read at start-up, while
 placement records (steps 6 and 8) and minimap and map screen tiles are taken up at the next map load, before the data
-they go with (the enemy row, the region, the land) is in the game. A change to the mod's files likewise applies at the next start.
+they go with (the enemy row, the region, the land) is in the game. A change to the mod's files likewise applies at the
+next start.
 
 Setup's **Add archive** and the game's Mods tab take an archive's `romfs/` folder and, from beside it, `mod.json`,
 `minimap/` and `mapscreen/` ([installer.md](installer.md), "Mods"). Setup up to 0.1.23 unpacks only `romfs/`: with it,
