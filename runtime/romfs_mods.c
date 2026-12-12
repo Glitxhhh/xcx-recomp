@@ -39,6 +39,11 @@
 // (romfs_mods_priority), which says why. So is a mod that gives something it adds a number of its own
 // (mod_strict_refused, runtime/mod_strict.c). Each rebuild decides once per mod (romfs_mods_unmet), and everything that
 // reads the enabled mods uses that verdict until the next one.
+//
+// A facial hair head mod (tools/beard_mod.py; its folder holds facial-hair-styles.txt beside romfs/) is not served in a
+// build without the Mustache and Beard hooks (gen.py --avatar-hair-hook on the 2.0.0 main): its heads draw every style
+// at once unless runtime/avatar_beard.c switches them. romfs_mod_declines and romfs_mod_file leave its files to the game's
+// archive, and the rest of the mods are served as usual.
 #include "mod_ids.h"
 #include "mod_state.h"
 #include "mod_strict.h"
@@ -55,6 +60,12 @@
 #include "map_overlay.h"
 #include "platform/platform.h"
 #include "test_hooks.h"
+
+// Whether this build has the Mustache and Beard hooks. gen.py writes a strong copy returning 1 into the main_table.c of
+// a build lifted with --avatar-hair-hook from the verified 2.0.0 main (recomp/avatar_beard.py TABLE_TEXT), which the
+// install step compiles next to the generated code. This weak copy answers for every other build, and is the one the
+// runtime library has: tools/build_game.py --make-runtime-lib builds it before any game is lifted.
+__attribute__((weak)) int avatar_beard_hooks_built(void) { return 0; }
 
 #define LIST_CAP 4096          // bytes of romfs-enabled.txt
 #define MOD_CAP 32             // enabled mods
@@ -83,6 +94,8 @@ static size_t nfiles;
 static uint64_t files_gen;                 // counts rebuilds, so a merge made for an older map is not kept
 static char order[MOD_CAP][65];            // the enabled mods with a romfs folder, highest priority first
 static int norder;
+static uint8_t order_head[MOD_CAP];        // per mod of order: a facial hair head mod on a build without its hooks
+static int any_head;                       // one of them is
 static size_t npatches;                    // file patches (<path>.xpatch) in the map: none, no patch lookup per open
 static Merged merged[MERGED_CAP];
 static int nmerged;
@@ -261,6 +274,17 @@ static ModFile *find(const char *key);
 static void json_range(const char *key, size_t *lo, size_t *hi);
 static int is_json_of(const char *key, size_t prefix);
 
+// A facial hair head mod on a build without its hooks (see the top of this file): asked once per mod at each rebuild,
+// with a log line. romfs_mod_declines and romfs_mod_file then leave its files to the game (head_file_left_out).
+static int head_mod_unserved(const char *id) {
+    if (avatar_beard_hooks_built()) return 0;
+    char path[ROMFS_MOD_PATH_CAP];
+    int n = snprintf(path, sizeof path, "%s/%s/facial-hair-styles.txt", root, id);
+    if (n <= 0 || (size_t)n >= sizeof path || plat_fs_kind(path) != PLAT_FS_FILE) return 0;
+    rt_log("romfs mods: %s is a facial hair head mod, and this build has no facial hair hooks: the game reads its own heads", id);
+    return 1;
+}
+
 // Rebuilds the file map from the list file's text (NUL-terminated).
 // Bumped at each rebuild (the enabled list changed, or a mod was updated in place), under lock with the new map: a part
 // that sees the new number and then looks a file up (lookup takes lock) gets the new map's answer, never the old one's.
@@ -290,6 +314,7 @@ static void rebuild(const char *list) {
     char line[256], ids[MOD_CAP][65];
     njudging = 0;
     int again = 0;
+    uint8_t heads[MOD_CAP] = {0};
     for (const char *p = list; *p && mods < MOD_CAP;) {
         const char *e = strchr(p, '\n');
         size_t n = e ? (size_t)(e - p) : strlen(p);
@@ -321,11 +346,12 @@ static void rebuild(const char *list) {
                     w.id = line;
                     plat_fs_list(w.host, walk_entry, &w);
                     memcpy(ids[mods], line, n + 1);
+                    heads[mods] = (uint8_t)head_mod_unserved(line);
                     mods++;
                 } else {
                     rt_log("romfs mods: %s has no romfs folder", line);
                 }
-            } else if (n) {
+            } else {
                 rt_log("romfs mods: romfs-enabled.txt has an invalid id");
             }
         }
@@ -375,6 +401,10 @@ static void rebuild(const char *list) {
     __atomic_store_n(&judge_again, again, __ATOMIC_RELEASE);
     memcpy(order, ids, sizeof order);
     norder = mods;
+    memcpy(order_head, heads, sizeof order_head);
+    int head = 0;
+    for (int i = 0; i < mods; i++) head |= heads[i];
+    __atomic_store_n(&any_head, head, __ATOMIC_RELAXED);
     Merged gone[MERGED_CAP];
     int ngone = nmerged;
     memcpy(gone, merged, sizeof gone);
@@ -1109,6 +1139,17 @@ static int claimed_by_part(char *one) {
 
 static uint64_t declines_key(char *one, uint64_t list);
 
+// key's file comes from a facial hair head mod that this build doesn't serve (head_mod_unserved): the game's own is read.
+static int head_file_left_out(const char *key) {
+    if (!__atomic_load_n(&any_head, __ATOMIC_RELAXED)) return 0;
+    plat_mutex_lock_shared(&lock);
+    ModFile *f = find(key);
+    int rank = f ? rank_of(f->host) : norder;
+    int r = rank < norder && order_head[rank];
+    plat_mutex_unlock_shared(&lock);
+    return r;
+}
+
 uint64_t romfs_mod_declines(uint64_t list, uint64_t path) {
     maybe_reload();
     // One entry, then the empty string that ends the list. Thread-local: the archive walks it right away on this thread.
@@ -1158,6 +1199,8 @@ static uint64_t declines_key(char *one, uint64_t list) {
         if (!lookup(one, host, sizeof host, mount && *mount ? mount : NULL)) return list;
     } else if (!lookup(one, NULL, 0, NULL)) {
         return claimed_by_part(one) ? (uint64_t)(uintptr_t)one : list;
+    } else if (head_file_left_out(one)) {
+        return list;
     }
     one[strlen(one) + 1] = 0;
     if (__atomic_fetch_add(&claim_logs, 1, __ATOMIC_RELAXED) < 64) rt_log("romfs mods: %s from %s", one, sim_text_wanted(one) ? "simulated online" : "a mod");
@@ -1175,7 +1218,8 @@ int romfs_mod_file(const char *path, char *out, size_t cap) {
     }
     if (!make_key(path, key, sizeof key)) return 0;
     if (!__atomic_load_n(&nfiles, __ATOMIC_RELAXED) && !sim_text_wanted(key)) return 0;   // no mods: only our text
-    return lookup(key, out, cap, *mount ? mount : NULL);
+    // a head mod's file that romfs_mod_declines leaves to the archive is the game's on a direct open too
+    return lookup(key, out, cap, *mount ? mount : NULL) && !head_file_left_out(key);
 }
 
 // ---- switching, for the F1 menu (runtime/mod_library.c) ------------------------------------------------------------------------------------------
