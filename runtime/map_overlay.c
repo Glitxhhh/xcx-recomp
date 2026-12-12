@@ -26,10 +26,13 @@
 //                                                          the file holds now
 //   grow winvhe grid 0 <cols> <rows>                       navmesh grid 0 as big as this (see "Growing the navmesh
 //                                                          grid"); the mod's cells0 entries are numbered in it
-//   place wismhd group <entry> <prop> <x> <y> <z> <yaw> <scale> origin|base
+//   place wismhd group <entry> <prop> <x> <y> <z> <yaw> <scale> origin|base [coli <name>]
 //                                                          one of the game's models, a prop of the group's chunk,
 //                                                          placed at a spot (docs/map-mods.md, "Game models by
-//                                                          reference"; plan_sites, place_sites)
+//                                                          reference"; plan_sites, place_sites); with coli, also
+//                                                          its collision, copied from the game's collision file
+//                                                          map/mapcoli/<name>.wihkar (a made-from line names it;
+//                                                          place_coli)
 // <hd> is wismhd or winvhe; <entry> is a number (the game's entries) or +<name> (the mod's added ones). Numbers are
 // decimal; files are plain paths inside the pieces folder, found case-insensitively like every mod file.
 //
@@ -89,7 +92,8 @@
 // to the higher one, like map entries. The file is built in memory with the map, at the first ask for any map or
 // collision file: the body array grows by every used mod's bodies, top mod first, and each mod's tail goes to the end
 // of the data. Added bodies never clash, so a mod keeps all of them; a collision file no used mod adds bodies to or
-// changes bodies in isn't claimed (a mod's whole copy of it loads as before). The type numbers of a file's items and
+// changes bodies in (or places models with collision in: ma00a_grd) isn't claimed (a mod's whole copy of it loads as
+// before). The type numbers of a file's items and
 // pointer fields are taken as written (tools/map_pieces.py takes them from the mod's file, whose type table must be the
 // game's); the checks cover sizes, offsets, item numbers and the game's patch lists.
 //
@@ -113,6 +117,7 @@
 #include "fs.h"
 #include "host.h"
 #include "map_place.h"
+#include "map_place_coli.h"
 #include "mod_zip.h"
 #include "platform/platform.h"
 #include "romfs_mods.h"
@@ -347,8 +352,9 @@ typedef struct {
     int kept;
 } Op;
 typedef struct { int16_t table; char name[48]; uint32_t index; } Added;
-// A place line: a prop of a group entry (the game's or an added one of the mod) set down at a spot.
-typedef struct { int64_t entry; MapPlace p; uint32_t line; } Place;
+// A place line: a prop of a group entry (the game's or an added one of the mod) set down at a spot; coli: 1 + the
+// mod's use (Mod.coli) of the collision file its collision is copied from, 0 for none.
+typedef struct { int64_t entry; MapPlace p; uint32_t line; int coli; } Place;
 // A file a mod's lines name: where it is, what check_files found, and how it is served.
 typedef struct {
     char name[200];                   // as pieces.txt names it
@@ -373,7 +379,9 @@ typedef struct {
 // whole by check_files.
 typedef struct {
     char name[COLI_NAME];             // map/mapcoli/<name>.wihkar
-    uint8_t made, has;                // a made-from line; a bodies line
+    uint8_t made, has;                // a made-from line; a bodies line (or, for Mod.pcoli, bodies built for it)
+    uint8_t placed;                   // a place line copies collision from it
+    uint8_t tail_align;               // its tail's alignment in the built file (0: 16; place_coli's: 64)
     uint64_t made_size, made_hash, want;
     int path;                         // the bodies file
     uint32_t line;
@@ -390,6 +398,7 @@ typedef struct {
     char txt[1200];                   // its pieces.txt
     ColiUse coli[MAX_COLI];
     int ncoli;
+    ColiUse pcoli;                    // the collision of its placed models, built into MAP_COLI_TARGET (place_coli)
     Op *ops;
     int nops, ops_cap;
     Added *adds;
@@ -439,7 +448,7 @@ typedef struct {
 // The placements of one group around one spot, from every used mod (top first): built into an added group entry of
 // their own (dst), whose chunk is the source group's chunk (src, as the header has it after the mods' changes) with
 // only these instances (runtime/map_place.c). Places never clash: each mod's are kept.
-typedef struct { MapPlace p; int mod; uint32_t line; } SitePlace;   // a placement, its mod and pieces.txt line
+typedef struct { MapPlace p; int mod; uint32_t line; int coli; } SitePlace;   // a placement, its mod, line, Place.coli
 #define SITE_MODS 4                   // mods a site's log line names (then "and N more")
 typedef struct {
     uint32_t src, dst;
@@ -453,6 +462,10 @@ typedef struct {
 static Site *sites;
 static int nsites, sites_cap;
 static uint8_t *site_empty;           // the chunk (xbc1) of the sites that draw nothing, shared (place_sites)
+// A placement made whose collision is wanted (place_sites), for place_coli.
+typedef struct { int mod; uint32_t line, group; int coli; MapPlace p; MapPlaceSource s; } ColiReq;
+static ColiReq *creqs;
+static int ncreqs, creqs_cap;
 
 static PlatMutex lock = PLAT_MUTEX_INIT;
 static volatile int state;            // 0 not built, 1 on, -1 off
@@ -714,8 +727,8 @@ static int parse(Mod *m, char *text, const uint64_t *gn, const uint64_t *gh_hash
         lineno++;
         char *hash = strchr(p, '#');
         if (hash) *hash = 0;
-        char *tok[12];
-        int nt = tokens(p, tok, 12);
+        char *tok[14];
+        int nt = tokens(p, tok, 14);
         if (!nt) continue;
 #define BAD(...)                                                                                          \
     do {                                                                                                  \
@@ -788,17 +801,27 @@ static int parse(Mod *m, char *text, const uint64_t *gn, const uint64_t *gh_hash
             continue;
         }
         if (!strcmp(tok[0], "place")) {
-            // place wismhd group <entry> <prop> <x> <y> <z> <yaw> <scale> <base|origin>
+            // place wismhd group <entry> <prop> <x> <y> <z> <yaw> <scale> <base|origin> [coli <name>]
             Place q = {0};
             uint64_t prop;
             float v[5];
-            int ok = nt == 11 && file_of(tok[1]) == F_MAP && !strcmp(tok[2], "group") &&
-                     entry_ref(m, table_named("group", F_MAP), tok[3], &q.entry) && number(tok[4], &prop) &&
-                     prop <= 0xffff && (!strcmp(tok[10], "base") || !strcmp(tok[10], "origin"));
+            int ok = (nt == 11 || (nt == 13 && !strcmp(tok[11], "coli"))) && file_of(tok[1]) == F_MAP &&
+                     !strcmp(tok[2], "group") && entry_ref(m, table_named("group", F_MAP), tok[3], &q.entry) &&
+                     number(tok[4], &prop) && prop <= 0xffff && (!strcmp(tok[10], "base") || !strcmp(tok[10], "origin"));
             for (int k = 0; ok && k < 5; k++) ok = real(tok[5 + k], &v[k]);
             if (!ok)
-                BAD("place wismhd group <entry> <prop> <x> <y> <z> <yaw> <scale> <base|origin> (numbers like -5200.5)");
+                BAD("place wismhd group <entry> <prop> <x> <y> <z> <yaw> <scale> <base|origin> [coli <name>] (numbers "
+                    "like -5200.5)");
             if (!(v[4] >= 0.01f && v[4] <= 100.0f)) BAD("place: scale %.20s outside 0.01 to 100", tok[9]);
+            if (nt == 13) {   // the collision file the prop's collision is in, a game group's (whose instance it is)
+                char cn[8 + COLI_NAME + 8];
+                snprintf(cn, sizeof cn, "mapcoli/%.40s", tok[12]);
+                ColiUse *u = coli_use(m, cn);
+                if (!u) BAD("place: coli %.40s: a name of [a-z0-9_], and at most %d files", tok[12], MAX_COLI);
+                if (q.entry < 0) BAD("place: coli copies a game group's collision; %.48s is an added group", tok[3]);
+                u->placed = 1;
+                q.coli = (int)(u - m->coli) + 1;
+            }
             q.p = (MapPlace){(uint32_t)prop, {v[0], v[1], v[2]}, v[3], v[4], (uint8_t)(tok[10][0] == 'b')};
             q.line = (uint32_t)lineno;
             void *g = grow(m->places, &m->places_cap, m->nplaces, sizeof *m->places);
@@ -880,7 +903,7 @@ static int parse(Mod *m, char *text, const uint64_t *gn, const uint64_t *gh_hash
             return 0;
         }
     for (int c = 0; c < m->ncoli; c++)
-        if (m->coli[c].has && !m->coli[c].made) {
+        if ((m->coli[c].has || m->coli[c].placed) && !m->coli[c].made) {
             snprintf(m->why, sizeof m->why, "pieces.txt has no made-from line for mapcoli/%s", m->coli[c].name);
             return 0;
         }
@@ -936,6 +959,8 @@ static int runs_apply(ColiUse *u, const uint8_t *game_data, uint64_t boff) {
     return 1;
 }
 
+static int coli_bodies_in(Mod *m, ColiUse *u, const char *name, uint64_t len);
+
 // Reads bodies file x of use u whole and checks that its parts are where its header says (see "Collision"); 0 with
 // m->why set.
 static int coli_bodies(Mod *m, ColiUse *u, const Piece *x) {
@@ -950,20 +975,26 @@ static int coli_bodies(Mod *m, ColiUse *u, const Piece *x) {
         snprintf(m->why, sizeof m->why, "%s is too big or can't be read", x->name);
         return 0;
     }
+    return coli_bodies_in(m, u, x->name, x->len);
+}
+
+// The parts of the bodies file in u->raw (len bytes; name for the reason), checked (see "Collision"); 0 with m->why
+// set when they aren't where its header says.
+static int coli_bodies_in(Mod *m, ColiUse *u, const char *name, uint64_t len) {
     const uint8_t *r = u->raw;
-    if (x->len < COLI_HEAD || memcmp(r, "XCXB", 4)) {
-        snprintf(m->why, sizeof m->why, "%s: not a collision bodies file", x->name);
+    if (len < COLI_HEAD || memcmp(r, "XCXB", 4)) {
+        snprintf(m->why, sizeof m->why, "%s: not a collision bodies file", name);
         return 0;
     }
     uint32_t ver = rd32(r + 4);
     if (ver != 2 && ver != 3) {
         if (ver < 2)
             snprintf(m->why, sizeof m->why,
-                     "%s: made by an older tools/map_pieces.py (bodies version %u); make it again", x->name,
+                     "%s: made by an older tools/map_pieces.py (bodies version %u); make it again", name,
                      rd32(r + 4));
         else
             snprintf(m->why, sizeof m->why, "%s: a newer bodies format (version %u); this build reads versions 2 and 3",
-                     x->name, rd32(r + 4));
+                     name, rd32(r + 4));
         return 0;
     }
     u->array = rd32(r + 8);
@@ -974,20 +1005,20 @@ static int coli_bodies(Mod *m, ColiUse *u, const Piece *x) {
     u->tail = rd32(r + 28);
     u->nover = rd32(r + 32);
     uint64_t head = COLI_HEAD + 4ull * (ver == 3);
-    if (x->len < head) {
-        snprintf(m->why, sizeof m->why, "%s: not a collision bodies file", x->name);
+    if (len < head) {
+        snprintf(m->why, sizeof m->why, "%s: not a collision bodies file", name);
         return 0;
     }
     // version 2: each changed game body's whole record; 3: the runs of bytes it changes (their size in the header)
     uint64_t recs = (uint64_t)u->esize * u->count, orecs = (uint64_t)u->esize * u->nover;
     uint64_t csize = ver == 3 ? rd32(r + 36) : orecs;
-    if (head + recs + 4ull * u->nover + csize + 16ull * u->nitems + 16ull * u->nptrs + u->tail != x->len) {
-        snprintf(m->why, sizeof m->why, "%s: its counts don't add up to its length", x->name);
+    if (head + recs + 4ull * u->nover + csize + 16ull * u->nitems + 16ull * u->nptrs + u->tail != len) {
+        snprintf(m->why, sizeof m->why, "%s: its counts don't add up to its length", name);
         return 0;
     }
     // a multiple of 16, so the game's data after the body array keeps its alignment when the array grows
     if (!u->esize || !(u->count || u->nover) || u->esize % 16 || u->esize > 4096) {
-        snprintf(m->why, sizeof m->why, "%s: its element size or count is out of range", x->name);
+        snprintf(m->why, sizeof m->why, "%s: its element size or count is out of range", name);
         return 0;
     }
     u->recs = r + head;
@@ -996,7 +1027,7 @@ static int coli_bodies(Mod *m, ColiUse *u, const Piece *x) {
     u->runs = ver == 3 ? u->over_idx + 4ull * u->nover : NULL;
     u->items = u->over_idx + 4ull * u->nover + csize;
     if (u->runs && !runs_ok(u->runs, csize, u->nover, u->esize)) {
-        snprintf(m->why, sizeof m->why, "%s: a changed body run outside its record", x->name);
+        snprintf(m->why, sizeof m->why, "%s: a changed body run outside its record", name);
         return 0;
     }
     u->ptrs = u->items + 16ull * u->nitems;
@@ -1015,7 +1046,7 @@ static int coli_bodies(Mod *m, ColiUse *u, const Piece *x) {
               (target >> 31 && (target & 0x7fffffffu) >= u->nitems);
     }
     if (bad) {
-        snprintf(m->why, sizeof m->why, "%s: an item or pointer outside its bodies", x->name);
+        snprintf(m->why, sizeof m->why, "%s: an item or pointer outside its bodies", name);
         return 0;
     }
     return 1;
@@ -1215,6 +1246,8 @@ static void mod_release(Mod *m) {   // closes the mod's files and drops its patc
         m->coli[c].raw = NULL;
         m->coli[c].over_buf = NULL;
     }
+    free(m->pcoli.raw);
+    memset(&m->pcoli, 0, sizeof m->pcoli);
 }
 
 // zlib stream of stored blocks (RFC 1950/1951) of src: what the game's zlib reads like any other.
@@ -1490,6 +1523,10 @@ static int nav_field(const Op *o) {
 
 enum { PLAN_OK = -1, PLAN_NOMEM = -2 };
 
+static void creqs_to(int n) {   // keeps the first n collision requests
+    for (int k = n; k < ncreqs; k++) free(creqs[k].s.others);
+    ncreqs = n;
+}
 static void sites_free(void) {
     for (int k = 0; k < nsites; k++) {
         free(sites[k].p);
@@ -1500,6 +1537,10 @@ static void sites_free(void) {
     sites = NULL;
     site_empty = NULL;
     nsites = sites_cap = 0;
+    creqs_to(0);
+    free(creqs);
+    creqs = NULL;
+    creqs_cap = 0;
 }
 
 // The used mods' placements, top mod first, gathered into sites (see Site): a placement joins the first site of its
@@ -1548,7 +1589,7 @@ static int plan_sites(const uint64_t *gn, Plan *pl) {
             void *g = grow(t->p, &t->cap, t->np, sizeof *t->p);
             if (!g) return PLAN_NOMEM;
             t->p = g;
-            t->p[t->np++] = (SitePlace){q->p, i, q->line};
+            t->p[t->np++] = (SitePlace){q->p, i, q->line, q->coli};
             if (t->last != i) {   // mods come in order, so a mod's placements here follow each other
                 if (t->nmods_in < SITE_MODS) t->mods[t->nmods_in] = i;
                 t->nmods_in++;
@@ -1918,6 +1959,35 @@ static int place_sites(void) {
             snprintf(what, sizeof what, map_place_left_why(left[j]), t->p[j].p.prop);
             say(1, "%s: pieces.txt line %u left out: %s (group %u)", mods[t->p[j].mod].id, t->p[j].line, what, t->src);
         }
+        // the placements made whose collision is wanted: where each copy stands and what it copies (place_coli); kept
+        // once the site is served
+        int mark = ncreqs;
+        for (int j = 0; r == 1 && j < t->np; j++) {
+            if (left[j] || !t->p[j].coli) continue;
+            ColiReq *g = grow(creqs, &creqs_cap, ncreqs, sizeof *creqs);
+            if (!g) {
+                free(mp);
+                free(left);
+                free(out);
+                goto done;
+            }
+            creqs = g;
+            ColiReq *q = &creqs[ncreqs];
+            memset(q, 0, sizeof *q);
+            q->mod = t->p[j].mod;
+            q->line = t->p[j].line;
+            q->group = t->src;
+            q->coli = t->p[j].coli;
+            q->p = mp[j];
+            int s = map_place_source(src, (size_t)n, &mp[j], &q->s);
+            if (s < 0) {
+                free(mp);
+                free(left);
+                free(out);
+                goto done;
+            }
+            ncreqs += s == 1;
+        }
         free(mp);
         free(left);
         free(t->p);   // built: the placements aren't needed again
@@ -1956,6 +2026,7 @@ static int place_sites(void) {
         } else {
             free(out);
         }
+        creqs_to(mark);   // a site that draws nothing has no collision either
         say(1, "%s: %d placement%s from group %u left out: %s; group %u draws nothing", who, t->np,
             t->np == 1 ? "" : "s", t->src, why, t->dst);
         for (int c = -1; empty_at < 0 && c < nsites; c++) {   // site_empty: from this source, else the others in turn
@@ -2215,11 +2286,14 @@ static int coli_load(Coli *c, const uint8_t *arh, uint64_t an) {
     return 1;
 }
 
-// Whether a used mod up to lim (in priority order) adds bodies to or changes bodies in collision file name.
+// Whether a used mod up to lim (in priority order) adds bodies to or changes bodies in collision file name (its
+// placed models' bodies included).
 static int coli_named_by(int lim, const char *name) {
-    for (int i = 0; i <= lim; i++)
+    for (int i = 0; i <= lim; i++) {
         for (int k = 0; mods[i].used && k < mods[i].ncoli; k++)
             if (mods[i].coli[k].has && !strcmp(mods[i].coli[k].name, name)) return 1;
+        if (mods[i].used && mods[i].pcoli.has && !strcmp(mods[i].pcoli.name, name)) return 1;
+    }
     return 0;
 }
 
@@ -2238,6 +2312,7 @@ static Coli *coli_slot(int i, const char *name) {
 }
 
 static int coli_build(Coli *c, int lim, uint64_t *size);
+static int coli_quiet;   // coli_build says nothing (a file built again, whose lines were said the first time)
 
 // Each used mod's collision bodies checked against the game's copy of every file it names, in priority order, given
 // the used mods above it: PLAN_OK, PLAN_NOMEM, or the index of the first mod to leave out (its why set). combine
@@ -2360,26 +2435,32 @@ static uint8_t *put_section(uint8_t *w, const char *tag, uint32_t flags, uint64_
     return w + 8;
 }
 
-// Collision file c built from the game's copy and the used mods' bodies, top mod first: the body array grows in place
-// by every mod's bodies, the game's data after it moves along (its items and pointer fields follow), each mod's tail
-// goes to the end of the data (16-aligned), its items after the game's, and its pointer fields are set to the item
-// numbers they now have and added to the tagfile's patch lists. The other archive entries are kept as they are. Only
-// the used mods up to lim (in priority order) are in. With size set, nothing is built: *size is the file's size (for
-// coli_check's limit). 0 when out of memory.
+// Collision file c built from the game's copy and the used mods' bodies, top mod first (a mod's bodies line, then its
+// placed models' bodies): the body array grows in place by every mod's bodies, the game's data after it moves along
+// (its items and pointer fields follow), each mod's tail goes to the end of the data (16-aligned; the placed models'
+// 64, so their copied meshes keep the alignment they had in their file), its items after the game's, and its pointer
+// fields are set to the item numbers they now have and added to the tagfile's patch lists. The other archive entries
+// are kept as they are. Only the used mods up to lim (in priority order) are in. With size set, nothing is built:
+// *size is the file's size (for coli_check's and place_coli's limit). 0 when out of memory.
 static int coli_build(Coli *c, int lim, uint64_t *size) {
     const uint8_t *g = c->game;
     uint32_t ng = (uint32_t)(c->item_n / 12);
     const uint8_t *gi = g + c->item_at;
     uint64_t boff = rd32(gi + 12ull * c->array + 4), ins = boff + (uint64_t)c->esize * rd32(gi + 12ull * c->array + 8);
     // the used mods up to lim that name this file, in priority order (a mod names a file at most once: coli_use)
-    int nu = 0, ui[ROMFS_MODS_MAX];
-    ColiUse *uu[ROMFS_MODS_MAX];
-    for (int i = 0; i <= lim; i++)
+    int nu = 0, ui[2 * ROMFS_MODS_MAX];
+    ColiUse *uu[2 * ROMFS_MODS_MAX];
+    for (int i = 0; i <= lim; i++) {
         for (int k = 0; mods[i].used && k < mods[i].ncoli; k++)
             if (mods[i].coli[k].has && !strcmp(mods[i].coli[k].name, c->name)) {
                 ui[nu] = i;
                 uu[nu++] = &mods[i].coli[k];
             }
+        if (mods[i].used && mods[i].pcoli.has && !strcmp(mods[i].pcoli.name, c->name)) {
+            ui[nu] = i;
+            uu[nu++] = &mods[i].pcoli;
+        }
+    }
     uint64_t delta = 0, nitems = ng, added = 0;
     uint64_t dn = c->data_n;   // the data: the game's with the bodies inside, then each mod's tail
     for (int j = 0; j < nu; j++) {
@@ -2388,7 +2469,7 @@ static int coli_build(Coli *c, int lim, uint64_t *size) {
         nitems += uu[j]->nitems;
     }
     dn += delta;
-    for (int j = 0; j < nu; j++) dn = align_up(dn, 16) + uu[j]->tail;
+    for (int j = 0; j < nu; j++) dn = align_up(dn, uu[j]->tail_align ? uu[j]->tail_align : 16) + uu[j]->tail;
     dn = align_up(dn, 16);
     // the patch lists: the game's in their order, then new types as the mods' pointers bring them
     int nl = 0, lcap = 0;
@@ -2447,7 +2528,7 @@ static int coli_build(Coli *c, int lim, uint64_t *size) {
     uint8_t *data = out + c->ent_off[0] + 8 + c->sdkv_n + 8, *items = data + dn + c->type_n + 8 + 8;
     memcpy(data, g + c->data_at, ins);
     uint64_t w = ins;
-    uint64_t rec_at[ROMFS_MODS_MAX], tail_at[ROMFS_MODS_MAX], first_new[ROMFS_MODS_MAX];   // per use j
+    uint64_t rec_at[2 * ROMFS_MODS_MAX], tail_at[2 * ROMFS_MODS_MAX], first_new[2 * ROMFS_MODS_MAX];   // per use j
     for (int j = 0; j < nu; j++) {
         rec_at[j] = w;
         memcpy(data + w, uu[j]->recs, (size_t)uu[j]->esize * uu[j]->count);
@@ -2456,7 +2537,7 @@ static int coli_build(Coli *c, int lim, uint64_t *size) {
     memcpy(data + w, g + c->data_at + ins, c->data_n - ins);
     w += c->data_n - ins;
     for (int j = 0; j < nu; j++) {
-        w = align_up(w, 16);
+        w = align_up(w, uu[j]->tail_align ? uu[j]->tail_align : 16);
         tail_at[j] = w;
         memcpy(data + w, uu[j]->tailp, uu[j]->tail);
         w += uu[j]->tail;
@@ -2486,7 +2567,8 @@ static int coli_build(Coli *c, int lim, uint64_t *size) {
         for (uint32_t t = 0; t < u->nover; t++) {
             uint32_t b = rd32(u->over_idx + 4ull * t);
             if (own[b]) {
-                say(1, "%s: mapcoli/%s body %u is %s's (a higher mod); %s's change to it is left out", mods[i].id,
+                if (!coli_quiet)
+                    say(1, "%s: mapcoli/%s body %u is %s's (a higher mod); %s's change to it is left out", mods[i].id,
                     c->name, b, mods[own[b] - 1].id, mods[i].id);
                 continue;
             }
@@ -2565,7 +2647,8 @@ static int coli_build(Coli *c, int lim, uint64_t *size) {
     c->changed = 0;
     for (uint32_t b = 0; b < bcnt; b++) c->changed += own[b] != 0;
     free(own);
-    c->mods = nu;
+    c->mods = 0;
+    for (int j = 0; j < nu; j++) c->mods += !j || ui[j] != ui[j - 1];   // (a mod may bring two uses)
     return 1;
 }
 
@@ -2577,6 +2660,169 @@ static void coli_free(void) {
     }
     memset(colis, 0, sizeof colis);
     ncolis = 0;
+}
+
+// A collision file's tagfile as runtime/map_place_coli.c reads it.
+static MapColiFile coli_file(const Coli *c) {
+    return (MapColiFile){c->game + c->data_at, c->data_n, c->game + c->item_at, (uint32_t)(c->item_n / 12),
+                         c->fields, c->nfields, c->game + c->type_at, c->type_n};
+}
+
+// Each used mod's placed models' collision (map_place_coli.h, from the requests place_sites made), built into
+// MAP_COLI_TARGET as bodies of the mod's own (Mod.pcoli), top mod first; then that file is built again with them. A
+// mod whose placed models' collision can't be made (a source file this game lacks or has in another version, a layout
+// or limit map_place_coli refuses, the target file past its size limit) keeps the models without collision, with a
+// line saying why, as does a placement whose prop has no collision of its own in the file its line names. 1 done; 0
+// out of memory.
+static int place_coli(const uint8_t *arh, uint64_t an) {
+    if (!ncreqs) return 1;
+    int ret = 0, nsrc = 0, rebuild = 0;
+    // the source files loaded here (those the build has no copy of), each once for every mod that names it: at most
+    // one per request
+    Coli *src = calloc((size_t)ncreqs, sizeof *src);
+    MapColiPlace *pl = malloc(sizeof *pl * (size_t)ncreqs);
+    const ColiReq **pq = malloc(sizeof *pq * (size_t)ncreqs);
+    uint16_t *bodies = malloc(sizeof *bodies * (size_t)ncreqs);
+    if (!src || !pl || !pq || !bodies) goto done;
+    Coli *c = coli_named(MAP_COLI_TARGET);
+    if (!c) {
+        c = coli_slot(nmods - 1, MAP_COLI_TARGET);   // a new slot, or one only left-out mods named
+        if (!c) {
+            say(1, "the placed models' collision is left out: more than %d collision files in all", MAX_COLI);
+            ret = 1;
+            goto done;
+        }
+        if (!coli_load(c, arh, an)) goto done;
+    }
+    if (c->bad) {
+        say(1, "the placed models' collision is left out: this game has no map/mapcoli/%s.wihkar it can read",
+            MAP_COLI_TARGET);
+        ret = 1;
+        goto done;
+    }
+    MapColiFile dst = coli_file(c);
+    for (int i = 0; i < nmods; i++) {
+        Mod *m = &mods[i];
+        if (!m->used) continue;
+        int np = 0, nf = 0, fi[MAX_COLI];   // fi: a use's place among the files handed over (-1 not yet, -2 bad)
+        MapColiFile files[MAX_COLI];
+        for (int k = 0; k < MAX_COLI; k++) fi[k] = -1;
+        for (int j = 0; j < ncreqs; j++) {
+            const ColiReq *q = &creqs[j];
+            int k = q->coli - 1;
+            if (q->mod != i) continue;
+            if (fi[k] == -1) {
+                ColiUse *u = &m->coli[k];
+                Coli *s = coli_named(u->name);   // the build's own copy (a file mods add bodies to), else one of ours
+                if (!s || !s->game) {
+                    s = NULL;
+                    for (int x = 0; x < nsrc && !s; x++)
+                        if (!strcmp(src[x].name, u->name)) s = &src[x];
+                }
+                if (!s) {
+                    s = &src[nsrc++];
+                    snprintf(s->name, sizeof s->name, "%s", u->name);
+                    if (!coli_load(s, arh, an)) goto done;
+                }
+                if (s->bad)
+                    say(1, "%s: its placed models' collision from mapcoli/%s is left out: this game has no "
+                           "map/mapcoli/%s.wihkar it can read", m->id, u->name, u->name);
+                else if (u->made_size != s->game_n || u->made_hash != s->game_hash)
+                    say(1, "%s: its placed models' collision from mapcoli/%s is left out: made for another game "
+                           "version (its mapcoli/%s differs from this game's)", m->id, u->name, u->name);
+                else
+                    files[nf] = coli_file(s), fi[k] = nf++;
+                if (fi[k] < 0) fi[k] = -2;
+            }
+            if (fi[k] < 0) continue;
+            pl[np] = (MapColiPlace){fi[k], q->group, q->p.prop, {q->s.at[0], q->s.at[1], q->s.at[2]}, q->p.yaw,
+                                    q->p.scale, {q->s.from[0], q->s.from[1], q->s.from[2]},
+                                    {q->s.sphere[0], q->s.sphere[1], q->s.sphere[2], q->s.sphere[3]}, q->s.others,
+                                    q->s.nothers};
+            pq[np++] = q;
+        }
+        uint8_t *out = NULL;
+        size_t out_n = 0;
+        int meshes = 0, compounds = 0, r = np ? 1 : 0;
+        char why[200] = "";
+        if (np) r = map_place_coli(files, nf, &dst, pl, np, bodies, &meshes, &compounds, &out, &out_n, why, sizeof why);
+        if (r < 0) goto done;
+        if (!np) continue;
+        if (!r) {
+            say(1, "%s: its placed models' collision is left out: %s", m->id, why);
+            continue;
+        }
+        int with = 0;
+        for (int k = 0; k < np; k++) {
+            with += bodies[k] > 0;
+            if (!bodies[k])
+                say(1, "%s: pieces.txt line %u: prop %u has no collision of its own in mapcoli/%s; it is placed without",
+                    m->id, pq[k]->line, pq[k]->p.prop, m->coli[pq[k]->coli - 1].name);
+        }
+        if (!out) continue;
+        ColiUse *u = &m->pcoli;
+        memset(u, 0, sizeof *u);
+        snprintf(u->name, sizeof u->name, "%s", MAP_COLI_TARGET);
+        u->raw = out;
+        u->tail_align = 64;
+        const char *drop = NULL;
+        char dwhy[200];
+        if (!coli_bodies_in(m, u, "the placed models' collision", out_n)) {
+            snprintf(dwhy, sizeof dwhy, "%s", m->why);
+            drop = dwhy;
+        } else if (c->first[0] && (u->array != c->array || u->esize != c->esize)) {
+            snprintf(dwhy, sizeof dwhy, "its bodies are for another body array than %s's", c->first);
+            drop = dwhy;
+        }
+        uint64_t size = 0;
+        u->has = !drop;
+        if (!drop) {
+            if (!coli_build(c, nmods - 1, &size)) goto done;   // every used mod's bodies: lower mods' too
+            if (size > MAX_COLI_FILE) {
+                snprintf(dwhy, sizeof dwhy, "it would make mapcoli/%s too big", MAP_COLI_TARGET);
+                drop = dwhy;
+            }
+        }
+        if (drop) {
+            say(1, "%s: its placed models' collision is left out: %s", m->id, drop);
+            free(u->raw);
+            memset(u, 0, sizeof *u);
+            continue;
+        }
+        if (!c->first[0]) {
+            snprintf(c->first, sizeof c->first, "%s", m->id);
+            c->array = u->array;
+            c->esize = u->esize;
+        }
+        rebuild = 1;
+        say(0, "%s: collision for %d placed model%s: %u bod%s (%d compound%s, %d mesh%s copied, %llu KB) in mapcoli/%s",
+            m->id, with, with == 1 ? "" : "s", u->count, u->count == 1 ? "y" : "ies", compounds,
+            compounds == 1 ? "" : "s", meshes, meshes == 1 ? "" : "es", (unsigned long long)(u->tail + 1023) / 1024,
+            MAP_COLI_TARGET);
+    }
+    if (rebuild) {   // the file built again, with the placed models' bodies
+        free(c->out);
+        c->out = NULL;
+        coli_quiet = 1;
+        int built = coli_build(c, nmods - 1, NULL);
+        coli_quiet = 0;
+        if (!built) goto done;
+    }
+    ret = 1;
+done:
+    for (int k = 0; src && k < nsrc; k++) {
+        free(src[k].game);
+        free(src[k].fields);
+    }
+    free(src);
+    free(pl);
+    free(pq);
+    free(bodies);
+    creqs_to(0);
+    free(creqs);
+    creqs = NULL;
+    creqs_cap = 0;
+    return ret;
 }
 
 // Whether piece x is read from its file by a served data file: placed in a data file a used mod changes, and not
@@ -2655,8 +2901,7 @@ static int build(void) {   // 1 when the overlay is on
         }
         used += m->used;
     }
-    int on = used && combine(gh, gn, da, arh, an);   // coli_check reads the game's collision files from arh
-    free(arh);
+    int on = used && combine(gh, gn, da, arh, an);   // coli_check and place_coli read the game's collision files
     for (int c = 0; on && c < ncolis; c++) {   // each collision file a used mod adds bodies to or changes
         if (!coli_named_by(nmods - 1, colis[c].name)) continue;
         if (!coli_build(&colis[c], nmods - 1, NULL)) {   // (its size was checked): out of memory, so all off, as when
@@ -2690,6 +2935,7 @@ static int build(void) {   // 1 when the overlay is on
         for (int f = 0; f < NFILE; f++)
             if (map_changed[f]) served[f].game_at = da_at[f];
         int placed = nsites && map_changed[F_MAP] ? place_sites() : 1;
+        if (placed == 1 && !place_coli(arh, an)) placed = 0;
         if (placed < 1) {   // all off, as when the map can't be put together: no mod is half in
             for (int i = 0; i < nmods; i++) mod_release(&mods[i]);
             served_free();
@@ -2698,6 +2944,7 @@ static int build(void) {   // 1 when the overlay is on
             on = 0;
         }
     }
+    free(arh);
     if (on) {
         for (int f = 0; f < NFILE; f++) {
             if (!map_changed[f]) continue;
@@ -2712,6 +2959,7 @@ static int build(void) {   // 1 when the overlay is on
                     bodies += (int)m->coli[k].count;
                     changed += m->coli[k].over_kept;
                 }
+            if (m->pcoli.has) bodies += (int)m->pcoli.count;
             char more[96] = "";
             if (bodies) snprintf(more, sizeof more, "; %d collision bod%s", bodies, bodies == 1 ? "y" : "ies");
             if (changed)
@@ -2754,6 +3002,7 @@ static int build(void) {   // 1 when the overlay is on
                     if (f < 2 * NFILE) own = m->uses[f % NFILE];
                     for (int k = 0; f >= 2 * NFILE && k < m->ncoli; k++)
                         own |= m->coli[k].has && !strcmp(m->coli[k].name, colis[f - 2 * NFILE].name);
+                    if (f >= 2 * NFILE) own |= m->pcoli.has && !strcmp(m->pcoli.name, colis[f - 2 * NFILE].name);
                 }
                 for (int patch = 0; patch < 2; patch++) {
                     const char *what = patch ? "patch" : "whole", *ext = patch ? FILE_PATCH_EXT : "";
@@ -2781,6 +3030,8 @@ static int build(void) {   // 1 when the overlay is on
                 mods[i].coli[k].raw = NULL;
                 mods[i].coli[k].over_buf = NULL;
             }
+            free(mods[i].pcoli.raw);   // (its counts stay for the lines)
+            mods[i].pcoli.raw = NULL;
             for (int p = 0; p < mods[i].npaths; p++) {   // a file no served read uses is closed (its path stays)
                 Piece *x = &mods[i].paths[p];
                 if (x->f && !served_from_file(x)) {
@@ -2813,8 +3064,9 @@ static int build(void) {   // 1 when the overlay is on
 // The build runs once per run, on the first thread that asks for a map or collision file (at the title), and holds
 // lock throughout: it reads the game's archive and puts each file together. Its time grows with the pieces' line
 // count, the collision files built and the place lines' sites: 4 to 9 ms measured for a test area's map pieces alone,
-// about 30 ms with collision files, 35 ms with one 30-model site (its source chunk, 10 MB, unpacked and copied), up to
-// 315 ms while four games started at once. The limits bound the worst: at most 16 sites, each source chunk at most
+// about 30 ms with collision files, 35 ms with one 30-model site (its source chunk, 10 MB, unpacked and copied), 6 ms
+// more for that site's collision (its source collision file, 7.5 MB, read once and scanned per prop and body kind), up
+// to 315 ms while four games started at once. The limits bound the worst: at most 16 sites, each source chunk at most
 // 256 MB unpacked, the sites' chunks at most 512 MB together. Only threads asking for a map or
 // collision file wait for it, and they need the result; no served file has a handle yet (handles are made after state
 // is 1), so no read waits, and every other file's open passes without the lock.
