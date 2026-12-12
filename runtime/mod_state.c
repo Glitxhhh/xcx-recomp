@@ -1487,6 +1487,47 @@ void mod_state_owner(const char *id) {
 static PlatMutex caps_lock = PLAT_MUTEX_INIT;
 static char caps[CAPS_MAX][64];
 static int caps_on[CAPS_MAX], ncaps;
+static int caps_published;   // mod_capabilities_publish has run: a later switch writes the file again
+
+// mods/capabilities.txt: every capability registered, with on or off, for XCX Setup's Mods window (installer/mods.py,
+// read_capabilities), which can't know what a build has. Written whole through a temp file and a rename.
+static PlatMutex caps_file_lock = PLAT_MUTEX_INIT;
+static void caps_write(void) {
+    const char *dir = romfs_mods_dir();
+    char path[1300];
+    if (!dir || snprintf(path, sizeof path, "%s/capabilities.txt", dir) >= (int)sizeof path) return;
+    int kind = plat_fs_kind(dir);   // a folder, or a link to one (mods moved to another drive)
+    if (kind != PLAT_FS_DIR && kind != PLAT_FS_LINK) return;   // no mods folder: no mod to show, none made for this
+    static const char head[] = "# The capabilities this build registered, on or off (mod.json \"requires\", docs/mod-state.md),\n"
+                               "# written by the game for XCX Setup's Mods window.\n";
+    char text[sizeof head + CAPS_MAX * (sizeof caps[0] + 5)];   // a line: name, space, "off", newline
+    plat_mutex_lock(&caps_file_lock);
+    size_t n = sizeof head - 1;
+    memcpy(text, head, n);
+    plat_mutex_lock(&caps_lock);
+    for (int i = 0; i < ncaps; i++) {
+        int w = snprintf(text + n, sizeof text - n, "%s %s\n", caps[i], caps_on[i] ? "on" : "off");
+        if (w < 0 || (size_t)w >= sizeof text - n) break;   // can't happen with the sizes above; never past the end
+        n += (size_t)w;
+    }
+    plat_mutex_unlock(&caps_lock);
+    // a reader without share-delete (XCX Setup, a virus scanner) makes the rename fail for a moment: try again
+    int ok = 0;
+    for (int tries = 0; !ok && tries < 5; tries++) {
+        if (tries) plat_sleep_ms(20);
+        ok = plat_file_write_atomic(path, text, n);
+    }
+    if (!ok) rt_log("mods: %s NOT written (write failed)", path);
+    plat_mutex_unlock(&caps_file_lock);
+}
+
+// Written at every start, even unchanged: Setup takes a file older than the game's exe for another build's.
+void mod_capabilities_publish(void) {
+    plat_mutex_lock(&caps_lock);
+    caps_published = 1;
+    plat_mutex_unlock(&caps_lock);
+    caps_write();
+}
 
 void mod_capability_set(const char *name, int on) {
     if (!name || !mod_id_ok(name, (int)strlen(name)) || strlen(name) >= sizeof caps[0]) {
@@ -1507,12 +1548,14 @@ void mod_capability_set(const char *name, int on) {
         caps_on[i] = on;
         changed = 1;
     }
+    int published = caps_published;
     plat_mutex_unlock(&caps_lock);
     if (i >= CAPS_MAX) {
         rt_log("mods: capability %s not registered: %d at most (mods that require it stay left out)", name, CAPS_MAX);
         return;
     }
     if (added || changed) rt_log("mods: capability %s %s", name, on ? "on" : "off");
+    if ((added || changed) && published) caps_write();   // registered or switched after boot: Setup sees it too
     if (changed) {
         // data tables and map pieces are read at start-up: a switch later reaches them at the next start (the Mods
         // tab shows its restart line), so a capability is best registered before the game opens its first file

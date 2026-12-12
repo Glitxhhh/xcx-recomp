@@ -113,6 +113,11 @@ int mod_state_current(void);
 // thread that may wait that long. A name that breaks the mod id rule, or past 32 names, is logged and not registered.
 void mod_capability_set(const char *name, int on);
 int mod_capability_on(const char *name);
+// Writes mods/capabilities.txt (each name registered, "on" or "off", a line each) for XCX Setup's Mods window, and
+// again at each later registration or switch. Called once at boot, after the boot's own mod_capability_set calls
+// (runtime/boot.c); nothing is written before it. Every build with it writes the file at each start, with no
+// capability line when it registers none, so Setup can tell such a build from an older one.
+void mod_capabilities_publish(void);
 // 1 when the mod in folder requires a capability that is unknown or off, the names it lacks into why (", " between
 // them); 2 when its "requires" is not a list of names (a string, a number, a name outside the mod id rule), or when
 // the file is not JSON before its requires but names one, why empty. Either way the mod is left out. 0 when it has
