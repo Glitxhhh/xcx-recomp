@@ -683,7 +683,7 @@ set_routes(OWN_EXT,OWN_EXT,OWN_EXT,OWN_EXT);hook(2,B+0x78bab4,0,0,&r); }
  session_rows_cases();
  // Shutdown withdraws the registration: hooks decline, intents are refused.
  mod_native_ui_invalidate();
- // The mod worker stopped mid-session: the registry is cleared, and the screens still follow online_ext_on(), the one session flag.
+ // A native add-on's session outlives the mod worker (a state only native code can reach: no Lua call turns the session on): the registry is cleared, and the screens still follow online_ext_on(), the one session flag.
  ext_on_now=1;assert(rows_answer(1));ext_on_now=0;assert(rows_answer(0));
  assert(hook(1,B+0x78b8e4,0,0,&r)&&online_input(2,B+0x7174a4,&r)); // the route does not change: the native add-on keeps the screen
  assert(confirm_option_fake(0xb)&&state_hook(B+0x71631c)&&view_state()==0x17&&post_message(B+0x716cb8,0x12f5)==0x12f5);ST8((uint64_t)view_page+0x94,0); // the Lua add-on's handler now refuses: the game's failure window
