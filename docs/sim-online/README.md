@@ -24,6 +24,8 @@ co-op add-on can take over any of them. More parts follow, each with its own pag
 | [squad-and-pool.md](squad-and-pool.md) | players, reviewers | connecting, the BLADE pool, the squad over the day, levels and pace |
 | [builds-and-looks.md](builds-and-looks.md) | players, reviewers | how each BLADE's class, gear, arts, skills, soul voices and look are chosen |
 | [coop.md](coop.md) | co-op authors, reviewers | the four modes, the routing table, the session, the answer table for the online checks, held party entries, the overlap check |
+| [wire.md](wire.md) | co-op authors, reviewers | the co-op datagram: its 16-byte header, splitting a message over datagrams and joining it |
+| [hub.md](hub.md) | co-op authors, reviewers | the co-op hub: a room's seats, what it forwards and drops, its control messages |
 | [design.md](design.md) | everyone | how simulated online hooks the game, who owns each Online option, what is code |
 | [hooks.md](hooks.md) | reviewers, contributors | every patch site, what it replaces and why |
 | [saves.md](saves.md) | everyone | what is written where, and why a save stays safe |
