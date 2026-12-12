@@ -451,7 +451,7 @@ class ModState(unittest.TestCase):
 
     def start(self, slot='gamedata01', time=1000):
         # at start-up the game puts the newest save's data in place by itself, before it reads the title's files
-        return ['start', 'present 5', f'read {slot}', 'present 5', f'time {time}', 'present 5', 'title', 'present 30',
+        return ['fresh', 'present 5', f'read {slot}', 'present 5', f'time {time}', 'present 5', 'title', 'present 30',
                 f'read {slot}', 'present 60']
 
     def test_a_fast_travel_after_a_fresh_start_keeps_the_state(self):
@@ -496,7 +496,7 @@ class ModState(unittest.TestCase):
     def test_a_newest_save_without_a_state_file_beside_one_that_has_it(self):
         # the state is the loaded save's a few seconds into the world, and what is set from its load on stays
         self.run_script(f'set 1 {FLAG} 7', *self.save('gamedata03', 400))
-        out = self.run_script('owner core-feature', 'start', 'read gamedata03', 'read gamedata02', 'time 1000', 'present 5',
+        out = self.run_script('owner core-feature', 'fresh', 'read gamedata03', 'read gamedata02', 'time 1000', 'present 5',
                               'title', 'present 1', 'read gamedata02', 'read gamedata03', 'present 60', 'world',
                               'present 30', f'set 1 {FLAG} 6', 'present 200', 'loads', 'present 8000', f'get 1 {FLAG}',
                               'time 1800', 'present 600', f'get 1 {FLAG}')

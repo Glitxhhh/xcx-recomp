@@ -306,7 +306,7 @@ int main(int argc, char **argv) {
             mod_state_menu_load();
         } else if (!strcmp(cmd, "title")) {
             at_title = 1;
-        } else if (!strcmp(cmd, "start")) {   // the game just started: no title or world file read yet
+        } else if (!strcmp(cmd, "fresh")) {   // the game just started: no title or world file read yet
             at_title = 0;
             world_loads = 0;
         } else if (!strcmp(cmd, "world")) {
