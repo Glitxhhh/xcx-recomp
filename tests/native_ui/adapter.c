@@ -530,6 +530,14 @@ int main(void){
      assert(v==2?!strcmp(open_text,"31337"):!open_text[0]);assert(clip_calls==clips);
      hook(2,B+0x78bab4,0,0,&r);ST8((uint64_t)view_page+0x94,0);ext_on_now=0;fake_ret[3]=2; }
     mode_now=ONLINE_COOP; }
+  // The in-squad branch is the squad screen's decision (session_card), not an empty text: a join handed "" is an ordinary join unless the screen says in_squad.
+  { extern int rt_native_ui_test_card_call(unsigned,const char *,unsigned,int);ModNativeDetails nd;
+    session_begins();fake_ret[2]=1;assert(confirm_option_fake(0xb)&&state_hook(B+0x71631c)&&!strcmp(open_text,"31337"));fake_ret[2]=2;hook(2,B+0x78bab4,0,0,&r);ST8((uint64_t)view_page+0x94,0);
+    fake_ret[3]=1;
+    assert(rt_native_ui_test_card_call(MOD_NATIVE_PLAY_PRIVATE,"",mod_native_ui_begin(),0)==1);mod_native_ui_details(&nd);assert(nd.mode==ONLINE_ADDON_MODE_JOINED&&!nd.passcode[0]); // empty text, no decision: the typed text (none)
+    assert(rt_native_ui_test_card_call(MOD_NATIVE_PLAY_PRIVATE,NULL,mod_native_ui_begin(),0)==1);mod_native_ui_details(&nd);assert(nd.mode==ONLINE_ADDON_MODE_JOINED&&!nd.passcode[0]);
+    assert(rt_native_ui_test_card_call(MOD_NATIVE_PLAY_PRIVATE,NULL,mod_native_ui_begin(),1)==1);mod_native_ui_details(&nd);assert(nd.mode==ONLINE_ADDON_MODE_IN_SQUAD&&!strcmp(nd.passcode,"31337")); // the decision: that session
+    fake_ret[3]=2;ext_on_now=0; }
   // A long passcode does not fit the field: the field shows the add-on's short text (or nothing) and the whole code is on the clipboard.
   { const char *code="ABCDEFGH-12345";d=(OnlineAddonDetails){.passcode=code,.mode=ONLINE_ADDON_MODE_DEFAULT,.field="ABC-12"};unsigned clips=clip_calls;
     assert(confirm_option_fake(0xb)&&online_addon_report_details(OPEN_WAIT,&d)&&state_hook(B+0x71631c)&&!strcmp(open_text,"ABC-12")&&clip_calls==clips+1&&!strcmp(clip,code));hook(2,B+0x78bab4,0,0,&r);ST8((uint64_t)view_page+0x94,0);

@@ -151,8 +151,10 @@ static int details_enabled(void) {
 // mod_native_ui_result). A 1 for Create or Join is answered here with mod_native_ui_addon_report (ok) for the wait `wait` the caller
 // opened; when that report is refused the call counts as a 0, unless the handler already answered OK itself (it reported and then
 // returned 1: the wait has its answer, so the 1 stands). No handler is a 0. A handler that goes through a mod's action
-// (host.online.register_addon) hands the open wait's number to the action (mod_native_ui_confirm).
-static int card_call(unsigned option, const char *text, unsigned wait) {
+// (host.online.register_addon) hands the open wait's number to the action (mod_native_ui_confirm). in_squad is the squad screen's decision for a Join
+// (session_card()): the add-on's session is already up, so the add-on gets no text and the details screen shows that session. Nothing else says so:
+// an empty text outside it is only an empty text.
+static int card_call(unsigned option, const char *text, unsigned wait, int in_squad) {
     const OnlineAddon *a = online_addon();
     char code[ONLINE_ADDON_PASSCODE_MAX + 1] = "";
     int r = 0;
@@ -168,7 +170,7 @@ static int card_call(unsigned option, const char *text, unsigned wait) {
     const char *pass = option == MOD_NATIVE_CREATE_PRIVATE ? code : text;
     int mode = option == MOD_NATIVE_CREATE_PRIVATE ? ONLINE_ADDON_MODE_CREATED : ONLINE_ADDON_MODE_JOINED;
     const char *source = option == MOD_NATIVE_CREATE_PRIVATE ? "add-on's create buffer" : "typed text";
-    if (option == MOD_NATIVE_PLAY_PRIVATE && !(text && *text)) { // a join with no text is the one for a session that is already up: show it
+    if (in_squad && option == MOD_NATIVE_PLAY_PRIVATE) { // the join for a session that is already up (the squad screen decided: session_card()): show that session
         pass = session_code_now();
         mode = ONLINE_ADDON_MODE_IN_SQUAD;
         source = "session code";
@@ -297,7 +299,7 @@ static int squad_input(Cpu *c) {
     if (route == OWN_SIM) { atomic_store(&confirm_down, 0); return 0; }
     if (atomic_exchange(&confirm_view, view) != view) atomic_store(&confirm_down, 0);
     if (atomic_exchange(&confirm_down, 1)) return 1; // held; still skipped
-    if (route == OWN_EXT && card_handler(selected) && card_call(selected, NULL, 0)) {
+    if (route == OWN_EXT && card_handler(selected) && card_call(selected, NULL, 0, 0)) {
         // The original handler starts a Confirm with the button's "push" then "sel_loop" animation; replay only that so
         // the press is visible. The strings are the ones the original passes (+717560).
         call(c, 0x55faf4, 3, view + 0x48 + ((uint64_t)selected << 4), MAIN + 0x176ac54, MAIN + 0x178bee1);
@@ -533,15 +535,18 @@ static void details_status_apply(Cpu *c, uint64_t view) {
 static int session_card(void) {
     return online_ext_on() && route_is_coop() && card_route(MOD_NATIVE_PLAY_PRIVATE) == OWN_EXT && details_enabled();
 }
+#ifdef XCX_MOD_TESTING
+int rt_native_ui_test_card_call(unsigned option, const char *text, unsigned wait, int in_squad) { return card_call(option, text, wait, in_squad); }
+#endif
 static int waiting_option = -1;
 static uint64_t waiting_since; // kern_now_ns() when the wait began
 static int local_failure; // the add-on refused: the wait ends as a failure at once, with no busy window
 // Asks the add-on for a Create or Join (the card's handler, through card_call) and puts the view into the matching wait state. A 0 from the
 // handler ends the wait as a failure through the same road as a bad passcode; a 1 was answered by card_call already; anything else is
 // pending and the wait reads mod_native_ui_result(). Returns the handler's value.
-static int start_card(Cpu *c, uint64_t view, unsigned option, const char *text) {
+static int start_card(Cpu *c, uint64_t view, unsigned option, const char *text, int in_squad) {
     unsigned wait = mod_native_ui_begin(); // a new wait, with a number: no answer or text is left over, and the earlier wait takes no more answers
-    int r = card_call(option, text, wait);
+    int r = card_call(option, text, wait, in_squad);
     local_failure = r == 0;
     waiting_option = (int)option;
     waiting_since = kern_now_ns();
@@ -642,7 +647,7 @@ static int entry_poll(Cpu *c, uint64_t view) {
         return 1;
     }
     ensure_rows();
-    int r = start_card(c, view, MOD_NATIVE_PLAY_PRIVATE, text);
+    int r = start_card(c, view, MOD_NATIVE_PLAY_PRIVATE, text, 0);
     rt_log("native ui: passcode entered (%zu characters); the add-on was asked to join (%s)", n,
            r == 0 ? "refused, it will end as a failure" : r == 1 ? "answered at once" : "pending");
     return 1;
@@ -665,11 +670,12 @@ static int squad_state(Cpu *c) {
         int32_t answer = (int32_t)call(c, 0x92a0d4, 1, holder, 0, 0);
         if (!answer) return 1; // still open
         call(c, 0x92a0a4, 1, holder, 0, 0);
-        if (answer == 1 && option == MOD_NATIVE_PLAY_PRIVATE && !session_card()) { // Join: the passcode comes first
+        int in_squad = option == MOD_NATIVE_PLAY_PRIVATE && session_card(); // decided once, here: the join for a session already up, which asks no passcode
+        if (answer == 1 && option == MOD_NATIVE_PLAY_PRIVATE && !in_squad) { // Join: the passcode comes first
             entry_start(view);
-        } else if (answer == 1) { // Confirm (a join with a session already up asks no passcode: the add-on is asked with no text)
+        } else if (answer == 1) { // Confirm (a join with a session already up: the add-on is asked with no text)
             ensure_rows(); // find the message rows now, before the mod answers (the first search can take a moment)
-            int r = start_card(c, view, option, NULL);
+            int r = start_card(c, view, option, NULL, in_squad);
             rt_log("native ui: squad screen option %u confirmed in the game's dialog (%s)", option,
                    r == 0 ? "the add-on refused it, it will end as a failure" : r == 1 ? "answered at once" : "pending");
         } else if (answer == -1 || answer == 2) { // Cancel or Back
