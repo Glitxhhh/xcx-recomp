@@ -2,7 +2,8 @@
 //
 // A content mod adds things the game finds by number: a map region (its id is a FLD_FieldNameList row id and a byte
 // of the world raster), a mod flag (runtime/mod_state.c), a survey reward's claimed index, a new row of a table other
-// tables point at by row id (a place name's text, a name condition). Two authors who never heard of each other pick the
+// tables point at by row id (a place name's text, a name condition), a region's set of field objects (a folder's number).
+// Two authors who never heard of each other pick the
 // same "free" numbers, and the data table merge would then take their rows for the same row. So a mod's mod.json names
 // each such thing, with the number its own files use for it, and this file gives every name a number no other enabled
 // mod has:
@@ -17,6 +18,8 @@
 //   number back);
 // - region ids 80, 90 and 100 are never handed out (the game's zone table, gimmick/world_info.bin, keys story
 //   versions of its zones by them);
+// - a region set never gets a number an enabled mod uses for a set of its own by number (a gimmick/<number>/ folder),
+//   and one recorded with such a number gets another (it only names a folder and an item list);
 // - the numbers are kept in <profile>/mod-ids.txt; when a kind runs out, the oldest records of mods that are off give
 //   theirs back.
 // The data table merge (runtime/bdat_merge.c) then moves each mod's numbers in its tables before they are combined,
@@ -39,6 +42,7 @@ static const uint32_t ID_RANGE[BDAT_ID_KINDS][2] = {
     {MOD_REWARD_FIRST, 0xFFFF},            // mod survey reward rows (a 16-bit flag_index)
     {0, 0xFFFF},         // rows: from the row's own number up (they come after the game's)
     {MOD_SITE_FIRST, MOD_SITE_LAST},       // FrontierNav sites: the FrontierNav manager's rows past the game's
+    {MOD_SET_FIRST, MOD_SET_GIVEN_LAST},   // region sets: past the game's gimmick/ folders, under the rewards and flags
 };
 // Region ids in that range that the game's zone table (gimmick/world_info.bin) keys story versions of its zones by: a
 // mod region given one would load that version's placement files, so none is handed out.
@@ -143,8 +147,16 @@ static void logf_(ModIdLog log, void *ctx, int kind, const char *fmt, ...) {
     log(ctx, kind, line);
 }
 
-int mod_ids_assign(const ModManifest *mods, int n, ModIdRecord *recs, int *nrecs, int cap, uint32_t **numbers,
-                   ModIdLog log, void *ctx) {
+// Whether no name may hold number v of kind: a region id the zone table uses, a set number a mod picked itself.
+static int held_back(int kind, uint32_t v, const uint32_t *sets, int nsets) {
+    if (kind == BDAT_ID_REGION) return REGION_RESERVED(v);
+    for (int i = 0; kind == BDAT_ID_SET && i < nsets; i++)
+        if (sets[i] == v) return 1;
+    return 0;
+}
+
+int mod_ids_assign(const ModManifest *mods, int n, const uint32_t *sets, int nsets, ModIdRecord *recs, int *nrecs,
+                   int cap, uint32_t **numbers, ModIdLog log, void *ctx) {
     // the (kind, table) pairs the enabled mods declare, each with its bit set of numbers held (records of other pairs
     // hold nothing anyone here asks for); past 256 pairs a pair's names get none (said in pass 1)
     typedef struct { uint8_t kind; uint32_t table; uint8_t *bits; } Space;
@@ -158,7 +170,7 @@ int mod_ids_assign(const ModManifest *mods, int n, ModIdRecord *recs, int *nrecs
             uint32_t table = e->kind == BDAT_ID_ROW ? e->table : 0;
             int have = 0;
             for (int s_ = 0; s_ < nsp && !have; s_++) have = sp[s_].kind == e->kind && sp[s_].table == table;
-            // the four kinds without a table are always made (below 256 whatever the rows' order); rows take the rest
+            // the kinds without a table are always made (below 256 whatever the rows' order); rows take the rest
             int room = e->kind != BDAT_ID_ROW || nrow_sp < 256 - (BDAT_ID_KINDS - 1);
             if (have || !room) continue;
             nrow_sp += e->kind == BDAT_ID_ROW;
@@ -193,21 +205,26 @@ int mod_ids_assign(const ModManifest *mods, int n, ModIdRecord *recs, int *nrecs
 #define HAS(B, X) ((B)[(X) >> 3] >> ((X) & 7) & 1)
 #define SET(B, X) ((B)[(X) >> 3] |= (uint8_t)(1u << ((X) & 7)))
 #define CLR(B, X) ((B)[(X) >> 3] &= (uint8_t)~(1u << ((X) & 7)))
-    // region ids the game's zone table keys story versions by (REGION_RESERVED) are never handed out: marked taken
-    // before any record holds them, and a record of one, written before they were kept back, is dropped, so its name
-    // gets a free number below
+    // region ids the game's zone table keys story versions by (REGION_RESERVED) and the set numbers mods picked
+    // themselves are never handed out: marked taken before any record holds them, and a record of one (written before
+    // it was kept back, or before that mod was on) is dropped, so its name gets a free number below
     {
-        uint8_t *rb;
-        SPACE(BDAT_ID_REGION, 0, rb);
-        for (uint32_t v = ID_RANGE[BDAT_ID_REGION][0]; rb && v <= ID_RANGE[BDAT_ID_REGION][1]; v++)
-            if (REGION_RESERVED(v)) SET(rb, v);
+        uint8_t *b;
+        SPACE(BDAT_ID_REGION, 0, b);
+        for (uint32_t v = ID_RANGE[BDAT_ID_REGION][0]; b && v <= ID_RANGE[BDAT_ID_REGION][1]; v++)
+            if (REGION_RESERVED(v)) SET(b, v);
+        SPACE(BDAT_ID_SET, 0, b);
+        for (int i = 0; b && i < nsets; i++)
+            if (sets[i] <= 0xFFFF) SET(b, sets[i]);
         for (int r = 0; r < *nrecs;) {
-            if (recs[r].kind != BDAT_ID_REGION || !REGION_RESERVED(recs[r].number)) {
+            if (!held_back(recs[r].kind, recs[r].number, sets, nsets)) {
                 r++;
                 continue;
             }
-            logf_(log, ctx, 1, "mod ids: %s's region \"%s\" gives up %u (the game's zone table uses it)", recs[r].mod,
-                  recs[r].name, recs[r].number);
+            logf_(log, ctx, 1, "mod ids: %s's %s \"%s\" gives up %u (%s)", recs[r].mod,
+                  bdat_id_kind_name(recs[r].kind), recs[r].name, recs[r].number,
+                  recs[r].kind == BDAT_ID_REGION ? "the game's zone table uses it"
+                                                 : "a mod has files in gimmick/ under that number");
             memmove(&recs[r], &recs[r + 1], (size_t)(*nrecs - r - 1) * sizeof *recs);
             (*nrecs)--;
         }
@@ -482,7 +499,9 @@ static int ids_hand_out(void) {
     if (dropped)
         rt_log("mod ids: %d record(s) of mods that are off dropped to make room (%d at most)", dropped, REC_CAP);
     int read = nrecs, wrote = 0;
-    if (!mod_ids_assign(ids_man, ids_nman, recs, &nrecs, REC_CAP, ids_nums, ids_on_log, NULL)) {
+    uint32_t sets[256];   // the set numbers the mods' files use as they are
+    int nsets = romfs_mods_set_folders(sets, 256);
+    if (!mod_ids_assign(ids_man, ids_nman, sets, nsets, recs, &nrecs, REC_CAP, ids_nums, ids_on_log, NULL)) {
         // out of memory or room (REC_CAP records): the names handed out so far keep their numbers this run, the rest
         // get none (each said by the lines above as "gets no number" only when a range ran out)
         rt_log("mod ids: the hand-out stopped early (out of memory, or more than %d records in %s); some names got no "
@@ -652,14 +671,41 @@ int mod_ids_folder(const char *mod, char *out, size_t cap) {
     return ok;
 }
 
-int mod_ids_regions(ModIdRegion *out, int cap) {
-    ids_refresh();
+// The region sets as the game started with them (mod_ids_sets_start), under ids_lock; kept to the end of the run.
+typedef struct {
+    uint32_t number;
+    char folder[65], name[MOD_ID_NAME];
+} IdsSet;
+static int kept;                    // taken
+static IdsSet *kept_sets;
+static int kept_nsets;
+static ModIdRegion *kept_regions;   // the regions that name a set
+static int kept_nregions;
+
+int mod_ids_set_of(uint32_t number, char *folder, size_t fcap, char *name, size_t ncap) {
+    if (!__atomic_load_n(&kept, __ATOMIC_ACQUIRE)) ids_refresh();
     plat_mutex_lock(&ids_lock);
+    int ok = 0;
+    for (int i = 0; i < kept_nsets && !ok; i++)
+        ok = kept_sets[i].number == number && snprintf(folder, fcap, "%s", kept_sets[i].folder) < (int)fcap &&
+             snprintf(name, ncap, "%s", kept_sets[i].name) < (int)ncap;
+    for (int i = 0; !kept && i < ids_nman && !ok; i++)
+        for (int d = 0; d < ids_man[i].n && !ok; d++)
+            ok = ids_man[i].decls[d].kind == BDAT_ID_SET && ids_nums[i][d] == number &&
+                 snprintf(folder, fcap, "%s", ids_folder[i]) < (int)fcap &&
+                 snprintf(name, ncap, "%s", ids_man[i].decls[d].name) < (int)ncap;
+    plat_mutex_unlock(&ids_lock);
+    return ok;
+}
+
+// mod_ids_regions, under ids_lock; sets 1: only the regions that name a set
+static int regions_locked(ModIdRegion *out, int cap, int sets) {
     int n = 0;
     for (int i = 0; i < ids_nman; i++)
         for (int k = 0; k < ids_man[i].nplaces && n < cap; k++) {
             const ModIdPlace *p = &ids_man[i].places[k];
             uint32_t num = p->fixed;
+            if (sets && !p->set[0]) continue;
             for (int d = 0; d < ids_man[i].n && num == UINT32_MAX; d++) {
                 const ModIdDecl *e = &ids_man[i].decls[d];
                 if (e->kind == BDAT_ID_REGION && !strcmp(e->name, p->name)) {
@@ -673,8 +719,59 @@ int mod_ids_regions(ModIdRegion *out, int cap) {
             snprintf(r->mod, sizeof r->mod, "%s", ids_man[i].id);
             snprintf(r->name, sizeof r->name, "%s", p->name);
             snprintf(r->spot, sizeof r->spot, "%s", p->spot);
+            snprintf(r->set, sizeof r->set, "%s", p->set);
+            r->set_number = 0;
+            for (int d = 0; p->set[0] && d < ids_man[i].n && !r->set_number; d++)
+                if (ids_man[i].decls[d].kind == BDAT_ID_SET && !strcmp(ids_man[i].decls[d].name, p->set) &&
+                    ids_nums[i][d] != UINT32_MAX)
+                    r->set_number = ids_nums[i][d];
             r->before = p->before;
         }
+    return n;
+}
+
+int mod_ids_regions(ModIdRegion *out, int cap) {
+    ids_refresh();
+    plat_mutex_lock(&ids_lock);
+    int n = regions_locked(out, cap, 0);
+    plat_mutex_unlock(&ids_lock);
+    return n;
+}
+
+void mod_ids_sets_start(void) {
+    if (__atomic_load_n(&kept, __ATOMIC_ACQUIRE)) return;
+    ids_refresh();
+    plat_mutex_lock(&ids_lock);
+    int ns = 0, nr = 0;
+    for (int i = 0; !kept && i < ids_nman; i++) {
+        for (int k = 0; k < ids_man[i].nplaces; k++) nr += ids_man[i].places[k].set[0] != 0;
+        for (int d = 0; d < ids_man[i].n; d++) ns += ids_man[i].decls[d].kind == BDAT_ID_SET;
+    }
+    if (ns && nr) {
+        kept_sets = calloc((size_t)ns, sizeof *kept_sets);
+        kept_regions = calloc((size_t)nr, sizeof *kept_regions);
+        if (!kept_sets || !kept_regions) rt_log("mod ids: no memory for the regions' sets: none is used");
+        else {
+            kept_nregions = regions_locked(kept_regions, nr, 1);
+            for (int i = 0; i < ids_nman; i++)
+                for (int d = 0; d < ids_man[i].n; d++) {
+                    if (ids_man[i].decls[d].kind != BDAT_ID_SET || ids_nums[i][d] == UINT32_MAX) continue;
+                    IdsSet *k = &kept_sets[kept_nsets++];
+                    k->number = ids_nums[i][d];
+                    snprintf(k->folder, sizeof k->folder, "%s", ids_folder[i]);
+                    snprintf(k->name, sizeof k->name, "%s", ids_man[i].decls[d].name);
+                }
+        }
+    }
+    __atomic_store_n(&kept, 1, __ATOMIC_RELEASE);
+    plat_mutex_unlock(&ids_lock);
+}
+
+int mod_ids_region_sets(ModIdRegion *out, int cap) {
+    mod_ids_sets_start();
+    plat_mutex_lock(&ids_lock);
+    int n = kept_nregions < cap ? kept_nregions : cap;
+    if (n) memcpy(out, kept_regions, (size_t)n * sizeof *out);
     plat_mutex_unlock(&ids_lock);
     return n;
 }
@@ -706,10 +803,10 @@ int mod_ids_status(int i, char *out, size_t cap, int *kind) {
             if (e->kind == BDAT_ID_REGION && w < sizeof regions - 8)
                 w += (size_t)snprintf(regions + w, sizeof regions - w, "%s%u", w ? ", " : "", ids_nums[i][d]);
         }
-        snprintf(out, cap, "%s: region%s %s; %d flag(s), %d reward(s), %d row(s), %d FrontierNav site(s); %d moved "
-                 "from its own number(s)", ids_man[i].id, c[BDAT_ID_REGION] == 1 ? "" : "s",
+        snprintf(out, cap, "%s: region%s %s; %d flag(s), %d reward(s), %d row(s), %d FrontierNav site(s), "
+                 "%d region set(s); %d moved from its own number(s)", ids_man[i].id, c[BDAT_ID_REGION] == 1 ? "" : "s",
                  c[BDAT_ID_REGION] ? regions : "none", c[BDAT_ID_FLAG], c[BDAT_ID_REWARD], c[BDAT_ID_ROW],
-                 c[BDAT_ID_SITE], moved);
+                 c[BDAT_ID_SITE], c[BDAT_ID_SET], moved);
         *kind = moved ? 1 : 0;
         ok = 1;
     } else if (i - ids_nman < ids_nstatus) {
