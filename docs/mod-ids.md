@@ -126,11 +126,14 @@ whose requirements aren't met says that, and its files aren't read.
 | a flag from 0xC000 up in a flag column; a reward's mark from 0x8000 up; a site from 110 up; an added row's number in a column that points at rows, or an added enemy's in a spawn group | `"@flag:"`, `"@reward:"`, `"@site:"`, `"@row:"` and the name |
 | the world raster (`zone/zone0001.atr`) as a whole copy or a `.xpatch` that holds a mod region's id | paint files ([region-paint.md](region-paint.md)) |
 | the zone table (`gimmick/world_info.bin`), whole or patched, with more rows than the game's or a mod region's | the region's set ([regions.md](regions.md), "Region sets") |
-| a whole `.gimk` file in a region set's folder | its records as JSON ([placement-files.md](placement-files.md)) |
+| an `FLD_RegionSet` table (`FLD_RegionSet<id>` or `FLD_RegionSet@region:<name>`), as JSON or in a whole copy | `"set": "<name>"` on the region ([regions.md](regions.md), "Region sets") |
+| a region set's folder by number, `gimmick/<number>/` from 20000 to 59999 | the set's files in `romfs/gimmick/@<name>/` |
+| a whole `.gimk` file in a region set's folder (`gimmick/@<set>/`) | its records as JSON ([placement-files.md](placement-files.md)) |
 
 Numbers of things the game has are fine everywhere: rows edited by `"$id"` or left out of a whole copy, the game's
-regions, zones, enemies, flags and items, a raster or zone table that only changes the game's own regions, whole
-placement files of the game's zones. So are positions and map pieces, which hold no such numbers.
+regions, zones (their `gimmick/<zone>/` folders are below 20000), enemies, flags and items, a raster or zone table that
+only changes the game's own regions, whole placement files of the game's zones. So are positions and map pieces, which
+hold no such numbers.
 
 How a number is told from a value: only columns known to hold that kind are looked at, since the same numbers are
 prices, damage and experience elsewhere. The region columns are the ones named `zone`, `ZoneID`, `zoneID` and
@@ -233,11 +236,10 @@ Before anything is compared, in each mod's copy of each data table:
   check for numbers doesn't look in them.
 - XCX Setup's Mods window doesn't make this check: it shows a mod left out for its numbers as on.
 - A flag or row number in a column the check doesn't list is not noticed ("Only names for what a mod adds").
-- A region set a mod numbers itself (`FLD_RegionSet@region:<name>`, a `gimmick/<number>/` folder,
-  [regions.md](regions.md)) is let through and never moved, and two mods that pick the same number share a set. What
-  the hand-out sees of a numbered one is its folder: a `Litemlist<number>` table of a mod's own with a number from
-  20000 to 32767 and no such folder may meet the list of a set that was given the number, so name it
-  `Litemlist@set:<set>`.
+- A mod without a `mod.json` may still number its region sets (`FLD_RegionSet<id>`, a `gimmick/<number>/` folder,
+  [regions.md](regions.md)): such a set is never moved, and two such mods that pick the same number share it. What the
+  hand-out sees of a numbered one is its folder: a `Litemlist<number>` table of such a mod with a number from 20000 to
+  32767 and no such folder may meet the list of a set that was given the number.
 - A row gets no number, with a line, when no JSON table of the mods holds its table or its file could
   not be read. Ends are kept for at most 256 tables at once, and at most 64 files are read for them; past either, the
   rest get no number, with a line.

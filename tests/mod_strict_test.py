@@ -121,6 +121,12 @@ class ModStrict(unittest.TestCase):
         self.said = [x for x in lines if x.startswith('log ')]
         return f[2] == '1', f[4] if len(f) > 4 else '', f[3] == '1', int(lines[-1].split()[1])
 
+    def refused_with(self, files, line, manifest='{"id": "m"}'):
+        """refused, with exactly this line"""
+        bad, why, _, _ = self.look(files, manifest)
+        self.assertEqual((bad, why), (True, line))
+        self.assertFalse(self.look(files, None)[0])
+
     def refused(self, files, *parts, manifest='{"id": "m"}'):
         bad, why, _, _ = self.look(files, manifest)
         self.assertTrue(bad, 'loaded: %s' % files)
@@ -157,7 +163,8 @@ class ModStrict(unittest.TestCase):
 
     def test_a_look_at_mod_json_says_nothing_in_the_log(self):
         # the hand-out and the mod state read the file too, and say what they leave out
-        self.loads({}, {'id': 'm', 'flags': [{'name': 'a', 'type': 1}, {'name': 'a', 'type': 1}]})
+        self.loads({}, {'id': 'm', 'flags': [{'name': 'a', 'type': 1}, {'name': 'a', 'type': 1}],
+                        'regions': [{'name': 'isle', 'set': 'Not A Name'}]})
         self.assertEqual(self.said, [])
 
     def test_a_mod_json_that_cannot_be_read_is_still_one(self):
@@ -269,12 +276,57 @@ class ModStrict(unittest.TestCase):
         # a region of the game's the mod takes over: its table's name is the game's number
         self.loads({'bdat/common/hex.json': dict(REGION, table='SEG_TerminalZone20', rows=[row])})
 
-    def test_region_sets_by_number_are_still_taken(self):
-        for table in ('FLD_RegionSet@region:isle', 'FLD_RegionSet24'):
-            self.loads({'bdat/common/set.json': {
-                'table': table, 'schema': [{'name': 'ID', 'type': 9}, {'name': 'Set', 'type': 2}],
-                'rows': [{'$id': 1, 'ID': 's', 'Set': 20240}]},
-                'gimmick/20240/arrangement_itempopdata/points.json': {'records': [{'label': 'a', 'zone': 1501}]}})
+    def test_region_sets_by_number(self):
+        fix = 'write "set": "<name>" on its region in mod.json and put the set\'s files in romfs/gimmick/@<name>/'
+        schema = [{'name': 'ID', 'type': 9}, {'name': 'Set', 'type': 2}]
+        for table in ('FLD_RegionSet@region:isle', 'FLD_RegionSet24', 'FLD_RegionSet20'):
+            for row in ({'$id': 1, 'ID': 's', 'Set': 20240}, {'ID': 's', 'Set': 20240}):
+                self.refused_with({'bdat/common/set.json': {'table': table, 'schema': schema, 'rows': [row]}},
+                                  'romfs/bdat/common/set.json: a region set by number (FLD_RegionSet); ' + fix)
+        # named by its file, and in a whole copy; told by the name alone, before the game's files are there
+        self.refused_with({'bdat/common/FLD_RegionSet24.json': {'schema': schema, 'rows': [{'ID': 's', 'Set': 20240}]}},
+                          'romfs/bdat/common/FLD_RegionSet24.json: a region set by number (FLD_RegionSet); ' + fix)
+        whole = {'bdat/common.bdat': write_file(game() + [Table(mm3(b'FLD_RegionSet24'), [(0x11, 9), (mm3(b'Set'), 2)],
+                                                                [(1, 20240)])])}
+        line = 'romfs/bdat/common.bdat: a region set by number (FLD_RegionSet); ' + fix + ' (a whole copy)'
+        self.refused_with(whole, line)
+        self.assertEqual(self.look(whole, mounted=False)[:3], (True, line, False))
+        # its folder, JSON records or a whole file
+        for folder in ('20000', '20240', '32767', '59999'):
+            for f in ('arrangement_itempopdata/points.json', 'arrangement_itempopdata.gimk'):
+                self.refused_with({'gimmick/%s/%s' % (folder, f): b'SPT ' if f.endswith('.gimk') else
+                                   {'records': [{'label': 'a', 'zone': 1501}]}},
+                                  'romfs/gimmick/%s/%s: a region set by number (gimmick/%s/); %s' % (folder, f, folder,
+                                                                                                    fix))
+        for folder in ('1501', '10000', '19999', '60000', '020240'):   # the game's zones, and no set's folder
+            self.loads({'gimmick/%s/arrangement_itempopdata/points.json' % folder:
+                        {'records': [{'label': 'a', 'zone': 1501}]}})
+        # an older mod, without a mod.json, keeps its numbered set
+        self.assertFalse(self.look({'bdat/common/set.json': {'table': 'FLD_RegionSet24', 'schema': schema,
+                                                             'rows': [{'$id': 1, 'ID': 's', 'Set': 20240}]},
+                                    'gimmick/20240/arrangement_itempopdata.gimk': b'SPT '}, None)[0])
+
+    def test_a_region_set_by_name(self):
+        lists = {'table': 'Litemlist@set:ashen', 'schema': [{'name': '<DBEA0DF4>', 'type': 9},
+                                                             {'name': '<DBAF43F0>', 'type': 7},
+                                                             {'name': '<44F6C2ED>', 'type': 2}],
+                 'rows': [{'<DBEA0DF4>': 'pt1', '<DBAF43F0>': 'pt1', '<44F6C2ED>': 27},
+                          {'<DBEA0DF4>': 'pt2', '<DBAF43F0>': 'pt2', '<44F6C2ED>': 27}]}
+        files = {'bdat/common/Litemlist-ashen.json': lists,
+                 'gimmick/@ashen/arrangement_itempopdata/points.json': {'records': [
+                     {'label': 'pt1', 'x': 1, 'y': 2, 'z': 3, 'size': [1, 0.1, 0], 'kind': 1, 'type': 4},
+                     {'label': 'LI_A001', 'zone': 1501, 'x': 1, 'y': 2, 'z': 3, 'size': [1, 0.1, 0], 'kind': 1,
+                      'type': 4}]}}
+        manifest = {'id': 'm', 'regions': [{'name': 'isle', 'set': 'ashen'}]}
+        self.assertEqual(self.loads(files, manifest), 0)
+        # the set's own list is a table of the mod's own: no row numbers
+        numbered = dict(lists, rows=[dict(r, **{'$id': i + 1}) for i, r in enumerate(lists['rows'])])
+        self.refused(dict(files, **{'bdat/common/Litemlist-ashen.json': numbered}), 'its rows are numbered ("$id")',
+                     manifest=json.dumps(manifest))
+        # a whole placement file in the set's folder
+        self.refused_with({'gimmick/@ashen/arrangement_itempopdata.gimk': b'SPT '},
+                          'romfs/gimmick/@ashen/arrangement_itempopdata.gimk: a whole file in a region set; write its '
+                          'records as JSON in arrangement_itempopdata/', manifest=json.dumps(manifest))
 
     # ---- the other files
 
@@ -302,11 +354,13 @@ class ModStrict(unittest.TestCase):
         self.loads({'gimmick/world_info.bin.xpatch': file_patch.make(zones(), bytes(edited))})
 
     def test_whole_placement_files(self):
-        for folder in ('20000', '20240', '59999'):
-            self.refused({'gimmick/%s/arrangement_itempopdata.gimk' % folder: b'SPT '},
-                         'a whole file in a region set; write its records as JSON in arrangement_itempopdata/')
+        for folder in ('@ashen', '@a.b-c_d'):
+            self.refused_with({'gimmick/%s/arrangement_itempopdata.gimk' % folder: b'SPT '},
+                              'romfs/gimmick/%s/arrangement_itempopdata.gimk: a whole file in a region set; write its '
+                              'records as JSON in arrangement_itempopdata/' % folder)
         for folder in ('1501', '10000', '19999', '60000'):   # the game's zones
             self.loads({'gimmick/%s/arrangement_itempopdata.gimk' % folder: b'SPT '})
+        self.loads({'gimmick/@ashen/arrangement_itempopdata/points.json': {'records': []}})
 
     def test_an_added_enemy_by_number(self):
         self.refused({'gimmick/1501/arrangement_enemypopdata/e.json': {'groups': [

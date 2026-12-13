@@ -327,8 +327,9 @@ the game's grid and needs none.
 
 Field objects (collection points, treasure boxes, sounds, locations) load per region. A far region gets them from a
 **region set** of its own ([regions.md](regions.md), "Region sets"). Its entry in `mod.json` names the set (step 1:
-`"set": "ashen"`), and the set's files are in `romfs/gimmick/@ashen/`. The recomp gives the set a number no other mod has
-and serves the files under it; another mod may call its set `ashen` too.
+`"set": "ashen"`), and the set's files are in `romfs/gimmick/@ashen/`. The recomp gives the set a number no other mod
+has and serves the files under it; another mod may call its set `ashen` too. The set has no number in the mod: an
+`FLD_RegionSet` table or a `gimmick/<number>/` folder, as older mods number a set, leaves the mod out.
 
 Ashen Shoal's set holds five collection points. The game has no file for a set, so the mod ships only its records, as
 JSON in a folder named after the file, `romfs/gimmick/@ashen/arrangement_itempopdata/points.json`. The recomp puts them

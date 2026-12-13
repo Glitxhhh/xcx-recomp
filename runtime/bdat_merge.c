@@ -3438,13 +3438,17 @@ static const Tab *game_table(Strict *s, const char *key, uint32_t name) {
 }
 
 // A table named after a region by number, SEG_TerminalZone24 and its like (the last of REGION_TABLES, the region sets',
-// is not looked for: a set has no name of its own yet): its template, or NULL.
+// is set_table_name's): its template, or NULL.
 static const char *numbered_table(uint32_t name) {
     for (size_t t = 0; t + 1 < NUM_OF(REGION_TABLES); t++)
         for (uint32_t id = 24; id <= 255; id++)
             if (bdat_region_is_new(id) && name_with(REGION_TABLES[t], id) == name) return REGION_TABLES[t];
     return NULL;
 }
+// FLD_RegionSet<id>, which numbers a region's set: a set is named in mod.json, its files in gimmick/@<set>/.
+#define STRICT_SET_TABLE                                                                                               \
+    "a region set by number (FLD_RegionSet); write \"set\": \"<name>\" on its region in mod.json and put the set's "   \
+    "files in romfs/gimmick/@<name>/"
 static int set_table_name(uint32_t name) {
     for (uint32_t id = 0; id <= 255; id++)
         if (name_with(REGION_TABLES[NUM_OF(REGION_TABLES) - 1], id) == name) return 1;
@@ -3529,13 +3533,17 @@ static int strict_json_table(Strict *s, const char *key, const char *stem, const
     uint32_t hex, spelled = name;
     int hex8 = stem_hash(stem, &hex) && !tn, numbers = 0;
     if (hex8) name = hex;   // 8 hex digits are a table's hash (table_of), unless the game has none by it
+    if (set_table_name(name) || set_table_name(spelled)) {   // the game has no such table
+        snprintf(s->why, s->cap, STRICT_SET_TABLE);
+        return 1;
+    }
     for (size_t r = 0; r < rows->len && !numbers; r++) numbers = jget(rows->items[r], "$id", 3) != NULL;
     if (numbers && !own) {
         g = game_table(s, key, name);
         if (!g && hex8 && (g = game_table(s, key, spelled))) name = spelled;
         own = !g && tn && s->f[0].t;   // a name the game's file doesn't have: a new table
     }
-    if (numbers && own && !(at ? !strncmp(tn->s, "FLD_RegionSet@", 14) : set_table_name(name))) {
+    if (numbers && own) {
         snprintf(s->why, s->cap, "its rows are numbered (\"$id\"); leave \"$id\" out and give each row others point at a "
                  "\"$name\"");
         return 1;
@@ -3566,10 +3574,14 @@ static int strict_whole_file(Strict *s, const char *key, const uint8_t *data, si
     char r[300];
     if (!read_file(data, size, &f, r, sizeof r)) return 0;   // the merge leaves it out
     int bad = 0;
+    for (uint32_t j = 0; j < f.count && !bad; j++)
+        if (set_table_name(f.t[j].name)) {   // by its name alone: the game has no such table
+            snprintf(s->why, s->cap, STRICT_SET_TABLE " (a whole copy)");
+            bad = 1;
+        }
     for (uint32_t j = 0; j < f.count && !bad; j++) {
         const Tab *t = &f.t[j], *g = game_table(s, key, t->name);
         if (!s->f[0].t) break;   // the game's file can't be read: nothing to tell its rows by
-        if (!g && set_table_name(t->name)) continue;
         if (!g) {
             snprintf(s->why, s->cap, "adds table %08X in a whole copy; ship the table as JSON", t->name);
             bad = 1;

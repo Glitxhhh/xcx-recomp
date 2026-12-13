@@ -231,6 +231,18 @@ class ModIds(unittest.TestCase):
         for o in outs[1:]:   # the C engine and the script, byte for byte
             self.assertEqual(o, outs[0])
 
+    def test_a_sets_own_list_without_row_numbers(self):
+        # the item list of a set by name, as making-a-region-mod.md step 6 has it: rows without "$id", from 1
+        items = json.dumps({'table': 'Litemlist@set:ashen', 'schema': [{'name': '<0000001B>', 'type': 9},
+                                                                        {'name': '<0000001C>', 'type': 2}],
+                            'rows': [{'<0000001B>': '<99990002>', '<0000001C>': 27},
+                                     {'<0000001B>': '<99990003>', '<0000001C>': '@set:ashen'}]})
+        ids = {'x': [{'kind': 'set', 'name': 'ashen', 'number': 20005}]}
+        t, notes = self.merge(game(), [('x', None, {'items': items})], ids)
+        got = t[mm3(b'Litemlist20005')]
+        self.assertEqual((got.base, got.rows), (1, [(0x99990002, 27), (0x99990003, 20005)]))
+        self.assertFalse([n for n in notes if 'left out' in n or 'caveat' in n], notes)
+
     def test_a_name_no_mod_json_declares_leaves_its_table_out(self):
         w = game()[2]
         w.rows.append((0x99990001, 24, 2))

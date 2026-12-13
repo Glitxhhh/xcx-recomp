@@ -82,11 +82,11 @@ which the objects' loading and lookups use in place of any row of the game's, an
 
 - **The files**, in the mod's `romfs/gimmick/@<set>/` (`romfs/gimmick/@ashen/`), each optional:
   `arrangement_itempopdata.gimk` (collection points), `arrangement_tboxpopdata.gimk` (treasure boxes),
-  `arrangement_sepopdata.gimk` (sounds) and `arrangement_locationdata.gimk` (locations). Their layout is the game's.
-  They are looked for among the enabled mods' loose files; the log says so when a set has none. Instead of a whole
-  file a mod may give only its records, as JSON in a folder named after the file
-  (`gimmick/@<set>/arrangement_itempopdata/<any>.json`, [placement-files.md](placement-files.md)): they are put on an
-  empty file of that kind:
+  `arrangement_sepopdata.gimk` (sounds) and `arrangement_locationdata.gimk` (locations). A mod gives its records, as
+  JSON in a folder named after the file (`gimmick/@<set>/arrangement_itempopdata/<any>.json`,
+  [placement-files.md](placement-files.md)); a whole `.gimk` file there leaves the mod out ([mod-ids.md](mod-ids.md),
+  "Only names for what a mod adds"). The records are put on an empty file of that kind, and the log says so when a set
+  has none:
 
 ```json
 {
@@ -101,17 +101,16 @@ which the objects' loading and lookups use in place of any row of the game's, an
   the zone beside the label, so it doesn't depend on the region. A record without `zone` has the set's own number there:
   its list is a new table of the mod's, `"table": "Litemlist@set:ashen"`, with the columns of the game's lists
   (`Litemlist1501`) and a row per label ([making-a-region-mod.md](making-a-region-mod.md), step 6, has one). A record
-  with `zone` uses a row of that zone's list (`1501`: Primordia's). The labels of a whole `arrangement_itempopdata.gimk`
-  hold a zone number as they are, and no number is moved in a placement file: such a file can use the game's lists, and
-  points with the set's own list are JSON records.
+  with `zone` uses a row of that zone's list (`1501`: Primordia's).
 
-A mod may also number its set itself, as mods did before sets had names: a table `FLD_RegionSet<id>`
-(`"table": "FLD_RegionSet@region:<name>"`) of one row with the number in column 1 (an integer, 20000 to 59999), and the
-files in `romfs/gimmick/<number>/`. Two mods that pick the same number share the set, and their records for it are
-combined. A region whose `mod.json` entry names a set uses that one, whatever its table says. A number with no mod's
-files in its folder may be given to another mod's named set; the table's region then has no set, and the log says why.
-A whole `.gimk` file in such a folder is for a mod without a `mod.json` ([mod-ids.md](mod-ids.md), "Only names for
-what a mod adds").
+A mod without a `mod.json` may also number its set itself, as mods did before sets had names: a table
+`FLD_RegionSet<id>` of one row with the number in column 1 (an integer, 20000 to 59999), and the files in
+`romfs/gimmick/<number>/`, records as JSON or whole `.gimk` files, whose labels hold a zone number as they are. Two
+mods that pick the same number share the set, and their records for it are combined. A number with no mod's files in
+its folder may be given to another mod's named set; the table's region then has no set, and the log says why. A mod
+with a `mod.json` that has an `FLD_RegionSet` table (`FLD_RegionSet<id>` or `FLD_RegionSet@region:<name>`) or a folder
+`gimmick/<number>/` from 20000 to 59999 is left out whole, with a line that names the file and says to name the set
+([mod-ids.md](mod-ids.md), "Only names for what a mod adds"). The game's own zone folders are below 20000 and stay fine.
 
 ## Placing a region in the lists
 

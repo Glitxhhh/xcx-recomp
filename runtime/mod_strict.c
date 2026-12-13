@@ -14,7 +14,9 @@
 // - the region map (zone/zone0001.atr) as a whole copy or a file patch: cells of a region past the game's. Cells moved
 //   between the game's own regions are let through;
 // - the zone table (gimmick/world_info.bin) the same: rows past the game's, or one for a region past the game's;
-// - a whole placement file in a region set's folder: a set is a mod's own, and its records as JSON say everything it
+// - a region set by number: an FLD_RegionSet table (bdat_strict_file) or a gimmick/<number>/ folder (20000 to 59999;
+//   the game's zones are below). A set is named in mod.json and its files are in gimmick/@<set>/;
+// - a whole placement file in a named set's folder: a set is a mod's own, and its records as JSON say everything it
 //   can hold, with names for what the mod adds.
 // What a number means in a model, a script or the map isn't known, so those files aren't looked at (map pieces hold no
 // region ids).
@@ -145,13 +147,8 @@ static int ends(const char *s, const char *tail) {
     return n >= t && !strcmp(s + n - t, tail);
 }
 
-// gimmick/<a region set's number>/...
-static int in_set(const char *key) {
-    if (strncmp(key, "gimmick/", 8)) return 0;
-    char *e;
-    unsigned long v = isdigit((unsigned char)key[8]) ? strtoul(key + 8, &e, 10) : 0;
-    return v >= MOD_SET_FIRST && v <= MOD_SET_LAST && *e == '/';
-}
+// gimmick/@<a set's name>/...
+static int in_named_set(const char *key) { return !strncmp(key, "gimmick/@", 9) && strchr(key + 9, '/'); }
 
 typedef struct {
     Game game;
@@ -171,7 +168,13 @@ static void look(Walk *w) {
     int map = !strcmp(key, BDAT_RASTER_KEY) || !strcmp(key, BDAT_RASTER_KEY FILE_PATCH_EXT);
     int zones = !strcmp(key, "gimmick/world_info.bin") || !strcmp(key, "gimmick/world_info.bin" FILE_PATCH_EXT);
     char why[300] = "";
-    if (in_set(key) && ends(key, ".gimk")) {
+    const char *file;
+    uint32_t set = mod_set_of_key(key, &file);   // the folder of a set by number, as the mod loader tells one
+    if (set) {
+        snprintf(why, sizeof why, "a region set by number (gimmick/%u/); write \"set\": \"<name>\" on its region in "
+                 "mod.json and put the set's files in romfs/gimmick/@<name>/", set);
+        bad = 1;
+    } else if (in_named_set(key) && ends(key, ".gimk")) {
         size_t n = strlen(key) - 5;
         const char *slash = strrchr(key, '/');
         snprintf(why, sizeof why, "a whole file in a region set; write its records as JSON in %.*s/",
