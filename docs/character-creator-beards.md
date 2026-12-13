@@ -58,7 +58,7 @@ Which model is the player's is `runtime/player_model.c` (`player_model_is_player
 - Nothing points from a controller to its holder. Every holder record seen sits `0xb28` bytes into a 4 KiB page of the alias region, so a controller not known yet is looked for by reading that one word of each mapped page within 32 MiB of it (`mem_alias_runs` in `runtime/memory.c`, which holds the memory lock for a few thousand pages at a time and skips pages the game has not mapped).
 - Every holder a look finds is kept, the player's and the others', up to 256. A look keeps at most 64, two of them for the controller asked about wherever they come in address order, so a crowd of other models' holders cannot push its own out; a look that leaves holders out is logged. A full list is logged and starts again.
 - An answer from the list reads its holder again first: it must still hold that controller, the tag and the same request. A kept holder answers for 1 s after the look that found it; a question after that looks again.
-- Two holders for one controller, both in one look or one in a look and the other still holding in the list, answer nothing: that controller is not known and leaves the list. The game may free a model without clearing its holder, and a model built later at the same address gets a holder of its own, so neither is trusted. Within the second after its look a freed model's holder still answers.
+- Two holders for one controller that give different answers (one names the player's model, the other not), both in one look or one in a look and the other still holding in the list, answer nothing: that controller is not known and leaves the list. The game may free a model without clearing its holder, and a model built later at the same address gets a holder of its own, so neither is trusted. Two that agree answer: that is the player's model freed and built again at the same address, after a cutscene or an area load, which leaves two `myAvatar` holders. Within the second after its look a freed model's holder still answers.
 - A controller found not known is answered not known without another look for 100 ms. The list is asked first, so a holder another look found answers at once; one that appears with no other look is found at most 100 ms late.
 - The question is asked once per facial-hair loop, for a male avatar's controller only (flags `+0x2bc` & `0x1c` is `0xc`), and only while the player's record has a style. A model whose holder is not found keeps the game's look.
 
@@ -68,7 +68,7 @@ What was measured (Linux, the template save, NLA Commercial District, several bo
 |---|---|
 | Holder records found | 1 to 3 per boot, all avatars; NPC models have none |
 | Holder distance from its controller | read in the game: `+0x41718` (on foot, 0.26 MiB), `+0x811718` (8.1 MiB), `+0xc81318` (cockpit, 12.5 MiB). The farthest per run in the trace: 13.5 to 18.7 MiB (13,871 to 19,105 KiB) over 12 runs with picks at the NLA plaza and at the save's own spot, 7 on one machine and 5 on another, both Linux |
-| One look (32 MiB either side) | 6,000 to 12,000 mapped pages, 200 to 370 µs |
+| One look (32 MiB either side) | 6,000 to 13,000 mapped pages, 0.2 to 0.6 ms: 200 to 510 µs on a desktop (i7-12700K), 580 to 620 µs on a laptop (RTX 2070 Max-Q), the trace's look time over its looks per run |
 | Names seen | `myAvatar`, `cockpit_myAvatar` |
 
 A look reads 32 MiB on either side of the controller: the farthest holder moved by 5 MiB between runs, and 32 MiB leaves 13 MiB above the farthest seen.
@@ -76,6 +76,8 @@ A look reads 32 MiB on either side of the controller: the farthest holder moved 
 Evidence: `main` holds the string `myAvatar` once (`main+0x1787414`), passed to `main+0xfb4` from three places between `main+0xc3b34` and `main+0xc3d18`, and the format `cockpit_%s` (`main+0x177f33e`); the requests read in the game carry those names. The `0xb28` offset is measured only: every holder seen ended in it and named its controller, and the code that allocates holders was not read. A holder elsewhere is not found and that model keeps the game's look; the trace logs the farthest holder found, so a change shows.
 
 Limits: the dirty bit cannot rerun the facial-hair loop from inside it, so a model asked about before its holder exists stays unstyled until the game builds it again. A Skell's cockpit copy and the on-foot model each get their own look.
+
+Nothing ties a holder to its model: a freed model's holder that a look meets on its own (the new model's holder not written yet) still answers for the model now at its controller's address, and gets a fresh second.
 
 ## What the hooks cost
 
@@ -86,7 +88,7 @@ Limits: the dirty bit cannot rerun the facial-hair loop from inside it, so a mod
 | `HigeType` reader entry `main+0x5461e8` | each call of the reader | one compare of the return address |
 | Grid item loop, after two instructions per grid | while a Mustache or Beard grid is built | one call per item |
 | Pick handler, record loader | once per pick or apply | a record hash; no file access |
-| Component setter, field | as above, outside the creator | without picks for the player's record: the feature check (`feature_on`), `frame_step_ticks` and two atomic loads, and at most once per 30 ticks a record hash and a lookup under a lock (`side_find`). With them: one question per facial-hair loop of a male avatar: a bsearch and a 112-byte read when the model's holder was found in the last second; else a scan of 16 entries, and one look (200 to 370 µs) unless the model was found not known in the last 100 ms |
+| Component setter, field | as above, outside the creator | without picks for the player's record: the feature check (`feature_on`), `frame_step_ticks` and two atomic loads, and at most once per 30 ticks a record hash and a lookup under a lock (`side_find`). With them: one question per facial-hair loop of a male avatar: a bsearch and a 112-byte read when the model's holder was found in the last second; else a scan of 16 entries, and one look (0.2 to 0.6 ms) unless the model was found not known in the last 100 ms |
 | Creator UI update `main+0x768d50` (`runtime/creator_ui.c` calls `avatar_beard_tick`) | each frame while the creator is up; never otherwise, since it is the creator's own update | without the mod: two atomic loads and a compare. With it: about twenty loads, and the picks file's write a second after a change |
 | Each present (`runtime/boot.c` `rt_frame_presented` calls `avatar_beard_present`) | every frame | one atomic load; the picks file's write once, at the first present after the creator closed with a change not written |
 

@@ -588,7 +588,7 @@ static void trace_calls(void) {
     rt_log("avatar beard: in the last %u ticks: %u facial-hair loops, %u component sets (%u on the creator's avatar, %u on the player's, %llu us), %u record keys",
            now - calls.since, calls.loops, calls.components, calls.creator, calls.field, (unsigned long long)(calls.ns / 1000), calls.keys);
     PlayerModelCounts m = player_model_counts();
-    rt_log("avatar beard: player model: %u questions, %u looks, %u not known again without a look (%u us, %u pages, %u request reads, holders up to %u KiB from their controller, %u controllers with two holders); %u holders kept, %u of them the player's",
+    rt_log("avatar beard: player model: %u questions, %u looks, %u not known again without a look (%u us, %u pages, %u request reads, holders up to %u KiB from their controller, %u controllers with two holders that disagree); %u holders kept, %u of them the player's",
            m.questions, m.looks, m.unknowns, m.look_us, m.pages, m.reads, m.far_kib, m.clashes, m.holders, m.players);
     calls.components = calls.creator = calls.field = calls.loops = calls.keys = 0;
     calls.ns = 0;

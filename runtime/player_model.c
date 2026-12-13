@@ -13,9 +13,12 @@
 //
 // Every holder found is kept, the player's and the others', sorted by controller, and is read again before it answers
 // (it still holds that controller and the same request: a model built later at the same address has a holder of its
-// own). A model the game frees without clearing its holder would leave that holder answering for a model built later
-// at the same address, so a kept holder answers only for LIST_KEEP_NS after the look that found it, and two holders
-// for one controller answer nothing (drop_clashes).
+// own). A model the game frees without clearing its holder leaves that holder naming the controller, so a kept holder
+// answers only for LIST_KEEP_NS after the look that found it, and two holders for one controller that give different
+// answers answer nothing (drop_clashes). Two that agree answer: the game frees the player's model and builds it again
+// at the same address after a cutscene or an area load, which leaves two "myAvatar" holders. Nothing ties a holder to
+// its model, so a freed model's holder that a look meets on its own (the new model's holder not written yet) still
+// answers, and gets a fresh LIST_KEEP_NS.
 #include "player_model.h"
 #include "host.h"
 #include "platform/platform.h"
@@ -40,15 +43,15 @@
 #define HOLDERS_MAX 256                    // holder records the list keeps
 // How long a kept holder answers before a question about its controller looks again. A model built at a freed model's
 // address and asked about later than this after the old holder was found gets a look, which meets the old holder and
-// the new one together (drop_clashes); within it the old holder still answers. A look costs 0.2 to 0.6 ms, and in the
-// field the questions came 3 or 4 a run of about a minute, each from a model being set up
-// (docs/character-creator-beards.md).
+// the new one together (drop_clashes); within it the old holder still answers. A look costs 0.2 to 0.6 ms (measured on
+// two machines: 200 to 510 us on one, 580 to 620 us on the other), and in the field the questions came 3 or 4 a run of
+// about a minute, each from a model being set up (docs/character-creator-beards.md).
 #define LIST_KEEP_NS 1000000000ull
 // How long a controller found not known is answered not known without another look: 100 ms, six 60 Hz ticks. A male
 // avatar model with no holder near it (a cutscene's copy of the avatar, a holder past NEAR_BYTES) asks again at each of
-// its facial-hair loops, and without this each question is a look (0.2 to 0.6 ms). It holds back no real answer: the
-// list is asked first, so a holder another look found answers at once, and a holder that appears with no other look
-// is found at most 100 ms late. Only not known is kept here; a YES or NO answers from the list as before.
+// its facial-hair loops, and without this each question is a look (0.2 to 0.6 ms, as above). It holds back no real
+// answer: the list is asked first, so a holder another look found answers at once, and a holder that appears with no
+// other look is found at most 100 ms late. Only not known is kept here; a YES or NO answers from the list as before.
 #define UNKNOWN_KEEP_NS 100000000ull
 #define UNKNOWNS 16                        // controllers kept as not known, the oldest replaced first
 
@@ -130,15 +133,18 @@ static int look(uint64_t ctl, Holder *out, uint64_t now) {
 static int lookup(uint64_t ctl, Holder *out);
 static int holder_holds(const Holder *h);
 
-// Leaves out of a look's holders every controller that has two: two in the look, or one in the look and another, still
-// holding it, in the list. One of the two is left from a model the game freed without clearing its holder and nothing
-// tells which, so that controller is not known (clash[] gets it, for add to drop from the list). Returns the rest.
+// Leaves out of a look's holders every controller that has two that give different answers (one names the player's
+// model, the other not): two in the look, or one in the look and another, still holding it, in the list. One of the two
+// is left from a model the game freed without clearing its holder and nothing tells which, so that controller is not
+// known (clash[] gets it, for add to drop from the list). Two that agree give the same answer whichever is the live
+// one: the first of them in the look is kept, and it replaces the list's entry in add. Returns the rest.
 static int drop_clashes(Holder *h, int n, uint64_t *clash, int *nc) {
     *nc = 0;
     for (int i = 0; i < n; i++) {
         Holder old;
-        int two = lookup(h[i].ctl, &old) && old.holder != h[i].holder && holder_holds(&old);
-        for (int j = 0; j < n && !two; j++) two = j != i && h[j].ctl == h[i].ctl;
+        int two = lookup(h[i].ctl, &old) && old.holder != h[i].holder && old.players != h[i].players
+                  && holder_holds(&old);
+        for (int j = 0; j < n && !two; j++) two = j != i && h[j].ctl == h[i].ctl && h[j].players != h[i].players;
         int seen = 0;
         for (int c = 0; c < *nc; c++) seen |= clash[c] == h[i].ctl;
         if (two && !seen) clash[(*nc)++] = h[i].ctl;
@@ -147,6 +153,7 @@ static int drop_clashes(Holder *h, int n, uint64_t *clash, int *nc) {
     for (int i = 0; i < n; i++) {
         int out = 0;
         for (int c = 0; c < *nc; c++) out |= clash[c] == h[i].ctl;
+        for (int j = 0; j < k && !out; j++) out = h[j].ctl == h[i].ctl;   // a second holder that agrees
         if (!out) h[k++] = h[i];
     }
     return k;
@@ -235,7 +242,9 @@ int player_model_is_players(uint64_t ctl) {
     count(&counts.clashes, (uint32_t)nc);
     count(&counts.looks, 1);
     count(&counts.look_us, (uint32_t)((plat_now_ns() - t0) / 1000));
-    if (lookup(ctl, &h) && holder_holds(&h)) return h.players;
+    // Only an entry this look found (or a later one) answers: an entry from another controller's older look was too old
+    // for the first question above, and this look did not find its holder again.
+    if (lookup(ctl, &h) && h.found >= t0 && holder_holds(&h)) return h.players;
     unknown_keep(ctl, t0);
     return PLAYER_MODEL_UNKNOWN;
 }

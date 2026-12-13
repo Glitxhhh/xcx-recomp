@@ -237,6 +237,46 @@ int main(void) {
     c = player_model_counts();
     CHECK(c.looks == 0 && c.unknowns == 0, "kept answers: %u looks, %u without a look", c.looks, c.unknowns);
 
+    // The player's model freed without clearing its holder and built again at the same address for the player, as after
+    // a cutscene or an area load: two "myAvatar" holders for one controller, the old one kept in the list and a new one.
+    // They give the same answer, so it answers. (The freed model's two holders from above are cleared first, so the
+    // looks below meet no other controller with two holders.)
+    unhold(BASE + 15 * MIB);
+    unhold(BASE + 16 * MIB);
+    now_ns += 10000 * MS;
+    uint64_t rebuilt = BASE + 44 * MIB + 0x10;
+    holder(BASE + 45 * MIB, rebuilt, request("myAvatar", VTBL));
+    CHECK(ask(rebuilt) == PLAYER_MODEL_YES, "the player's model before it is built again: not the player's");
+    holder(BASE + 43 * MIB, rebuilt, request("myAvatar", VTBL));   // the old holder at 45 MiB is left as it was
+    now_ns += 1001 * MS;
+    player_model_counts();
+    CHECK(ask(rebuilt) == PLAYER_MODEL_YES, "two holders that both name the player's model: not the player's");
+    c = player_model_counts();
+    CHECK(c.looks == 1 && c.clashes == 0, "two holders that agree: %u looks, %u controllers with two that differ", c.looks, c.clashes);
+    CHECK(ask(rebuilt) == PLAYER_MODEL_YES, "two holders that agree, asked again: not the player's");
+
+    // The same with both holders met for the first time in one look.
+    now_ns += 10000 * MS;
+    uint64_t twice = BASE + 46 * MIB + 0x10;
+    holder(BASE + 47 * MIB, twice, request("myAvatar", VTBL));
+    holder(BASE + 48 * MIB + 0x5000, twice, request("myAvatar", VTBL));
+    player_model_counts();
+    CHECK(ask(twice) == PLAYER_MODEL_YES, "two holders that agree in one look: not the player's");
+    c = player_model_counts();
+    CHECK(c.looks == 1 && c.clashes == 0, "two holders that agree in one look: %u looks, %u controllers with two that differ", c.looks, c.clashes);
+
+    // An entry another controller's look found, older than LIST_KEEP_NS, does not answer after a look that does not
+    // find its holder again (here: the holder is out of reach from its own controller, 33 MiB below it). The finder's
+    // look starts above the crowd of 70 holders, which would fill it.
+    now_ns += 10000 * MS;
+    uint64_t remote = BASE + 71 * MIB + 0x10, finder = BASE + 42 * MIB + 0x20;
+    holder(BASE + 38 * MIB, remote, request("myAvatar", VTBL));
+    holder(BASE + 42 * MIB, finder, request("presetpc0016", VTBL));
+    CHECK(ask(finder) == PLAYER_MODEL_NO, "the model whose look finds the far holder: answered wrong");
+    CHECK(ask(remote) == PLAYER_MODEL_YES, "a far holder found by another look, within its second: not the player's");
+    now_ns += 1001 * MS;
+    CHECK(ask(remote) == PLAYER_MODEL_UNKNOWN, "a far holder found by another look more than a second ago: answered");
+
     printf("%s player_model: %d failures\n", failures ? "FAIL" : "ok", failures);
     return failures != 0;
 }
