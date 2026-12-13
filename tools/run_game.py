@@ -222,6 +222,19 @@ def empty_run_folder(out):
 SAVE_DIRS = ('save', 'save-tx', 'save-backup')   # where a profile keeps saves (and their in-flight copies)
 
 
+def account_save_name(prof):
+    """The save folder the game makes for the profile's account: its 16-byte id read as two little-endian 64-bit
+    numbers, the second first, in hex (runtime/fs_host.c storage_init)."""
+    try:
+        raw = (prof / 'account.uid').read_bytes()
+    except OSError as e:
+        sys.exit(f'run_game: the profile has no save folder and no account to name one: {e}')
+    if len(raw) != 16:
+        sys.exit(f'run_game: {prof / "account.uid"} is {len(raw)} bytes, not 16')
+    lo, hi = int.from_bytes(raw[:8], 'little'), int.from_bytes(raw[8:], 'little')
+    return f'{hi:016x}{lo:016x}'
+
+
 def profile_copy(dest, save, source=PROFILE, no_save=False):
     if dest.exists():
         shutil.rmtree(dest)
@@ -231,10 +244,16 @@ def profile_copy(dest, save, source=PROFILE, no_save=False):
             shutil.rmtree(dest / d, ignore_errors=True)
         return
     if save:
-        users = [d for d in (dest / 'save').iterdir() if d.is_dir()]
+        # a commit the source profile left half done (save-tx/new + new-ready) would be put over the swapped-in save
+        # when the game starts; the game makes save-tx again
+        shutil.rmtree(dest / 'save-tx', ignore_errors=True)
+        root = dest / 'save'
+        users = [d for d in root.iterdir() if d.is_dir()] if root.is_dir() else []
+        if not users:   # a profile that never saved (only its account): the folder the game would make
+            users = [root / account_save_name(dest)]
         if len(users) != 1:
-            sys.exit(f'run_game: expected one save directory in {dest / "save"}, found {len(users)}')
-        shutil.rmtree(users[0])
+            sys.exit(f'run_game: expected one save directory in {root}, found {len(users)}')
+        shutil.rmtree(users[0], ignore_errors=True)
         with hold_state(save):   # never while a run puts a new copy of that state in place
             shutil.copytree(SAVES / save, users[0])
 
