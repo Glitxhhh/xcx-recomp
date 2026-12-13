@@ -40,6 +40,15 @@ static ImGuiKey key_of(SDL_Scancode sc) {
     }
 }
 
+// A key event for the menu. Dear ImGui takes Ctrl and Shift from ImGuiMod_* key events only (the ImGuiKey_LeftCtrl event
+// does not set them), so the modifiers go with every key from SDL's own state: Ctrl+V pastes and Shift+arrow selects,
+// and Ctrl stays held when one of the two Ctrl keys is let go while the other is down.
+static void send_key(const SDL_Event *e) {
+    menu_event_key(ImGuiMod_Ctrl, (e->key.mod & SDL_KMOD_CTRL) != 0);
+    menu_event_key(ImGuiMod_Shift, (e->key.mod & SDL_KMOD_SHIFT) != 0);
+    if (ImGuiKey k = key_of(e->key.scancode)) menu_event_key(k, e->type == SDL_EVENT_KEY_DOWN);
+}
+
 extern "C" void menu_sdl_event(const SDL_Event *e) {
     float d = (float)gfx_window_sdl_density();
     bool text = menu_text_active(), ui = text || menu_is_open();   // ui: the mouse goes to the menu or the entry
@@ -49,7 +58,7 @@ extern "C" void menu_sdl_event(const SDL_Event *e) {
             return;
         }
         if (e->type == SDL_EVENT_KEY_DOWN || e->type == SDL_EVENT_KEY_UP) {
-            if (ImGuiKey k = key_of(e->key.scancode)) menu_event_key(k, e->type == SDL_EVENT_KEY_DOWN);
+            send_key(e);
             return;
         }
     }
@@ -69,7 +78,7 @@ extern "C" void menu_sdl_event(const SDL_Event *e) {
         [[fallthrough]];
     case SDL_EVENT_KEY_UP:
         if (!menu_is_open()) return;
-        if (ImGuiKey k = key_of(e->key.scancode)) menu_event_key(k, e->type == SDL_EVENT_KEY_DOWN);
+        send_key(e);
         return;
     case SDL_EVENT_MOUSE_MOTION:
         if (ui) menu_event_mouse_pos(e->motion.x * d, e->motion.y * d);
