@@ -334,6 +334,12 @@ int main(int argc, char **argv) {
             }
         } else if (!strcmp(cmd, "fps") && sscanf(line, "%*s %lu", &u1) == 1 && u1) {
             step_ns = 1000000000ull / u1;
+        } else if (!strcmp(cmd, "labels") && sscanf(line, "%*s %127s", a) == 1) {   // as the merge takes them
+            int n = 0;
+            BdatId *ids = mod_ids_of(a, &n);
+            for (int i = 0; i < n; i++)
+                if (ids[i].label[0]) printf("label %s %s %d\n", ids[i].name, ids[i].label, ids[i].label_taken);
+            free(ids);
         } else if (!strcmp(cmd, "site") && sscanf(line, "%*s %lu %127s", &u1, a) == 2) {
             unsigned v[3];
             if (u1 <= MOD_SITE_LAST && sscanf(line, "%*s %*u %u %u %u", &v[0], &v[1], &v[2]) == 3)
