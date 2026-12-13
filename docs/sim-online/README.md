@@ -17,6 +17,9 @@ over real weeks, shown in the game's own Player List, with an hourly squad task 
 mode row decides who serves each Online option, so a co-op add-on can take over any of them. More parts follow,
 each with its own pages.
 
+![The game's squad screen with the squad choices.](../images/sim-online-squad.webp)
+*The squad screen*
+
 ## Pages
 
 | Page | For | What it covers |
