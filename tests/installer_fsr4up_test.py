@@ -175,9 +175,9 @@ class BuildFailureTest(unittest.TestCase):
 
 
 @unittest.skipUnless(all(p.exists() for p in (AMD_DLL, ARCHIVE, CXX, SYSROOT, VK_INCLUDE)),
-                     "the release toolchain (toolchain/release-work: tools/make_release_linux.py makes it) or "
-                     "the pinned inputs are absent (toolchain/release-dl: AMD's upscaler DLL, installer/steps.py "
-                     "FFX_PINS, and fsr4up-vk's archive, installer/fsr4up.py FSR4UP_URL, named as fetched)")
+                     'the release toolchain (toolchain/release-work: tools/make_release_linux.py makes it) or '
+                     'the pinned inputs are absent (toolchain/release-dl: the AMD upscaler DLL of installer/steps.py '
+                     'FFX_PINS and the fsr4up-vk archive of installer/fsr4up.py FSR4UP_URL, named as fetched)')
 class RealBuildTest(unittest.TestCase):
     def test_build_exports_the_ffx_api_and_needs_glibc_alone(self):
         self.check_build(CXX, SYSROOT, VK_INCLUDE, Path(sys.executable))

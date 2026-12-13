@@ -469,7 +469,10 @@ class FfxTest(unittest.TestCase):
             with self.subTest(windows=windows):
                 self.dest = Path(self.tmp.name) / f'installed-{windows}'
                 self.run_ffx(windows=windows)
-                (self.dest / self.steps.Ffx().files()[0] if not windows else self.dest / self.loader).unlink()
+                # the system this subtest simulates, not the host's: a Windows runner would name the DLLs
+                with self.mock.patch.object(self.steps, 'ffx_windows', lambda: windows):
+                    name = self.steps.Ffx().files()[0]
+                (self.dest / name).unlink()
                 r = self.run_ffx(windows=windows, game_running=True)
                 self.assertEqual((r.result, r.errors), ('failed', ['compile.exe_in_use']))
 
