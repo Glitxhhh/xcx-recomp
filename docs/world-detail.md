@@ -24,6 +24,12 @@ the measurements, are in the Steam Deck guide: [step 4](steam-deck.md#recommende
 Grass pops in close to the character because each grass layer loads only within a fixed range of the camera: 10 to
 90 m depending on the layer, most of them 60 to 80 m (in Primordia's fields). Grass distance multiplies those ranges by 1.5, 2 or 3.
 
+![Grass around the character at the game's own grass distance.](images/world-detail-grass-1.webp)
+*Grass distance Original (1x)*
+
+![The same view with grass loaded much farther out.](images/world-detail-grass-3.webp)
+*Grass distance 3x*
+
 How it works (`runtime/grass.c`, patch sets `grass` and `grasspool` in `recomp/patches-upd.txt`, which lists each
 site and the registers it writes):
 
@@ -58,6 +64,12 @@ Trees, bushes, rocks and other map objects switch from a low-detail to a detaile
 from under 5 m to about 50 m. Object detail range adds the same number of meters to every one of those distances, so
 the detailed models show from further away. Added meters move every object by the same amount, where a multiplier
 would leave the shortest ones short.
+
+![Talon Rock with objects at the game's own detail range.](images/world-detail-objects-0.webp)
+*Object detail range Original, Talon Rock*
+
+![The same view of Talon Rock with detailed models showing from far away.](images/world-detail-objects-1000.webp)
+*Object detail range +1000 m, same view*
 
 How it works (`runtime/objlod.c`, no code patched):
 
@@ -94,6 +106,12 @@ range as set. Auto takes each frame's busy time (its interval minus the time it 
 
 How far from the player the crowd people (the walkers in New Los Angeles) appear and fade out: 1.5, 2, 3 or 4 times
 the game's distances, which are about 25 m in New Los Angeles.
+
+![A Commercial District street with no walkers on it.](images/world-detail-crowd-1.webp)
+*Crowd distance Original (1x): the Commercial District street, nobody walking*
+
+![The same street with walkers on the sidewalk and down the street.](images/world-detail-crowd-4.webp)
+*Crowd distance 4x: walkers on the sidewalk and down the street*
 
 How it works (`runtime/crowd.c`, patch set `crowd`):
 

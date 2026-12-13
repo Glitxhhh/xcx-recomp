@@ -542,6 +542,12 @@ What to look at after a start:
   (X), its page in the Survey Reward List, its points, its checkbox in the Enemy Index filter, and the Cinder Evello on
   Primordia: once defeated, its Index entry lists it under Ashen Shoal.
 
+![The party walking onto Ashen Shoal, its landmark's name on screen.](images/region-mod-discovered.webp)
+*Walking onto Ashen Shoal, at its landmark*
+
+![The map screen showing the example region.](images/region-mod-map.webp)
+*The region on the map screen*
+
 ## Cost
 
 The mod's files cost what each feature's doc says, mostly once at start-up: the hand-out of numbers (a few
