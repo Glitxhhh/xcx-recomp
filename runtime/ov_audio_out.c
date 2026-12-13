@@ -10,7 +10,6 @@
 // default. The AudioOut object itself is only a key here.
 #include <SDL3/SDL.h>
 #include <math.h>
-#include <stdatomic.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -28,7 +27,7 @@ enum { STATE_STARTED = 0, STATE_STOPPED = 1 };
 typedef struct { uint64_t buf, end; } Queued;   // end: total bytes appended once this buffer's data is in
 typedef struct {
     uint64_t guest, event;   // event: the SystemEvent of the overloads that take one, signalled on release; 0 if none
-    uint32_t channels, state;
+    uint32_t channels, state, gen;   // gen: the device generation it was opened in (settle_channels)
     float volume;
     SDL_AudioStream *stream;
     uint64_t appended, consumed_at_stop, start_ns;   // byte counts; start_ns: the device-less clock
@@ -41,7 +40,9 @@ static Out outs[OUT_MAX];
 static PlatMutex lock = PLAT_MUTEX_INIT;
 static int sdl_ready = -1;
 static int suspended;   // audio_out_suspend: out of focus, every started stream is paused
+static uint32_t device_gen;   // bumped when the reported channel count changes while the game runs
 
+static uint64_t setting_check(void);
 static uint64_t now_ns(void) { return plat_now_ns(); }
 
 static Out *find(uint64_t guest) {
@@ -87,19 +88,33 @@ static uint32_t open_out(Cpu *c, uint64_t guest, uint64_t event, const uint8_t *
     if (channels != 1 && channels != 2 && channels != 6) rt_fatal("audout: %u channels", channels);
     if (event) kern_bind_system_event(c, event, 1);
     plat_mutex_lock(&lock);
-    Out *o = find(guest);
-    if (!o) o = find(0);
+    // After a device notification the game opens its AudioOut again without closing the old one, at the same address
+    // or a new one. XCX has a single AudioOut, so every Out from an earlier device generation is retired here: its
+    // slot is freed and its stream destroyed (after the unlock, as in ov_close). Unbinding the callback first keeps a
+    // pull already under way off the slot's new contents.
+    SDL_AudioStream *stale[OUT_MAX];
+    int nstale = 0;
+    for (int i = 0; i < OUT_MAX; i++) {
+        Out *x = &outs[i];
+        if (!x->guest || (x->guest != guest && x->gen == device_gen)) continue;
+        if (x->stream) SDL_SetAudioStreamGetCallback(x->stream, NULL, NULL), stale[nstale++] = x->stream;
+        memset(x, 0, sizeof *x);
+    }
+    Out *o = find(0);
     if (!o) rt_fatal("audout: more than %d AudioOuts open", OUT_MAX);
     if (sdl_ready < 0) sdl_ready = SDL_InitSubSystem(SDL_INIT_AUDIO) ? 1 : 0;
-    *o = (Out){.guest = guest, .event = event, .channels = channels, .state = STATE_STOPPED, .volume = 1.0f};
+    *o = (Out){.guest = guest, .event = event, .channels = channels, .state = STATE_STOPPED, .gen = device_gen,
+               .volume = 1.0f};
     if (sdl_ready) {
         SDL_AudioSpec spec = {SDL_AUDIO_S16LE, channels, RATE};
         o->stream = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, NULL, NULL);
         if (o->stream) SDL_SetAudioStreamGetCallback(o->stream, device_pull, o);
     }
     plat_mutex_unlock(&lock);
-    rt_log("audout: opened %#llx, %u channels at %d Hz, %s", (unsigned long long)guest, channels, RATE,
-           o->stream ? "on the default device" : "without a device (timed)");
+    for (int i = 0; i < nstale; i++) SDL_DestroyAudioStream(stale[i]);
+    rt_log("audout: opened %#llx (event %#llx), %u channels at %d Hz, %s%s", (unsigned long long)guest,
+           (unsigned long long)event, channels, RATE, o->stream ? "on the default device" : "without a device (timed)",
+           nstale ? ", in place of the one opened before the speaker setup changed" : "");
     return 0;
 }
 
@@ -212,6 +227,7 @@ static void ov_append(Cpu *c) {
     uint64_t size = LD64(buf + 0x18);
     plat_mutex_lock(&lock);
     Out *o = need(c, "AppendAudioOutBuffer");
+    uint64_t notify = setting_check();
     int ok = o->nq < QUEUE_MAX;
     if (ok) {
         size -= size % frame_bytes(o);
@@ -224,6 +240,7 @@ static void ov_append(Cpu *c) {
         o->q[o->nq++] = (Queued){buf, o->appended};
     }
     plat_mutex_unlock(&lock);
+    if (notify) kern_signal_system_event(notify);
     ret_x(c, (uint64_t)ok);
 }
 
@@ -301,7 +318,7 @@ static void ov_set_volume(Cpu *c) {
     plat_mutex_unlock(&lock);
 }
 
-// ---- the output device as the game sees it: one TV output that never changes, stereo or 5.1
+// ---- the output device as the game sees it: one TV output, stereo or 5.1
 // (audio_out_device_channels)
 #define DEVICE_NAME "AudioTvOutput"
 // Result GetActiveAudioDeviceName(AudioDeviceName *out): 256 bytes
@@ -310,46 +327,79 @@ static void ov_device_name(Cpu *c) {
     if (out) memset(out, 0, 256), memcpy(out, DEVICE_NAME, sizeof DEVICE_NAME);
     ret_x(c, 0);
 }
-// XCX_SPEAKER_SETUP (the Sound tab's Speaker setup): the channel count the output device reports, decided once a run.
-// stereo gives 2; 5.1 gives 6; auto gives 6 when the default playback device has at least six channels (a 5.1 or 7.1
-// speaker setup; SDL places 5.1 on 7.1) and 2 otherwise; any other value gives 2, with a log line. The game asks for it
-// before it opens its AudioOut and then mixes for that many channels (FL FR C LFE RL RR, SDL's 5.1 order). The
-// renderer's IAudioDevice (audio_mixer.c) reports the same count.
-int audio_out_device_channels(void) {
-    static _Atomic int decided;
-    int n = atomic_load(&decided);
-    if (n) return n;
-    plat_mutex_lock(&lock);
-    n = atomic_load(&decided);
-    if (!n) {
-        const char *want = cfg_value("XCX_SPEAKER_SETUP");
-        if (!strcmp(want, "5.1")) n = 6;
-        else if (!strcmp(want, "auto")) {
-            if (sdl_ready < 0) sdl_ready = SDL_InitSubSystem(SDL_INIT_AUDIO) ? 1 : 0;
-            SDL_AudioSpec dev = {0};
-            if (sdl_ready && SDL_GetAudioDeviceFormat(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &dev, NULL)) {
-                n = dev.channels >= 6 ? 6 : 2;
+// XCX_SPEAKER_SETUP (the Sound tab's Speaker setup): the channel count the output device reports. stereo gives 2; 5.1
+// gives 6; auto gives 6 when the default playback device has at least six channels (a 5.1 or 7.1 speaker setup; SDL
+// places 5.1 on 7.1) and 2 otherwise; any other value gives 2, with a log line. The game asks for it before it opens its
+// AudioOut and then mixes for that many channels (FL FR C LFE RL RR, SDL's 5.1 order). The renderer's IAudioDevice
+// (audio_mixer.c) reports the same count. Called with `lock` held.
+static int decide_channels(void) {
+    const char *want = cfg_value("XCX_SPEAKER_SETUP");
+    if (!strcmp(want, "5.1")) return 6;
+    if (!strcmp(want, "auto")) {
+        if (sdl_ready < 0) sdl_ready = SDL_InitSubSystem(SDL_INIT_AUDIO) ? 1 : 0;
+        SDL_AudioSpec dev = {0};
+        if (sdl_ready && SDL_GetAudioDeviceFormat(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &dev, NULL)) {
+            static int told_channels;
+            if (dev.channels != told_channels)
                 rt_log("audout: speaker_setup auto: the default device has %d channels, so %s", dev.channels,
-                       n == 6 ? "5.1" : "stereo");
-            } else {
-                n = 2;
-                rt_log("audout: speaker_setup auto: no default device format (%s), so stereo", SDL_GetError());
-            }
-        } else {
-            n = 2;
-            if (strcmp(want, "stereo")) rt_log("audout: speaker_setup=%s is not stereo, 5.1 or auto: stereo", want);
+                       dev.channels >= 6 ? "5.1" : "stereo");
+            told_channels = dev.channels;
+            return dev.channels >= 6 ? 6 : 2;
         }
-        rt_log("audout: the output device reports %d channels to the game", n);
-        atomic_store(&decided, n);
+        static int told;
+        if (!told++) rt_log("audout: speaker_setup auto: no default device format (%s), so stereo", SDL_GetError());
+        return 2;
     }
+    static char told_value[32];
+    if (strcmp(want, "stereo") && strncmp(told_value, want, sizeof told_value - 1)) {
+        snprintf(told_value, sizeof told_value, "%s", want);
+        rt_log("audout: speaker_setup=%s is not stereo, 5.1 or auto: stereo", want);
+    }
+    return 2;
+}
+
+// The count as last reported, settled again when the settings change (cfg_version). A change while the game runs fires
+// the device notification the game took (AcquireAudioDeviceNotificationForOutput), as a console does when it is docked
+// or undocked: the game asks the count again and opens its AudioOut again with it (open_out retires the old one).
+// Called with `lock` held; returns the event to signal after the unlock, or 0.
+static int reported;
+static unsigned reported_ver = ~0u;
+static uint64_t notify_ev;   // the game's device notification event, 0 until it takes one
+static uint64_t settle_channels(void) {
+    unsigned ver = cfg_version();
+    if (ver == reported_ver) return 0;
+    reported_ver = ver;
+    int n = decide_channels();
+    if (n == reported) return 0;
+    int was = reported;
+    reported = n;
+    rt_log("audout: the output device reports %d channels to the game", n);
+    if (!was) return 0;
+    device_gen++;
+    return notify_ev;
+}
+int audio_out_device_channels(void) {
+    plat_mutex_lock(&lock);
+    uint64_t ev = settle_channels();
+    int n = reported;
     plat_mutex_unlock(&lock);
+    if (ev) kern_signal_system_event(ev);
     return n;
+}
+// From ov_append, the game's audio thread, with `lock` held, a few hundred times a second: a cheap check that picks up
+// a settings change. Returns the event to signal after the unlock, or 0.
+static uint64_t setting_check(void) {
+    return reported && cfg_version() != reported_ver ? settle_channels() : 0;
 }
 // int GetActiveAudioDeviceChannelCountForOutput()
 static void ov_device_channels(Cpu *c) { ret_x(c, (uint64_t)audio_out_device_channels()); }
-// Result AcquireAudioDeviceNotificationForOutput(os::SystemEvent *): an event that never fires
+// Result AcquireAudioDeviceNotificationForOutput(os::SystemEvent *): fired when the speaker setup changes (settle_channels)
 static void ov_device_notification(Cpu *c) {
-    kern_bind_system_event(c, arg_x(c, 0), 1);
+    uint64_t ev = arg_x(c, 0);   // before the bind: its guest calls overwrite the argument registers
+    kern_bind_system_event(c, ev, 1);
+    plat_mutex_lock(&lock);
+    notify_ev = ev;
+    plat_mutex_unlock(&lock);
     ret_x(c, 0);
 }
 

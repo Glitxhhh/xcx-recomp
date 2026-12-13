@@ -2,7 +2,7 @@
 
 Xenoblade X mixes its sound for the speakers the console reports: stereo, or 5.1 on a console connected to a 5.1
 system. **Speaker setup** sets which of the two the game hears from the PC. It is a row on the F1 menu's Sound tab and the
-`[audio]` section of `xcx.ini`, and it takes effect at the next start, since the game opens its sound output once.
+`[audio]` section of `xcx.ini`, and a change takes effect at once, while the game runs.
 
 | Row | Key | Values | Default |
 |---|---|---|---|
@@ -22,12 +22,20 @@ The game asks the audio system how many channels the output device has before it
 that output with that many channels and mixes for them. The answer comes from this row; the output itself is an SDL
 audio stream with the same channel count, which SDL hands to the system's device.
 
+When the row changes while the game runs, the recomp fires the game's audio device notification, the event a console
+fires when it is docked or undocked. The game then asks for the channel count again and opens its sound output again
+with the new count, and the old output is closed.
+
 ## Cost and limits
 
 - No cost: the game mixes 5.1 itself, as on a console; the PC only passes the six channels on.
 - There is no 7.1 mix: the game writes six channels, and a 7.1 system receives them in SDL's 5.1 layout.
 - With *5.1* on headphones or stereo speakers, the system folds the six channels down to two. That is not
   the game's own stereo mix, so *Stereo* is the better choice there.
+- A change while the game runs reopens the sound output, so sound already queued is cut off: a short break, as when
+  a console is docked or undocked.
+- *Automatic* reads the system's speaker setup at start and when a setting changes, not when the system's device
+  changes (a headset plugged in, for example).
 - The game decides what goes where. In the field it mostly uses the front and rear pairs; the center and LFE carry
   sound in some scenes only.
 - `trace = audio` (or `XCX_TRACE=audio`) logs the level of each channel the game writes every 5 seconds, before the
