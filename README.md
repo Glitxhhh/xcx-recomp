@@ -60,6 +60,36 @@ Bug reports and crash reports carry the game state as ids and numbers, so it can
 
 How the game's file reads work, and the wrong cancel the recomp corrects: [File reads](docs/file-reads.md).
 
+## People
+
+<!-- people: written by tools/credits.py from runtime/credits.inc; edit that file, then run it with --write -->
+
+**Collaborators**
+
+- [jmars125](https://github.com/jmars125): Started XCX Recomp and leads it: the recompiler and the Vulkan renderer, DLSS and the upscalers, HDR, ultrawide, XCX Setup (installs from NSP, NSZ or a game folder, updates, Play), the mod manager and the mods library, loose game-file mods, code cheats, crash and bug reports, and most of the original settings
+- [TechnoOerba](https://github.com/TechnoOerba): Mods that work together: Nexus Mods installs, mods merged at run time (data tables, map pieces, file patches), and mods that add regions, enemies and collectibles of their own, with the region mod guide. Simulated online and the Online modes. Draw distance (grass, objects, crowds), ambient occlusion, bloom, depth of field, rain droplets, day and night, shader preparation, stick dead zones, battle results and battle music, and frame-rate fixes above 30 fps. Test hooks that let scripts drive the game: menus, warps, weather, time of day, game state and performance
+- [WarpedEdge](https://github.com/WarpedEdge): Co-op from its first working version, the co-op add-on, and Lua mod support with hooks into the game's own Online and squad screens. The name entry and controller keyboard, button icons and their styles, Data > Load in the F1 menu, hair sparkle fixes, and the character creator's hairstyles and facial hair, with the modify tool hair/facial for more user customization
+
+**Contributors**
+
+- [Fainted93 (m90403 on GitHub)](https://github.com/m90403): Development of the seamless open-world co-op engine, including player synchronization, shared combat, Skell synchronization and multiplayer progression
+- [wdiasjunior](https://github.com/wdiasjunior): The Linux port: the runtime built and run natively on Linux, the Linux setup as an AppImage, the Steam Deck profile, picture fit on screens of other shapes, and cleaner shadows on AMD and Intel GPUs
+- [valentderah](https://github.com/valentderah): TotK Recomp, which XCX Recomp is forked from. Here: stability on AMD GPUs, reports when the GPU is lost, 3D compressed textures and Linux fixes
+- [JulienLEUILLIER](https://github.com/JulienLEUILLIER): AMD FSR 4, the shared upscaler layer it plugs into beside DLSS, the HDR shadow curve, and a fix for RDNA 4 GPUs
+- [Xarishark](https://github.com/Xarishark): RecompLauncher support: setup without a window, picked game files and keys handed over by the launcher
+- [Quirkynoodle](https://github.com/Quirkynoodle): The fix for burnt-out daylight: found why the game's exposure was stuck at its brightest, and wrote the change that corrects it
+- [Zey0829](https://github.com/Zey0829): The Simplified Chinese menu
+- [s-ilent](https://github.com/s-ilent): Anisotropic filtering
+- [GJJS](https://github.com/GJJS): The performance overlay scale
+- [lcd1232](https://github.com/lcd1232): Russian text in the Linux setup
+- [tuwary](https://github.com/tuwary): An alpha-to-coverage fix for older AMD GPUs
+- [h-a-forster](https://github.com/h-a-forster): A large CPU saving on Linux: each thread asks for its id once, not on every lock
+- [simonwjackson](https://github.com/simonwjackson): Linux builds from folders with special characters in their path
+
+Each setting in the F1 menu names who added it under its description; the Credits tab lists the people above, the authors whose mods the mod library lists, the projects below and the community cheat list's authors.
+
+<!-- people: end -->
+
 ## Credits
 
 XCX Recomp builds on the projects below. What was taken from each, with its license, is listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

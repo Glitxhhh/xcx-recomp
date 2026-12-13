@@ -64,7 +64,11 @@ class RomfsModsTest(unittest.TestCase):
         for zone, kind, mid, name in (('1501', 'locationdata', 'a', None), ('1501', 'npcpopdata', 'a', None),
                                       ('1501', 'locationdata', 'b', 'r.json'), ('1501', 'npcpopdata', 'b', 'r.json'),
                                       ('1502', 'npcpopdata', 'b', 'r.json'), ('1504', 'itempopdata', 'a', None),
-                                      ('1504', 'itempopdata', 'b', None)):
+                                      ('1504', 'itempopdata', 'b', None),
+                                      # region sets: one name in both mods, and one a mod numbered itself
+                                      ('@ashen', 'locationdata', 'a', 'r.json'),
+                                      ('@ashen', 'locationdata', 'b', 'r.json'),
+                                      ('@ashen', 'tboxpopdata', 'b', None), ('30000', 'tboxpopdata', 'b', None)):
             d = mods / mid / 'romfs' / 'gimmick' / zone
             p = d / ('arrangement_%s' % kind) / name if name else d / ('arrangement_%s.gimk' % kind)
             p.parent.mkdir(parents=True, exist_ok=True)
@@ -73,6 +77,9 @@ class RomfsModsTest(unittest.TestCase):
         for rel in ('a/f/whole.bin', 'b/f/whole.bin.xpatch', 'a/f/p.bin.xpatch', 'b/f/p.bin', 'a/f/both.bin',
                     'a/f/both.bin.xpatch', 'a/f/two.bin.xpatch', 'b/f/two.bin.xpatch', 'a/f/fail.bin.xpatch',
                     'b/f/fail.bin', 'a/f/failonly.bin.xpatch',
+                    # mods whose requirements are unmet (runtime/mod_state.c's mod_requires_unmet stands in)
+                    'needy/f/needy_only.bin', 'badlist/f/badlist_only.bin',
+                    'numbered/f/numbered_only.bin', 'waits/f/waits_only.bin',
                     # placement files: a patch of one no mod combines is served; one of a combined file is left out
                     'a/gimmick/1503/arrangement_npcpopdata.gimk.xpatch',
                     'a/gimmick/1501/arrangement_locationdata.gimk.xpatch',

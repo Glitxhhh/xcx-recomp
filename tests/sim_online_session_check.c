@@ -35,6 +35,7 @@ int sim_build_level(int id) { (void)id; return 1; }
 void sim_build_init(Cpu *c) { (void)c; }
 void sim_build_put(uint8_t *block, uint64_t key) { (void)block, (void)key; }
 void sim_looks_init(Cpu *c) { (void)c; }
+void squad_local_poll(Cpu *c) { (void)c; }
 void sim_look_put(uint8_t *avatar, uint64_t key, int sex_hint) { (void)avatar, (void)key, (void)sex_hint; }
 int sim_looks_ready(void) { return 1; }
 int sim_build_ready(void) { return 1; }
@@ -50,6 +51,20 @@ int main(void) {
     CHECK(online_session() == SESSION_EXT && online_ext_on() == 1);
     online_ext_session(0);
     CHECK(online_session() == SESSION_NONE && !online_ext_on());
+
+    // The generation moves when a session begins, not when it is told again or ends.
+    unsigned gen = online_ext_generation();
+    online_ext_session(1);
+    CHECK(online_ext_generation() == gen + 1);
+    online_ext_session(1);
+    online_ext_session(5);
+    CHECK(online_ext_generation() == gen + 1);
+    online_ext_session(0);
+    CHECK(online_ext_generation() == gen + 1);
+    online_ext_session(0);
+    online_ext_session(1);
+    CHECK(online_ext_generation() == gen + 2);
+    online_ext_session(0);
 
     // Hybrid: Quick Assignment's squad joined, then the add-on's session. Ours is reported first; the add-on's
     // still shows.

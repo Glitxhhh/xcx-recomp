@@ -35,11 +35,24 @@ int rt_world_loaded(void);   // 1 in the world after the title screen; 0 at the 
 uint32_t romfs_mods_scene(void);   // both in one read: romfs_mods_world_loads() * 2 + romfs_mods_at_title()
 // A save loaded from the in-game menu: the next world files are a new load of the world, as after the title.
 void romfs_mods_load_started(void);
-// The enabled mods' ids as this file reads romfs-enabled.txt (valid ids, in order, without repeats; each 65 bytes); how
-// many. A generation bumped whenever the list changed or a mod was updated in place.
+// The enabled mods' ids as this file reads romfs-enabled.txt (valid ids, in order, without repeats; each 65 bytes),
+// without those whose mod.json requires a capability that is unknown or off, or whose requires is not a list of names
+// (mod_requires_unmet), and without those that number what they add (mod_strict_refused); how many.
+// A generation bumped whenever the list changed or a mod was updated in place.
 #define ROMFS_MODS_MAX 32
 int romfs_mods_enabled(char (*ids)[65], int cap);
+// Whether the enabled mod id is left out, as the last rebuild of the file map decided: for its mod.json's requires
+// (mod_requires_unmet's answer: 1 with the missing names in why, 2 for a requires that is not a list of names), or
+// ROMFS_MOD_NUMBERED for a number it gives something it adds (mod_strict_refused; the file and the fix in why); 0
+// loaded. A mod that rebuild did not look at is asked now.
+#define ROMFS_MOD_NUMBERED 3
+#define ROMFS_MOD_WHY 600   // room for the longest why
+int romfs_mods_unmet(const char *id, char *why, size_t cap);
 uint32_t romfs_mods_generation(void);
+// The region set numbers the enabled mods' files use as they are (a romfs/gimmick/<number>/ folder, MOD_SET_FIRST to
+// MOD_SET_GIVEN_LAST of runtime/mod_ids.h), each once, up to cap into out; how many. The hand-out gives them to no
+// set's name.
+int romfs_mods_set_folders(uint32_t *out, int cap);
 // The mods folder (XCX_MOD_DIR, else "mods" beside xcx.exe); NULL when there is none.
 const char *romfs_mods_dir(void);
 // Rebuilds the file map at the next lookup, for a mod whose files changed (an update) while its id stayed listed.
@@ -82,7 +95,8 @@ int romfs_mods_premerge_state(void);
 // AUTO_MS (romfs_mods.c) is merged ahead as by romfs_mods_premerge, without Merge now. Set saves xcx.ini.
 int romfs_mods_auto_merge(void);
 void romfs_mods_set_auto_merge(int on);
-// The ids of romfs-enabled.txt in order, the top (winning) mod first, into ids; the count.
+// The ids of romfs-enabled.txt in order, the top (winning) mod first, into ids; the count. All of them, those left out
+// (romfs_mods_unmet) too (the Mods tab lists those, saying why): what is loaded is romfs_mods_enabled.
 int romfs_mods_priority(char (*ids)[65], int cap);
 // Swaps the mod with the one above it (up) or below it in romfs-enabled.txt; 1 when the list was written, 0 when it
 // could not be (the log says why), -1 when there was nothing to move (the mod is no longer listed, or no mod is on

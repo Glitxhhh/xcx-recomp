@@ -223,6 +223,14 @@ class HookSites(unittest.TestCase):
             self.assertIn(entry, native_ui.WORDS)
             self.assertIn(caller - 4, native_ui.WORDS)
         self.assertIn(native_ui.SQUAD_INPUT_ONLINE - 4, native_ui.WORDS)
+        # the busy window's on and off, called by the squad state hook. Their first word is the same as the next accessor's, so each
+        # is checked with its tail branch too, and the branch must go where that function's method is (not the other one's)
+        def branch(at, target):
+            return 0x14000000 | (((target - at) >> 2) & 0x3ffffff)
+        for fn, tail, method in ((0x40f1dc, 0x40f1e8, 0x9291e4), (0x40f1ec, 0x40f1f8, 0x929340)):
+            self.assertIn(fn, native_ui.WORDS)
+            self.assertEqual(native_ui.WORDS[tail], branch(tail, method), f'main+{tail:#x}')
+        self.assertNotEqual(native_ui.WORDS[0x40f1e8], native_ui.WORDS[0x40f1f8])
         self.refuses(native_ui, native_ui.WORDS)
 
     def test_render_lists(self):

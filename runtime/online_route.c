@@ -11,6 +11,7 @@
 // and Hybrid run as Simulated, with a log line. The test key XCX_ONLINE_OWNERS (option:owner pairs,
 // "friends:game,create:ext") overrides single options, for tests.
 #include "cfg.h"
+#include "credits.h"
 #include "host.h"
 #include "platform/platform.h"
 #include "test_hooks.h"
@@ -27,9 +28,9 @@ static const char *const mode_names[] = {"off", "simulated", "coop", "hybrid"};
 
 // The options simulated online answers in this build. An option not listed stays the game's in every mode (its host
 // functions give the game's offline answers): each part of simulated online lists the options it serves, so a build
-// with only some parts never routes an option to code that isn't there. Here: Connect to Server, Quick Assignment
-// and the squad's member records.
-static const unsigned char answered[OPT_COUNT] = {[OPT_CONNECT] = 1, [OPT_QUICK] = 1, [OPT_MEMBERS] = 1};
+// with only some parts never routes an option to code that isn't there. Here: Connect to Server, Quick Assignment,
+// the squad's member records and squad tasks.
+static const unsigned char answered[OPT_COUNT] = {[OPT_CONNECT] = 1, [OPT_QUICK] = 1, [OPT_MEMBERS] = 1, [OPT_TASKS] = 1};
 
 // The co-op add-on, as registered: a copy, with the fields the add-on's struct didn't have left zero.
 static OnlineAddon addon;
@@ -57,10 +58,14 @@ int online_addon_register(const OnlineAddon *a) {
     }
     memset(&addon, 0, sizeof addon);
     memcpy(&addon, a, a->size < sizeof addon ? a->size : sizeof addon);
+    if (a->size < offsetof(OnlineAddon, credit) + sizeof a->credit) addon.credit = NULL;   // not all of the pointer
     addon.size = sizeof addon;
     unsigned all = (1u << OPT_COUNT) - 1;
     if (addon.options & ~all) rt_log("online: %s named options this build doesn't have (%#x): left out", nm, addon.options & ~all);
     addon.options &= all;
+    if (addon.flags & ~(unsigned)ONLINE_ADDON_DETAILS) rt_log("online: %s named flags this build doesn't have (%#x): left out", nm, addon.flags & ~(unsigned)ONLINE_ADDON_DETAILS);
+    addon.flags &= ONLINE_ADDON_DETAILS;
+    if (!(addon.flags & ONLINE_ADDON_DETAILS)) addon.start = NULL; // a start handler needs the details flag
     // A card the add-on serves through a handler of this struct needs that handler: the card hooks would otherwise
     // take the player's Confirm and have nothing to call. Such an option stays with the mode's other owner.
     unsigned unhandled = (addon.friends ? 0 : 1u << OPT_FRIENDS) | (addon.create ? 0 : 1u << OPT_CREATE) |
@@ -79,6 +84,8 @@ int online_addon_register(const OnlineAddon *a) {
     addon.options &= ~unhandled;
     addon_on = 1;
     plat_mutex_unlock(&route_lock);
+    // The add-on's own credit is Co-op's in the menu (and Hybrid's co-op part): its authors name themselves.
+    if (addon.credit && *addon.credit) credit_set("ONLINE_MODE", "coop", addon.credit);
     char line[200];
     size_t n = (size_t)snprintf(line, sizeof line, "online: add-on %s registered, serving", nm);
     for (int o = 0; o < OPT_COUNT && n < sizeof line; o++)
