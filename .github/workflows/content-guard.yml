@@ -62,8 +62,8 @@ jobs:
       # test key is set. No game files.
       - name: Test hooks gate test
         run: python tests/test_hooks_gate_test.py -v
-      # tools/run_game.py's checks before it deletes or locks anything, its log checks and its run folder guard, with a
-      # fake exe and temporary folders. No game files.
+      # tools/run_game.py's checks before it deletes or locks anything, its log checks, its run folder guard, its kept
+      # saves and its log watch, with a fake exe and temporary folders. No game files.
       - name: run_game.py test
         run: python tests/run_game_test.py -v
       # The game side of Day length, Dawn and dusk / Night darkness and Battle results, which only the whole game build links.

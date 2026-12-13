@@ -158,6 +158,9 @@ python tools/run_game.py build/upd --plan tools/input/plans/stick_probe.txt --fa
 | `--out <dir>` | The run folder (default `build/test-runs/<tag>`): `xcx.log`, `plan.txt`, `xcx.ini`, `input.txt` (the input script), the pictures. Emptied first; a folder that is not empty and was not made by `run_game.py` is refused. `--log <file>` puts the log elsewhere. |
 | `--fast-title`, `--script <file>` | The input script that gets from the title into the save: `tools/input/load_save_fast.txt` (as fast as the title allows), or another one. Default `tools/input/load_save.txt` (fixed times). |
 | `--save <backup>`, `--profile <dir>` | A folder of `build/save-backup` to swap into the profile copy, and the profile to copy (default `build/profile`). |
+| `--no-save` | Start from a profile copy without its saves (the account stays), so the title offers New Game only. Give it an input script or plan that starts New Game: the default script presses into a save slot that is not there. |
+| `--keep-save <name>`, `--state-key <text>` | When the run passes, keep the save it leaves as the folder `build/save-backup/<name>` (an older one is replaced, but never a folder without the stamp below, such as a backup of your own; a failed run keeps nothing, and a passing run that leaves no save fails), so later runs can start there with `--save <name>`. `<name>.json` beside it records the exe's hash and the key, so a caller can tell what made it. Putting a state in place and copying it never overlap, whichever build folder each run is in. |
+| `--stop-at <regex>`, `--stop-delay <s>` | End the run that many seconds (default 3) after a log line matches, for a run that waits for the game to do something (its autosave, say) rather than for its plan to end. A run ended this way counts as ended by its plan, unless the game ends by itself in the delay (a crash keeps its exit code); a plan that ends first fails the check. With `--plan`. |
 | `--ini <file>` | The run's settings (default: a copy of the build's `xcx.ini`, or an empty one). The run writes only its copy. Test keys in it do nothing: they come from the environment (`--env`). |
 | `--expect <regex>`, `--reject <regex>` | Log lines that must, or must not, appear (repeatable). Each prints ok or FAIL with the line it matched. |
 | `--env KEY=VALUE` | More settings for the run, in its environment (repeatable): the way to give it test keys. |
@@ -182,7 +185,8 @@ put it into the loaded game, each through what the game itself reads or calls, a
 found afterwards; one key reads the game's state back. They change the running game only and write no file the game
 reads: a grant reaches a save only when the game saves during the run (a plan's save through the game's menu, a
 player, or the game's own autosave), which is how a test makes a save that has it. `run_game.py` runs on a copy of
-the profile that it deletes afterwards, so the saves in `build/profile` and `build/save-backup` are never written.
+the profile that it deletes afterwards, so the saves in `build/profile` and `build/save-backup` are never written
+(`--keep-save` adds or replaces only the folder it names, its stamp and their temporary copies beside them).
 The grants run again at every start with the key set: set these keys for a run (as `run_game.py --env` does), never
 in a shell or a system setting that a game started by hand also sees, or that game's saves get them.
 
