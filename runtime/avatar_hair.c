@@ -638,7 +638,7 @@ static int fit_one_bone(Cpu *c, uint64_t skin, uint64_t elem, uint64_t w, int fe
 #define SKIN_SETS 256           // skins whose answer is kept: SKIN_WAYS per set of the address's hash, the oldest replaced
 #define SKIN_WAYS 4
 #define OWNER_PRINTS 8          // bone table prints of the player's own hair skins, for the cutscene's copy
-#define ANCHORS 8               // hair skins found in the player's slots
+#define ANCHORS 8               // hair skins found in the player's slots, for the generation of the kept controllers
 #define ANCHOR_REACH 0x1800     // a hair skin this close to an anchor is the same model's (skin objects are 0x300 apart)
 // A hair skin that no kept controller held is asked again this many ticks later, for SKIN_YOUNG ticks after it was first
 // met: the palette builder may serve a skin before the game has put it in its slot. After that, and for skins that are no
@@ -671,7 +671,9 @@ enum { SKIN_NO_HAIR = -2, SKIN_OTHERS = -1, SKIN_MALE = 0, SKIN_FEMALE = 1 };
 static SkinOwner skin_owner[SKIN_SETS][SKIN_WAYS];   // under fit_lock
 static uint32_t owner_print[OWNER_PRINTS]; // under fit_lock
 static unsigned owner_prints;
-static uint64_t anchor[ANCHORS];           // under fit_lock
+// under fit_lock; an anchor counts only for the generation it was found in, so a model the game builds where a dropped
+// controller's hair was is not taken for the player's
+static struct { uint64_t skin; uint32_t gen; } anchor[ANCHORS];
 static unsigned anchors;
 
 // XCX_HAIR_TRACE: what the field's hooks did, logged every 600 ticks (one thread at a time logs: the counts are a guide).
@@ -808,8 +810,9 @@ static int table_is_hair(uint64_t tbl) {
 // the other gender's do (skin_facts without a hairstyle word). A hair is several skins (one per mesh), and only some of
 // them are reached from the controller's slots; the game allocates a model's skins together, so a hair skin within
 // ANCHOR_REACH of a hair skin found in the player's slots (an anchor) belongs to the same model. A copy's hair (a
-// cutscene's) is the player's when its bone table's print equals that of a hair skin of the player's own model.
-static int skin_decide(uint64_t skin, uint64_t tbl) {
+// cutscene's) is the player's when its bone table's print equals that of a hair skin of the player's own model. gen:
+// the generation of the kept controllers the answer is for.
+static int skin_decide(uint64_t skin, uint64_t tbl, uint32_t gen) {
     if (!table_is_hair(tbl)) return SKIN_NO_HAIR;
     FieldCtl ctls[FIELD_CTLS];
     plat_mutex_lock(&field_lock);
@@ -826,7 +829,7 @@ static int skin_decide(uint64_t skin, uint64_t tbl) {
     plat_mutex_lock(&fit_lock);
     for (unsigned k = 0; k < owner_prints && k < OWNER_PRINTS; k++) known |= owner_print[k] == print;
     for (unsigned k = 0; k < anchors && k < ANCHORS; k++)
-        near_anchor |= (skin > anchor[k] ? skin - anchor[k] : anchor[k] - skin) <= ANCHOR_REACH;
+        near_anchor |= anchor[k].gen == gen && (skin > anchor[k].skin ? skin - anchor[k].skin : anchor[k].skin - skin) <= ANCHOR_REACH;
     plat_mutex_unlock(&fit_lock);
     const char *why = near_anchor ? "next to the hair of the player's model" : NULL;
     for (int pass = 0; pass < 2 && !why; pass++)   // the player's own models first
@@ -855,7 +858,8 @@ static int skin_decide(uint64_t skin, uint64_t tbl) {
     if (strcmp(why, "the hair of the player's copy")) {   // the player's own model: its prints and anchors
         plat_mutex_lock(&fit_lock);
         if (!known) owner_print[owner_prints++ % OWNER_PRINTS] = print;
-        anchor[anchors++ % ANCHORS] = skin;
+        anchor[anchors % ANCHORS].skin = skin;
+        anchor[anchors++ % ANCHORS].gen = gen;
         plat_mutex_unlock(&fit_lock);
     }
     if (trace_on()) {
@@ -879,7 +883,7 @@ static int skin_players(uint64_t skin, uint64_t tbl, uint32_t gen) {
     }
     plat_mutex_unlock(&fit_lock);
     if (hit) return answer;
-    answer = skin_decide(skin, tbl);   // outside the lock: it reads the controllers
+    answer = skin_decide(skin, tbl, gen);   // outside the lock: it reads the controllers
     plat_mutex_lock(&fit_lock);
     int at = 0;
     for (int i = 0; i < SKIN_WAYS; i++) {
