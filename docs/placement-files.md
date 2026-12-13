@@ -64,7 +64,8 @@ Records by label, for files whose labels are names (all but the enemy spawn file
   error, so a typo doesn't pass unseen. Positions, rotations and sizes are numbers a 32-bit float holds; `kind`,
   `type` and `zone` are whole numbers from 0; a label is 1 to 16 printable ASCII characters, or in the location file
   (`arrangement_locationdata`) `"@label:<name>"` for a new location the mod's `mod.json` names
-  ([mod-ids.md](mod-ids.md), "Labels of new locations").
+  ([mod-ids.md](mod-ids.md), "Labels of new locations"). There a label written by hand that is no location of the
+  game's leaves a mod with a `mod.json` out ([mod-ids.md](mod-ids.md), "Only names for what a mod adds").
 
 `zone` is for a new label in the NPC and collection point files, whose 20-byte labels end in a zone: the zone whose
 list the label is a row of (`Litemlist<zone>` for a collection point's items). Without it a new label keeps the
@@ -122,7 +123,10 @@ record. Zeros are not enough for it to appear: word 30 at 0 is needed but its ot
 zeros never spawns. Give it the words a self-spawning field group has, for example those of an ordinary group of
 Primordia's: `"words": {"7": 2, "11": 1, "15": 4, "29": 1, "36": 1}` (word 15 is 6, 8 or 10 in many groups). What each
 of these words does on its own is not known yet. The same holds for the points of a group in an enemy spawn file that
-has groups but no records: with no point to copy they are the fields given on zeros.
+has groups but no records: with no point to copy they are the fields given on zeros. A mod with a `mod.json`
+gives a region set only records, in the folder of the set's name: a whole `.gimk` file in `gimmick/@<set>/`, or a set's
+folder by number (`gimmick/<number>/`, 20000 to 59999), leaves the mod out ([mod-ids.md](mod-ids.md), "Only names for
+what a mod adds").
 
 A base with no records is not numbered (see "How copies combine"), so the instance ids (+0) of a mod zone's sound
 file are kept as given, never renumbered: a whole copy gives each of its records an id of its own, or none (0) in

@@ -3,10 +3,10 @@
 // A content mod adds things the game finds by number: a map region (its id is a FLD_FieldNameList row id and a byte
 // of the world raster), a mod flag (runtime/mod_state.c), a survey reward's claimed index, a new row of a table other
 // tables point at by row id (a place name's text, a name condition), a region's set of field objects (a folder's number).
-// Two authors who never heard of each other pick the
-// same "free" numbers, and the data table merge would then take their rows for the same row. So a mod's mod.json names
-// each such thing, with the number its own files use for it, and this file gives every name a number no other enabled
-// mod has:
+// Two authors who never heard of each other pick the same "free" numbers, and the data table merge would then take
+// their rows for the same row. So a mod's mod.json names
+// each such thing, and this file gives every name a number no other enabled mod has. (A mod that gives a number of its
+// own is not loaded, runtime/mod_strict.c; what the rules below say of one a file uses was made for those.)
 // - a name that has a number from an earlier start keeps it while no one else holds it, also when its mod was off in
 //   between: numbers stay the same across starts, and turning one mod off never moves another's;
 // - a new name gets the number its files use when that is free, else the first free one of its kind; mods higher in
@@ -44,9 +44,10 @@ static const uint32_t ID_RANGE[BDAT_ID_KINDS][2] = {
     {MOD_SITE_FIRST, MOD_SITE_LAST},       // FrontierNav sites: the FrontierNav manager's rows past the game's
     {MOD_SET_FIRST, MOD_SET_GIVEN_LAST},   // region sets: past the game's gimmick/ folders, under the rewards and flags
 };
-// Region ids in that range that the game's zone table (gimmick/world_info.bin) keys story versions of its zones by: a
-// mod region given one would load that version's placement files, so none is handed out.
-#define REGION_RESERVED(v) ((v) == 80u || (v) == 90u || (v) == 100u)
+
+// the check for numbers a mod gives what it adds (bdat_merge.c strict_col) looks from the same ones up
+_Static_assert(BDAT_SITE_NEW == MOD_SITE_FIRST && BDAT_REWARD_NEW == MOD_REWARD_FIRST && BDAT_FLAG_NEW == MOD_FLAG_FIRST &&
+               BDAT_FLAG_NONE == MOD_FLAG_NONE, "the mods' ranges");
 
 static int id_kind_of(const char *s, size_t n) {
     for (int k = 0; k < BDAT_ID_KINDS; k++)
@@ -149,7 +150,7 @@ static void logf_(ModIdLog log, void *ctx, int kind, const char *fmt, ...) {
 
 // Whether no name may hold number v of kind: a region id the zone table uses, a set number a mod picked itself.
 static int held_back(int kind, uint32_t v, const uint32_t *sets, int nsets) {
-    if (kind == BDAT_ID_REGION) return REGION_RESERVED(v);
+    if (kind == BDAT_ID_REGION) return BDAT_REGION_RESERVED(v);
     for (int i = 0; kind == BDAT_ID_SET && i < nsets; i++)
         if (sets[i] == v) return 1;
     return 0;
@@ -205,14 +206,14 @@ int mod_ids_assign(const ModManifest *mods, int n, const uint32_t *sets, int nse
 #define HAS(B, X) ((B)[(X) >> 3] >> ((X) & 7) & 1)
 #define SET(B, X) ((B)[(X) >> 3] |= (uint8_t)(1u << ((X) & 7)))
 #define CLR(B, X) ((B)[(X) >> 3] &= (uint8_t)~(1u << ((X) & 7)))
-    // region ids the game's zone table keys story versions by (REGION_RESERVED) and the set numbers mods picked
+    // region ids the game's zone table keys story versions by (BDAT_REGION_RESERVED) and the set numbers mods picked
     // themselves are never handed out: marked taken before any record holds them, and a record of one (written before
     // it was kept back, or before that mod was on) is dropped, so its name gets a free number below
     {
         uint8_t *b;
         SPACE(BDAT_ID_REGION, 0, b);
         for (uint32_t v = ID_RANGE[BDAT_ID_REGION][0]; b && v <= ID_RANGE[BDAT_ID_REGION][1]; v++)
-            if (REGION_RESERVED(v)) SET(b, v);
+            if (BDAT_REGION_RESERVED(v)) SET(b, v);
         SPACE(BDAT_ID_SET, 0, b);
         for (int i = 0; b && i < nsets; i++)
             if (sets[i] <= 0xFFFF) SET(b, sets[i]);

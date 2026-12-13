@@ -83,6 +83,12 @@ int mod_requires_unmet(const char *folder, char *why, size_t cap) {
     if (why && cap) why[0] = 0;
     return 0;
 }
+// nor any mod checked for numbers (runtime/mod_strict.c)
+int mod_strict_refused(const char *folder, char *why, size_t cap, int *later) {
+    (void)folder; (void)why; (void)cap;
+    if (later) *later = 0;
+    return 0;
+}
 int bdat_merge_prepare(const char *mount, const char *key, const BdatModFiles *mods, int n) {
     (void)mount; (void)key; (void)mods; (void)n;
     return 0;

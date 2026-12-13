@@ -33,7 +33,7 @@
 #include "sha256.h"
 #include "platform/platform.h"
 
-#define VERSION "bdat-merge 10"   // part of the cache name: a change to the merge rules makes new files
+#define VERSION "bdat-merge 11"   // part of the cache name: a change to the merge rules makes new files
 #define GIMK_VERSION "gimk-merge 5"   // the same for placement files (bdat_merge_serve_whole) alone
 #define LOG_NOTES 20             // event lines in the log per merge; the report file has all of them
 #define STATUS_CAP 48
@@ -144,7 +144,7 @@ static uint8_t *game_stored(const char *mount, const char *key, size_t *n, char 
         *n = got;
         return p;
     }
-    snprintf(why, cap, "the game has no %s", key);
+    snprintf(why, cap, BDAT_GAME_NO "%s", key);
     return NULL;
 }
 
@@ -782,9 +782,18 @@ static void hash_ids(Sha256 *s, const BdatId *ids, int n) {
     sha256_update(s, "|", 1);
 }
 
+// 1 when mod id has no mod.json: its added rows get a caveat (BdatInput.loose).
+static int loose(const char *id) {
+    char path[1300];
+    const char *dir = romfs_mods_dir();
+    return dir && snprintf(path, sizeof path, "%s/%s/mod.json", dir, id) < (int)sizeof path && !plat_file_exists(path);
+}
+
+// unnamed: per mod, whether it has no mod.json (NULL where the files don't depend on it: placement files).
 // The quick key as 32 hex digits in out; 0 when a file can't be seen (then there's no quick check).
 static int quick_key(const char *rules, const char *key, const uint8_t *stored, size_t stored_n,
-                     const BdatModFiles *mods, int n, BdatId *const *ids, const int *nids, char out[33]) {
+                     const BdatModFiles *mods, int n, BdatId *const *ids, const int *nids, const int *unnamed,
+                     char out[33]) {
     Sha256 s;
     uint8_t d[32];
     uint64_t g[2] = {xxh64(stored, stored_n), stored_n};
@@ -799,6 +808,7 @@ static int quick_key(const char *rules, const char *key, const uint8_t *stored, 
         for (int x = 0; x < mods[k].njson; x++)
             if (!quick_file(&s, mods[k].json[x])) return 0;
         hash_ids(&s, ids[k], nids[k]);
+        if (unnamed) sha256_update(&s, unnamed[k] ? "l" : "m", 1);
     }
     sha256_final(&s, d);
     hex(d, 16, out);
@@ -940,7 +950,9 @@ static int serve(const char *mount, const char *key, const BdatModFiles *mods, i
         if (mods[k].full) full = k;   // not merged: the caller serves this mod's whole copy
     for (int k = 0; k < n; k++) ids[k] = mod_ids_of(mods[k].id, &nids[k]);   // the numbers each was given
     if (!(stored = game_stored(mount, key, &stored_n, why, sizeof why))) goto done;
-    if (quick_key(VERSION, key, stored, stored_n, mods, n, ids, nids, qkey)) {
+    int unnamed[64];
+    for (int k = 0; k < n; k++) unnamed[k] = loose(mods[k].id);
+    if (quick_key(VERSION, key, stored, stored_n, mods, n, ids, nids, unnamed, qkey)) {
         // "<quick key> <merged file name>": the same inputs as then, and its file still there
         uint64_t qn = 0;
         char *q = (char *)plat_file_read(quick, &qn), *nl = q ? strchr(q, '\n') : NULL;
@@ -1070,6 +1082,7 @@ static int serve(const char *mount, const char *key, const BdatModFiles *mods, i
             sha256_update(&s, &english[k], sizeof english[k]);
         }
         hash_ids(&s, ids[k], nids[k]);
+        sha256_update(&s, unnamed[k] ? "l" : "m", 1);
     }
     sha256_final(&s, d);
     hex(d, 16, name);
@@ -1088,7 +1101,7 @@ static int serve(const char *mount, const char *key, const BdatModFiles *mods, i
 
     BdatInput base = {game, game_n, "game", NULL, 0, NULL, 0}, in[64];
     for (int k = 0; k < n; k++)
-        in[k] = (BdatInput){data[k], (size_t)size[k], label[k], json[k], njson[k], ids[k], nids[k]};
+        in[k] = (BdatInput){data[k], (size_t)size[k], label[k], json[k], njson[k], ids[k], nids[k], unnamed[k]};
     BdatSummary sum;
     char line[400];
     if (raster) {   // the world raster: whole copies' changed cells and paint files (docs/region-paint.md)
@@ -1339,7 +1352,7 @@ int bdat_merge_serve_whole(const char *mount, const char *key, const BdatModFile
             empty_n = stored_n;
         }
     }
-    if (quick_key(GIMK_VERSION, key, stored, stored_n, mods, n, ids, nids, qkey)) {
+    if (quick_key(GIMK_VERSION, key, stored, stored_n, mods, n, ids, nids, NULL, qkey)) {
         uint64_t qn = 0;
         char *q = (char *)plat_file_read(quick, &qn), *nl = q ? strchr(q, '\n') : NULL;
         if (nl) *nl = 0;

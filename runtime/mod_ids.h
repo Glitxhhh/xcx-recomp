@@ -77,11 +77,17 @@ typedef struct {
     int nfixed;
     ModIdPlace *places;        // malloc'd (MOD_MANIFEST_REGIONS of them) once the file has a region; NULL none
     int nplaces;
+    // the first number the file gives something the mod adds, and what to write instead ("" none): such a mod is left
+    // out whole (runtime/mod_strict.c)
+    char numbered[200];
+    int quiet;   // mod_manifest_look: no log lines
 } ModManifest;
 
 // runtime/mod_state.c: mods/<folder>/mod.json read (the one reader of that file). 1 read, 0 the mod has none, -1 it
 // breaks a rule (logged; nothing of it is used). Free with mod_manifest_free.
 int mod_manifest_read(const char *folder, ModManifest *m);
+// The same without the log lines, for a look before the mod is let in (what is left out is logged when it is used).
+int mod_manifest_look(const char *folder, ModManifest *m);
 void mod_manifest_free(ModManifest *m);
 
 // The hand-out for the enabled mods as romfs_mods.c lists them now (made again when its generation changes).

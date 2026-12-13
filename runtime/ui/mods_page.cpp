@@ -157,17 +157,18 @@ static bool row_title(const char *label,bool selected) {
     return pressed;
 }
 
-// An enabled game-file mod left out for its requirements (romfs_mods_unmet: as the file map decided): the line to show
-// greyed, or NULL. Asked again when the mods change (a capability switched, a mod updated or turned on) and once a
-// second.
+// An enabled game-file mod left out (romfs_mods_unmet: as the file map decided), for its requirements or for a number
+// it gives something it adds: the line to show greyed, or NULL. Asked again when the mods change (a capability
+// switched, a mod updated or turned on) and once a second.
 static const char *needs_of(const char *id) {
-    static char ids[128][65],line[128][260];static int n;static double next;static uint32_t gen;
+    static char ids[128][65],line[128][ROMFS_MOD_WHY+120];static int n;static double next;static uint32_t gen;
     double now=ImGui::GetTime();uint32_t g=romfs_mods_generation();
     if(now>=next||g!=gen||n>=128){n=0;next=now+1.0;gen=g;}   // full: read again (more mods than rows shown at once)
     for(int i=0;i<n;++i)if(!strcmp(ids[i],id))return line[i][0]?line[i]:nullptr;
-    char why[200];int unmet=romfs_mods_unmet(id,why,sizeof why);
+    char why[ROMFS_MOD_WHY];int unmet=romfs_mods_unmet(id,why,sizeof why);
     snprintf(ids[n],sizeof ids[n],"%s",id);
     if(unmet==2)snprintf(line[n],sizeof line[n],"%s",menu_text(UI_MODS_NEEDS_BAD));
+    else if(unmet==ROMFS_MOD_NUMBERED)snprintf(line[n],sizeof line[n],menu_text(UI_MODS_NUMBERED),why);
     else if(unmet)snprintf(line[n],sizeof line[n],menu_text(UI_MODS_NEEDS),why);
     else line[n][0]=0;
     return line[n++][0]?line[n-1]:nullptr;
@@ -319,7 +320,8 @@ static void mod_priority(const ModLibView &v,bool idle) {
             ImGui::SameLine();
             if(needs){   // listed and on, but not loaded: greyed, with what it needs
                 ImGui::TextDisabled("%d. %s",i+1,name);PRIO_LINE('P',name);
-                ImGui::SameLine();ImGui::TextDisabled("%s",needs);PRIO_LINE('L',needs);
+                ImGui::SameLine();ImGui::PushTextWrapPos(0);   // a file and its fix: longer than the row
+                ImGui::TextDisabled("%s",needs);ImGui::PopTextWrapPos();PRIO_LINE('L',needs);
             }else{ImGui::Text("%d. %s",i+1,name);PRIO_LINE('P',name);}
             // the mods behind the restart line: updated, or turned on, since the game read its tables
             if(changed[i]){

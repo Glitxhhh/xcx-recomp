@@ -449,6 +449,12 @@ static int64_t find_label(const uint8_t *ent, uint32_t nent, uint32_t esz, const
     return -1;
 }
 
+int bdat_gimk_has_label(const uint8_t *b, size_t n, const char *label) {
+    Gimk g;
+    if (!parse(b, n, &g) || !names_labels(&g)) return -1;
+    return strlen(label) <= 16 && find_label(g.ent, g.nent, g.esz, label) >= 0;
+}
+
 static void set_fields(uint8_t *rec, const BdatGimkRec *r) {
     for (int f = 0; f < 9; f++)
         if (r->set & 1u << f) {
