@@ -211,14 +211,24 @@ int party_slot_listen(void (*fn)(int slot, int reserved));   // told of each ent
 
 ## Wording
 
-Our wording applies only to what simulated online serves (`runtime/sim_text.c`). Six lines of the game's text are ours:
-three in the tips table (the Intro to Squads title and page, and the membership line), two squad screen messages, and
-Quick Assignment's description. The rule: a line is left as the game has it when any option it speaks for
-(`card_options`) is served by an add-on (`OWN_EXT`). So the "join a squad from Connect to Server" message follows
-`connect`, and "your squad and its members are simulated" is written only while none of the four squad cards is an
-add-on's; the tutorial lines speak for no card and are always ours while simulated online is on. Quick Assignment's
-description is written only while that card is ours (`card_ours`). A card routed to co-op never says "simulated". The
-log line at start says how many lines were left as the game has them.
+Our wording applies only to what simulated online serves (`runtime/sim_text.c`), in all nine of the game's languages.
+In Co-op mode simulated online is off, so the game's own online wording stays everywhere. In Simulated and Hybrid, a
+line follows who serves the cards it talks about:
+
+- **Lines about a squad being simulated** (the squad screen's "your squad and its members are simulated, nothing is
+  uploaded" message, and the "simulated on this system, no internet connection is needed" lines in Intro to Squads and
+  on the Online Mode and Offline Mode page) speak for the four ways into a squad (`card_options`). While an add-on
+  serves any of them, the message keeps the game's words, and the two tutorial lines change to their hybrid lines:
+  Quick Assignment's squad is simulated on this system, other ways to join a squad come from the co-op add-on
+  (written only while Quick Assignment is simulated online's, as it always is in Hybrid).
+- **"Join a squad from Connect to Server"** follows `connect`.
+- **A card's own line, or a squad tasks line** (Quick Assignment's description; the Intro to Squads line about the
+  squad's tasks and rewards; Squad Tasks pages 1 and 3) is written only while that card or squad tasks are simulated
+  online's (`card_ours`).
+- The Intro to Squads title is always ours.
+
+A card routed to co-op never says "simulated", and no line says "no internet connection is needed" while an add-on
+serves a squad. The log line at start says how many lines were left as the game has them.
 
 ## The registration call
 
@@ -314,7 +324,7 @@ not in the tree yet stay guarded. It fails when a `sim_online` site is a hooked 
 
 It also checks the text rows, one owner per row. The card hooks (#420, `runtime/message_text.h`) borrow four rows of the
 game's text in memory: the main message table (`0xD4EE20D2`) rows `0x12ea`-`0x12ec`, and the notice table
-(`0x65CE551F`) row `0x23e`. Simulated online rewrites five rows at start (`runtime/sim_text.c`). The test fails when a
+(`0x65CE551F`) row `0x23e`. Simulated online rewrites a few rows at start (`runtime/sim_text.c`). The test fails when a
 `sim_text.c` line lands on a borrowed row. `sim_text.c` keys rows by their id hash and the card hooks by row id, so the
 test records the id of each of our lines (in `ROW_IDS`, read once from the game's English text file); a line it has no
 id for fails until its id is added. No game files needed:

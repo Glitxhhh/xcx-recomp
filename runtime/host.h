@@ -418,7 +418,9 @@ int party_slot_reserved(int slot);                          // entry slot is hel
 unsigned party_slots_reserved(void);                        // the held set, bit s for entry s
 int party_slot_listen(void (*fn)(int slot, int reserved));  // told of each entry held (1) or freed (0); 0 = no room
 void party_slots_reset(void);                               // back at the title: every entry released
-int sim_text_wanted(const char *key);                       // sim_text.c: key is the text file our lines go in (NULL: any)
+int sim_text_wanted(const char *key);                       // sim_text.c: key is a text file our lines go in (NULL: any)
+#define SIM_TEXT_LANGS 9                                    // sim_text.c: the game's language folders, one text file each
+int sim_text_language(const char *key);                     // sim_text.c: 0..SIM_TEXT_LANGS-1 for a file ours, else -1
 int sim_text_serve(const char *key, const char *mount, const char *base, char *out, size_t cap);
 const char *sim_text_mount(void);                           // sim_text.c: the RomFS mount its text file came from
 // The squad's BLADEs (sim_roster.c the pool and the squad, sim_build.c what each has played to, sim_looks.c looks)
