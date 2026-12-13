@@ -1320,7 +1320,9 @@ class Dlss(Step):
 # ---- 7. FidelityFX libraries (upscaler = fsr4)
 
 FFX_VERSION = '2.4.0'   # AMD FidelityFX SDK: FSR 4.1.2 and FSR 3.1
-FFX_SDK = f'https://raw.githubusercontent.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/v{FFX_VERSION}/Kits/FidelityFX'
+# The SDK's files at the commit of its tag v2.4.0, the one THIRD_PARTY_NOTICES.md names: the URL says what the pins say
+FFX_SDK = ('https://raw.githubusercontent.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/'
+           '7539ae8b6568ad29ed78a753404351daf3b5cca7/Kits/FidelityFX')
 # name in the install folder: (url, size, SHA-256). The SDK's docs/license.md lists both signed DLLs among the files
 # under its MIT terms; it goes to licenses/ beside them.
 FFX_LOADER = 'amd_fidelityfx_loader_vk.dll'
