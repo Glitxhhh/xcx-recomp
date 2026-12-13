@@ -30,15 +30,17 @@ in the menu, grayed out with "Needs game version 2.0.0.".
 - Not in cutscenes or movies. In a fight the game's main menu cannot be opened (Plus opens the battle commands), so
   the arcs never sit over it.
 - A new arc draws itself from the attacker to its target over 1.2 s, slowly at first. When a fighter turns to another
-  target, the end of its arc moves over to it: in half a second for an enemy, in a second for your party. An arc that
-  ends (a fighter down, the fight over) fades out over 0.15 s where it last was.
+  target, the end of its arc moves over to it in 0.3 s, and so does yours when you go for another body part of the same
+  enemy. An arc that ends (a fighter down, the fight over) fades out over 0.15 s where it last was.
 
 The arc rises over the two fighters instead of crossing them, so it does not hide the characters it joins: a curve from
-one chest to the other through a point above the middle, a little higher the farther apart they are (at most 4 m above
+one fighter to the other through a point above the middle, a little higher the farther apart they are (at most 4 m above
 the middle of the two ends). Every arc also leans a little to its own right and enemies' arcs rise a bit higher, so two
-fighters attacking each other have two arcs side by side instead of one over the other. Each end follows the body
-itself, so it fits a small animal, a person, a Skell and a giant alike. Up close, where a giant's chest is at the top of
-the picture or over it, that end slides down its body, just far enough to stay in view under the enemy's HP bar.
+fighters attacking each other have two arcs side by side instead of one over the other. Each end sits at the chest and
+follows the body itself, so it fits a small animal, a person, a Skell and a giant alike. Your own arc ends at the body
+part you are going for, where the HUD's reticle is (a head, a leg), and at the chest when you go for the body. Up close,
+where a giant's chest is at the top of the picture or over it, that end slides down its body, just far enough to stay in
+view under the enemy's HP bar (an end at a body part stays with the reticle up to the bar).
 
 ## Limits
 
@@ -54,7 +56,8 @@ the picture or over it, that end slides down its body, just far enough to stay i
 
 `runtime/battle_actors.c` reads the game's actor registry with plain memory reads; no game code is called and nothing is
 written. Each actor keeps its current target as a handle at +0x138, an in-fight flag in its flags at +0xb6 and, through
-its model, world points at the middle and the top of its body. Pressing attack sets that flag on your character at once,
+its model, world points at the middle and the top of its body. The body part it goes for is a number at +0x2a8, and the
+enemy's own list of parts says where that one is. Pressing attack sets the in-fight flag on your character at once,
 before the enemy's. The party's slots say who the player controls, and for a member with a Skell whether they are in it:
 the game leaves the other of the two, the pilot inside or the parked Skell, marked as fighting with a target, and it
 gets no arc. `runtime/target_lines.c` picks the arcs the setting asks for and `runtime/target_arcs.c` gives them their
@@ -68,8 +71,9 @@ capture starts when the leader's fight starts and stops a second after it ends.
 
 Cost, measured in a suid fight with the whole party, at 1080p on Windows with the frame rate uncapped, on the thread
 that prepares the draws: the arcs (the reads, the projection, their geometry and the recording) take about 34
-microseconds a frame on average; the slowest of 3,000 frames took 305. The frames read only the fighters already found;
-a full walk of every loaded actor (about 45 near a fight) runs every quarter second to find new ones. Outside fights the
+microseconds a frame on average; the slowest of 3,000 frames took 305. On a Steam Deck, at 1280x800 and 60 fps, they
+take about 110 microseconds, the slowest of 1,400 frames 389. The frames read only the fighters already found; a full
+walk of every loaded actor (about 45 near a fight) runs every quarter second to find new ones. Outside fights the
 leader's fight flag is checked once a frame while the setting is on (a few memory reads). With the setting Off nothing
 is read and the camera is not captured. Capturing the camera is not in that number: while it runs, every draw costs a
 call, and each draw that binds a 0x300-byte block is compared with the frame's few candidate blocks and up to 64 blocks

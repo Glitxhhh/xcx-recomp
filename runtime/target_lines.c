@@ -119,6 +119,8 @@ int rt_target_lines(int mode, RtTargetLine *out, int max) {
         l->from_feet = f[i].pos[1], l->to_feet = f[j].pos[1];
         l->kind = on_you ? RT_TL_ON_YOU : enemy ? RT_TL_ENEMY : RT_TL_PARTY;
         l->from_id = f[i].handle, l->to_id = f[j].handle;
+        // the player's own arc ends at the body part they go for, where the HUD's reticle is
+        l->to_part = f[i].act == leader ? battle_actor_part(&f[i], &f[j], l->to) : 0;
     }
     return n;
 }

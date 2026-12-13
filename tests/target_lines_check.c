@@ -1,7 +1,7 @@
 // runtime/battle_actors.c and runtime/target_lines.c on a fake game memory, for tests/target_lines_test.py: the actor
 // registry's walk, handles with their serials (on foot and the second block), the leader on foot and in a Skell, which
-// arcs each value of the setting gives, fighters that join, fall or change target between two walks, and the arcs'
-// shape and motion (runtime/target_arcs.c). No game files.
+// arcs each value of the setting gives, fighters that join, fall or change target between two walks, the body part the
+// player goes for, and the arcs' shape and motion (runtime/target_arcs.c). No game files.
 #include <stdio.h>
 #include "../runtime/battle_actors.c"
 #include "../runtime/target_lines.c"
@@ -17,7 +17,7 @@ static int fails, checks;
 // ---- the fake memory: one heap block; the module's few words are answered by address
 enum {
     HEAP_SIZE = 0x200000, TABLE = 0x1000, REG = 0x60000, PARTY_OBJ = 0x61000, GROUP0 = 0x62000, NODES = 0x70000,
-    ACTORS = 0x100000, BODIES = 0x180000,
+    ACTORS = 0x100000, BODIES = 0x180000, PARTS = 0x1c0000,
 };
 #define HEAP 0x400000000ull
 static uint8_t heap[HEAP_SIZE];
@@ -84,6 +84,17 @@ static void body(Who a, float height) {
     w64(a.at + 0xa0, HEAP + m), w64(m + 0x1f0, HEAP + m + 0x200), memcpy(heap + m + 0x250, p, sizeof p);
     p[1] += 4, memcpy(heap + m + 0x230, p, sizeof p);
 }
+// its body parts: n records, each 1 m over the one before and part way to the side
+static uint32_t parts(Who a, uint32_t n) {
+    const uint32_t o = PARTS, rec = PARTS + 0x1000;
+    w64(a.at + 0x208, HEAP + o), w32(o + 8, a.h), w64(o + 0xd0, HEAP + rec), w32(o + 0xd8, n);
+    for (uint32_t i = 0; i < n; i++) {
+        const float p[3] = {10.5f + (float)i, 3 + (float)i, 2};
+        w32(rec + i * 0x4f0 + 0x20, 7 + i), memcpy(heap + rec + i * 0x4f0 + 0x4e0, p, sizeof p);
+    }
+    return rec;
+}
+static void goes_for(Who a, uint32_t part) { w32(a.at + 0x2a8, part); }
 static void fights(Who a, int on) { heap[a.at + 0xb6] = on ? 0x20 : 0; }
 static void target(Who a, uint32_t h) { w32(a.at + 0x138, h); }
 static void drive(Who a, int foot) {
@@ -110,7 +121,7 @@ static TargetArcVertex V[TARGET_ARCS_VERTICES];
 static const float *cam = CAM;
 static int drawn_at(uint64_t t, const RtTargetLine *l, int n) { return target_arcs(l, n, cam, 1280, 720, t, V); }
 static RtTargetLine line_to(int kind, uint32_t from, uint32_t to, float x0, float x1) {
-    return (RtTargetLine){{x0, 0, -10}, {x1, 0, -10}, -1.2f, -1.2f, kind, from, to};
+    return (RtTargetLine){{x0, 0, -10}, {x1, 0, -10}, -1.2f, -1.2f, kind, from, to, 0};
 }
 // the stroke's farthest point to the right, its widest half width and strongest opacity, of the vertices [a, b)
 static float far_x(int a, int b) { float x = -1e9f; for (; a < b; a++) if (V[a].x > x) x = V[a].x; return x; }
@@ -171,10 +182,39 @@ static void shape(void) {
     a = line_to(RT_TL_PARTY, 1, 3, -5, 1);
     n = drawn_at(t += 16 * MS, &a, 1);
     WANT(fabsf(far_x(0, one) - right) < 3, "a new target: the end jumped to %.1f", far_x(0, one));
-    for (int i = 0; i < 31; i++) n = drawn_at(t += 16 * MS, &a, 1);   // 0.5 of 1 s
+    for (int i = 0; i < 9; i++) n = drawn_at(t += 16 * MS, &a, 1);   // half of 0.3 s
     WANT(n == one && fabsf(far_x(0, n) - (640 + 3 * 36)) < 8, "half way: %d vertices, the end at %.1f", n, far_x(0, n));
-    for (int i = 0; i < 35; i++) n = drawn_at(t += 16 * MS, &a, 1);
+    for (int i = 0; i < 11; i++) n = drawn_at(t += 16 * MS, &a, 1);
     WANT(fabsf(far_x(0, n) - (640 + 36)) < 3, "turned: the end at %.1f", far_x(0, n));
+
+    // another body part of the same target: the end goes over in the same way
+    a.to_part = 2, a.to[0] = 3;
+    n = drawn_at(t += 16 * MS, &a, 1);
+    WANT(fabsf(far_x(0, n) - (640 + 36)) < 3, "a new part: the end jumped to %.1f", far_x(0, n));
+    for (int i = 0; i < 9; i++) n = drawn_at(t += 16 * MS, &a, 1);
+    WANT(n == one && fabsf(far_x(0, n) - (640 + 2 * 36)) < 8, "half way to the part: the end at %.1f", far_x(0, n));
+    for (int i = 0; i < 11; i++) n = drawn_at(t += 16 * MS, &a, 1);
+    WANT(fabsf(far_x(0, n) - (640 + 3 * 36)) < 3, "at the part: the end at %.1f", far_x(0, n));
+
+    // another target in the middle of a turn: the end goes on from where it is
+    a = line_to(RT_TL_PARTY, 1, 4, -5, -1);
+    for (int i = 0; i < 10; i++) n = drawn_at(t += 16 * MS, &a, 1);
+    const float was = far_x(0, n);
+    WANT(fabsf(was - (640 + 36)) < 8, "half way from the part: the end at %.1f", was);
+    a = line_to(RT_TL_PARTY, 1, 5, -5, 3);
+    n = drawn_at(t += 16 * MS, &a, 1);
+    WANT(fabsf(far_x(0, n) - was) < 3, "a new target during a turn: from %.1f to %.1f", was, far_x(0, n));
+    for (int i = 0; i < 20; i++) n = drawn_at(t += 16 * MS, &a, 1);
+    WANT(fabsf(far_x(0, n) - (640 + 3 * 36)) < 3, "turned twice: the end at %.1f", far_x(0, n));
+
+    // an enemy's arc turns in the same time
+    RtTargetLine e = line_to(RT_TL_ENEMY, 50, 1, -5, 5);
+    for (int i = 0; i < 80; i++) n = drawn_at(t += 16 * MS, &e, 1);
+    e = line_to(RT_TL_ENEMY, 50, 2, -5, 1);
+    for (int i = 0; i < 10; i++) n = drawn_at(t += 16 * MS, &e, 1);
+    WANT(n == one && fabsf(far_x(0, n) - (640 + 3 * 36)) < 8, "an enemy half way: the end at %.1f", far_x(0, n));
+    for (int i = 0; i < 11; i++) n = drawn_at(t += 16 * MS, &e, 1);
+    WANT(fabsf(far_x(0, n) - (640 + 36)) < 3, "an enemy turned: the end at %.1f", far_x(0, n));
 
     // an attack on the player is thicker, also when it turns into one with the same target (out of a Skell)
     for (int i = 0; i < 80; i++) n = drawn_at(t += 16 * MS, &b, 1);
@@ -198,6 +238,14 @@ static void shape(void) {
     t += 1000 * MS, drawn_at(t, &g, 0), drawn_at(t += 16 * MS, &g, 1);
     for (int i = 0; i < 80; i++) n = drawn_at(t += 16 * MS, &g, 1);
     WANT(fabsf(V[n - 1].y - 0.22f * 720) < 3, "a giant: the end at %.1f of 720", V[n - 1].y);
+    // at a body part it goes on up to the reticle, as far as 12%, and gets there without a jump
+    g.to_part = 1, n = drawn_at(t += 16 * MS, &g, 1);
+    WANT(fabsf(V[n - 1].y - 0.22f * 720) < 3, "a giant's part: the end jumped to %.1f of 720", V[n - 1].y);
+    for (int i = 0; i < 40; i++) n = drawn_at(t += 16 * MS, &g, 1);
+    WANT(fabsf(V[n - 1].y - 0.12f * 720) < 3, "a giant's part over the picture: the end at %.1f of 720", V[n - 1].y);
+    g.to[1] = 7, n = drawn_at(t += 16 * MS, &g, 1);
+    WANT(fabsf(V[n - 1].y - (360 - 7 * 36)) < 3, "a giant's part high in the picture: the end at %.1f", V[n - 1].y);
+    g.to_part = 0, g.to[1] = 30;
     // its feet over the picture's 22% line as well: the end stops 1.2 m over them
     g.from_id = 89, g.to_feet = 8;
     t += 1000 * MS, drawn_at(t, &g, 0), drawn_at(t += 16 * MS, &g, 1);
@@ -331,6 +379,36 @@ int main(void) {
     WANT(arcs() == 0, "a target that fell before the change to All");
     fights(elma, 1), fights(foe, 1), arcs_walk();
 
+    // the body part the player goes for: their own arc ends there, every other at the chest
+    {
+        const uint32_t rec = parts(foe, 3);
+        const RtTargetLine *mine = NULL;
+#define MINE() (n = arcs(), mine = NULL, (void)0); for (int i = 0; i < n; i++) if (L[i].from_id == cross.h) mine = &L[i]
+#define AT_CHEST() (mine && !mine->to_part && mine->to[0] == 10 && mine->to[1] == 2.2f)
+        MINE();
+        WANT(AT_CHEST(), "no part: not at the chest");
+        goes_for(cross, 2), goes_for(elma, 3);
+        MINE();
+        WANT(mine && mine->to_part == 2 && mine->to[0] == 11.5f && mine->to[1] == 4, "part 2: at %g %g", mine ? mine->to[0] : 0, mine ? mine->to[1] : 0);
+        for (int i = 0; i < n; i++) WANT(L[i].from_id == cross.h || !L[i].to_part, "another fighter's arc ends at a part");
+        goes_for(cross, 4);
+        MINE();
+        WANT(AT_CHEST(), "a part the enemy does not have");
+        goes_for(cross, 1), w32(rec + 0x20, 0xffffffffu);
+        MINE();
+        WANT(AT_CHEST(), "a part without a bone");
+        w32(rec + 0x20, 7), memcpy(heap + rec + 0x4e0, &(float){0.0f / 0.0f}, 4);
+        MINE();
+        WANT(AT_CHEST(), "a part at no number");
+        parts(foe, 3), w32(PARTS + 8, foe2.h);
+        MINE();
+        WANT(AT_CHEST(), "another enemy's parts");
+        w64(foe.at + 0x208, 0);
+        MINE();
+        WANT(AT_CHEST(), "an enemy without parts");
+        goes_for(cross, 0), goes_for(elma, 0);
+    }
+
     // the leader in a Skell: their own actor there, the pilot's on foot out of it
     fights(cross, 0), drive(skell, 0), fights(skell, 1), target(skell, foe.h), target(foe, skell.h);
     n = arcs_walk();
@@ -341,6 +419,12 @@ int main(void) {
         WANT(L[i].to[1] == (L[i].to_id == skell.h ? 6.0f : 2.2f), "an end without a body point: %g", L[i].to[1]);
     }
 
+    // its arc ends at the body part the Skell goes for
+    parts(foe, 3), goes_for(skell, 2), n = arcs();
+    int at_part = 0;
+    for (int i = 0; i < n; i++) at_part += L[i].from_id == skell.h && L[i].to_part == 2 && L[i].to[0] == 11.5f;
+    WANT(at_part == 1, "in a Skell, part 2: %d arcs end there", at_part);
+    goes_for(skell, 0), w64(foe.at + 0x208, 0);
     // the game leaves the pilot inside fighting, with a target; so it does the Skell they get out of
     fights(cross, 1), target(cross, foe.h), n = arcs_walk();
     WANT(n == 3, "the pilot in the Skell has an arc too: %d", n);

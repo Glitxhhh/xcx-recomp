@@ -25,6 +25,9 @@ typedef struct { uint32_t used, idle; int seated; } BattlePilot;   // seated: in
 int battle_actor_pilots(BattlePilot out[BATTLE_PARTY]);
 int battle_actor_read(uint32_t handle, uint32_t side, BattleActor *out);   // one actor as it is now, 0 when it is gone
 void battle_actor_body(const BattleActor *a, float out[3]);   // its chest, whatever its size
+// The body part of the enemy t that a goes for (the reticle's): its number, from 1, and where it is in the world; 0 and
+// out untouched when it goes for none or the part cannot be read.
+int battle_actor_part(const BattleActor *a, const BattleActor *t, float out[3]);
 // Every actor of the three sides (fighting: only those in a fight), at most max. Reads every loaded actor.
 int battle_actors(BattleActor *out, int max, int fighting);
 // Reads the n actors of an earlier list again into out (room for n), without the ones that are gone or not fighting now;

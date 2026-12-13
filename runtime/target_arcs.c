@@ -1,14 +1,14 @@
 // The shape and the motion of the Target lines (XCX_TARGET_LINES): target_lines.c picks the arcs, vk_lines.c draws the
 // triangles this file makes of them. Plain arithmetic: no game memory, no Vulkan (tests/target_lines_test.py runs it).
 //
-// The arc is a curve in the world, rising over the fighters (a quadratic from one chest to the other through a point
+// The arc is a curve in the world, rising over the fighters (a quadratic from one fighter to the other through a point
 // above the middle, a little higher the farther apart they are), so it does not cover the characters it joins. Colors
 // from the game's palette: the party light blue (the HUD's TP blue), enemies red, an enemy attacking you a purer red. A
 // soft wide stroke under a 2 px core (at 720 lines; an attack on you: 3 px, so it reads without its color); both ends
 // taper to a point, and the party's arcs fade in from the fighter and stay a little see-through, under the enemies'. A
 // new arc draws itself from the fighter to the target over 1.2 s, slowly at first; when the fighter turns to another
-// target, the end moves over to it in a second (an enemy's in half a second); an arc that ends fades out over 150 ms
-// where it last was (also when a fight ends or a cutscene starts).
+// target, or the player goes for another body part of the same enemy, the end moves over to it in 0.3 s; an arc that ends
+// fades out over 150 ms where it last was (also when a fight ends or a cutscene starts).
 #include "target_arcs.h"
 #include <math.h>
 #include <string.h>
@@ -17,16 +17,16 @@
 #define ROUNDS TARGET_ARC_ROUNDS
 #define ROUND_STEPS TARGET_ARC_ROUND_STEPS
 #define DRAW_NS 1200000000ull
-#define TURN_NS 1000000000ull      // the party's
-#define RED_TURN_NS 500000000ull   // an enemy's
+#define TURN_NS 300000000ull
 #define OUT_NS 150000000ull
 
 // Each fighter's arc: when it was first seen (the draw-on), when last seen and as drawn then (the fade-out), and its
-// last change of target: when, where the end was and how much it looked like an attack on the player (0-1).
+// last change of target: when, where the end was, how much it looked like an attack on the player and how much it ended at
+// a body part (0-1).
 static struct {
     uint64_t first, last, turned;
     RtTargetLine l;
-    float end[3], end_feet, you, you0;
+    float end[3], end_feet, you, you0, part, part0;
 } seen[TARGET_ARCS_MAX];
 static uint64_t ran_ns;    // the last call, whether there was an arc or not
 static uint64_t last_ns;   // the last call with an arc
@@ -135,13 +135,15 @@ static void strip(Mesh *o, const P2 *in, const float *in_half, const uint32_t *i
     if (start) o->v[start - 1] = o->v[start];
 }
 
-// One arc drawn from its start to g (0-1 of the way), at opacity a; you: 1 an attack on the player, 0 any other.
-static void arc(Mesh *o, const View *s, const RtTargetLine *l, float g, float a, float you) {
+// One arc drawn from its start to g (0-1 of the way), at opacity a; you: 1 an attack on the player, 0 any other; part: 1
+// its end is at a body part, 0 at the chest.
+static void arc(Mesh *o, const View *s, const RtTargetLine *l, float g, float a, float you, float part) {
     float p0[3] = {l->from[0], l->from[1], l->from[2]}, p2[3] = {l->to[0], l->to[1], l->to[2]};
     // Up close a giant's chest is at the top of the picture or over it: that end slides down its body, as far as 1.2 m
     // over its feet. An end stays under the top 22% of the picture and the curve's top under the top 10%: the arc keeps
-    // its shape, and the ends clear the enemy's name and HP bar.
-    in_view(s, p0, l->from_feet + 1.2f, 0.22f), in_view(s, p2, l->to_feet + 1.2f, 0.22f);
+    // its shape, and the ends clear the enemy's name and HP bar. At a body part the end stays with the HUD's reticle up to
+    // 12%, just under the bar.
+    in_view(s, p0, l->from_feet + 1.2f, 0.22f), in_view(s, p2, l->to_feet + 1.2f, 0.22f - 0.1f * part);
     const float dx = p2[0] - p0[0], dz = p2[2] - p0[2], d = sqrtf(dx * dx + dz * dz);
     // The curve's top over the middle of the two ends: clear of heads up close, a low hump far apart (a taller one
     // leaves the screen when the camera is near).
@@ -201,7 +203,7 @@ static float drawn(uint64_t first, uint64_t at) {
 // One fighter's arc of this call into its slot: new, going on, or turning to another target.
 static void track(const RtTargetLine *in, uint64_t now, uint64_t prev) {
     RtTargetLine l = *in;
-    const float on_you = l.kind == RT_TL_ON_YOU;
+    const float on_you = l.kind == RT_TL_ON_YOU, at_part = l.to_part != 0;
     int k = 0;
     while (k < TARGET_ARCS_MAX && (!seen[k].last || seen[k].l.from_id != l.from_id)) k++;
     // New, or back after it faded out: draw it on again. An arc the call before drew goes on after a hitch longer than
@@ -212,19 +214,19 @@ static void track(const RtTargetLine *in, uint64_t now, uint64_t prev) {
             k = 0;
             for (int j = 1; j < TARGET_ARCS_MAX; j++) if (seen[j].last < seen[k].last) k = j;
         }
-        seen[k].first = now, seen[k].turned = 0, seen[k].you = on_you;
-    } else if (seen[k].l.to_id != l.to_id || seen[k].l.kind != l.kind) {
+        seen[k].first = now, seen[k].turned = 0, seen[k].you = on_you, seen[k].part = at_part;
+    } else if (seen[k].l.to_id != l.to_id || seen[k].l.kind != l.kind || seen[k].l.to_part != l.to_part) {
         // Another target: the end goes over to it from where it is. Or the player got into or out of the Skell it is
-        // after: only the look changes.
-        seen[k].turned = now, seen[k].you0 = seen[k].you;
+        // after: only the look changes. Or the player goes for another body part of the same enemy.
+        seen[k].turned = now, seen[k].you0 = seen[k].you, seen[k].part0 = seen[k].part;
         memcpy(seen[k].end, seen[k].l.to, sizeof seen[k].end), seen[k].end_feet = seen[k].l.to_feet;
     }
     if (seen[k].turned) {
-        const uint64_t turn = l.kind == RT_TL_PARTY ? TURN_NS : RED_TURN_NS;
-        const float x = fminf(1.0f, (float)(now - seen[k].turned) / (float)turn), e = x * x * (3 - 2 * x);
+        const float x = fminf(1.0f, (float)(now - seen[k].turned) / (float)TURN_NS), e = x * x * (3 - 2 * x);
         for (int j = 0; j < 3; j++) l.to[j] = seen[k].end[j] + e * (l.to[j] - seen[k].end[j]);
         l.to_feet = seen[k].end_feet + e * (l.to_feet - seen[k].end_feet);
         seen[k].you = seen[k].you0 + e * (on_you - seen[k].you0);
+        seen[k].part = seen[k].part0 + e * (at_part - seen[k].part0);
         if (x >= 1) seen[k].turned = 0;
     }
     seen[k].last = now, seen[k].l = l;
@@ -243,7 +245,7 @@ int target_arcs(const RtTargetLine *L, int n, const float m[24], float w, float 
             if (!seen[k].last || now - seen[k].last > OUT_NS || (seen[k].l.kind != RT_TL_PARTY) != red) continue;
             // an arc that ended this moment fades out where it last was
             arc(&o, &s, &seen[k].l, drawn(seen[k].first, seen[k].last),
-                1.0f - (float)(now - seen[k].last) / (float)OUT_NS, seen[k].you);
+                1.0f - (float)(now - seen[k].last) / (float)OUT_NS, seen[k].you, seen[k].part);
         }
     return o.n;
 }

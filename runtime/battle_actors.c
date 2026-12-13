@@ -11,6 +11,10 @@
 // Where its body is: *(actor+0xa0) is its model part, whose *(+0x1f0) keeps two world points that follow the model: the
 // top of the body at +0x30 (a person 1.6 to 1.9 m over the feet, a Skell 7.5 m) and its middle at +0x50 (1.0 and 4.1 m;
 // 0.3 to 10 m on the 12 kinds of enemy read on 2026-12-11).
+// The body part an attacker goes for (what the HUD's reticle names: a head, a leg): its number at +0x2a8, from 1, 0 none
+// (set by main+0x1ef5fc; main+0x417bac draws the reticle from it). An enemy's parts: the object at its +0x208, with the
+// enemy's own handle at +8, the records at +0xd0 and their count at +0xd8; a record is 0x4f0 bytes, with the model's bone
+// at +0x20 (-1: nowhere) and the part's world matrix at +0x4b0, whose position is at +0x4e0 (main+0x1c5b20).
 // The party: four slots of 0x14 bytes at [main+0x1d55110] +0xc, the leader's first: the member's actor handle, their
 // Skell's at +4 (0 without one; it stays there while they are out of it), and the byte at +0xa is 1 while they are on foot.
 #include "battle_actors.h"
@@ -106,6 +110,22 @@ void battle_actor_body(const BattleActor *a, float out[3]) {
         }
     }
     out[0] = a->pos[0], out[1] = a->pos[1] + (a->side == ACTOR_SKELL ? 5.0f : 1.2f), out[2] = a->pos[2];
+}
+
+// Six reads with a part, one without.
+int battle_actor_part(const BattleActor *a, const BattleActor *t, float out[3]) {
+    const uint32_t part = t->side == ACTOR_ENEMY ? rd32(a->act + 0x2a8) : 0;
+    const uint64_t parts = part ? rd64(t->act + 0x208) : 0;
+    struct { uint64_t rec; uint32_t count; } list;   // +0xd0, +0xd8
+    if (!parts || rd32(parts + 8) != t->handle || !rd(parts + 0xd0, &list, 12) || part > list.count) return 0;
+    const uint64_t rec = list.rec + (uint64_t)(part - 1) * 0x4f0;
+    int32_t bone = -1;
+    float p[3];
+    if (!list.rec || !rd(rec + 0x20, &bone, 4) || bone == -1 || !rd(rec + 0x4e0, p, sizeof p)) return 0;
+    const float dx = p[0] - t->pos[0], dy = p[1] - t->pos[1], dz = p[2] - t->pos[2];
+    if (!(dx * dx + dy * dy + dz * dz < 200.0f * 200.0f)) return 0;   // true for a NaN too
+    memcpy(out, p, sizeof p);
+    return (int)part;
 }
 
 int battle_actors(BattleActor *out, int max, int fighting) {
