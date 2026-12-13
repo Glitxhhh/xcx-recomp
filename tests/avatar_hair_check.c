@@ -469,7 +469,7 @@ static void record(uint16_t face, uint16_t hair) {
 // its slot j (the slot's unit at the slot's first word, the skin at the unit's +0x3e0).
 typedef struct { uint8_t *ctl, *part, *units; } Ctl;
 static Ctl make_ctl(uint32_t flags) {
-    Ctl c = {calloc(1, 0x300), calloc(1, 0xb0 + 0x180 * 32), calloc(32, 0x3e8)};
+    Ctl c = {calloc(1, 0x300), calloc(1, 0xb0 + 0x180 * 64), calloc(64, 0x3e8)};
     put32(c.ctl + 0x2bc, flags);
     for (int k = 0; k < 7; k++) put64(c.ctl + 0x190 + 0x10 * k, A(c.part));
     return c;
@@ -509,7 +509,7 @@ static void check_field(void) {
     float z = -0.11f;   // another file: the tail bone's bind is 1 cm further back
     memcpy(ctbl2 + 0xb8 * 3 + 0x38 + 4 * 14, &z, 4);
     Ctl player = make_ctl(0xc), hired = make_ctl(0xc), copy = make_ctl(0xc), npc = make_ctl(0x4);
-    hold(&player, 19, fhair);
+    hold(&player, 41, fhair);   // the hair was met 41 entries past a part
     hold(&hired, 0, other);
     answer(A(player.ctl), PLAYER_MODEL_YES);
     answer(A(hired.ctl), PLAYER_MODEL_NO);
@@ -538,6 +538,19 @@ static void check_field(void) {
     CHECK(!unchanged(fhair2, elem(ftbl2, 1)), "the second mesh, next to the first, not fitted");
     CHECK(unchanged(mhair, elem(mtbl, 1)), "a male hair next to the player's was fitted");
     CHECK(unchanged(other, elem(otbl, 1)), "the hired avatar's hair was fitted");
+
+    // a hair the game puts in the player's slot seconds after it is first drawn (after a map jump) is still found; one put
+    // there after the asking stopped (7200 ticks) is not
+    uint8_t *slow_block = calloc(1, 0x8000), *stbl, *stbl2;
+    uint8_t *slow = place_skin(slow_block, 1, &stbl), *slow2 = place_skin(slow_block + 0x4000, 1, &stbl2);
+    CHECK(unchanged(slow, elem(stbl, 1)) && unchanged(slow2, elem(stbl2, 1)), "hairs in no slot were fitted");
+    ticks += 1000;
+    hold(&player, 7, slow);
+    CHECK(!unchanged(slow, elem(stbl, 1)), "a hair put in the player's slot 1000 ticks late not fitted");
+    ticks += 7200;
+    hold(&player, 8, slow2);
+    CHECK(unchanged(slow2, elem(stbl2, 1)), "a hair put in the player's slot after the asking stopped was fitted");
+    put64(player.part + 0xb0 + 0x180 * 7, 0), put64(player.part + 0xb0 + 0x180 * 8, 0);
 
     // a cutscene's copy (not known): its hair is the player's when it is the same file; another file is not, and the
     // copy is asked about again
@@ -602,7 +615,7 @@ static void check_field(void) {
 
     Ctl ctls[] = {player, hired, copy, npc};
     for (size_t i = 0; i < sizeof ctls / sizeof *ctls; i++) free_ctl(&ctls[i]);
-    void *bufs[] = {rig[0], rig[1], block, far_block, ftbl, ftbl2, mtbl, otbl, ctbl, ctbl2, ltbl, ntbl};
+    void *bufs[] = {rig[0], rig[1], block, far_block, ftbl, ftbl2, mtbl, otbl, ctbl, ctbl2, ltbl, ntbl, slow_block, stbl, stbl2};
     for (size_t i = 0; i < sizeof bufs / sizeof *bufs; i++) free(bufs[i]);
 }
 

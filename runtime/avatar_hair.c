@@ -626,12 +626,13 @@ static int fit_one_bone(Cpu *c, uint64_t skin, uint64_t elem, uint64_t w, int fe
 #define AVATAR_MASK 0x1c
 #define AVATAR_MALE 0xc
 #define AVATAR_FEMALE 0x14
-// A controller holds its model's parts as CTL_PARTS 16-byte entries from CTL_PART; a part keeps PART_SLOTS slots of
-// SLOT_BYTES from PART_SLOT whose first word points to a unit, which holds the skin the palette builder serves at UNIT_SKIN.
+// A controller holds its model's parts as CTL_PARTS 16-byte entries from CTL_PART; a part keeps slots of SLOT_BYTES from
+// PART_SLOT whose first word points to a unit, which holds the skin the palette builder serves at UNIT_SKIN. The hair's
+// unit was met up to 61 slots past a part, so PART_SLOTS are walked.
 #define CTL_PART 0x190
 #define CTL_PARTS 7
 #define PART_SLOT 0xb0
-#define PART_SLOTS 32           // the hair's unit was met at slots 3 and 19
+#define PART_SLOTS 64
 #define SLOT_BYTES 0x180
 #define UNIT_SKIN 0x3e0
 #define FIELD_CTLS 8            // controllers kept, the oldest replaced first
@@ -640,11 +641,12 @@ static int fit_one_bone(Cpu *c, uint64_t skin, uint64_t elem, uint64_t w, int fe
 #define OWNER_PRINTS 8          // bone table prints of the player's own hair skins, for the cutscene's copy
 #define ANCHORS 8               // hair skins found in the player's slots, for the generation of the kept controllers
 #define ANCHOR_REACH 0x1800     // a hair skin this close to an anchor is the same model's (skin objects are 0x300 apart)
-// A hair skin that no kept controller held is asked again this many ticks later, for SKIN_YOUNG ticks after it was first
-// met: the palette builder may serve a skin before the game has put it in its slot. After that, and for skins that are no
-// hair, the answer stands until the kept controllers change.
+// A hair skin that no kept controller held is asked again, SKIN_RECHECK ticks after it was first met and then after gaps
+// that double, until SKIN_GIVE_UP ticks have passed: the palette builder serves a skin before the game puts it in its
+// slot, after a map jump by several seconds. After that, and for skins that are no hair, the answer stands until the kept
+// controllers change.
 #define SKIN_RECHECK 30
-#define SKIN_YOUNG 300
+#define SKIN_GIVE_UP 7200
 
 // The base faces and the creator's hairstyles as rows of RSC_PcList, by gender: the faces are rows 58 to 64 (male) and
 // 65 to 71 (female); the creator's hairstyles (ITM_AvatarHairList's ResourceID) 72 to 207 and 360 to 365 (male), 212 to
@@ -845,7 +847,7 @@ static int skin_decide(uint64_t skin, uint64_t tbl, uint32_t gen) {
             }
             // A controller kept as a copy was not known when its loop asked: after a map jump the player's model asks
             // before its holder record is written. Holding a hair of the other gender, it is asked again (player_model.c
-            // keeps a not-known answer for 100 ms, and a hair skin is decided again only while it is young).
+            // keeps a not-known answer for 100 ms, and a hair skin is decided again only for SKIN_GIVE_UP ticks).
             if (trace_on()) tr_count(&tr.questions, 1);
             if (player_model_is_players(ctls[i].ctl) != PLAYER_MODEL_YES) continue;
             plat_mutex_lock(&field_lock);
@@ -877,8 +879,9 @@ static int skin_players(uint64_t skin, uint64_t tbl, uint32_t gen) {
     plat_mutex_lock(&fit_lock);
     for (int i = 0; i < SKIN_WAYS && !hit; i++) {
         const SkinOwner *o = &set[i];
+        uint64_t gap = o->at - o->first > SKIN_RECHECK ? o->at - o->first : SKIN_RECHECK;
         hit = o->skin == skin && o->tbl == tbl && o->gen == gen &&
-              (o->answer != SKIN_OTHERS || now - o->at < SKIN_RECHECK || now - o->first >= SKIN_YOUNG);
+              (o->answer != SKIN_OTHERS || now - o->at < gap || now - o->first >= SKIN_GIVE_UP);
         answer = o->answer;
     }
     plat_mutex_unlock(&fit_lock);
