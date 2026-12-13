@@ -29,6 +29,9 @@
 //   needs <folder>           "needs <unmet> <what it lacks, or ->" (mod_requires_unmet)
 //   publish                  writes mods/capabilities.txt (mod_capabilities_publish): "publish"
 //   loads                    "loads <mod_state_loads()> <mod_state_current()>"
+//   site <n> <b0> <b1> <b2>  a FrontierNav site's 3 bytes in the game data (as the game's save holds them)
+//   sites                    "sites <n>:<b0>.<b1>.<b2> ..." of every mod site number (110-143) not at fe.0.0
+//   newgame                  the FrontierNav sites as a New Game has them (fe 00 00 each)
 // The item box's collectible list (runtime/collect_box.c, which each present runs after mod_state_update):
 //   boxreset                 the game points the list at its block in the game data (a load or a New Game does)
 //   boxfill                  the block holds one of each of the game's 300 collectibles
@@ -161,6 +164,13 @@ int romfs_mods_enabled(char (*ids)[65], int cap) {
     free(t);
     return n;
 }
+static uint32_t set_folders[8];   // "setfolder": the set numbers the mods' files use
+static int nset_folders;
+int romfs_mods_set_folders(uint32_t *out, int cap) {
+    int n = nset_folders < cap ? nset_folders : cap;
+    memcpy(out, set_folders, (size_t)n * sizeof *out);
+    return n;
+}
 // romfs_mods.c's reload, which a capability switched on or off asks for: a new generation, as its rebuild would make
 static uint32_t reloads;
 void romfs_mods_reload(void) { reloads++; }
@@ -182,7 +192,7 @@ void romfs_mods_load_started(void) { at_title = 1; }
 // mapping at their real addresses; the game data and the region object are host memory they point to.
 #define LOW (GAMEDATA_PTR & ~0xffffull)
 #define HIGH ((LEADER_POS + 0x10000) & ~0xffffull)
-static uint8_t gamedata[0x96000], region_obj[0x100];
+static uint8_t gamedata[0x9B000], region_obj[0x100];
 // The inventory collect_box.c reads (its pointer at main+0x1d55b58), mapped apart: the collectible list's record is
 // the inventory's tenth 40-byte record (begin, end, a flag, a counter pointer, then the capacity and the entry size).
 #define INVENTORY_SLOT (MAIN_BASE + 0x1d55b58ull)
@@ -324,6 +334,22 @@ int main(int argc, char **argv) {
             }
         } else if (!strcmp(cmd, "fps") && sscanf(line, "%*s %lu", &u1) == 1 && u1) {
             step_ns = 1000000000ull / u1;
+        } else if (!strcmp(cmd, "site") && sscanf(line, "%*s %lu %127s", &u1, a) == 2) {
+            unsigned v[3];
+            if (u1 <= MOD_SITE_LAST && sscanf(line, "%*s %*u %u %u %u", &v[0], &v[1], &v[2]) == 3)
+                for (int k = 0; k < 3; k++) gamedata[GD_FN_SITES + 3 * u1 + k] = (uint8_t)v[k];
+        } else if (!strcmp(cmd, "sites")) {
+            printf("sites");
+            for (unsigned n = MOD_SITE_FIRST; n <= MOD_SITE_LAST; n++) {
+                const uint8_t *b = gamedata + GD_FN_SITES + 3 * n;
+                if (b[0] != 0xfe || b[1] || b[2]) printf(" %u:%u.%u.%u", n, b[0], b[1], b[2]);
+            }
+            printf("\n");
+        } else if (!strcmp(cmd, "newgame")) {
+            for (unsigned n = 0; n <= MOD_SITE_LAST; n++) {
+                gamedata[GD_FN_SITES + 3 * n] = 0xfe;
+                gamedata[GD_FN_SITES + 3 * n + 1] = gamedata[GD_FN_SITES + 3 * n + 2] = 0;
+            }
         } else if (!strcmp(cmd, "sync")) {
             printf("sync\n");
         } else if (!strcmp(cmd, "owner") && sscanf(line, "%*s %127s", a) == 1) {
@@ -354,6 +380,34 @@ int main(int argc, char **argv) {
             for (int i = 0; i < n; i++)
                 printf("place %u %s %s %s %s\n", r[i].number, r[i].mod, r[i].name,
                        r[i].spot[0] ? (r[i].before ? "before" : "after") : "-", r[i].spot[0] ? r[i].spot : "-");
+        } else if (!strcmp(cmd, "enable")) {   // the Mods tab: these mods on, highest first, and no others
+            char path[1100];
+            snprintf(path, sizeof path, "%s/romfs-enabled.txt", getenv("XCX_MOD_DIR"));
+            FILE *f = fopen(path, "wb");
+            for (char *save = NULL, *m = strtok_r(line + 6, " \r\n", &save); m; m = strtok_r(NULL, " \r\n", &save))
+                fprintf(f, "%s\n", m);
+            fclose(f);
+        } else if (!strcmp(cmd, "start")) {   // the game reads its first data table
+            mod_ids_sets_start();
+        } else if (!strcmp(cmd, "keptsets")) {   // the regions' sets as the game started with them, and their owners
+            ModIdRegion r[64];
+            int n = mod_ids_region_sets(r, 64);
+            for (int i = 0; i < n; i++) {
+                char f[65], name[MOD_ID_NAME];
+                int ok = mod_ids_set_of(r[i].set_number, f, sizeof f, name, sizeof name);
+                printf("kept %u %s %u %s/%s\n", r[i].number, r[i].set, r[i].set_number, ok ? f : "-", ok ? name : "-");
+            }
+        } else if (!strcmp(cmd, "sets")) {   // the regions' sets (mod_ids_regions), each as its number's owner has it
+            ModIdRegion r[64];
+            int n = mod_ids_regions(r, 64);
+            for (int i = 0; i < n; i++) {
+                char f[65] = "-", name[MOD_ID_NAME] = "-";
+                if (!mod_ids_set_of(r[i].set_number, f, sizeof f, name, sizeof name)) strcpy(f, "-"), strcpy(name, "-");
+                printf("set %s/%s %s %u %s/%s\n", r[i].mod, r[i].name, r[i].set[0] ? r[i].set : "-", r[i].set_number, f,
+                       name);
+            }
+        } else if (!strcmp(cmd, "setfolder") && sscanf(line, "%*s %lu", &u1) == 1) {   // a mod's gimmick/<number>/
+            if (nset_folders < 8) set_folders[nset_folders++] = (uint32_t)u1;
         } else if (!strcmp(cmd, "waiting") && sscanf(line, "%*s %127s", a) == 1) {   // mod_ids_rows_waiting
             uint32_t t[64];
             int n = mod_ids_rows_waiting(a, t, 64);

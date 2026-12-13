@@ -34,7 +34,7 @@ A folder in the mod's `romfs/`, so it installs like any game-file mod ([installe
 | `set <hd> <table> <entry> <at> <u8\|u16\|u32> <value> [<bias>]` | a field, `<at>` bytes into the entry; the value may be `@<table>:<entry>`, the number of an entry (plus a bias, 0 to 65535), but not of a navmesh cell |
 | `chunk <hd> <table> <entry> <at> <file> <size>` | the (offset, size) pair at `<at>` points at `<file>`, served after the game's data |
 | `fix <file> <at> <u16\|u32> <table> <entry> <recorded>` | inside `<file>` (an xbc1 chunk's unpacked bytes), the number of an entry, which the file holds as `<recorded>` |
-| `place wismhd group <entry> <prop> <x> <y> <z> <yaw> <scale> <base\|origin>` | one of the game's own models (prop `<prop>` of prop group `<entry>`) drawn at a spot, turned and scaled (see [Game models by reference](#game-models-by-reference)) |
+| `place wismhd group <entry> <prop> <x> <y> <z> <yaw> <scale> <base\|origin> [coli <name>]` | one of the game's own models (prop `<prop>` of prop group `<entry>`) drawn at a spot, turned and scaled, with its collision from the game's collision file `<name>` when given (see [Game models by reference](#game-models-by-reference)) |
 | `grow winvhe grid 0 <cols> <rows>` | navmesh grid 0 as big as this, so navmesh tiles can sit past the game's grid (see [Navmesh grid](#navmesh-grid)) |
 | `made-from mapcoli/<name> <size> <xxh64>` | the game's collision file `map/mapcoli/<name>.wihkar` the bodies were made against |
 | `bodies mapcoli/<name> <file> <size>` | the collision bodies the mod adds to that file, and the game bodies it changes (see [Collision](#collision)) |
@@ -171,6 +171,44 @@ once from a source group that reads and shared by every such site.
 A build that doesn't know the `place` line leaves such a mod's pieces out (`unknown line "place"` in the log and the
 Mods tab); its other files load as before.
 
+### Collision for placed models
+
+A placed model is only drawn: without more, the player walks through it. `coli <name>` at the end of a place line
+gives the copy the model's own collision, taken from the game's collision file `map/mapcoli/<name>.wihkar` (the
+region file that holds the source group's area: `ma01a_grd` for New LA's groups, for example), so the leader stands
+on a placed roof and can't walk through a placed wall:
+
+```
+place wismhd group 2 80 -6250.0 -82.0 7630.0 0 1 base coli ma01a_grd
+made-from mapcoli/ma01a_grd 7823360 cb0a8aae7d62aa96
+```
+
+- The mod names only the file. The game finds the model's collision itself: the collision file's shapes are
+  compounds of mesh instances, each sitting where one of the map's model instances sits, so the instances at the
+  source instance's spot (within 5 cm) are the model's. Where several props share a spot (a building and the sign
+  bolted to it), each instance goes to the prop whose bounds fit its box best. A prop with no collision of its own
+  there (a sign whose collision is part of the building's) is placed without, with a line in the log naming the mod,
+  the line and the prop.
+- Needs a `made-from mapcoli/<name>` line for that file, as `bodies` lines do: the matching is made against the game
+  version the mod was made for, and a game whose file differs leaves the placed models' collision out (the models are
+  still placed). `make --place` writes the line for each file the place lines name, from the `--game` folder.
+- Only for a game prop group (`<entry>` a number), not a group the mod adds.
+- Every kind of body the model's collision has follows the copy (ground, wall, and the two others the game's region
+  files hold, `lodNoDoll` and `lodNoInner`), each with the source body's collision filter.
+
+What the game builds: for each copy, one compound shape per body kind holding the matched mesh instances, moved into
+the copy's own space (turned and scaled, as the model is), and one body at the copy's spot turned by its yaw. Copies of
+one prop at one scale share their compounds; each mesh is copied once per mod. The bodies go into the sea-wide
+collision file `ma00a_grd`, right after the mod's own `bodies` line for that file (before lower mods' bodies), as if
+the mod had shipped them, so the rules of [Collision](#collision) and [Combining](#combining) hold for them.
+The log names what each mod got:
+`<mod>: collision for <n> placed models: <b> bodies (<c> compounds, <m> meshes copied, <k> KB) in mapcoli/ma00a_grd`.
+`tools/map_pieces.py props --game <folder> --coli <name>` adds to each prop the body kinds its collision has in that
+file, and `combine` builds the same bytes and prints the same lines.
+
+A build that knows the `place` line but not `coli` leaves such a mod's pieces out, with the place line's usage in the
+log and the Mods tab.
+
 ## Collision
 
 A region's collision, `map/mapcoli/<name>.wihkar`, is a `1RAS` archive whose first entry is a Havok tagfile: the
@@ -261,7 +299,8 @@ file.
 - While a file is served from pieces, a mod's whole copy of it (`romfs/map/ma9990.wismhd`,
   `romfs/map/mapcoli/<name>.wihkar` and so on) is not used, even from a mod higher in the priority list than every
   mod with pieces: a whole header can't be combined with pieces. The Mods tab names it. A collision file no used mod adds
-  bodies to or changes is not served from pieces, so a whole copy of it loads as before; likewise the map pair
+  bodies to or changes (or places models with collision in: `ma00a_grd`) is not served from pieces, so a whole copy of
+  it loads as before; likewise the map pair
   (`wismhd` and `wismda`) or the navmesh pair (`winvhe` and `winvda`) while no used mod changes it. Make whole files pieces with `tools/map_pieces.py make`. A mod can ship both its pieces
   and whole files: a build without map pieces ignores the `ma9990.pieces` folder and uses the whole files, and this
   build uses the pieces (the Mods tab says so, as a note, not a warning).
@@ -325,6 +364,10 @@ the next start, and the Mods tab says so.
   render thread's recording of each frame +0.25 ms (2.43 to 2.68 ms); VRAM +7 MB. Where the source chunk's model
   lists can't be read, a copy's stream boxes keep the source boxes' whole lists, and the copies stream as much as
   the source's district does (hundreds of MB).
+- Placed models' collision, at the start: each named collision file read once (7.5 MB for New LA's), its instances
+  matched and the copies' shapes built into `ma00a_grd` (the 30-model outpost: 28 bodies, 20 compounds, 24 meshes,
+  118 KB): the whole map pieces build went from 38 to 44 ms on a quiet test PC. Per frame, with the outpost around the
+  leader at 1440p and 60 fps: no change in frame rate, frame time or GPU time.
 - Memory: the two headers (about 2.2 MB), the chunks whose numbers are fixed, the built collision files and the
   sites' chunks.
 
@@ -334,7 +377,11 @@ the next start, and the Mods tab says so.
 - `make` writes `fix` lines only for the numbers it knows inside chunks (prop groups and terrain sets, listed under
   Making one). A chunk of another table that names an added entry by number keeps the number it was made with, which
   is right only while no higher mod adds entries to that table.
-- Placed models have no collision of their own yet: the player walks through them.
+- Placed models' collision: only from the game's own collision files, for a game prop group, with the type table this
+  build reads (every region file has the same one); at most 4,096 mesh instances per copy and body kind, 2,048 bodies
+  and 64 MB of shapes per mod. A model whose collision is part of another prop's (a sign on a building)
+  is placed without; so is one whose collision sits
+  away from its own instance.
 - A placement turns about the vertical only (yaw) and scales evenly: a model the game tilts keeps its tilt, and none
   can be tilted further.
 - `base` puts the model's lowest corner at one height: on a slope it floats on one side or sinks on the other.

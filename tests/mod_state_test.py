@@ -783,6 +783,117 @@ class ModState(unittest.TestCase):
         self.assertEqual(sum('loaded: its mod state read' in line for line in out), 1)
         self.assertEqual(sum('the party goes to' in line for line in out), 1)
 
+    # ---- FrontierNav sites of mods: their saved state follows their names
+    # Both mods want site 110 and no records file is kept, so each session hands the numbers out in priority order.
+
+    def site_mods(self, *on):
+        for i in ('shoal', 'cove', 'atoll'):
+            self.mod(i, {'id': i, 'sites': [{'name': f'fn/{i}', 'id': 110}]})
+        self.enable(*on)
+
+    def sites(self, out):
+        return [line[6:] for line in out if line.split(' ')[0] == 'sites']
+
+    def recorded(self):
+        return self.state()['sites']['mods']
+
+    def test_a_sites_saved_state_follows_its_name(self):
+        self.site_mods('shoal', 'cove', 'atoll')
+        self.run_script('newgame', 'site 110 1 0 0', 'site 111 26 2 3', *self.save())
+        self.assertEqual(self.recorded(), {'shoal': {'fn/shoal': [110, 1, 0, 0]}, 'cove': {'fn/cove': [111, 26, 2, 3]},
+                                           'atoll': {'fn/atoll': [112, 254, 0, 0]}})
+        self.enable('atoll', 'shoal', 'cove')   # every site at another's old number
+        out = self.run_script('newgame', 'site 110 1 0 0', 'site 111 26 2 3', *self.load(), 'sites',
+                              *self.save(time=1001))
+        self.assertEqual(self.sites(out), ['111:1.0.0 112:26.2.3'])
+        self.assertIn('FrontierNav site shoal/fn/shoal was number 110 in this save and is 111 now', '\n'.join(out))
+        self.assertEqual(self.recorded(), {'shoal': {'fn/shoal': [111, 1, 0, 0]}, 'cove': {'fn/cove': [112, 26, 2, 3]},
+                                           'atoll': {'fn/atoll': [110, 254, 0, 0]}})
+
+    def test_a_site_of_a_mod_that_is_off_keeps_its_state_for_later(self):
+        self.site_mods('shoal')
+        self.run_script('newgame', 'site 110 26 0 0', *self.save())
+        self.enable('cove')   # a site new to the save, at the number of shoal's
+        out = self.run_script('newgame', 'site 110 26 0 0', *self.load(), 'sites', *self.save(time=1001))
+        self.assertEqual(self.sites(out), [''])
+        self.assertEqual(self.recorded(), {'shoal': {'fn/shoal': [110, 26, 0, 0]},
+                                           'cove': {'fn/cove': [110, 254, 0, 0]}})
+        self.assertIn('1 FrontierNav site number(s) go back to not found', '\n'.join(out))
+        self.enable()   # no mod at all: the records stay
+        self.run_script('newgame', *self.load(time=1001), *self.save(time=1002))
+        self.enable('cove', 'shoal')
+        out = self.run_script('newgame', *self.load(time=1002), 'sites')
+        self.assertEqual(self.sites(out), ['111:26.0.0'])
+
+    def test_a_save_without_site_records_keeps_its_sites(self):
+        self.run_script(f'set 1 {FLAG} 1', *self.save())
+        self.assertNotIn('sites', self.state())
+        self.site_mods('isle', 'shoal')
+        out = self.run_script('newgame', 'site 110 1 0 0', 'site 120 2 0 0', *self.load(), 'sites')
+        self.assertEqual(self.sites(out), ['110:1.0.0 120:2.0.0'])
+
+    def test_mods_switched_while_the_game_runs_leave_the_sites_of_the_start(self):
+        # the game read its site table at the start: shoal's site stays in play, cove's comes with the next start
+        self.site_mods('isle', 'reef', 'cove')
+        self.run_script('newgame', 'site 110 5 0 0', *self.save())
+        self.enable('isle', 'reef', 'shoal')
+        self.run_switching(['newgame', 'site 110 5 0 0', *self.load(), 'site 110 1 0 0', 'present 40', 'on cove',
+                            'present 40', 'site 110 3 0 0', *self.save(time=1001)])   # (run_switching drops shoal)
+        self.assertEqual(self.recorded(), {'shoal': {'fn/shoal': [110, 3, 0, 0]}, 'cove': {'fn/cove': [110, 5, 0, 0]}})
+
+    def test_the_same_save_loaded_again_at_the_title_is_moved_again(self):
+        self.site_mods('shoal')
+        raw = ['newgame', 'site 5 1 0 0', 'site 110 1 0 0']
+        self.run_script(*raw, *self.save())
+        self.enable('cove', 'shoal')
+        boot = [*raw, 'title', 'read gamedata01', 'time 1000', 'present 5']   # the newest save, loaded by itself
+        out = self.run_script(*boot, 'sites', 'read gamedata01', *raw, 'present 5', 'sites', 'world', 'present 5',
+                              *raw, 'present 5', 'sites')
+        self.assertEqual(self.sites(out), ['111:1.0.0', '111:1.0.0', '110:1.0.0'])   # (in the world: hands off)
+        # after Return to Title the game data still holds the save as it was played, until the game loads it again
+        for played in ([], ['site 111 5 0 0']):
+            out = self.run_script(*boot, 'world', 'present 5', *played, 'title', 'read gamedata01', 'present 5', *raw,
+                                  'present 5', 'sites')
+            self.assertEqual(self.sites(out), ['111:1.0.0'])
+        out = self.run_script(*boot, 'newgame', 'present 5', 'sites')   # a New Game instead
+        self.assertEqual(self.sites(out), [''])
+        # a site found in play that the save doesn't have: undone by the load, said and done once each time
+        self.enable('shoal')
+        raw = ['newgame', 'site 5 1 0 0']
+        self.run_script(*raw, *self.save())
+        self.enable('cove', 'shoal')
+        out = self.run_script(*raw, *self.load(), 'site 111 0 0 0', 'title', 'read gamedata01', 'present 5', *raw,
+                              'present 60', 'sites')
+        self.assertEqual(self.sites(out), [''])
+        self.assertLessEqual(sum('was number 110' in x for x in out), 3)
+        self.assertNotIn('go back to not found', '\n'.join(out))
+
+    def edit_state(self, old, new):
+        p = self.working / 'mods' / 'state-gamedata01.json'   # where the game reads its save
+        text = p.read_bytes().decode()
+        self.assertIn(old, text)
+        text = text.replace(old, new)
+        body = text[:text.index('  "checksum"')]
+        h = 0xcbf29ce484222325
+        for b in body.encode():
+            h = ((h ^ b) * 0x100000001b3) & 0xffffffffffffffff
+        p.write_bytes((body + f'  "checksum": "{h:016x}"\n}}\n').encode())
+
+    def test_site_records_that_do_not_hold_are_not_used(self):
+        for old, new in (('[110, 1, 0, 0]', '[110, 300, 0, 0]'), ('[110, 1, 0, 0]', '[110, 1, 0]'),
+                         ('    "save_time": 1000', '    "save_time": 999')):   # (another save's, copied along)
+            self.site_mods('shoal')
+            self.run_script('newgame', 'site 110 1 0 0', *self.save())
+            self.edit_state(old, new)
+            self.enable('cove', 'shoal')
+            out = self.run_script('newgame', 'site 110 1 0 0', *self.load(), 'sites')
+            self.assertEqual(self.sites(out), ['110:1.0.0'], new)   # as the save has it
+        self.site_mods('shoal')
+        self.run_script('newgame', 'site 110 1 0 0', *self.save())
+        self.edit_state('[110, 1, 0, 0]', '[4000000000, 1, 0, 0]')   # no such number: the site still has its state
+        out = self.run_script('newgame', *self.load(), 'sites')
+        self.assertEqual(self.sites(out), ['110:1.0.0'])
+
     # ---- mod.json
 
     def test_manifest_problems_are_reported_and_left_out(self):
@@ -801,6 +912,46 @@ class ModState(unittest.TestCase):
         self.assertIn('long/mod.json: a name or id is longer', logs)
         self.assertIn("id isle is another enabled mod's", logs)
         self.assertEqual(self.state()['mods']['isle']['flags'], {'seen': 3})
+
+    # ---- the discovery flag of a region whose row names none: 0xFE00 + its id (runtime/regions.c region_flag)
+
+    def test_a_regions_own_discovery_flag_follows_its_name(self):
+        found = 0xFE00
+        for m in ('isle', 'reef', 'cove'):   # each wants 24
+            self.mod(m, {'id': m, 'regions': [{'name': m, 'id': 24}]})
+        self.enable('isle')
+        out, rec = self.handed(f'set 1 {found + 24} 1', f'get 1 {found + 24}', *self.save())
+        self.assertEqual(rec, ['region - 24 isle isle'])
+        self.assertEqual(self.answers(out, 'get'), [['1', '1']])
+        mods = self.state()['mods']
+        self.assertEqual(mods['isle']['flags'], {'discovered/isle': 1})
+        self.assertNotIn('_undeclared', mods)
+        # isle is off: reef takes its own number 24, and starts out not found
+        self.enable('reef')
+        out, _ = self.handed(*self.load(), f'get 1 {found + 24}', *self.save(time=2000))
+        self.assertEqual(self.answers(out, 'get'), [['1', '0']])
+        # isle is back, at another number, and still found; the other two are not
+        self.enable('reef', 'isle', 'cove')
+        out, rec = self.handed(*self.load(time=2000), *(f'get 1 {found + n}' for n in (24, 25, 26)))
+        at = {r.split()[3]: int(r.split()[2]) for r in rec if r.startswith('region ')}
+        self.assertEqual(sorted(at.values()), [24, 25, 26])
+        self.assertNotEqual(at['isle'], 24)
+        self.assertEqual([a[1] for a in self.answers(out, 'get')], ['1' if at['isle'] == n else '0' for n in (24, 25, 26)])
+
+    def test_a_reward_named_like_a_discovery_flag_is_not_kept_by_that_name(self):
+        # entering the region would set the reward's value: claimed before the player gets it
+        self.mod('isle', {'id': 'isle', 'regions': [{'name': 'isle', 'id': 24}],
+                          'rewards': [{'name': 'discovered/isle', 'index': REWARD}]})
+        out = self.run_script(f'set 1 {0xFE18} 1', f'reward {REWARD} 0')
+        self.assertIn('isle\'s reward "discovered/isle" is not kept by its name', '\n'.join(out))
+        self.assertEqual(self.answers(out, 'reward'), [['0']])
+
+    def test_a_region_name_too_long_for_its_discovery_flag(self):
+        self.mod('isle', {'id': 'isle', 'regions': [{'name': 'i' * 90, 'id': 24}]})
+        out = self.run_script(f'set 1 {0xFE18} 1', f'get 1 {0xFE18}', *self.save())
+        self.assertIn('its name is too long for its discovery flag', '\n'.join(out))
+        self.assertEqual(self.answers(out, 'get'), [['1', '1']])
+        self.assertEqual(self.state()['mods']['_undeclared']['flags'], {f'flag/1/{0xFE18}': 1})
 
     # ---- the numbers handed out (runtime/mod_ids.c, docs/mod-ids.md)
 
@@ -910,6 +1061,59 @@ class ModState(unittest.TestCase):
         out, rec2 = self.handed(f'get 1 {FLAG}')                         # the next start keeps the new numbers
         self.assertNotIn('moves from', '\n'.join(out))
         self.assertEqual(sorted(rec2), sorted(rec))
+
+    def test_region_sets_by_name(self):
+        # two mods with a set of one name get a number each, two regions of a mod that name one set share its number,
+        # and a game region a mod takes over may have one too
+        self.mod('north', {'id': 'north', 'regions': [{'name': 'isle', 'set': 'ashen'}, {'name': 'water', 'set': 'ashen'},
+                                                      {'name': 'bare'}, {'name': 'taken', 'id': 20, 'set': 'old'}]})
+        self.mod('south', {'id': 'south', 'regions': [{'name': 'isle', 'set': 'ashen'}]})
+        self.enable('north', 'south')
+        out, rec = self.handed('sets')
+        self.assertEqual([x for x in out if x.startswith('set ')],
+                         ['set north/isle ashen 20000 north/ashen', 'set north/water ashen 20000 north/ashen',
+                          'set north/bare - 0 -/-', 'set north/taken old 20001 north/old',
+                          'set south/isle ashen 20002 south/ashen'])
+        self.assertEqual(sorted(x for x in rec if x.startswith('set ')),
+                         ['set - 20000 north ashen', 'set - 20001 north old', 'set - 20002 south ashen'])
+        self.enable('south')                       # alone it keeps its number
+        out, _ = self.handed('sets')
+        self.assertIn('set south/isle ashen 20002 south/ashen', out)
+
+    def test_a_set_never_gets_a_number_a_mods_files_use(self):
+        # a mod whose files are in gimmick/20000/ (a set it numbered itself): no name gets 20000, and one recorded
+        # with it, from before that mod was on, gets another
+        self.mod('north', {'id': 'north', 'regions': [{'name': 'isle', 'set': 'ashen'}]})
+        self.enable('north')
+        out, rec = self.handed('sets')
+        self.assertIn('set - 20000 north ashen', rec)
+        out, rec = self.handed('setfolder 20000', 'setfolder 20001', 'sets')
+        self.assertIn('mod ids: north\'s set "ashen" gives up 20000', '\n'.join(out))
+        self.assertIn('set north/isle ashen 20002 north/ashen', out)
+        self.assertEqual([x for x in rec if x.startswith('set ')], ['set - 20002 north ashen'])
+
+    def test_a_set_keeps_its_number_and_owner_while_the_game_runs(self):
+        # mods turned on and off after the game read its tables: the sets it started with stay, whoever gets their
+        # numbers in the new hand-out, and a set that came later is the next start's
+        self.mod('north', {'id': 'north', 'regions': [{'name': 'isle', 'set': 'ashen'}, {'name': 'bare'}]})
+        self.mod('south', {'id': 'south', 'regions': [{'name': 'cove', 'set': 'ashen'}]})
+        self.enable('north')
+        out, rec = self.handed('start', 'setfolder 20000', 'enable south north', 'sets', 'keptsets', 'enable south',
+                               'keptsets')
+        self.assertIn('set south/cove ashen 20001 -/-', out)
+        self.assertIn('set north/isle ashen 20002 -/-', out)
+        kept = [x for x in out if x.startswith('kept ')]
+        self.assertEqual(kept, ['kept 24 ashen 20000 north/ashen'] * 2)
+        self.assertFalse([x for x in rec if ' 20000 ' in x and x.startswith('set ')])
+
+    def test_a_bad_set_name_is_left_out_and_the_region_kept(self):
+        for bad in ('Ashen', 'a/b', '', '@ashen', 'ashen.', 'ashen\0x', 20240, None, 'a' * 64):
+            self.mod('north', {'id': 'north', 'regions': [{'name': 'isle', 'set': bad}]})
+            self.enable('north')
+            out, rec = self.handed('sets')
+            self.assertIn('set north/isle - 0 -/-', out, bad)
+            self.assertIn('a region\'s "set" left out: not a set\'s name', '\n'.join(out), bad)
+            self.assertFalse([x for x in rec if x.startswith('set ')], bad)
 
     def test_a_damaged_records_file_is_kept_and_its_bad_lines_ignored(self):
         prof = Path(self.tmp.name) / 'profile'

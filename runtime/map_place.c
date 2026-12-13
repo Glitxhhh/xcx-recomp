@@ -173,6 +173,35 @@ static void turn(const double v[3], double c, double s, double k, double o[3]) {
     o[2] = (-x * s + z * c) * k;
 }
 
+// The matrix of placement p's copy of source instance s (as stored: each value rounded to float), turned by the yaw's
+// cosine c and sine sn and scaled; with base, its lowest point (the lowest corner of LOD 0's model box, turned) at
+// p->pos[1]. map_place_group has checked that the prop's LOD and model are inside the chunk.
+static void copy_matrix(const uint8_t *src, uint32_t B, const MapPlace *p, const uint8_t *s, double c, double sn,
+                        double m[16]) {
+    for (int i = 0; i < 16; i++) m[i] = rdf(s + 4 * i);
+    for (int i = 0; i < 3; i++) turn(m + 4 * i, c, sn, p->scale, m + 4 * i);
+    double y = p->pos[1];
+    if (p->base) {
+        uint32_t prop_off = rd32(src + B + 8), lod_off = rd32(src + B + 16);
+        uint32_t lb = rd32(src + B + prop_off + 8 * (size_t)p->prop) & 0x0fffffff;
+        uint32_t model = rd32(src + B + lod_off + 36 * (size_t)lb + 32) & 0xffffff;
+        uint32_t mo = rd32(src + 12);
+        const uint8_t *md = src + mo + rd32(src + mo + 24) + 68 * (size_t)model;
+        double mx[3] = {rdf(md + 12), rdf(md + 16), rdf(md + 20)}, mn[3] = {rdf(md + 24), rdf(md + 28), rdf(md + 32)};
+        double low = INFINITY;
+        for (int cc = 0; cc < 8; cc++) {
+            double h = 0;
+            for (int i = 0; i < 3; i++) h += ((cc >> i) & 1 ? mx[i] : mn[i]) * m[4 * i + 1];
+            if (h < low) low = h;
+        }
+        y -= low;
+    }
+    m[12] = p->pos[0];
+    m[13] = y;
+    m[14] = p->pos[2];
+    for (int i = 0; i < 16; i++) m[i] = (float)m[i];
+}
+
 
 int map_place_group(const uint8_t *src, size_t n, const MapPlace *pl, int np, uint8_t *left, uint8_t **out,
                     size_t *out_n, float lo[3], float hi[3], char *why, size_t why_cap) {
@@ -364,30 +393,8 @@ int map_place_group(const uint8_t *src, size_t n, const MapPlace *pl, int np, ui
         if (cond) memcpy(r + 102, &cond, 2);
         double a = (double)p->yaw * 3.14159265358979323846 / 180.0, c = cos(a), sn = sin(a), K = p->scale;
         double m[16];
-        for (int i = 0; i < 16; i++) m[i] = rdf(s + 4 * i);
-        for (int i = 0; i < 3; i++) turn(m + 4 * i, c, sn, K, m + 4 * i);
-        double y = p->pos[1];
-        if (p->base) {   // the lowest corner of the model's box (LOD 0's model), turned, goes to pos[1]
-            uint32_t lb = rd32(src + B + prop_off + 8 * (size_t)p->prop) & 0x0fffffff;
-            uint32_t model = rd32(src + B + lod_off + 36 * (size_t)lb + 32) & 0xffffff;
-            uint32_t mo = rd32(src + 12);
-            const uint8_t *md = src + mo + rd32(src + mo + 24) + 68 * (size_t)model;
-            double mx[3] = {rdf(md + 12), rdf(md + 16), rdf(md + 20)}, mn[3] = {rdf(md + 24), rdf(md + 28), rdf(md + 32)};
-            double low = INFINITY;
-            for (int cc = 0; cc < 8; cc++) {
-                double h = 0;
-                for (int i = 0; i < 3; i++) h += ((cc >> i) & 1 ? mx[i] : mn[i]) * m[4 * i + 1];
-                if (h < low) low = h;
-            }
-            y -= low;
-        }
-        m[12] = p->pos[0];
-        m[13] = y;
-        m[14] = p->pos[2];
-        for (int i = 0; i < 16; i++) {   // as stored: the rest is worked out from these
-            m[i] = (float)m[i];
-            wrf(r + 4 * i, (float)m[i]);
-        }
+        copy_matrix(src, B, p, s, c, sn, m);   // as stored: the rest is worked out from these
+        for (int i = 0; i < 16; i++) wrf(r + 4 * i, (float)m[i]);
         for (int i = 0; i < 3; i++) wrf(r + 64 + 4 * i, (float)m[12 + i]);
         double p0[3], d0[3], d1[3];
         for (int i = 0; i < 3; i++) p0[i] = rdf(s + 64 + 4 * i), d0[i] = rdf(s + 76 + 4 * i) - p0[i];
@@ -597,4 +604,49 @@ done:
     return ret;
 #undef FAIL
 #undef NOMEM
+}
+
+int map_place_source(const uint8_t *src, size_t n, const MapPlace *p, MapPlaceSource *s) {
+    memset(s, 0, sizeof *s);
+    if (n < 28 || !in(n, rd32(src + 24), 80)) return 0;
+    const uint32_t B = rd32(src + 24);
+    uint32_t ic = rd32(src + B + 20), io = rd32(src + B + 24);
+    if (ic > MAX_INSTANCES || !in(n, (uint64_t)B + io, (uint64_t)ic * REC)) return 0;
+    const uint8_t *s0 = NULL;
+    for (uint32_t i = 0; i < ic && !s0; i++) {   // the prop's first instance: the one a placement copies
+        const uint8_t *r = src + B + io + (size_t)REC * i;
+        if ((uint32_t)(r[92] | r[93] << 8) == p->prop) s0 = r;
+    }
+    if (!s0) return 0;
+    double a = (double)p->yaw * 3.14159265358979323846 / 180.0, m[16];
+    copy_matrix(src, B, p, s0, cos(a), sin(a), m);
+    for (int i = 0; i < 3; i++) {
+        s->at[i] = (float)m[12 + i];
+        s->from[i] = rdf(s0 + 64 + 4 * i);
+        s->sphere[i] = rdf(s0 + 76 + 4 * i);
+    }
+    s->sphere[3] = rdf(s0 + 88);
+    // the instances of other props at the same spot (their models share the origin; their collision is told apart by
+    // bounds, runtime/map_place_coli.c)
+    for (uint32_t i = 0; i < ic; i++) {
+        const uint8_t *r = src + B + io + (size_t)REC * i;
+        double d2 = 0;
+        for (int q = 0; q < 3; q++) {
+            double d = (double)rdf(r + 64 + 4 * q) - s->from[q];
+            d2 += d * d;
+        }
+        if ((uint32_t)(r[92] | r[93] << 8) == p->prop || !(d2 <= MAP_PLACE_SAME_SPOT * MAP_PLACE_SAME_SPOT)) continue;
+        if (s->nothers % 64 == 0) {
+            float *q = realloc(s->others, sizeof *q * 4 * (size_t)(s->nothers + 64));
+            if (!q) {
+                free(s->others);
+                s->others = NULL;
+                return -1;
+            }
+            s->others = q;
+        }
+        for (int q = 0; q < 4; q++) s->others[4 * s->nothers + q] = rdf(r + 76 + 4 * q);
+        s->nothers++;
+    }
+    return 1;
 }

@@ -76,12 +76,15 @@ int mod_strict_refused(const char *folder, char *why, size_t cap, int *later) {
 // Placement files: combined (a made-up path) only for the location file, as if the others could not be; what the
 // combine was given is kept for the checks.
 static int whole_calls, whole_n, whole_full, whole_json;
+static char whole_key[200], whole_file[300];   // the key asked for, and the first JSON file given
 int bdat_merge_serve_whole(const char *mount, const char *key, const BdatModFiles *mods, int n, char *out,
                            size_t cap) {
     (void)mount;
     whole_calls++;
     whole_n = n;
     whole_full = whole_json = 0;
+    snprintf(whole_key, sizeof whole_key, "%s", key);
+    snprintf(whole_file, sizeof whole_file, "%s", n && mods[0].njson ? mods[0].json[0] : "");
     for (int k = 0; k < n; k++) {
         whole_full += mods[k].full != NULL;
         whole_json += mods[k].njson;
@@ -97,6 +100,14 @@ int mod_ids_moved(const char *mod, uint32_t kinds) {
     moved_asked = kinds;
     return moved_mod && !strcmp(mod, moved_mod) && (kinds >> BDAT_ID_REGION & 1u);
 }
+// Region sets by name: mods a and b both call one "ashen"; a's got 20000, b's 20001.
+int mod_ids_set_of(uint32_t number, char *folder, size_t fcap, char *name, size_t ncap) {
+    if (number != 20000 && number != 20001) return 0;
+    snprintf(folder, fcap, "%s", number == 20000 ? "a" : "b");
+    snprintf(name, ncap, "ashen");
+    return 1;
+}
+void mod_ids_sets_start(void) {}
 // No row waits for where its table ends here (runtime/mod_ids.c, mod_ids_rows_waiting): nothing is settled.
 int mod_ids_rows_waiting(const char *mod, uint32_t *tables, int cap) {
     (void)mod; (void)tables; (void)cap;
@@ -290,6 +301,25 @@ int main(void) {
     verify(got && !strcmp(out, "patched:a:gimmick/1503/arrangement_npcpopdata.gimk"),
            "a placement file no mod combines takes a mod's patch");
     // (this check's combine makes only location files: 1504's fails, as a real one can)
+    // region sets by name: each mod's gimmick/@ashen/ answers for the number its "ashen" was given, and only its own
+    got = romfs_mod_file("rom:/gimmick/20000/arrangement_locationdata.gimk", out, sizeof out);
+    verify(got && !strcmp(out, "combined/gimmick/20000/arrangement_locationdata.gimk") && whole_n == 1 &&
+               whole_json == 1 && !strcmp(whole_key, "gimmick/20000/arrangement_locationdata.gimk") &&
+               strstr(whole_file, "a/romfs/gimmick/@ashen/arrangement_locationdata/r.json"),
+           "a set's records are combined under its number");
+    got = romfs_mod_file("rom:/gimmick/20001/arrangement_locationdata.gimk", out, sizeof out);
+    verify(got && whole_n == 1 && strstr(whole_file, "b/romfs/gimmick/@ashen/arrangement_locationdata/r.json"),
+           "another mod's set of the same name is its own");
+    verify(romfs_mod_file("gimmick/20001/arrangement_tboxpopdata.gimk", NULL, 0) == 1 &&
+               romfs_mod_file("gimmick/20000/arrangement_tboxpopdata.gimk", NULL, 0) == 0,
+           "a file only one of the two sets has is only that one's");
+    got = romfs_mod_file("rom:/gimmick/20001/arrangement_tboxpopdata.gimk", out, sizeof out);
+    verify(got && strstr(out, "b/romfs/gimmick/@ashen/arrangement_tboxpopdata.gimk"), "a whole file of a set is served");
+    verify(romfs_mod_file("gimmick/20002/arrangement_tboxpopdata.gimk", NULL, 0) == 0 &&
+               romfs_mod_file("gimmick/30000/arrangement_tboxpopdata.gimk", NULL, 0) == 1,
+           "a number no name has is none, and a folder by number is served as before");
+    uint32_t sets[4];
+    verify(romfs_mods_set_folders(sets, 4) == 1 && sets[0] == 30000, "only folders by number count as numbers in use");
     got = romfs_mod_file("rom:/gimmick/1504/arrangement_itempopdata.gimk", out, sizeof out);
     verify(got && whole_n == 2 && strstr(out, "a/romfs/gimmick/1504/arrangement_itempopdata.gimk"),
            "two mods' whole copies go to the combine; when it fails, the top whole copy, not the patch beside it");

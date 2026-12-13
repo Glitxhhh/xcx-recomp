@@ -27,7 +27,6 @@
 #include "host.h"
 #include "mod_ids.h"
 #include "platform/platform.h"
-#include "region_sets.h"
 #include "romfs_mods.h"
 #include <ctype.h>
 #include <stdio.h>
@@ -151,7 +150,7 @@ static int in_set(const char *key) {
     if (strncmp(key, "gimmick/", 8)) return 0;
     char *e;
     unsigned long v = isdigit((unsigned char)key[8]) ? strtoul(key + 8, &e, 10) : 0;
-    return v >= REGION_SET_FIRST && v <= REGION_SET_LAST && *e == '/';
+    return v >= MOD_SET_FIRST && v <= MOD_SET_LAST && *e == '/';
 }
 
 typedef struct {

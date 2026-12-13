@@ -44,6 +44,7 @@ TESTS = [
     (['tests/beard_mod_test.py', '-v'], BOTH, [],
      'tools/beard_mod.py: counts, checking a finished mod, environment check, archive reader (on a made-up archive), writing a mod'),
     (['tests/worktree_test.py', '-v'], BOTH, [], "tools/worktree.py's links and the repository's .gitignore"),
+    (['tests/build_game_rules_test.py', '-v'], BOTH, [], "tools/build_game.py's rules that take many files"),
     (['tests/collect_sheets_test.py', '-v'], BOTH, [],
      "runtime/collect_sheets.c growing a picture sheet made in the test"),
     (['tests/cheats_clash_test.py', '-v'], BOTH, [], "tools/cheats.py's pairs of cheats that cannot act together"),
@@ -108,6 +109,7 @@ LEFT_OUT = [
     ('tests/shader_census_test.py', BOTH, 'run by Shader census tests (it needs lz4)'),
     ('tests/map_overlay_test.py', BOTH, 'run by Map pieces tests'),
     ('tests/map_place_test.py', BOTH, 'run by Map pieces tests'),
+    ('tests/map_place_coli_test.py', BOTH, 'run by Map pieces tests'),
     ('tests/havok_writer_test.py', BOTH, 'run by Map pieces tests'),
     ('tests/appendage_glyph_test.py', WINDOWS, 'its fixtures are POSIX only'),
     # Fail on the runners with master as it is; each goes back in with its fix.

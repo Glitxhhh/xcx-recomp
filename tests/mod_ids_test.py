@@ -215,6 +215,22 @@ class ModIds(unittest.TestCase):
         self.assertIn(mm3(b'SEG_TerminalZone30'), t)
         self.assertEqual(t[mm3(b'SEG_TerminalZone30')].rows[0][1:], (30, 0xC123))
 
+    def test_tables_named_after_region_sets_of_one_name(self):
+        # two mods, each with the item list of a set it calls "ashen" (the game reads Litemlist<number>): two tables
+        item = Table(mm3(b'Litemlist1501'), [(0x1B, 9), (0x1C, 2)], [(0x99990002, 5)])
+        lists = {k: {'items': json_of(item, {(0, 1): v}, table='Litemlist@set:ashen')}
+                 for k, v in (('x', 7), ('y', '@set:ashen'))}
+        ids = {'x': [{'kind': 'set', 'name': 'ashen', 'number': 20000}],
+               'y': [{'kind': 'set', 'name': 'ashen', 'number': 20001}]}
+        mods = [(k, None, lists[k]) for k in 'xy']
+        t, notes = self.merge(game(), mods, ids)
+        self.assertEqual(t[mm3(b'Litemlist20000')].rows, [(0x99990002, 7)])
+        self.assertEqual(t[mm3(b'Litemlist20001')].rows, [(0x99990002, 20001)])
+        self.assertFalse([n for n in notes if 'left out' in n or 'caveat' in n], notes)
+        outs = [self.run_merge(c, game(), mods, ids, tag='set-' + e) for e, c in sorted(self.cmds.items())]
+        for o in outs[1:]:   # the C engine and the script, byte for byte
+            self.assertEqual(o, outs[0])
+
     def test_a_name_no_mod_json_declares_leaves_its_table_out(self):
         w = game()[2]
         w.rows.append((0x99990001, 24, 2))
