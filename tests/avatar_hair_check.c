@@ -552,17 +552,19 @@ static void check_field(void) {
     CHECK(unchanged(slow2, elem(stbl2, 1)), "a hair put in the player's slot after the asking stopped was fitted");
     put64(player.part + 0xb0 + 0x180 * 7, 0), put64(player.part + 0xb0 + 0x180 * 8, 0);
 
-    // a cutscene's copy (not known): its hair is the player's when it is the same file; another file is not, and the
-    // copy is asked about again
+    // a cutscene's copy (not known): its hair stays unfitted, whether it is the player's file or another, and the palette
+    // builder does not ask about it
     loop(&copy);
-    hold(&copy, 0, copy_hair);
-    CHECK(!unchanged(copy_hair, elem(ctbl, 1)), "the copy's hair of the player's file not fitted");
     int q = questions;
+    hold(&copy, 0, copy_hair);
+    CHECK(unchanged(copy_hair, elem(ctbl, 1)), "the copy's hair of the player's file was fitted");
     hold(&copy, 0, copy_other);
     CHECK(unchanged(copy_other, elem(ctbl2, 1)), "the copy's hair of another file was fitted");
-    CHECK(questions == q + 1, "the copy holding another hair was not asked again (%d questions)", questions - q);
-    // asked again and now known as the player's: its hair is fitted
+    CHECK(questions == q, "the copy was asked about by the palette builder (%d questions)", questions - q);
+    // the copy's loop asks again and the answer is now yes (its holder record is written): its hair is fitted
     answer(A(copy.ctl), PLAYER_MODEL_YES);
+    ticks += 30;
+    loop(&copy);
     ticks += 30;
     CHECK(!unchanged(copy_other, elem(ctbl2, 1)), "the copy known as the player's: its hair not fitted");
 
