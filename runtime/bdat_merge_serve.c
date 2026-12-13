@@ -144,7 +144,7 @@ static uint8_t *game_stored(const char *mount, const char *key, size_t *n, char 
         *n = got;
         return p;
     }
-    snprintf(why, cap, "the game has no %s", key);
+    snprintf(why, cap, BDAT_GAME_NO "%s", key);
     return NULL;
 }
 

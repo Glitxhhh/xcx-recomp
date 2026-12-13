@@ -21,7 +21,7 @@ uint8_t *bdat_game_copy(const char *mount, const char *key, size_t *n, char *why
     (void)mount;
     snprintf(path, sizeof path, "%s/%s", getenv("XCX_TEST_GAME"), key);
     uint8_t *p = plat_file_read(path, &size);
-    if (!p) snprintf(why, cap, "the game has no %s", key);
+    if (!p) snprintf(why, cap, BDAT_GAME_NO "%s", key);
     reads += p != NULL;
     *n = (size_t)size;
     return p;

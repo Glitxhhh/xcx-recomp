@@ -19,7 +19,8 @@
 // - a whole placement file in a named set's folder: a set is a mod's own, and its records as JSON say everything it
 //   can hold, with names for what the mod adds;
 // - a new location whose label is written by hand, not made of a name ("@label:<name>"): a location table row added
-//   with one (bdat_strict_file), or a record of a location file with a label the game's file for its zone lacks.
+//   with one (bdat_strict_file), or a record of a location file with a label that is no location of the game's (in
+//   neither the game's file for its zone nor its location table).
 // What a number means in a model, a script or the map isn't known, so those files aren't looked at (map pieces hold no
 // region ids).
 //
@@ -37,7 +38,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-// The game's data table files the checks of one mod's files read, unpacked: kept for the mod's other files.
+// The game's files (data tables and placement files) the checks of one mod's files read, unpacked: kept for the mod's
+// other files. A key past key[] is not read: the file is let through (no game file has such a long name).
 #define GAME_FILES 4
 typedef struct { char key[128]; uint8_t *data; size_t size; } GameFile;
 typedef struct { GameFile f[GAME_FILES]; int n, later; } Game;
@@ -59,7 +61,7 @@ static const uint8_t *game_file(void *ctx, const char *key, size_t *n) {
         char why[300];
         snprintf(f.key, sizeof f.key, "%s", key);
         f.data = bdat_game_copy(mount, key, &f.size, why, sizeof why);
-        if (!f.data && !strncmp(why, "the game has no ", 16)) {
+        if (!f.data && !strncmp(why, BDAT_GAME_NO, sizeof BDAT_GAME_NO - 1)) {
             f.data = malloc(1);   // none at all: a size of 0 (a zone without the file: every label in it is new)
             f.size = 0;
         } else if (!f.data) {

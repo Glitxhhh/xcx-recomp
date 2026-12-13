@@ -3602,20 +3602,26 @@ static int strict_location(Strict *s, const char *file, const JNode *row, size_t
     const JNode *hand = kv && !is_label(kv) ? kv : nv && !is_label(nv) ? nv : NULL;
     if (!hand) return 0;
     if (!jget(row, "$name", 5)) {   // found by its key: a game location's is an edit
-        if (hand != kv) return 0;   // a row given by its "@label:" key: the merge tells whether it is one
-        uint32_t k;
-        if (kv->type == J_STR) k = hashname(kv->s, kv->len);
-        else if (kv->type == J_NUM && kv->isint == 1 && kv->i >= 0 && kv->i <= 0xFFFFFFFFll) k = (uint32_t)kv->i;
-        else return 0;   // the merge leaves it out
-        const Tab *g = game_table(s, file, BDAT_LOCATIONS);
-        if (!g) return 0;   // can't be told now
-        for (uint32_t i = 0; i < g->rc; i++)
-            if (key(g, i) == k) return 0;
+        if (!kv) return 0;   // no key: the merge leaves it out
+        // a key of "@label:" with a name by hand is a new location too (the merge wants the two the same)
+        if (hand == kv) {
+            uint32_t k;
+            if (kv->type == J_STR) k = hashname(kv->s, kv->len);
+            else if (kv->type == J_NUM && kv->isint == 1 && kv->i >= 0 && kv->i <= 0xFFFFFFFFll) k = (uint32_t)kv->i;
+            else return 0;   // the merge leaves it out
+            const Tab *g = game_table(s, file, BDAT_LOCATIONS);
+            if (!g) return 0;   // can't be told now
+            for (uint32_t i = 0; i < g->rc; i++)
+                if (key(g, i) == k) return 0;
+        }
     }
-    if (hand->type == J_STR)
-        snprintf(s->why, s->cap, "row %zu: " STRICT_LABEL " (\"%.*s\"); " STRICT_LABEL_FIX, r,
-                 (int)(hand->len > 40 ? 40 : hand->len), hand->s);
-    else
+    if (hand->type == J_STR) {
+        char shown[41];   // printable ASCII, other bytes as '?', at most 40
+        size_t n = hand->len > 40 ? 40 : hand->len;
+        for (size_t i = 0; i < n; i++) shown[i] = hand->s[i] >= 0x20 && hand->s[i] < 0x7F ? hand->s[i] : '?';
+        shown[n] = 0;
+        snprintf(s->why, s->cap, "row %zu: " STRICT_LABEL " (\"%s\"); " STRICT_LABEL_FIX, r, shown);
+    } else
         snprintf(s->why, s->cap, "row %zu: " STRICT_LABEL "; " STRICT_LABEL_FIX, r);
     return 1;
 }

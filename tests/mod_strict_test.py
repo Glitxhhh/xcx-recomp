@@ -382,6 +382,18 @@ class ModStrict(unittest.TestCase):
                                                            {'ID': '<%08X>' % mm3(b'FLD_ZONE01_04'), 'name': 'x'}),
                     'gimmick/1501/arrangement_locationdata/a.json': {'records': [
                         dict(box, label='FLD_ZONE01_05'), {'label': 'FLD_ZONE01_01', 'index': 0, 'x': 7}]}}, rows)
+        # three records: the hand label after two of the game's in the same zone file; none at all
+        path = 'gimmick/1501/arrangement_locationdata/a.json'
+        self.refused_with({path: {'records': [dict(box, label='FLD_ZONE01_05'), dict(box, label='FLD_ZONE01_01'),
+                                              dict(box, label='MY_PLACE')]}},
+                          'romfs/%s: record 3: a new location with its label written by hand ("MY_PLACE"); %s'
+                          % (path, LOC_FIX), rows)
+        self.loads({path: {'records': []}}, rows)
+        # a key of "@label:" with a name written by hand, and a label shown with its odd bytes as '?'
+        self.refused_with({'bdat/common/FLD_Location.json': patch({'ID': '@label:loc/shore', 'name': 'my_place'})},
+                          table + '("my_place"); ' + LOC_FIX, rows)
+        self.refused_with({'bdat/common/FLD_Location.json': patch({'$name': 'loc/shore', 'ID': 'my\nplace\u00e9'})},
+                          table + '("my?place??"); ' + LOC_FIX, rows)
         # a box for a location of the game's outside its zone's file: in a set, and in another zone
         self.loads({'gimmick/@ashen/arrangement_locationdata/a.json': {'records': [dict(box, label='FLD_ZONE01_01')]},
                     'gimmick/1502/arrangement_locationdata/a.json': {'records': [dict(box, label='FLD_ZONE01_02')]}},

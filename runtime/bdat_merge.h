@@ -211,7 +211,8 @@ uint8_t *bdat_merge(const BdatInput *base, const BdatInput *mods, int n, size_t 
 int bdat_rewrite_check(const uint8_t *data, size_t size);
 
 // The game's own copy of RomFS file key from its archive, unpacked (malloc'd, size in *n); NULL with the reason in
-// why. mount: the RomFS mount. For runtime/sim_text.c.
+// why, which starts with BDAT_GAME_NO when the archive has no such file. mount: the RomFS mount. For runtime/sim_text.c.
+#define BDAT_GAME_NO "the game has no "
 uint8_t *bdat_game_copy(const char *mount, const char *key, size_t *n, char *why, size_t cap);
 
 // Whether a JSON table is a table of only some rows ({"patch": true, ...}; docs/bdat-merge.md). For the English
