@@ -19,6 +19,9 @@ holds only the game; the installer and its tools stay outside it.
    a Play screen while the folder holds a finished build of its release ([command-line.md](command-line.md),
    "XCX-Setup"). The source NSP or XCI can be deleted.
 
+![The Setup window working through its steps with a progress bar.](images/installer-run.webp)
+*Setup running its steps*
+
 The install folder (`main.c` `portable_paths()` reads this layout; it stays portable):
 
 ```
@@ -69,6 +72,9 @@ Given another update file than the recorded one (1.2.1, then 1.4.3), the install
 keeps `profile/`. Saves carry over both ways: 1.4.3 converts a 1.2.1 save on load, and 1.2.1 loads the saves 1.4.3 wrote.
 
 ## Mods
+
+![Setup's Mods window listing library mods and installed mods.](images/installer-mods.webp)
+*Setup's Mods window*
 
 **Mods** (on the first screen and the finish screen) opens the mod manager for the install folder in the form
 (`installer/gui_mods.py` over `installer/mods.py`; `python -m installer.mods --dest DIR ...` is the same from a

@@ -175,6 +175,9 @@ Shortcuts). Its entry in `mod.json` ([mod-ids.md](mod-ids.md)) may name a neighb
   the rows in `mod.json` (`rows` of `ITM_CollectList` and `collepediareward`, [mod-state.md](mod-state.md),
   "Collectibles"): their registered and reward marks are kept by those names. By Category keeps the five continents.
 
+![The Segments tab with the mod region's hexagons.](images/regions-segments.webp)
+*The Segments tab with the mod region*
+
 ## The minimap's picture
 
 The field minimap (on foot, in a Skell and in flight alike) draws 256 x 256 pixel tiles of 2 m from a fixed corner
