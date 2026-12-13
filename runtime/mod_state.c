@@ -1231,7 +1231,7 @@ static void arm_sites(void) {
     sites_world = !s || (s & 1) ? s >> 1 : UINT32_MAX;
 }
 
-// After apply_sites, until the world loads: the title screen can load the same save again (it loads the newest one by
+// While armed (arm_sites), until the world loads: the title screen can load the same save again (it loads the newest one by
 // itself before the player picks), which puts the save's own bytes back, at the old numbers. Those exact bytes back
 // are moved again. A New Game's bytes (every site not found) are never taken for them; a save that found no site of
 // the game's or of a mod that was on looks the same, and is moved once only.
@@ -1697,6 +1697,7 @@ void mod_state_menu_load(void) {
     } else if (read_outcome == READ_APPLIED) {
         // its state was applied while the Load screen was up: it belongs to the new world
         stamp_world = applied_world = stamp_world_now();
+        arm_sites();   // (applied in the world, before the request ended: until the new world loads, as after the title)
     } else if (read_outcome == READ_HELD) {
         // the save held, loaded again: its file is applied again, as the game drops what wasn't saved
         snprintf(pending, sizeof pending, "%s", last_read);
@@ -1778,8 +1779,9 @@ void mod_state_update(void) {
     }
     if (gd && title && held && LD32(gd + GD_SAVE_TIME) == stamp && stamp_world != stamp_world_now()) {
         // At the title with the save held before it back in the game data, its state not applied at this title (its slot
-        // was only read before the title's first file, or not at all): its sites move now, before the world loads,
-        // rather than with the file applied in the world (above, after the title).
+        // was only read before the title's first file, or not at all): its sites are moved again if the game puts the
+        // save's own bytes back before the world loads, rather than by the file applied in the world after the title
+        // (the block above).
         arm_sites();
     }
     if (gd) reapply_sites(gd);

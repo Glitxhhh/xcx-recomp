@@ -954,6 +954,18 @@ class ModState(unittest.TestCase):
                                       'present 600', 'sites', *raw, 'present 5', 'sites')
                 self.assertEqual(self.sites(out), ['111:1.0.0', '111:1.0.0', '111:1.0.0', '110:1.0.0'], (travel, played))
 
+    def test_sites_of_a_menu_load_are_moved_again_until_its_world_loads(self):
+        # the save's own bytes back after the Load's file applied, whether the time came before or after the request ended
+        self.site_mods('shoal')
+        raw = ['newgame', 'site 5 1 0 0', 'site 110 1 0 0']
+        self.run_script(*raw, *self.save('gamedata02', 2000))
+        self.enable('cove', 'shoal')
+        for time_first in (True, False):
+            load = self.menu_load('gamedata02', 2000, time_first)[:-2]   # (up to the world's files)
+            out = self.run_script('newgame', *self.start(), 'world', 'present 600', *raw, *load, 'sites', *raw,
+                                  'present 5', 'sites', 'world', 'present 10', *raw, 'present 5', 'sites')
+            self.assertEqual(self.sites(out), ['111:1.0.0', '111:1.0.0', '110:1.0.0'], time_first)
+
     def edit_state(self, old, new):
         p = self.working / 'mods' / 'state-gamedata01.json'   # where the game reads its save
         text = p.read_bytes().decode()
