@@ -12,9 +12,9 @@
 //   (the grant, main+0x561b90, tests and sets it through mod_reward_test / mod_reward_claim).
 // - Names, not numbers: each mod says, in mod.json at the top of its folder, which of those ids it uses and what they
 //   are called; the state stores (mod id, name) -> value, so the numbers may change between versions of a mod:
-//     { "id": "ashen-shoal", "version": "1", "regions": [24, 25],
-//       "flags":   [ { "name": "discovered/ashen-reef", "type": 1, "id": 49153 }, ... ],
-//       "rewards": [ { "name": "ashen-reef/5", "index": 32788 }, ... ] }
+//     { "id": "ashen-shoal", "version": "1", "regions": [ { "name": "ashen-reef" }, ... ],
+//       "flags":   [ { "name": "discovered/ashen-reef", "type": 1 }, ... ],
+//       "rewards": [ { "name": "ashen-reef/5" }, ... ] }
 //   An id in the mods' range that no enabled mod declares is kept under the owner "_undeclared".
 // - The Collectopedia: its "registered" and "reward paid" flags are 8555 + a collectible row and 8855 + a reward row,
 //   ranges that touch, so a mod's rows past the game's (300 collectibles, 115 rewards) get flags here instead
@@ -127,6 +127,12 @@ static char pending[MOD_STATE_SLOT_MAX];        // a slot the game read whose st
 static int pending_known;       // its file was read: pending_want = its save time (0: no usable file)
 static uint32_t list_gen;       // romfs_mods_generation() the enabled mods were last read at
 static uint32_t pending_want;
+// The slots read at the title (it reads them all, often within a frame): the one the game then holds need not be the
+// last. They stay until LOAD_WAIT_MS after the title, or a read in the world.
+static struct { char name[MOD_STATE_SLOT_MAX]; int known; uint32_t want; } listed[16];
+static int nlisted;
+static uint64_t listed_until;   // plat_now_ms until which they may still load
+static uint32_t listed_world;   // the world load they were read for (stamp_world_now() then)
 static uint64_t load_until;     // plat_now_ms until which a slot the game read may still load (load_gen: its generation)
 static uint32_t load_gen;
 static uint64_t differ_since;   // plat_now_ms at which the game data's save time began to differ from stamp (0: equal)
@@ -134,8 +140,11 @@ static uint64_t next_sample;
 static uint32_t differ_gen;
 static int held;                // the state is the one of the save the game holds
 static int pending_title;       // the slot was read at the title screen (a load), not in the world (the save screen)
-static uint32_t applied_world;  // romfs_mods_world_loads() when a slot's state was last applied
+static uint32_t sites_world;    // romfs_mods_world_loads() while reapply_sites may move the sites again (arm_sites)
+static uint32_t applied_world;  // the world load a slot's state was last applied for (stamp_world_now() then)
 static uint32_t stamp_world;    // the world load stamp belongs to (stamp_world_now() when it was taken)
+static int differ_title;        // the game data's save time left the stamp at the title: another save, not a fast travel
+static int was_title;           // the last update was at the title
 // The slot read last, what became of it, and the stamp when it was read: the save a Load from the in-game menu loads
 static char last_read[MOD_STATE_SLOT_MAX];
 static enum { READ_WAITING, READ_NO_FILE, READ_APPLIED, READ_HELD } read_outcome;
@@ -160,10 +169,18 @@ static int enabled(void) {
     return !o;
 }
 
-// The world load a stamp taken now belongs to: the current one in the world; at the title, the one about to load.
+// The world load a stamp taken now belongs to: the current one in the world; at the title, the one about to load. The
+// game puts the newest save's data in place by itself at start-up, before it has read the title's files (scene 0): that
+// is the first world load, the one Continue makes.
 static uint32_t stamp_world_now(void) {
     uint32_t s = romfs_mods_scene();
-    return (s >> 1) + (s & 1);
+    return s ? (s >> 1) + (s & 1) : 1;
+}
+
+// In the world the stamp belongs to, with no title screen since. (Scene 0 for good: the game's files are not followed.)
+static int same_world(void) {
+    uint32_t s = romfs_mods_scene();
+    return s ? s == stamp_world * 2 : stamp_world == 1;
 }
 
 static void *grow(void *p, int *cap, int need, size_t size) {
@@ -339,19 +356,43 @@ static const Decl *decl_of(uint8_t kind, uint32_t type, uint32_t id) {
 
 // ---- mod.json: what a mod declares (docs/mod-state.md, docs/mod-ids.md); the one reader of that file
 //   { "id": "ashen-shoal", "version": "2",
-//     "regions": [ { "name": "ashen-reef", "id": 25, "set": "ashen" }, 24, ... ],   (a bare number: an old file)
-//     "flags":   [ { "name": "discovered/ashen-reef", "type": 1, "id": 49153 }, ... ],   ("id" optional)
-//     "rewards": [ { "name": "ashen-reef/5", "index": 32788 }, ... ],                    ("index" optional)
-//     "rows":    [ { "table": "FLD_NameCondition", "name": "cond/ashen-reef", "id": 23,
-//                    "refs": ["FLD_FieldNameList.nameCondition"] }, ... ],
-//     "sites":   [ { "name": "fn/ashen-shoal", "id": 110 }, ... ] }                (FrontierNav site numbers)
-//   "id" is optional everywhere but in a region under 24 (a game region the mod takes): without one, the number is
-//   handed out, and the row the mod's tables add for it says "$name" (docs/mod-ids.md, "Names in place of numbers").
+//     "regions": [ { "name": "ashen-reef", "set": "ashen" }, { "name": "old-harbor", "game": 20 }, ... ],
+//     "flags":   [ { "name": "discovered/ashen-reef", "type": 1 }, ... ],
+//     "rewards": [ { "name": "ashen-reef/5" }, ... ],
+//     "rows":    [ { "table": "FLD_NameCondition", "name": "cond/ashen-reef" }, ... ],
+//     "sites":   [ { "name": "fn/ashen-shoal" }, ... ] }                          (FrontierNav sites)
+//   Every number is handed out, and the row the mod's tables add for a name says "$name" (docs/mod-ids.md). "game" is
+//   the number of a game region (under 24) the mod takes; "set" names the region set its field objects are in. The
+//   numbers older files gave ("id", "index", "refs", a bare number for a region) are still read, for the line that
+//   says what to write instead: the first of them is kept in ModManifest.numbered, and the mod loader leaves such a
+//   mod out (runtime/mod_strict.c).
+
+// The first number the file gives something the mod adds.
+static void numbered(ModManifest *m, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
+static void numbered(ModManifest *m, const char *fmt, ...) {
+    if (m->numbered[0]) return;
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(m->numbered, sizeof m->numbered, fmt, ap);
+    va_end(ap);
+}
+
+// A log line about the file being read, unless this is only a look (mod_manifest_look).
+static void say(const ModManifest *m, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
+static void say(const ModManifest *m, const char *fmt, ...) {
+    if (m->quiet) return;
+    char line[600];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(line, sizeof line, fmt, ap);
+    va_end(ap);
+    rt_log("%s", line);
+}
 
 static int add_decl(ModManifest *m, int *cap, const ModIdDecl *d, const char *folder) {
     if (m->n >= MOD_ID_DECLS) {   // past the cap: said once (m->n one over it; mod_manifest_read puts it back)
         if (m->n == MOD_ID_DECLS)
-            rt_log("mods: %s/mod.json: %s \"%s\" and every later entry left out (%d entries at most)", folder,
+            say(m, "mods: %s/mod.json: %s \"%s\" and every later entry left out (%d entries at most)", folder,
                    bdat_id_kind_name(d->kind), d->name, MOD_ID_DECLS);
         m->n = MOD_ID_DECLS + 1;
         return 1;
@@ -360,13 +401,13 @@ static int add_decl(ModManifest *m, int *cap, const ModIdDecl *d, const char *fo
         if (m->decls[i].kind == d->kind && m->decls[i].table == d->table && d->has_local && m->decls[i].has_local &&
             m->decls[i].local == d->local) {
             // one number of its files for two names: the second would move it, and every use of it with it
-            rt_log("mods: %s/mod.json: %s \"%s\" left out: its number %u is \"%s\"'s too", folder,
+            say(m, "mods: %s/mod.json: %s \"%s\" left out: its number %u is \"%s\"'s too", folder,
                    bdat_id_kind_name(d->kind), d->name, d->local, m->decls[i].name);
             return 1;
         }
     for (int i = 0; i < m->n; i++)
         if (m->decls[i].kind == d->kind && !strcmp(m->decls[i].name, d->name)) {   // a row's in any table: '@row:'
-            rt_log("mods: %s/mod.json: a second %s \"%s\" left out", folder, bdat_id_kind_name(d->kind), d->name);
+            say(m, "mods: %s/mod.json: a second %s \"%s\" left out", folder, bdat_id_kind_name(d->kind), d->name);
             return 1;
         }
     m->decls = grow(m->decls, cap, m->n + 1, sizeof *m->decls);
@@ -409,9 +450,10 @@ void mod_manifest_free(ModManifest *m) {
     m->nplaces = 0;
 }
 
-int mod_manifest_read(const char *folder, ModManifest *m) {
+static int manifest_read(const char *folder, ModManifest *m, int quiet) {
     char path[1300];
     memset(m, 0, sizeof *m);
+    m->quiet = quiet;
     if (snprintf(path, sizeof path, "%s/%s/mod.json", romfs_mods_dir(), folder) >= (int)sizeof path) return 0;
     uint64_t size = 0;
     uint8_t *text = plat_file_read(path, &size);
@@ -439,7 +481,7 @@ int mod_manifest_read(const char *folder, ModManifest *m) {
                 bad_name |= !mod_id_ok(s, n);
                 if (m->nfeatures < MOD_MANIFEST_FEATURES)
                     long_name |= !jcopy(m->features[m->nfeatures++], sizeof m->features[0], s, n);
-                else rt_log("mods: %s/mod.json: a feature left out (%d features at most)", folder, MOD_MANIFEST_FEATURES);
+                else say(m, "mods: %s/mod.json: a feature left out (%d features at most)", folder, MOD_MANIFEST_FEATURES);
             } while (!j.bad && jlit(&j, ','));
             if (!j.bad && !jlit(&j, ']')) j.bad = 1;
         } else if (kind >= 0 && jlit(&j, '[')) {
@@ -450,12 +492,16 @@ int mod_manifest_read(const char *folder, ModManifest *m) {
                 d.kind = (uint8_t)kind;
                 char spot[MOD_ID_SPOT] = "", set[MOD_ID_NAME] = "";   // a region's "after"/"before", "set" (add_place)
                 int spot_before = 0;
-                int has_table = 0;
+                int has_table = 0, game = 0;
+                const char *key = NULL;   // the number it gives: "id", "index" or "refs"
                 jws(&j);
                 if (kind == BDAT_ID_REGION && j.p < j.end && *j.p != '{') {   // an old file: the region's number only
                     d.local = jnum(&j);
                     d.has_local = 1;
                     snprintf(d.name, sizeof d.name, "#%u", d.local);
+                    if (d.local < 24) numbered(m, "region %u has no name; write {\"name\": \"<name>\", \"game\": %u}", d.local,
+                                               d.local);
+                    else numbered(m, "region %u has a number and no name; write {\"name\": \"<name>\"}", d.local);
                 } else {
                     const char *k2; int kn2, f2 = 1;
                     if (!jlit(&j, '{')) { j.bad = 1; break; }
@@ -482,7 +528,7 @@ int mod_manifest_read(const char *folder, ModManifest *m) {
                                 jskip(&j);   // a number, null, an object: not a name
                             }
                             if (!ok && !j.bad)
-                                rt_log("mods: %s/mod.json: a region's \"%s\" left out: not a name (a string of at "
+                                say(m, "mods: %s/mod.json: a region's \"%s\" left out: not a name (a string of at "
                                        "most %d bytes without quotes, backslashes or spaces at its ends)", folder,
                                        is_before ? "before" : "after", MOD_ID_SPOT - 1);
                         } else if (kind == BDAT_ID_REGION && jeq(k2, kn2, "set")) {
@@ -496,13 +542,17 @@ int mod_manifest_read(const char *folder, ModManifest *m) {
                             else jskip(&j);
                             if (ok) jcopy(set, sizeof set, s, n);
                             else if (!j.bad)
-                                rt_log("mods: %s/mod.json: a region's \"set\" left out: not a set's name (lower case "
-                                       "letters, digits, '.', '_' and '-', a letter first, no '.' last, at most 63)", folder);
+                                say(m, "mods: %s/mod.json: a region's \"set\" left out: not a set's name (lower case "
+                                    "letters, digits, '.', '_' and '-', a letter first, no '.' last, at most 63)", folder);
                         } else if (kind == BDAT_ID_FLAG && jeq(k2, kn2, "type")) {
                             d.type = jnum(&j);
                         } else if (jeq(k2, kn2, kind == BDAT_ID_REWARD ? "index" : "id")) {
                             d.local = jnum(&j);
                             d.has_local = 1;
+                            key = kind == BDAT_ID_REWARD ? "index" : "id";
+                        } else if (kind == BDAT_ID_REGION && jeq(k2, kn2, "game")) {
+                            d.local = jnum(&j);
+                            d.has_local = game = 1;
                         } else if (kind == BDAT_ID_ROW && jeq(k2, kn2, "table") && jstr(&j, &s, &n)) {
                             bad_name |= !plain(s, n);
                             d.table = bdat_merge_name_hash(s, (size_t)n);
@@ -510,6 +560,7 @@ int mod_manifest_read(const char *folder, ModManifest *m) {
                             // a region's or a site's row is its number: those tables' rows are "regions" and "sites"
                             if (d.table == BDAT_FIELD_NAMES || d.table == BDAT_VEIN) has_table = -1;
                         } else if (kind == BDAT_ID_ROW && jeq(k2, kn2, "refs") && jlit(&j, '[')) {
+                            if (!key) key = "refs";
                             if (jlit(&j, ']')) continue;
                             do {
                                 if (!jstr(&j, &s, &n)) break;
@@ -517,7 +568,7 @@ int mod_manifest_read(const char *folder, ModManifest *m) {
                                 for (int c = 0; c < n; c++)
                                     if (s[c] == '.') dot = s + c;
                                 if (!dot || dot == s || dot == s + n - 1 || d.nrefs == MOD_ID_REFS) {
-                                    rt_log("mods: %s/mod.json: row ref \"%.*s\" left out (Table.column, at most %d)",
+                                    say(m, "mods: %s/mod.json: row ref \"%.*s\" left out (Table.column, at most %d)",
                                            folder, n, s, MOD_ID_REFS);
                                     continue;
                                 }
@@ -532,16 +583,26 @@ int mod_manifest_read(const char *folder, ModManifest *m) {
                     }
                 }
                 if (j.bad) break;
+                if (key && kind == BDAT_ID_REGION && d.local < 24)
+                    numbered(m, "region \"%s\": write \"game\": %u instead of \"id\" to take over a game region", d.name,
+                             d.local);
+                else if (key)
+                    numbered(m, "%s \"%s\": leave \"%s\" out, its name is enough", bdat_id_kind_name(kind), d.name, key);
+                if (game && d.local >= 24) {
+                    say(m, "mods: %s/mod.json: region \"%s\" left out: \"game\" is the number of a game region, 0 to 23",
+                           folder, d.name);
+                    continue;
+                }
                 // a region's, a site's and a row's id, when it has one, is where they are in the mod's own files (its
                 // region row, the raster's bytes, its site's row, its row), moved to the number handed out. Without
                 // one, its row in the mod's tables says "$name" (docs/mod-ids.md, "Names in place of numbers")
                 if (has_table < 0) {
-                    rt_log("mods: %s/mod.json: row \"%s\" left out: FLD_FieldNameList and FnetVeinList rows are "
+                    say(m, "mods: %s/mod.json: row \"%s\" left out: FLD_FieldNameList and FnetVeinList rows are "
                            "declared as regions and sites", folder, d.name);
                     continue;
                 }
                 if (!d.name[0] || (kind == BDAT_ID_ROW && !has_table)) {
-                    rt_log("mods: %s/mod.json: a %s left out: no name%s", folder, bdat_id_kind_name(kind),
+                    say(m, "mods: %s/mod.json: a %s left out: no name%s", folder, bdat_id_kind_name(kind),
                            kind == BDAT_ID_ROW ? " or table" : "");
                     continue;
                 }
@@ -551,7 +612,7 @@ int mod_manifest_read(const char *folder, ModManifest *m) {
                         m->fixed[m->nfixed++] = d.local;
                         add_place(m, d.name, spot, spot_before, set, d.local);
                         add_set(m, &cap, set, folder);
-                    } else rt_log("mods: %s/mod.json: region %u left out (%d regions at most)", folder, d.local,
+                    } else say(m, "mods: %s/mod.json: region %u left out (%d regions at most)", folder, d.local,
                                 MAX_REGIONS);
                     continue;
                 }
@@ -560,12 +621,12 @@ int mod_manifest_read(const char *folder, ModManifest *m) {
                      : kind == BDAT_ID_SITE ? d.local < MOD_SITE_FIRST || d.local > MOD_SITE_LOCAL_LAST
                      : kind == BDAT_ID_FLAG ? !MOD_IS_FLAG(d.local) : d.local < MOD_REWARD_FIRST || d.local > 0xffff)) {
                     // a number of the game's (or none at all): moving it would rewrite the game's own values
-                    rt_log("mods: %s/mod.json: %s \"%s\" (%u) left out: a number outside the mods' range", folder,
+                    say(m, "mods: %s/mod.json: %s \"%s\" (%u) left out: a number outside the mods' range", folder,
                            bdat_id_kind_name(kind), d.name, d.local);
                     continue;
                 }
                 if (kind == BDAT_ID_REGION && m->nfixed + nregions >= MAX_REGIONS) {
-                    rt_log("mods: %s/mod.json: region \"%s\" left out (%d regions at most)", folder, d.name, MAX_REGIONS);
+                    say(m, "mods: %s/mod.json: region \"%s\" left out (%d regions at most)", folder, d.name, MAX_REGIONS);
                     continue;
                 }
                 nregions += kind == BDAT_ID_REGION;
@@ -585,7 +646,7 @@ int mod_manifest_read(const char *folder, ModManifest *m) {
     if (m->n > MOD_ID_DECLS) m->n = MOD_ID_DECLS;
     long_name |= folder_long && !renamed;   // its id cut short: only when mod.json's "id" names it otherwise
     if (j.bad || long_name || bad_name) {
-        rt_log("mods: %s/mod.json: %s; the mod's saved state is kept but not used", folder,
+        say(m, "mods: %s/mod.json: %s; the mod's saved state is kept but not used", folder,
                j.bad ? "not readable as JSON" : long_name ? "a name or id is longer than the mod state keeps"
                      : "an id that is not lower case letters, digits, '.', '_' or '-', or a name with a quote, "
                        "backslash or control character");
@@ -594,6 +655,8 @@ int mod_manifest_read(const char *folder, ModManifest *m) {
     }
     return 1;
 }
+int mod_manifest_read(const char *folder, ModManifest *m) { return manifest_read(folder, m, 0); }
+int mod_manifest_look(const char *folder, ModManifest *m) { return manifest_read(folder, m, 1); }
 
 // Region e of mod id was given number num: the discovery flag the region gets when its region row names none (type 1,
 // 0xFE00 + num: runtime/regions.c region_flag) is the mod's "discovered/<region>", as if its mod.json declared it. The
@@ -1160,12 +1223,20 @@ static void apply_sites(uint64_t gd) {
                "number now, or its mod is off", emptied);
 }
 
-// After apply_sites, until the world loads: the title screen can load the same save again (it loads the newest one by
+// Lets reapply_sites move the sites again until the world loads, when the held save is in the game data before its world:
+// at the title, or at start-up before the title's files (scene 0). In the world the game has its sites; bytes put back
+// there are not moved (a sentinel no world load count reaches).
+static void arm_sites(void) {
+    uint32_t s = romfs_mods_scene();
+    sites_world = !s || (s & 1) ? s >> 1 : UINT32_MAX;
+}
+
+// While armed (arm_sites), until the world loads: the title screen can load the same save again (it loads the newest one by
 // itself before the player picks), which puts the save's own bytes back, at the old numbers. Those exact bytes back
 // are moved again. A New Game's bytes (every site not found) are never taken for them; a save that found no site of
 // the game's or of a mod that was on looks the same, and is moved once only.
 static void reapply_sites(uint64_t gd) {
-    if (!sites_moved || romfs_mods_world_loads() != applied_world || LD32(gd + GD_SAVE_TIME) != stamp) return;
+    if (!sites_moved || romfs_mods_world_loads() != sites_world || LD32(gd + GD_SAVE_TIME) != stamp) return;
     int found = 0;
     for (uint32_t i = 0; i < SITES_SIZE; i++) {
         if (LD8(gd + GD_FN_SITES + i) != sites_loaded[i]) return;
@@ -1247,6 +1318,8 @@ void mod_state_slot_written(const char *name) {
     plat_mutex_unlock(&lock);
 }
 
+static char *checked_text(const char *path, uint64_t *size, uint32_t *time, int replacing);
+
 void mod_state_before_commit(const char *work_root) {
     if (!enabled()) return;
     uint64_t gd = LD64(GAMEDATA_PTR);
@@ -1290,6 +1363,9 @@ void mod_state_before_commit(const char *work_root) {
     plat_file_mkdir_p(dir);
     for (int i = 0; i < n; i++) {
         snprintf(path, sizeof path, "%s/state-%s.json", dir, slots[i]);
+        uint64_t size;
+        uint32_t time;
+        if (plat_file_exists(path)) free(checked_text(path, &size, &time, 1));   // one it can't read is set aside
         int ok = plat_file_write(path, texts[i], strlen(texts[i]));
         free(texts[i]);
         rt_log("mods: state of %s (save of %u) %s%s", slots[i], t, ok ? "written" : "NOT written (write failed)",
@@ -1322,7 +1398,7 @@ static void read_section(J *j, const char *owner) {
 }
 
 // The file's text when its checksum checks, else NULL; *time = its save_time (0 when absent).
-static char *checked_text(const char *path, uint64_t *size, uint32_t *time) {
+static char *checked_text(const char *path, uint64_t *size, uint32_t *time, int replacing) {
     char *text = (char *)plat_file_read(path, size);
     if (!text) return NULL;
     char *t = realloc(text, *size + 1);   // NUL-terminated for sscanf (before any pointer into it is taken)
@@ -1336,13 +1412,18 @@ static char *checked_text(const char *path, uint64_t *size, uint32_t *time) {
     const char *fmt = strstr(text, "\n  \"format\": ");
     if (!ck || sscanf(ck, "\"checksum\": \"%16llx\"", &want) != 1 || ck < text + 2 ||
         fnv64(text, (size_t)(ck - 2 - text)) != want || !fmt || strtoul(fmt + 13, NULL, 10) > STATE_FORMAT) {
-        // Damaged (a hand edit voids the checksum) or written by a newer runtime: set aside, never overwritten.
-        char bad[1400];
-        snprintf(bad, sizeof bad, "%s.bad", path);
-        int kept = plat_file_replace(path, bad);
-        rt_log("mods: %s: %s; not used%s", path, fmt && strtoul(fmt + 13, NULL, 10) > STATE_FORMAT
-               ? "written by a newer version of the mod state" : "the checksum does not match",
-               kept ? " (kept as .bad)" : "");
+        // Damaged (a hand edit voids the checksum) or written by a newer runtime: not used, and set aside before a save
+        // replaces it. Until then it stays where it is, so a newer runtime still finds it.
+        const char *why = fmt && strtoul(fmt + 13, NULL, 10) > STATE_FORMAT
+                              ? "written by a newer version of the mod state" : "the checksum does not match";
+        static int said;   // (the title and the save screens look at every slot)
+        if (replacing) {
+            char bad[1400];
+            snprintf(bad, sizeof bad, "%s.bad", path);
+            rt_log("mods: %s: %s; %s", path, why, plat_file_replace(path, bad) ? "kept as .bad" : "could not be kept as .bad");
+        } else if (__atomic_fetch_add(&said, 1, __ATOMIC_RELAXED) < 8) {
+            rt_log("mods: %s: %s; not used", path, why);
+        }
         free(text);
         return NULL;
     }
@@ -1356,7 +1437,7 @@ static char *checked_text(const char *path, uint64_t *size, uint32_t *time) {
 static int read_state(const char *path, uint32_t g) {
     uint64_t size = 0;
     uint32_t t;
-    char *text = checked_text(path, &size, &t);
+    char *text = checked_text(path, &size, &t, 0);
     if (!text) return 0;
     clear_state(g);
     J j = {text, text + size, 0, 0};   // the checksum covers what comes before its own line
@@ -1416,16 +1497,37 @@ static int read_state(const char *path, uint32_t g) {
 // A slot the game read: its state file is applied once the game data holds the file's save time (the load has
 // filled it). Reading a slot without loading it (or a file from an older save in that slot) never matches, and the
 // candidate is dropped after LOAD_WAIT_MS.
-static void know_pending(void) {   // the pending slot's file save time, read once per load
-    if (pending_known) return;
+static uint32_t slot_file_time(const char *slot) {   // the save time in a slot's state file (0: no usable file)
     char path[1300];
-    snprintf(path, sizeof path, "%s/mods/state-%s.json", save_dir, pending);
-    pending_known = 1;
-    pending_want = 0;
+    snprintf(path, sizeof path, "%s/mods/state-%s.json", save_dir, slot);
     uint64_t size;
-    char *text = save_dir[0] && plat_file_exists(path) ? checked_text(path, &size, &pending_want) : NULL;
-    if (!text) pending_want = 0;
+    uint32_t want = 0;
+    char *text = save_dir[0] && plat_file_exists(path) ? checked_text(path, &size, &want, 0) : NULL;
+    if (!text) want = 0;
     free(text);
+    return want;
+}
+
+static void know_pending(void) {   // the pending slot's file save time, read once per load
+    if (!pending_known) pending_want = slot_file_time(pending);
+    pending_known = 1;
+}
+
+// The save the game holds is one the title listed: that slot is the one to apply (apply_pending leaves the state alone
+// when it was already applied for this load of the world).
+static void take_listed(uint32_t now) {
+    if (romfs_mods_at_title()) listed_until = plat_now_ms() + LOAD_WAIT_MS;
+    else if (plat_now_ms() >= listed_until) nlisted = 0;
+    if (listed_world != stamp_world_now()) nlisted = 0;   // an earlier title's: this one reads the slots again
+    int hit = -1;
+    for (int i = 0; i < nlisted; i++) {
+        if (!listed[i].known) listed[i].want = slot_file_time(listed[i].name), listed[i].known = 1;
+        if (listed[i].want && listed[i].want == now) hit = i;   // (the last read of them, if two have the same time)
+    }
+    if (hit < 0) return;
+    snprintf(pending, sizeof pending, "%s", listed[hit].name);
+    pending_want = now;
+    pending_known = pending_title = 1;
 }
 
 static void apply_pending(uint64_t gd) {
@@ -1442,7 +1544,7 @@ static void apply_pending(uint64_t gd) {
         if (plat_now_ms() >= load_until) pending[0] = 0;
         return;
     }
-    if (held && now == stamp && !force_apply && !(pending_title && romfs_mods_world_loads() != applied_world)) {
+    if (held && now == stamp && !force_apply && !(pending_title && stamp_world_now() != applied_world)) {
         // The save the game already holds: read in the world (its save screen lists the slots by reading them whole),
         // or read again while the same load is still at the title. The state in memory is the newer; nothing to load.
         pending[0] = 0;
@@ -1452,7 +1554,8 @@ static void apply_pending(uint64_t gd) {
     held = 1;
     read_outcome = READ_APPLIED;
     force_apply = 0;
-    applied_world = romfs_mods_world_loads();
+    applied_world = stamp_world_now();
+    arm_sites();
     int ok = read_state(path, load_gen);
     if (ok) apply_sites(gd);
     else clear_state(load_gen);
@@ -1552,6 +1655,17 @@ void mod_state_save_read(const char *name) {
     force_apply = 0;
     pending_title = romfs_mods_at_title();
     pending_known = 0;
+    int at = 0;
+    if (!pending_title) nlisted = 0;   // the save and load screens: the slot read last is the one
+    while (at < nlisted && strcmp(listed[at].name, name)) at++;
+    if (pending_title) {   // to the end of the list; a full one drops the slot read longest ago (the game has four)
+        if (at == (int)(sizeof listed / sizeof *listed)) at = 0;
+        if (at < nlisted) memmove(&listed[at], &listed[at + 1], (size_t)(--nlisted - at) * sizeof *listed);
+        snprintf(listed[nlisted].name, sizeof listed->name, "%s", name);
+        listed[nlisted++].known = 0;
+        listed_until = plat_now_ms() + LOAD_WAIT_MS;
+        listed_world = stamp_world_now();
+    }
     load_until = plat_now_ms() + LOAD_WAIT_MS;
     load_gen = ++gen;   // values the game sets from now on belong to the save it loads
     int log = active();
@@ -1582,7 +1696,8 @@ void mod_state_menu_load(void) {
         cleared = had;
     } else if (read_outcome == READ_APPLIED) {
         // its state was applied while the Load screen was up: it belongs to the new world
-        stamp_world = stamp_world_now();
+        stamp_world = applied_world = stamp_world_now();
+        arm_sites();   // (applied in the world, before the request ended: until the new world loads, as after the title)
     } else if (read_outcome == READ_HELD) {
         // the save held, loaded again: its file is applied again, as the game drops what wasn't saved
         snprintf(pending, sizeof pending, "%s", last_read);
@@ -1641,7 +1756,34 @@ void mod_state_update(void) {
         sample_outside = outside;
         if (outside) memcpy(sample_pos, pos, sizeof pos);
     }
+    int title = romfs_mods_at_title();
+    if (gd && nlisted) take_listed(LD32(gd + GD_SAVE_TIME));
     if (gd && pending[0]) apply_pending(gd);
+    if (!title && pending_title) pending[0] = 0;   // out of the title the list has the late ones: hold nothing else off
+    if (gd && !title && held && LD32(gd + GD_SAVE_TIME) == stamp && stamp_world != stamp_world_now() && !pending[0]) {
+        // In the world again after a title screen, with the save held before it, and no state file applied for it there:
+        // its slot was only read before the title's first file (those reads end with the newest save), or it has none
+        // (made before its first mod, say). What wasn't saved went with the title either way.
+        if (stamp && last_read[0] && slot_file_time(last_read) == stamp) {
+            snprintf(pending, sizeof pending, "%s", last_read);
+            pending_want = stamp;
+            pending_known = pending_title = 1;
+            apply_pending(gd);
+        } else {
+            int had = active();
+            clear_state(load_gen);
+            loads++;
+            stamp_world = stamp_world_now();
+            if (had) rt_log("mods: no mod state file was read for the save of %u: the mod state starts empty", stamp);
+        }
+    }
+    if (gd && title && held && LD32(gd + GD_SAVE_TIME) == stamp && stamp_world != stamp_world_now()) {
+        // At the title with the save held before it back in the game data, its state not applied at this title (its slot
+        // was only read before the title's first file, or not at all): its sites are moved again if the game puts the
+        // save's own bytes back before the world loads, rather than by the file applied in the world after the title
+        // (the block above).
+        arm_sites();
+    }
     if (gd) reapply_sites(gd);
     if (gd) {
         // A save time that differs with no save behind it: the game holds a save this state isn't for (one loaded
@@ -1650,6 +1792,8 @@ void mod_state_update(void) {
         // stays. A save the game is writing ends the difference at its Commit. Another save is only reached through
         // the title screen: in the world with no title since, the difference is the game's own (a fast travel).
         uint32_t now = LD32(gd + GD_SAVE_TIME);
+        if (now == stamp) differ_title = 0;
+        else if (title || was_title) differ_title = 1;   // (or between the last update there and this one)
         // (a load at the title whose file waits for the game data to hold its save time holds this off: a slow load
         // must not clear the state the file then brings)
         if (now == stamp || fs_save_busy() || nwritten || (pending[0] && pending_title)) {
@@ -1657,9 +1801,10 @@ void mod_state_update(void) {
         } else if (!differ_since) {
             differ_since = now_ms ? now_ms : 1;
             differ_gen = now_ms < load_until ? load_gen : ++gen;
-        } else if (now_ms - differ_since >= NEW_GAME_MS && held && romfs_mods_scene() == stamp_world * 2) {
+        } else if (now_ms - differ_since >= NEW_GAME_MS && held && same_world() && !differ_title) {
             // In the world, with no title screen since the state became this save's: the game moved its own save time
             // (a fast travel re-stamps it). The same play goes on: the state follows the new time and keeps its values.
+            // A time that moved at the title is another save or a New Game picked there, not this.
             static int said;
             if (active() && said++ < 4)
                 rt_log("mods: the save time moved in the world (%u -> %u): the mod state follows", stamp, now);
@@ -1677,6 +1822,7 @@ void mod_state_update(void) {
             differ_since = 0;
         }
     }
+    was_title = title;
     plat_mutex_unlock(&lock);
 }
 

@@ -70,5 +70,6 @@ hands it to the game's own apply function ([squad-tasks.md](squad-tasks.md)).
 
 `runtime/sim_text.c` builds, in memory at start, a copy of the game's text file in which a few rows of the online
 tutorials and messages are our own sentences (keyed by table and row id): the squad is simulated on this computer and
-nothing is uploaded. Nothing of the game's text is shipped; other languages keep the game's text.
+nothing is uploaded. Nothing of the game's text is shipped. Each line has a text in each of the game's nine
+languages, and the copy is made from the file of the language the game runs in.
 `runtime/romfs_mods.c` serves that copy in place of the game's (or a text mod's) file.

@@ -14,6 +14,8 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'tests'))
+from gimk_ref import label_of   # noqa: E402
 FLAG = 0xC000 + 1           # the first mod flag id used here
 REWARD = 0x8000 + 1         # a mod survey reward row's flag_index
 MAP_TRIES = 5               # sessions started per script when the harness can't map the guest addresses (run_script)
@@ -449,6 +451,76 @@ class ModState(unittest.TestCase):
         self.assertEqual(self.state()['save_time'], 1800)
         self.assertEqual(sum('the mod state follows' in line for line in out), 2)
 
+    def start(self, slot='gamedata01', time=1000):
+        # at start-up the game puts the newest save's data in place by itself, before it reads the title's files
+        return ['fresh', 'present 5', f'read {slot}', 'present 5', f'time {time}', 'present 5', 'title', 'present 30',
+                f'read {slot}', 'present 60']
+
+    def test_a_fast_travel_after_a_fresh_start_keeps_the_state(self):
+        self.run_script(f'set 1 {FLAG} 7', *self.save())
+        out = self.run_script(*self.start(), 'world', 'present 600', f'get 1 {FLAG}', 'time 1500', 'present 600',
+                              f'get 1 {FLAG}', 'time 1600', 'present 600', f'get 1 {FLAG}', *self.save(time=1700))
+        self.assertEqual(self.answers(out, 'get'), [['1', '7'], ['1', '7'], ['1', '7']])
+        self.assertEqual(self.state()['save_time'], 1700)
+        self.assertEqual(sum('the mod state follows' in line for line in out), 2)
+
+    def test_another_save_picked_after_a_fresh_start_does_not_get_the_newest_ones_state(self):
+        # an older save without a state file, one whose file is from an older save, and a New Game
+        self.run_script(f'set 1 {FLAG} 4', *self.save('gamedata03', 400))
+        self.run_script(f'set 1 {FLAG} 7', *self.save())
+        for picked in (['read gamedata02', 'time 500'], ['read gamedata03', 'time 600'], ['time 0']):
+            for gap in (0, 1, 300):   # the world loads before the next frame, right away, or after a while
+                out = self.run_script(*self.start(), *picked, f'present {gap}', 'world', 'present 8000',
+                                      f'get 1 {FLAG}', f'set 1 {FLAG} 3', 'time 2500', 'present 600', f'get 1 {FLAG}')
+                self.assertEqual(self.answers(out, 'get'), [['1', '0'], ['1', '3']], (picked, gap))
+
+    def back_to_title(self, slot='gamedata01', time=1000):
+        # Return to Title: the slots are read and the newest save's data put in place before the title's first file
+        return [f'read {slot}', f'time {time}', 'present 5', 'title', 'present 5', f'read {slot}', 'present 60']
+
+    def test_a_fast_travel_after_a_return_to_the_title_keeps_the_state(self):
+        self.run_script(f'set 1 {FLAG} 7', *self.save())
+        # unsaved changes go with the return; with and without a fast travel before it, twice over
+        for travel in (['time 1500', 'present 600'], []):
+            back = [f'set 1 {FLAG} 5', *travel, *self.back_to_title(), 'world', 'present 600', f'get 1 {FLAG}',
+                    'time 1800', 'present 600', f'get 1 {FLAG}']
+            out = self.run_script(*self.start(), 'world', 'present 600', *back, *back, *back)
+            self.assertEqual(self.answers(out, 'get'), [['1', '7']] * 6, travel)
+
+    def test_a_return_to_the_title_that_reads_the_slots_only_before_its_first_file(self):
+        self.run_script(f'set 1 {FLAG} 7', *self.save())
+        for travel in (['time 1500', 'present 600'], []):
+            out = self.run_script(*self.start(), 'world', 'present 600', f'set 1 {FLAG} 5', *travel, 'read gamedata02',
+                                  'read gamedata01', 'time 1000', 'present 5', 'title', 'present 60', 'world',
+                                  'present 600', f'get 1 {FLAG}', 'time 1800', 'present 600', f'get 1 {FLAG}')
+            self.assertEqual(self.answers(out, 'get'), [['1', '7'], ['1', '7']], travel)
+
+    def test_a_newest_save_without_a_state_file_beside_one_that_has_it(self):
+        # the state is the loaded save's a few seconds into the world, and what is set from its load on stays
+        self.run_script(f'set 1 {FLAG} 7', *self.save('gamedata03', 400))
+        out = self.run_script('owner core-feature', 'fresh', 'read gamedata03', 'read gamedata02', 'time 1000', 'present 5',
+                              'title', 'present 1', 'read gamedata02', 'read gamedata03', 'present 60', 'world',
+                              'present 30', f'set 1 {FLAG} 6', 'present 200', 'loads', 'present 8000', f'get 1 {FLAG}',
+                              'time 1800', 'present 600', f'get 1 {FLAG}')
+        self.assertEqual(self.answers(out, 'get'), [['1', '6'], ['1', '6']])
+        self.assertEqual(self.answers(out, 'loads')[0][1], '1')
+
+    def test_a_return_to_the_title_after_a_menu_load_that_ended_late(self):
+        # the Load's file applies after the world's first file; what wasn't saved still goes at the title
+        self.run_script(f'set 1 {FLAG} 7', *self.save())
+        out = self.run_script(*self.start(), 'world', 'present 600', 'time 1500', 'present 600', 'read gamedata01',
+                              'menuload', 'world', 'time 1000', 'present 600', f'set 1 {FLAG} 5',
+                              *self.back_to_title(), 'world', 'present 600', f'get 1 {FLAG}', 'time 1800', 'present 600',
+                              f'get 1 {FLAG}')
+        self.assertEqual(self.answers(out, 'get'), [['1', '7'], ['1', '7']])
+
+    def test_a_return_to_the_title_with_a_save_that_has_no_state_file(self):
+        # (made before the first mod): unsaved values go, and the ones set after Continue stay through a fast travel
+        out = self.run_script(*self.start(), 'world', 'present 600', f'set 1 {FLAG} 5', *self.back_to_title(), 'world',
+                              'present 600', f'get 1 {FLAG}', f'set 1 {FLAG} 6', 'time 1800', 'present 600',
+                              f'get 1 {FLAG}')
+        self.assertEqual(self.answers(out, 'get'), [['1', '0'], ['1', '6']])
+
     def menu_load(self, slot, time, time_first=True, gap=5):
         # the in-game menu's Load: the Load screen reads every slot to list them and the chosen one again, the game
         # data takes the save's time (before or after the request ends), the request ends, then the world files load
@@ -868,6 +940,32 @@ class ModState(unittest.TestCase):
         self.assertLessEqual(sum('was number 110' in x for x in out), 3)
         self.assertNotIn('go back to not found', '\n'.join(out))
 
+    def test_sites_after_a_return_to_the_title_that_reads_the_slots_only_before_its_first_file(self):
+        # the save's own bytes come back with the return: moved at the title, before the world loads, and not in the world
+        self.site_mods('shoal')
+        raw = ['newgame', 'site 5 1 0 0', 'site 110 1 0 0']
+        self.run_script(*raw, *self.save())
+        self.enable('cove', 'shoal')
+        boot = [*raw, 'title', 'read gamedata01', 'time 1000', 'present 5', 'world', 'present 5']
+        for travel in (['time 1500', 'present 600'], []):
+            for played in ([], ['site 111 5 0 0']):
+                out = self.run_script(*boot, *played, *travel, 'read gamedata02', 'read gamedata01', *raw, 'time 1000',
+                                      'present 5', 'title', 'present 5', 'sites', *raw, 'present 5', 'sites', 'world',
+                                      'present 600', 'sites', *raw, 'present 5', 'sites')
+                self.assertEqual(self.sites(out), ['111:1.0.0', '111:1.0.0', '111:1.0.0', '110:1.0.0'], (travel, played))
+
+    def test_sites_of_a_menu_load_are_moved_again_until_its_world_loads(self):
+        # the save's own bytes back after the Load's file applied, whether the time came before or after the request ended
+        self.site_mods('shoal')
+        raw = ['newgame', 'site 5 1 0 0', 'site 110 1 0 0']
+        self.run_script(*raw, *self.save('gamedata02', 2000))
+        self.enable('cove', 'shoal')
+        for time_first in (True, False):
+            load = self.menu_load('gamedata02', 2000, time_first)[:-2]   # (up to the world's files)
+            out = self.run_script('newgame', *self.start(), 'world', 'present 600', *raw, *load, 'sites', *raw,
+                                  'present 5', 'sites', 'world', 'present 10', *raw, 'present 5', 'sites')
+            self.assertEqual(self.sites(out), ['111:1.0.0', '111:1.0.0', '110:1.0.0'], time_first)
+
     def edit_state(self, old, new):
         p = self.working / 'mods' / 'state-gamedata01.json'   # where the game reads its save
         text = p.read_bytes().decode()
@@ -1168,6 +1266,30 @@ class ModState(unittest.TestCase):
                          ['place 24 isle #24 - -', 'place 20 low cove before primordia', 'place 26 low isle after cove',
                           'place 25 low #25 - -', 'place 30 low cape after isle/isle'])
 
+    def test_the_labels_of_locations_and_two_with_one_key(self):
+        # "modb/loc/6931" and "moda/loc/101481" are two labels with one 32-bit key (found by search), which is all the
+        # game finds a location by: the lower mod's is refused, whichever it is, and nothing else is
+        rows = lambda *names: [{'table': 'FLD_Location', 'name': x, 'id': 467 + i} for i, x in enumerate(names)]
+        self.mod('moda', {'id': 'moda', 'rows': rows('loc/101481', 'loc/shore')})
+        self.mod('modb', {'id': 'modb', 'rows': rows('loc/6931', 'loc/shore')})
+        for order, left in ((('moda', 'modb'), 'modb'), (('modb', 'moda'), 'moda')):
+            self.enable('isle', *order)
+            out, _ = self.handed(f'get 1 {FLAG}', 'labels moda', 'labels modb')
+            text = '\n'.join(out)
+            self.assertEqual(text.count("can't be used: its key is that of"), 1)
+            self.assertIn('mod ids: %s: "@label:loc/%s" can\'t be used: its key is that of %s\'s'
+                          % (left, {'moda': 101481, 'modb': 6931}[left], order[0]), text)
+            got = [x.split() for x in out if x.startswith('label ')]
+            self.assertEqual(sorted(got), sorted([
+                ['label', 'loc/101481', 'L_FBN74TC3W6MPX', '1' if left == 'moda' else '0'],
+                ['label', 'loc/6931', 'L_GE2KZDJYN4LPC', '1' if left == 'modb' else '0'],
+                ['label', 'loc/shore', label_of('moda', 'loc/shore'), '0'],
+                ['label', 'loc/shore', label_of('modb', 'loc/shore'), '0']]))
+            self.assertIn('mod ids: moda: "@label:loc/shore" is ' + label_of('moda', 'loc/shore'), text)
+        self.enable('isle', 'modb')   # alone, each keeps its location
+        out, _ = self.handed(f'get 1 {FLAG}')
+        self.assertNotIn("can't be used", '\n'.join(out))
+
     def test_a_mods_folder_by_its_mod_json_id(self):
         # an id mod.json renames is found under its folder; the folder's own name, an unknown id and a mod that is off
         # are not
@@ -1267,7 +1389,14 @@ class ModState(unittest.TestCase):
         out = self.run_script(*self.load(), f'get 1 {FLAG}')
         self.assertEqual(self.answers(out, 'get'), [['1', '0']])
         self.assertTrue(any('newer version of the mod state' in line for line in out))
-        self.assertTrue((self.working / 'mods' / 'state-gamedata01.json.bad').is_file())
+        # it stays where it is until a save replaces it, also while other slots are played
+        kept = p.read_bytes()
+        self.run_script('title', 'read gamedata02', 'read gamedata01', 'read gamedata03', 'time 500', 'present 600',
+                        'world', f'set 1 {FLAG} 3', *self.save('gamedata02', 600))
+        self.assertEqual(p.read_bytes(), kept)
+        self.run_script(f'set 1 {FLAG} 4', *self.save())
+        self.assertEqual((self.working / 'mods' / 'state-gamedata01.json.bad').read_bytes(), kept)
+        self.assertNotEqual(p.read_bytes(), kept)
 
     def test_unknown_parts_are_kept(self):
         self.run_script(f'set 1 {FLAG} 7', *self.save())
@@ -1348,6 +1477,49 @@ class RuntimeValues(ModState):
     def test_not_current_while_a_load_waits(self):
         out = self.run_script('owner core-feature', 'loads', *self.save(), 'loads', 'title', 'read gamedata01', 'loads')
         self.assertEqual(self.answers(out, 'loads'), [['0', '0'], ['0', '1'], ['0', '0']])
+
+    def test_the_title_reads_every_slot_and_continue_loads_one_that_is_not_the_last(self):
+        # the title lists the slots by reading them all; the newest save, which Continue loads, need not be the last
+        self.run_script('owner core-feature', 'vset core-feature round 1', *self.save('gamedata03', 1000))
+        self.run_script('owner core-feature', 'vset core-feature round 2', *self.save('gamedataa', 2000))
+        title = ['owner core-feature', 'title', 'present 5', 'time 2000', 'read gamedataa',
+                 'read gamedata03']
+        out = self.run_script(*title, 'present 100', 'world', 'present 10', 'loads', 'vget core-feature round')
+        self.assertEqual(self.answers(out, 'loads'), [['1', '1']])
+        self.assertEqual(self.answers(out, 'vget'), [['1', '2']])
+        # the listed slot picked after all: its state comes when the game holds its time, also a little into the world
+        for late in (['time 1000', 'world'], ['world', 'present 60', 'time 1000']):
+            out = self.run_script(*title, 'present 600', *late, 'present 400', 'loads', 'vget core-feature round')
+            self.assertEqual(self.answers(out, 'loads'), [['2', '1']], late)
+            self.assertEqual(self.answers(out, 'vget'), [['1', '1']], late)
+        # four slots, the newest in the middle; then an older one picked, its slot read again after a long stay
+        self.run_script('owner core-feature', 'vset core-feature round 5', *self.save('gamedata01', 1500))
+        self.run_script('owner core-feature', 'vset core-feature round 6', *self.save('gamedata02', 1200))
+        four = ['owner core-feature', 'title', 'present 5', 'time 2000', 'read gamedata01', 'read gamedataa',
+                'read gamedata02', 'read gamedata03']
+        out = self.run_script(*four, 'present 100', 'world', 'present 10', 'vget core-feature round')
+        self.assertEqual(self.answers(out, 'vget'), [['1', '2']])
+        for slot, time, value in (('gamedata02', 1200, '6'), ('gamedata03', 1000, '1')):
+            for again in ([f'read {slot}'], []):
+                out = self.run_script(*four, 'present 8000', *again, f'time {time}', 'world', 'present 400',
+                                      'time 2600', 'present 400', 'vget core-feature round')
+                self.assertEqual(self.answers(out, 'vget'), [['1', value]], (slot, again))
+        # more slots than are remembered: the ones read longest ago are forgotten
+        for count in (15, 16, 17, 40):
+            out = self.run_script('owner core-feature', 'title', 'time 2000',
+                                  *(f'read gamedatax{i}' for i in range(count)), 'read gamedataa', 'read gamedata03',
+                                  'present 100', 'world', 'present 10', 'vget core-feature round')
+            self.assertEqual(self.answers(out, 'vget'), [['1', '2']], count)
+        # a frame between two of the reads: the state is the current one right away all the same
+        out = self.run_script('owner core-feature', 'title', 'time 2000', 'read gamedataa', 'present 1',
+                              'read gamedata03', 'present 100', 'world', 'present 10', 'loads', 'vget core-feature round')
+        self.assertEqual(self.answers(out, 'loads'), [['1', '1']])
+        self.assertEqual(self.answers(out, 'vget'), [['1', '2']])
+        # back to the title from the world: what was not saved is dropped, whatever slot is read last
+        out = self.run_script(*title, 'present 100', 'world', 'present 200', 'vset core-feature round 9', *title[1:],
+                              'present 100', 'world', 'present 10', 'loads', 'vget core-feature round')
+        self.assertEqual(self.answers(out, 'loads'), [['2', '1']])
+        self.assertEqual(self.answers(out, 'vget'), [['1', '2']])
 
 
 # RuntimeValues reuses ModState's helpers, not its tests (its mods folder is another).

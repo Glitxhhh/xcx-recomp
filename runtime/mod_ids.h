@@ -77,11 +77,17 @@ typedef struct {
     int nfixed;
     ModIdPlace *places;        // malloc'd (MOD_MANIFEST_REGIONS of them) once the file has a region; NULL none
     int nplaces;
+    // the first number the file gives something the mod adds, and what to write instead ("" none): such a mod is left
+    // out whole (runtime/mod_strict.c)
+    char numbered[200];
+    int quiet;   // mod_manifest_look: no log lines
 } ModManifest;
 
 // runtime/mod_state.c: mods/<folder>/mod.json read (the one reader of that file). 1 read, 0 the mod has none, -1 it
 // breaks a rule (logged; nothing of it is used). Free with mod_manifest_free.
 int mod_manifest_read(const char *folder, ModManifest *m);
+// The same without the log lines, for a look before the mod is let in (what is left out is logged when it is used).
+int mod_manifest_look(const char *folder, ModManifest *m);
 void mod_manifest_free(ModManifest *m);
 
 // The hand-out for the enabled mods as romfs_mods.c lists them now (made again when its generation changes).
@@ -173,6 +179,11 @@ typedef void (*ModIdLog)(void *ctx, int kind, const char *line);
 // (UINT32_MAX: none). 0 when out of room.
 int mod_ids_assign(const ModManifest *mods, int n, const uint32_t *sets, int nsets, ModIdRecord *recs, int *nrecs,
                    int cap, uint32_t **numbers, ModIdLog log, void *ctx);
+// The labels of the mods' locations (bdat_label_of): taken[i][d] = 1 for an entry whose label's key (its 32-bit hash,
+// what the game finds a location by) an entry before it has, in priority order, each with a line; every "@label:" of it
+// is refused, so the later location is left out rather than shown with the other's name. 0 when out of memory (taken
+// is then as it was). An entry without a number (numbers, as mod_ids_assign gives them) has no label: it takes none.
+int mod_ids_labels(const ModManifest *mods, int n, uint32_t *const *numbers, uint8_t **taken, ModIdLog log, void *ctx);
 // The records file: one line per record ("<kind> <table hex or -> <number> <mod> <name>"), # comments.
 // *bad: the lines that are not comments and don't read as a record.
 int mod_ids_parse(const char *text, size_t len, ModIdRecord *recs, int cap, int *bad);

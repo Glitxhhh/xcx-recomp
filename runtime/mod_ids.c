@@ -3,10 +3,10 @@
 // A content mod adds things the game finds by number: a map region (its id is a FLD_FieldNameList row id and a byte
 // of the world raster), a mod flag (runtime/mod_state.c), a survey reward's claimed index, a new row of a table other
 // tables point at by row id (a place name's text, a name condition), a region's set of field objects (a folder's number).
-// Two authors who never heard of each other pick the
-// same "free" numbers, and the data table merge would then take their rows for the same row. So a mod's mod.json names
-// each such thing, with the number its own files use for it, and this file gives every name a number no other enabled
-// mod has:
+// Two authors who never heard of each other pick the same "free" numbers, and the data table merge would then take
+// their rows for the same row. So a mod's mod.json names
+// each such thing, and this file gives every name a number no other enabled mod has. (A mod that gives a number of its
+// own is not loaded, runtime/mod_strict.c; what the rules below say of one a file uses was made for those.)
 // - a name that has a number from an earlier start keeps it while no one else holds it, also when its mod was off in
 //   between: numbers stay the same across starts, and turning one mod off never moves another's;
 // - a new name gets the number its files use when that is free, else the first free one of its kind; mods higher in
@@ -44,9 +44,10 @@ static const uint32_t ID_RANGE[BDAT_ID_KINDS][2] = {
     {MOD_SITE_FIRST, MOD_SITE_LAST},       // FrontierNav sites: the FrontierNav manager's rows past the game's
     {MOD_SET_FIRST, MOD_SET_GIVEN_LAST},   // region sets: past the game's gimmick/ folders, under the rewards and flags
 };
-// Region ids in that range that the game's zone table (gimmick/world_info.bin) keys story versions of its zones by: a
-// mod region given one would load that version's placement files, so none is handed out.
-#define REGION_RESERVED(v) ((v) == 80u || (v) == 90u || (v) == 100u)
+
+// the check for numbers a mod gives what it adds (bdat_merge.c strict_col) looks from the same ones up
+_Static_assert(BDAT_SITE_NEW == MOD_SITE_FIRST && BDAT_REWARD_NEW == MOD_REWARD_FIRST && BDAT_FLAG_NEW == MOD_FLAG_FIRST &&
+               BDAT_FLAG_NONE == MOD_FLAG_NONE, "the mods' ranges");
 
 static int id_kind_of(const char *s, size_t n) {
     for (int k = 0; k < BDAT_ID_KINDS; k++)
@@ -149,7 +150,7 @@ static void logf_(ModIdLog log, void *ctx, int kind, const char *fmt, ...) {
 
 // Whether no name may hold number v of kind: a region id the zone table uses, a set number a mod picked itself.
 static int held_back(int kind, uint32_t v, const uint32_t *sets, int nsets) {
-    if (kind == BDAT_ID_REGION) return REGION_RESERVED(v);
+    if (kind == BDAT_ID_REGION) return BDAT_REGION_RESERVED(v);
     for (int i = 0; kind == BDAT_ID_SET && i < nsets; i++)
         if (sets[i] == v) return 1;
     return 0;
@@ -205,14 +206,14 @@ int mod_ids_assign(const ModManifest *mods, int n, const uint32_t *sets, int nse
 #define HAS(B, X) ((B)[(X) >> 3] >> ((X) & 7) & 1)
 #define SET(B, X) ((B)[(X) >> 3] |= (uint8_t)(1u << ((X) & 7)))
 #define CLR(B, X) ((B)[(X) >> 3] &= (uint8_t)~(1u << ((X) & 7)))
-    // region ids the game's zone table keys story versions by (REGION_RESERVED) and the set numbers mods picked
+    // region ids the game's zone table keys story versions by (BDAT_REGION_RESERVED) and the set numbers mods picked
     // themselves are never handed out: marked taken before any record holds them, and a record of one (written before
     // it was kept back, or before that mod was on) is dropped, so its name gets a free number below
     {
         uint8_t *b;
         SPACE(BDAT_ID_REGION, 0, b);
         for (uint32_t v = ID_RANGE[BDAT_ID_REGION][0]; b && v <= ID_RANGE[BDAT_ID_REGION][1]; v++)
-            if (REGION_RESERVED(v)) SET(b, v);
+            if (BDAT_REGION_RESERVED(v)) SET(b, v);
         SPACE(BDAT_ID_SET, 0, b);
         for (int i = 0; b && i < nsets; i++)
             if (sets[i] <= 0xFFFF) SET(b, sets[i]);
@@ -349,6 +350,42 @@ done:
 #undef CLR
 }
 
+// ---- the labels of the mods' locations (docs/mod-ids.md, "Labels of new locations")
+
+int mod_ids_labels(const ModManifest *mods, int n, uint32_t *const *numbers, uint8_t **taken, ModIdLog log, void *ctx) {
+    size_t total = 0, cap = 16;
+    for (int i = 0; i < n; i++)
+        for (int d = 0; d < mods[i].n; d++)
+            total += bdat_is_location(mods[i].decls[d].kind, mods[i].decls[d].table);
+    if (!total) return 1;
+    while (cap < 2 * total) cap *= 2;
+    typedef struct { uint32_t key; int mod, decl; } Slot;   // by key, open addressing; decl -1: free
+    Slot *t = malloc(cap * sizeof *t);
+    if (!t) return 0;
+    for (size_t x = 0; x < cap; x++) t[x].decl = -1;
+    for (int i = 0; i < n; i++)
+        for (int d = 0; d < mods[i].n; d++) {
+            const ModIdDecl *e = &mods[i].decls[d];
+            if (!bdat_is_location(e->kind, e->table) || numbers[i][d] == UINT32_MAX) continue;
+            char label[16];
+            bdat_label_of(mods[i].id, e->name, label);
+            uint32_t key = bdat_merge_name_hash(label, strlen(label));
+            size_t x = key & (cap - 1);
+            while (t[x].decl >= 0 && t[x].key != key) x = (x + 1) & (cap - 1);
+            if (t[x].decl < 0) {
+                t[x] = (Slot){key, i, d};
+                continue;
+            }
+            const ModManifest *o = &mods[t[x].mod];
+            if (t[x].mod == i && !strcmp(o->decls[t[x].decl].name, e->name)) continue;   // the name given twice
+            taken[i][d] = 1;
+            logf_(log, ctx, 2, "mod ids: %s: \"@label:%s\" can't be used: its key is that of %s's \"%s\"; give it "
+                  "another name", mods[i].id, e->name, o->id, o->decls[t[x].decl].name);
+        }
+    free(t);
+    return 1;
+}
+
 // ---- the enabled mods' hand-out
 
 #define REC_CAP 16384
@@ -364,6 +401,7 @@ static IdsEnd ids_ends[ENDS_CAP];
 static int ids_nends;
 static ModManifest *ids_man;        // per enabled mod with a mod.json, priority order
 static uint32_t **ids_nums;
+static uint8_t **ids_taken;     // 1: a location whose label's key another's has (mod_ids_labels)
 static char (*ids_folder)[65];  // each one's folder (its id in romfs-enabled.txt, which mod.json's "id" may rename)
 static int ids_nman;
 static char (*ids_status)[200];
@@ -399,13 +437,16 @@ static void ids_forget(void) {
     for (int i = 0; i < ids_nman; i++) {
         mod_manifest_free(&ids_man[i]);
         free(ids_nums[i]);
+        free(ids_taken[i]);
     }
     free(ids_man);
     free(ids_nums);
+    free(ids_taken);
     free(ids_folder);
     ids_folder = NULL;
     ids_man = NULL;
     ids_nums = NULL;
+    ids_taken = NULL;
     ids_nman = 0;
     ids_nstatus = 0;
 }
@@ -426,8 +467,9 @@ static int ids_hand_out(void) {
     int n = romfs_mods_enabled(ids, ROMFS_MODS_MAX);
     ids_man = calloc((size_t)(n ? n : 1), sizeof *ids_man);
     ids_nums = calloc((size_t)(n ? n : 1), sizeof *ids_nums);
+    ids_taken = calloc((size_t)(n ? n : 1), sizeof *ids_taken);
     ids_folder = calloc((size_t)(n ? n : 1), sizeof *ids_folder);
-    if (!ids_man || !ids_nums || !ids_folder) return 1;
+    if (!ids_man || !ids_nums || !ids_taken || !ids_folder) return 1;
     for (int i = 0; i < n; i++) {
         ModManifest m;
         if (mod_manifest_read(ids[i], &m) != 1) continue;
@@ -435,7 +477,10 @@ static int ids_hand_out(void) {
         for (int j = 0; j < ids_nman && !dup; j++) dup = !strcmp(ids_man[j].id, m.id);
         if (dup)
             rt_log("mod ids: %s/mod.json: id %s is a mod's higher in the list; this one gets no numbers", ids[i], m.id);
-        if (dup || !(ids_nums[ids_nman] = malloc((size_t)(m.n ? m.n : 1) * sizeof **ids_nums))) {
+        if (dup || !(ids_nums[ids_nman] = malloc((size_t)(m.n ? m.n : 1) * sizeof **ids_nums)) ||
+            !(ids_taken[ids_nman] = calloc((size_t)(m.n ? m.n : 1), 1))) {
+            free(ids_nums[ids_nman]);
+            ids_nums[ids_nman] = NULL;
             mod_manifest_free(&m);
             continue;
         }
@@ -518,6 +563,17 @@ static int ids_hand_out(void) {
         }
         free(after);
     }
+    if (!mod_ids_labels(ids_man, ids_nman, ids_nums, ids_taken, ids_on_log, NULL))
+        rt_log("mod ids: out of memory: the locations' labels are not checked against each other");
+    for (int i = 0; i < ids_nman; i++)
+        for (int d = 0; d < ids_man[i].n; d++) {
+            const ModIdDecl *e = &ids_man[i].decls[d];
+            if (!bdat_is_location(e->kind, e->table) || ids_taken[i][d] || ids_nums[i][d] == UINT32_MAX)
+                continue;
+            char label[16];
+            bdat_label_of(ids_man[i].id, e->name, label);
+            rt_log("mod ids: %s: \"@label:%s\" is %s", ids_man[i].id, e->name, label);
+        }
     rt_log("mod ids: %d mod(s) with a mod.json; %s: %d record(s) read, %d now%s", ids_nman, path[0] ? path : "(no profile)",
            read, nrecs, wrote ? ", written" : "");
     free(text);
@@ -648,7 +704,10 @@ BdatId *mod_ids_of(const char *mod, int *n) {
                 size_t ln = strlen(e->name) + 1;
                 memcpy(np, e->name, ln);
                 memcpy(rp, e->refs, (size_t)e->nrefs * 2 * sizeof *rp);
-                out[(*n)++] = (BdatId){e->kind, e->has_local, np, e->local, ids_nums[i][d], e->table, rp, e->nrefs};
+                out[(*n)++] = (BdatId){e->kind, e->has_local, np, e->local, ids_nums[i][d], e->table, rp, e->nrefs,
+                                       {0}, ids_taken[i][d]};
+                if (bdat_is_location(e->kind, e->table))
+                    bdat_label_of(ids_man[i].id, e->name, out[*n - 1].label);
                 np += ln;
                 rp += e->nrefs * 2;
             }

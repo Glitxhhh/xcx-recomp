@@ -13,8 +13,8 @@ still there when they are turned on again.
 ## For mod authors
 
 - **Flags:** every flag id from `0xC000` (49152) to `0xFFFE`, of any flag type, belongs to mods. Use them in your
-  tables wherever the game takes a flag id (a condition, a discovery flag, an event flag). The game's own data uses ids
-  up to about 41200, and `0xFFFF` is the game's "no flag". A mod flag keeps the value it was set to as a whole 32-bit
+  tables, by name (`"@flag:<name>"`), wherever the game takes a flag id (a condition, a discovery flag, an event
+  flag). The game's own data uses ids up to about 41200, and `0xFFFF` is the game's "no flag". A mod flag keeps the value it was set to as a whole 32-bit
   number, whatever its type.
 - **Survey rewards:** a `SEG_ExploreReward` row whose `flag_index` is `0x8000` (32768) or more keeps its claimed mark
   in the mod state. The game's rows use 1 to 260.
@@ -26,34 +26,29 @@ still there when they are turned on again.
   {
     "id": "ashen-shoal",
     "version": "1",
-    "regions": [ { "name": "ashen-shoal", "id": 24, "set": "ashen" }, { "name": "ashen-reef", "id": 25 } ],
-    "flags":   [ { "name": "discovered/ashen-reef", "type": 1, "id": 49153 } ],
-    "rewards": [ { "name": "ashen-reef/5", "index": 32788 } ]
+    "regions": [ { "name": "ashen-shoal", "set": "ashen" }, { "name": "ashen-reef" } ],
+    "flags":   [ { "name": "discovered/ashen-reef", "type": 1 } ],
+    "rewards": [ { "name": "ashen-reef/5" } ]
   }
   ```
 
-  The recomp gives every region, flag and reward a number of its own ([mod-ids.md](mod-ids.md)): `id` and `index` are
-  the numbers the mod's files use (optional for flags and rewards that the mod's JSON tables name as `@flag:` and
-  `@reward:`), and another mod that picked the same ones doesn't take them. Regions, sites and rows need no `id`
-  either: their rows in the mod's tables say `"$name"` ([mod-ids.md](mod-ids.md), "Names in place of numbers"). A
-  Collectopedia row named without an `id` gets its number before the first data table is merged; its marks are kept
-  by name from then on. The state is stored by mod id and name,
-  not by number, so a later version of the mod may renumber its flags and rewards and keep the player's progress, as
-  long as the names stay. `mod.json` may also name new rows and FrontierNav sites (`rows`, `sites`, [mod-ids.md](mod-ids.md)); `regions` may still
-  be a list of bare numbers, as older files have it. `requires` names what the build must have for the mod to load
-  ("Mods that need a capability" below). `id` defaults to the folder's name; like folder
-  ids it is lower case letters, digits, `.`, `_` and `-`, at most 63 bytes. Names are at most 95 bytes, with no
-  quote, backslash or control character (UTF-8 is fine). `regions` lists the map regions that are the mod's own land
-  (see "Leaving a mod's land"), up to 16, by the numbers they were given; a region's `set` names the region set its
-  field objects are in ([regions.md](regions.md), "Region sets"), of which the mod state keeps nothing. `type` is the game's flag type (the first argument of its flag test). A
-  mod.json that breaks a rule, or isn't JSON (nested at most 32 deep), is left out with a log line; its saved state is
-  kept.
-- A number another mod uses is handed out anew ([mod-ids.md](mod-ids.md)) and the mod's tables are rewritten to match;
-  the log says which moved. A number outside the ranges above, a name declared twice in one mod, or a second name with
-  the same number: left out, with a log line. A `mod.json` with regions as names needs a build with the
-  hand-out: an older one reads it as not JSON and uses none of it. An older build skips rows and sites, and leaves out,
-  one by one, flags and rewards without an `id`. Flags and rewards in the mods' ranges that no enabled mod declares still work and are kept, under the owner
-  `_undeclared`.
+  The recomp gives every region, flag and reward a number of its own ([mod-ids.md](mod-ids.md)), and the mod's tables
+  use the names: `@flag:` and `@reward:` cells, `"$name"` rows. A number of the mod's own here (`id`, `index`) leaves
+  the whole mod out ([mod-ids.md](mod-ids.md), "Only names for what a mod adds"). A Collectopedia row gets its number
+  before the first data table is merged; its marks are kept by name from then on. The state is stored by mod id and
+  name, so a later version of the mod keeps the player's progress as long as the names stay. `mod.json` may also name
+  new rows and FrontierNav sites (`rows`, `sites`, [mod-ids.md](mod-ids.md)), and a region of the game's it takes over
+  (`"game": 20`). `requires` names what the build must have for the mod to load ("Mods that need a capability" below).
+  `id` defaults to the folder's name; like folder ids it is lower case letters, digits, `.`, `_` and `-`, at most 63
+  bytes. Names are at most 95 bytes, with no quote, backslash or control character (UTF-8 is fine). `regions` lists
+  the map regions that are the mod's own land (see "Leaving a mod's land"), up to 16, by the numbers they were given; a
+  region's `set` names the region set its field objects are in ([regions.md](regions.md), "Region sets"), of which the
+  mod state keeps nothing. `type` is the game's flag type (the first argument of its flag test). A mod.json that breaks
+  a rule, or isn't JSON (nested at most 32 deep), is left out with a log line; its saved state is kept.
+- A name declared twice in one mod: the second is left out, with a log line. A `mod.json` with regions as names needs a
+  build with the hand-out: an older one reads it as not JSON and uses none of it. An older build skips rows and sites,
+  and leaves out, one by one, flags and rewards, which have no number. Flags and rewards in the mods' ranges that no
+  enabled mod declares still work and are kept, under the owner `_undeclared`.
 - The mod state never changes the game's own flags or marks.
 
 ## The file
@@ -67,9 +62,9 @@ that slot (one made without the recomp, or with mod state off) is never applied.
 The file is JSON with keys in a fixed order: `format` (1), `mods` (one section per mod: `flags`, `rewards`,
 `version`, and `values` when there are some), `player`, `save_time`, `sites` (when there are some), `slot`, any
 top-level parts this version doesn't know, `written_by`, and a `checksum`: FNV-1a 64-bit, as 16 hex digits, over every
-byte before the line that holds it. A file whose checksum doesn't match (a hand edit voids it), or
-whose `format` is newer than this version writes, is not used and is renamed to `state-<slot>.json.bad`, so it is
-never overwritten; the log says so.
+byte before the line that holds it. A file whose checksum doesn't match (a hand edit voids it), or whose `format` is newer
+than this version writes, is not used; the log says so. It stays in place until a save is made in that slot: then it is
+renamed to `state-<slot>.json.bad`, so it is never overwritten.
 
 ## Rules
 
@@ -81,7 +76,9 @@ never overwritten; the log says so.
 - **Loads.** A slot's state replaces the one in memory when the slot is loaded. The save and load screens read every
   slot whole to list them; such a read changes nothing: the file of another save never matches the game's save time, and
   the save in play is read again from its file only when it is loaded again (from the title screen or the in-game menu's
-  Load; that drops what wasn't saved, as the game does). A save loaded without a state file starts empty: when the game
+  Load; that drops what wasn't saved, as the game does). The title screen reads every slot too, and Continue loads the
+  newest save, which need not be in the slot read last: of the slots read there, the one whose file has the save time the
+  game holds is the one applied. A save loaded without a state file starts empty: when the game
   holds a save time the state isn't for, with no save being written and no load waiting for its file, for two seconds,
   the state is cleared. Values the game set since that load began are kept. A New Game is meant to be caught the same
   way. A save loaded with the in-game menu's Data > Load brings its state file, or starts empty without one. Another
@@ -192,8 +189,8 @@ A mod can add collectibles: new rows of `ITM_CollectList` past the game's 300, w
 `collepediareward` rows. Each one is named in `mod.json` as a row:
 
 ```json
-"rows": [ { "table": "ITM_CollectList", "name": "ember-melon", "id": 301 },
-          { "table": "collepediareward", "name": "ember-veg-line", "id": 116 } ]
+"rows": [ { "table": "ITM_CollectList", "name": "ember-melon" },
+          { "table": "collepediareward", "name": "ember-veg-line" } ]
 ```
 
 - **Registered and reward marks.** The game marks a collectible registered with flag 8555 + its row, and a reward
@@ -298,7 +295,7 @@ when the in-game menu's Data > Load loads a save. `runtime/boot.c` calls it once
   A mod's collectibles held live in the mod state, so a build without this, or the save loaded with the mod off,
   shows none of them (they come back when the mod is on again on a build with it). Bits 29-31 of an entry's first
   word are not kept for a mod's collectibles.
-- A load whose game data takes more than a minute to hold the save's time after its slot was read is not given its
-  file.
+- A load whose game data takes more than a minute to hold the save's time is not given its file (counted from the slot's
+  read for the menu's Load, from the end of the title screen for a save picked there).
 - The spot outside mod land is the last one sampled; a save made on a mod's land in a session that never left it uses
   the spot from the file it loaded.

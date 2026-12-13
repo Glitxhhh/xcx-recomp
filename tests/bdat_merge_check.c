@@ -193,7 +193,8 @@ int main(int argc, char **argv) {
                 if (!(ids = slurp(p + 6, &ids_n))) return 1;
                 continue;
             }
-            if (!strncmp(p, "--declares=", 11)) continue;   // ends: read below, once the mods are known
+            // ends' --declares and a mod with no mod.json: read below, once the mods are known
+            if (!strncmp(p, "--declares=", 11) || !strncmp(p, "--loose=", 8)) continue;
             if (!eq) return 1;
             char *name = malloc((size_t)(eq - p) + 1);
             memcpy(name, p, (size_t)(eq - p));
@@ -224,6 +225,9 @@ int main(int argc, char **argv) {
             }
         }
         for (int k = 0; ids && k < n; k++) mods[k].ids = bdat_merge_ids_from_json(ids, ids_n, mods[k].name, &mods[k].nids);
+        for (int a = 4; a < argc; a++)   // --loose=MOD: one with no mod.json
+            for (int k = 0; k < n; k++)
+                if (!strncmp(argv[a], "--loose=", 8) && !strcmp(argv[a] + 8, mods[k].name)) mods[k].loose = 1;
         if (!strcmp(argv[1], "ends")) {   // argv[3]: the tables
             uint32_t tables[64], ends[64];
             static uint8_t counts[64 * 64];

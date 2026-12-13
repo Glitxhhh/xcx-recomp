@@ -9,6 +9,7 @@ from types import SimpleNamespace
 import avatar_beard
 import avatar_hair
 import dev_warp
+import file_cancel
 import load_menu
 import mod_menu
 import mod_state
@@ -18,8 +19,8 @@ import render_lists
 import romfs_mods
 import session_test
 
-MODULES = (avatar_beard, avatar_hair, load_menu, dev_warp, mod_menu, mod_state, native_ui, regions, render_lists,
-           romfs_mods, session_test)
+MODULES = (avatar_beard, avatar_hair, file_cancel, load_menu, dev_warp, mod_menu, mod_state, native_ui, regions,
+           render_lists, romfs_mods, session_test)
 BUILD = mod_state.BUILD   # the one build the hooks are for
 
 

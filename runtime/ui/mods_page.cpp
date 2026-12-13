@@ -24,8 +24,8 @@ void rt_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 struct ModsWidget {ImGuiID id;ImGuiWindow *window;ImVec2 low,high;char mod[65],field[65];};
 static ModsWidget mods_widgets[128];static int mods_widget_count;
 static ImVec2 mods_row_low[MOD_UI_MAX],mods_row_high[MOD_UI_MAX];
-static ImGuiID mods_button_id[4];static ImGuiWindow *mods_button_window[4];
-static ImVec2 mods_button_low[4],mods_button_high[4];static int mods_button_count;
+static ImGuiID mods_button_id[MOD_BUTTON_MAX];static ImGuiWindow *mods_button_window[MOD_BUTTON_MAX];
+static ImVec2 mods_button_low[MOD_BUTTON_MAX],mods_button_high[MOD_BUTTON_MAX];static int mods_button_count;
 static ImVec2 mods_retry_low,mods_retry_high;static bool mods_retry_visible;
 // the library list as drawn (tests/mods_library_check.cpp): its rows' labels, its entries with parts (label, parts on
 // text, rect), the height of its scroll box and the most the box may take
@@ -157,17 +157,18 @@ static bool row_title(const char *label,bool selected) {
     return pressed;
 }
 
-// An enabled game-file mod left out for its requirements (romfs_mods_unmet: as the file map decided): the line to show
-// greyed, or NULL. Asked again when the mods change (a capability switched, a mod updated or turned on) and once a
-// second.
+// An enabled game-file mod left out (romfs_mods_unmet: as the file map decided), for its requirements or for a number
+// it gives something it adds: the line to show greyed, or NULL. Asked again when the mods change (a capability
+// switched, a mod updated or turned on) and once a second.
 static const char *needs_of(const char *id) {
-    static char ids[128][65],line[128][260];static int n;static double next;static uint32_t gen;
+    static char ids[128][65],line[128][ROMFS_MOD_WHY+120];static int n;static double next;static uint32_t gen;
     double now=ImGui::GetTime();uint32_t g=romfs_mods_generation();
     if(now>=next||g!=gen||n>=128){n=0;next=now+1.0;gen=g;}   // full: read again (more mods than rows shown at once)
     for(int i=0;i<n;++i)if(!strcmp(ids[i],id))return line[i][0]?line[i]:nullptr;
-    char why[200];int unmet=romfs_mods_unmet(id,why,sizeof why);
+    char why[ROMFS_MOD_WHY];int unmet=romfs_mods_unmet(id,why,sizeof why);
     snprintf(ids[n],sizeof ids[n],"%s",id);
     if(unmet==2)snprintf(line[n],sizeof line[n],"%s",menu_text(UI_MODS_NEEDS_BAD));
+    else if(unmet==ROMFS_MOD_NUMBERED)snprintf(line[n],sizeof line[n],menu_text(UI_MODS_NUMBERED),why);
     else if(unmet)snprintf(line[n],sizeof line[n],menu_text(UI_MODS_NEEDS),why);
     else line[n][0]=0;
     return line[n++][0]?line[n-1]:nullptr;
@@ -319,7 +320,8 @@ static void mod_priority(const ModLibView &v,bool idle) {
             ImGui::SameLine();
             if(needs){   // listed and on, but not loaded: greyed, with what it needs
                 ImGui::TextDisabled("%d. %s",i+1,name);PRIO_LINE('P',name);
-                ImGui::SameLine();ImGui::TextDisabled("%s",needs);PRIO_LINE('L',needs);
+                ImGui::SameLine();ImGui::PushTextWrapPos(0);   // a file and its fix: longer than the row
+                ImGui::TextDisabled("%s",needs);ImGui::PopTextWrapPos();PRIO_LINE('L',needs);
             }else{ImGui::Text("%d. %s",i+1,name);PRIO_LINE('P',name);}
             // the mods behind the restart line: updated, or turned on, since the game read its tables
             if(changed[i]){
@@ -728,7 +730,7 @@ void mods_page(float scale,float bottom,bool focus_first) {
                     ImGui::BeginDisabled(mod.status!=MOD_LOADED||!button.enabled||(button.provider&&(!mod.provider_available||mod.provider_pending)));
                     if(ImGui::Button(button.label)){ModIntent a={};a.generation=snapshot.generation;a.session=snapshot.session;snprintf(a.mod,sizeof a.mod,"%s",mod.id);snprintf(a.action,sizeof a.action,"%s",button.id);rt_mods_ui_intent(&a);}
 #ifdef XCX_MOD_UI_TESTING
-                    if(mods_button_count<4){mods_button_id[mods_button_count]=GImGui->LastItemData.ID;mods_button_window[mods_button_count]=ImGui::GetCurrentWindow();mods_button_low[mods_button_count]=ImGui::GetItemRectMin();mods_button_high[mods_button_count++]=ImGui::GetItemRectMax();}
+                    if(mods_button_count<MOD_BUTTON_MAX){mods_button_id[mods_button_count]=GImGui->LastItemData.ID;mods_button_window[mods_button_count]=ImGui::GetCurrentWindow();mods_button_low[mods_button_count]=ImGui::GetItemRectMin();mods_button_high[mods_button_count++]=ImGui::GetItemRectMax();}
 #endif
                     ImGui::EndDisabled();ImGui::PopID();
                 }
