@@ -17,7 +17,7 @@
 extern const char rt_game_name[];
 #define MAIN 0x7000000000ull
 enum { HOOK_STORY, HOOK_ONLINE, HOOK_FLAG, HOOK_SQUAD_IDLE, HOOK_SQUAD_INPUT, HOOK_SQUAD_STATE, HOOK_SQUAD_MESSAGE,
-       HOOK_DETAILS_ONLINE, HOOK_DETAILS_TIMER, HOOK_DETAILS_CLOSE };
+       HOOK_DETAILS_ONLINE, HOOK_DETAILS_TIMER, HOOK_DETAILS_CLOSE, HOOK_ONLINE_READY };
 enum { INPUT_CONFIRM = 4 };
 // recomp/native_ui.py hooks only the 2.0.0 main it checked; any other game has no hook to answer.
 int rt_native_ui_capable(void) { return !strcmp(rt_game_name, "2.0.0"); }
@@ -55,6 +55,51 @@ static int screen_ours(void) {
         if (card_route(card) == OWN_EXT) return 1;
     return 0;
 }
+// The Online modes in which an add-on's route is ours: Co-op, and Hybrid (the add-on beside simulated online). One place for the rule.
+static int route_is_coop(void) {
+    int mode = online_mode();
+    return mode == ONLINE_COOP || mode == ONLINE_HYBRID;
+}
+// What the Online rows of the main menu see while an add-on's session is up (online_ext_on, set by the add-on's online_ext_session; this file
+// keeps no session flag of its own). The game asks two questions of each row, "in an online squad?" (main+0xc8960, hook 7) and "online
+// state ready?" (main+0xc8908, hook 10), and offline both answer no, so the rows stay greyed. Both are answered through the answer table
+// (runtime/session_answers.c) by the caller that asks: a row per named caller, saying what it opens. A caller with no row gets the game's
+// own answer. The rows exist only when the route is ours (Online mode Co-op or Hybrid, an add-on owning a card), and the hooks answer only
+// then, so Off, Simulated and Hybrid without a session behave as the game does.
+//
+// Why a yes is safe at each row: each of these functions is the row's enabled check (68 to 84 lines, docs/research/online-screens/60). It
+// asks the two questions, stores a reason code and returns; no function it calls reads the online object, the session manager or the
+// session, so a yes reaches no object an offline game lacks. That is the difference to the callers left to the game: hook 7's yes replaces a
+// tail call to main+0x4dd310 ("connected?"), after which most callers go on to use the session object (#390's patch notes record a crash
+// that way), so a caller gets a yes only when it has a row here.
+enum { CHECK_IN_SQUAD = 0xc8960, CHECK_READY = 0xc8908 };
+static const struct { uint32_t check, site; const char *why; } session_rows[] = {
+    {CHECK_IN_SQUAD, 0x838360, "the connect row: shows it as already connected; reads no online object"},
+    {CHECK_IN_SQUAD, 0x838440, "the squad-change row's first question: enables it; reads no online object"},
+    {CHECK_READY, 0x838448, "the squad-change row's second question: enables it; reads no online object"},
+    {CHECK_IN_SQUAD, 0x838558, "the member-list row's first question: enables it; reads no online object"},
+    {CHECK_READY, 0x838560, "the member-list row's second question: enables it; reads no online object"},
+    {CHECK_IN_SQUAD, 0x838640, "the ranking row's first question: enables it; reads no online object"},
+    {CHECK_READY, 0x838648, "the ranking row's second question: enables it; reads no online object"},
+};
+static void session_rows_register(int ours) {
+    static int done; // the route is fixed once; a second call (the test fixture changes routes) adds nothing
+    if (done || !ours || !route_is_coop()) return;
+    done = 1;
+    int owner = session_answer_owner("native ui");
+    if (owner < 0) return;
+    for (unsigned i = 0; i < sizeof session_rows / sizeof *session_rows; i++)
+        session_answer_row(owner, session_rows[i].check, session_rows[i].site, SESSION_UP, NULL, 0, session_rows[i].why);
+}
+// Hooks 7 and 10 outside the details screen: the table's answer for this caller, or the game's own. Only with the route ours; the table
+// answers "keep" at once while no add-on's session is on.
+static int session_hook(uint32_t check, Cpu *c) {
+    if (!route_is_coop()) return 0;
+    int answer = session_answer_call(c, check);
+    if (answer == SESSION_KEEP) return 0;
+    c->x[0] = (uint64_t)answer;
+    return 1;
+}
 static atomic_int cards_owned; // "an add-on owns a card": set once by rt_native_ui_route_fixed(); 0 until then
 // Called once from rt_boot, right after sim_online_init() (the Online mode applied: online_route_apply() or online_route_close()).
 // Mods have loaded by then (rt_mods_start waits for them before rt_boot) and a later add-on registration is refused, so the route
@@ -63,6 +108,7 @@ void rt_native_ui_route_fixed(void) {
     int ours = screen_ours();
     atomic_store_explicit(&cards_owned, ours, memory_order_relaxed);
     rt_log("native ui: the squad screen is %s", ours ? "served by the add-on" : "the game's own");
+    session_rows_register(ours);
 }
 // The add-on has a handler for the card. The struct has one for the friends option and the two private-squad options; none for the first card (the quick match into a public squad).
 static int card_handler(unsigned card) {
@@ -91,6 +137,14 @@ static atomic_int details_closing; // set by the close hook: the screen is still
 static atomic_uint_fast64_t details_view;
 static int details_mode;
 static unsigned details_timer_calls, details_input_calls;
+// The passcode the details screen showed last, and the add-on's session it belongs to (online_ext_generation): what a join for a session already up
+// shows again. A session can end and begin again between two looks of the adapter, so the number says whether it is still the same one. A code
+// shown while no session is up belongs to the next one (the add-on starts its session once players can see each other, often after the screen);
+// it is dropped when that attempt ends: the details screen's Leave button, or the add-on told to leave when the wait is dropped or times out.
+static char session_code[ONLINE_ADDON_PASSCODE_MAX + 1];
+static unsigned session_code_gen;
+static const char *session_code_now(void) { return online_ext_on() && session_code_gen == online_ext_generation() ? session_code : ""; }
+static void session_code_forget(void) { session_code[0] = 0; }
 static int details_enabled(void) {
     const OnlineAddon *a = online_addon();
     return a && (a->flags & ONLINE_ADDON_DETAILS);
@@ -100,8 +154,10 @@ static int details_enabled(void) {
 // mod_native_ui_result). A 1 for Create or Join is answered here with mod_native_ui_addon_report (ok) for the wait `wait` the caller
 // opened; when that report is refused the call counts as a 0, unless the handler already answered OK itself (it reported and then
 // returned 1: the wait has its answer, so the 1 stands). No handler is a 0. A handler that goes through a mod's action
-// (host.online.register_addon) hands the open wait's number to the action (mod_native_ui_confirm).
-static int card_call(unsigned option, const char *text, unsigned wait) {
+// (host.online.register_addon) hands the open wait's number to the action (mod_native_ui_confirm). in_squad is the squad screen's decision for a Join
+// (session_card()): the add-on's session is already up, so the add-on gets no text and the details screen shows that session. Nothing else says so:
+// an empty text outside it is only an empty text.
+static int card_call(unsigned option, const char *text, unsigned wait, int in_squad) {
     const OnlineAddon *a = online_addon();
     char code[ONLINE_ADDON_PASSCODE_MAX + 1] = "";
     int r = 0;
@@ -115,12 +171,18 @@ static int card_call(unsigned option, const char *text, unsigned wait) {
     // Create's buffer is the add-on's own: it may hold text that is not passcode-shaped (a space, an underscore). Such a code is not shown or
     // refused; the screen opens with an empty field, since refusing it would end a squad the add-on is hosting in the create-failed window.
     const char *pass = option == MOD_NATIVE_CREATE_PRIVATE ? code : text;
+    int mode = option == MOD_NATIVE_CREATE_PRIVATE ? ONLINE_ADDON_MODE_CREATED : ONLINE_ADDON_MODE_JOINED;
+    const char *source = option == MOD_NATIVE_CREATE_PRIVATE ? "add-on's create buffer" : "typed text";
+    if (in_squad && option == MOD_NATIVE_PLAY_PRIVATE) { // the join for a session that is already up (the squad screen decided: session_card()): show that session
+        pass = session_code_now();
+        mode = ONLINE_ADDON_MODE_IN_SQUAD;
+        source = "session code";
+    }
     if (pass && *pass && !mod_native_ui_passcode_valid(pass)) {
-        rt_log("native ui: the %s is not a passcode (letters, digits and hyphens, 1 to %d): the details screen shows no code", option == MOD_NATIVE_CREATE_PRIVATE ? "add-on's create buffer" : "typed text", ONLINE_ADDON_PASSCODE_MAX);
+        rt_log("native ui: the %s is not a passcode (letters, digits and hyphens, 1 to %d): the details screen shows no code", source, ONLINE_ADDON_PASSCODE_MAX);
         pass = NULL;
     }
-    OnlineAddonDetails details = {.passcode = pass && *pass ? pass : NULL,
-                                  .mode = option == MOD_NATIVE_CREATE_PRIVATE ? ONLINE_ADDON_MODE_CREATED : ONLINE_ADDON_MODE_JOINED};
+    OnlineAddonDetails details = {.passcode = pass && *pass ? pass : NULL, .mode = mode};
     if (!(details_enabled() ? mod_native_ui_addon_report_details(wait, &details) : mod_native_ui_addon_report(wait, MOD_NATIVE_OK, NULL))) {
         if (mod_native_ui_result() == MOD_NATIVE_OK) return 1; // the handler reported OK itself before returning 1: the squad is up
         rt_log("native ui: the add-on's answer for option %u was refused by the registry", option);
@@ -148,6 +210,10 @@ static void details_show(Cpu *c, uint64_t view, int create) {
     ModNativeDetails d;
     mod_native_ui_details(&d);
     details_field(&d);
+    if (d.passcode[0]) {
+        snprintf(session_code, sizeof session_code, "%s", d.passcode);
+        session_code_gen = online_ext_generation() + !online_ext_on(); // this session's number, or the next one's
+    }
     details_mode = d.mode != ONLINE_ADDON_MODE_DEFAULT ? d.mode : create ? ONLINE_ADDON_MODE_CREATED : ONLINE_ADDON_MODE_JOINED;
     details_label_apply(d.label); // the add-on's own timer label, if it sent one
     // The original hides the squad screen with its "out" animation and clears view+0xb2 (the "shown" flag) before the open, and its state 0x11
@@ -204,6 +270,7 @@ static int details_hook(unsigned id, Cpu *c) {
         // The Leave button goes to the add-on's leave handler, the Start button (not the in-squad return button) to its start handler.
         const OnlineAddon *addon = online_addon();
         void (*handler)(void) = !addon ? NULL : button == 1 ? addon->leave : button == 0 && details_mode != ONLINE_ADDON_MODE_IN_SQUAD ? addon->start : NULL;
+        if (button == 1) session_code_forget(); // Leave: the attempt is over, its code belongs to no later session
         if (handler) handler();
         rt_log("native ui: Details closed by button %u (notice manager status was %u, %s; %s; %s)", button, before,
                leaves ? "kept for the exit" : "cleared", exits ? "squad screen leaves (state 0x11)" : "squad screen returns",
@@ -236,7 +303,7 @@ static int squad_input(Cpu *c) {
     if (route == OWN_SIM) { atomic_store(&confirm_down, 0); return 0; }
     if (atomic_exchange(&confirm_view, view) != view) atomic_store(&confirm_down, 0);
     if (atomic_exchange(&confirm_down, 1)) return 1; // held; still skipped
-    if (route == OWN_EXT && card_handler(selected) && card_call(selected, NULL, 0)) {
+    if (route == OWN_EXT && card_handler(selected) && card_call(selected, NULL, 0, 0)) {
         // The original handler starts a Confirm with the button's "push" then "sel_loop" animation; replay only that so
         // the press is visible. The strings are the ones the original passes (+717560).
         call(c, 0x55faf4, 3, view + 0x48 + ((uint64_t)selected << 4), MAIN + 0x176ac54, MAIN + 0x178bee1);
@@ -433,10 +500,14 @@ static void busy_set(Cpu *c, int on) {
 // the same calls the original makes to fill the pane (a variant holding the text, the pane found by name in the screen's layout, the pane's text setter)
 // are made with that text.
 static void details_label_apply(const char *label) {
+    // The in-squad screen has no countdown of its own to show: with no label from the add-on it gets the short "in squad" (en, ru, zh-Hans),
+    // in the language of the game (it sits beside the game's own texts; English for any other). It must fit the row, which keeps the original's byte length.
+    if (!label[0] && details_mode == ONLINE_ADDON_MODE_IN_SQUAD) label = ui_text(UI_NATIVE_IN_SQUAD_LABEL);
     if (!label[0]) return;
     ensure_rows();
     unsigned k = MESSAGE_LABEL_ROW;
     if (!row_copies[k]) { rt_log("native ui: Details label not set: the timer label row was not found"); return; }
+    if (strlen(label) > message_text_row(k)->length) { rt_log("native ui: Details label not set: it is longer than the timer label row"); return; }
     for (unsigned i = 0; i < row_copies[k]; i++) message_text_write((uint8_t *)(uintptr_t)row_at[k][i], message_text_row(k)->length, label);
     snprintf(row_text[k], sizeof row_text[k], "%s", label);
 }
@@ -452,24 +523,34 @@ static _Alignas(16) uint8_t details_variant[0x80]; // the game's text variant (t
 static void details_status_apply(Cpu *c, uint64_t view) {
     ModNativeDetails d;
     mod_native_ui_details(&d);
-    if (!d.status[0] || !readable_writable(view, 0x30)) return;
+    // The in-squad screen with no status from the add-on shows an empty countdown, not the screen's own 00:00:00.
+    const char *status = d.status[0] ? d.status : details_mode == ONLINE_ADDON_MODE_IN_SQUAD ? "" : NULL;
+    if (!status || !readable_writable(view, 0x30)) return;
     uint64_t variant = (uint64_t)(uintptr_t)details_variant;
     call(c, 0x926058, 1, variant, 0, 0);                                    // the variant, empty
-    call(c, 0x9262cc, 2, variant, (uint64_t)(uintptr_t)d.status, 0);        // ... holding the text
+    call(c, 0x9262cc, 2, variant, (uint64_t)(uintptr_t)status, 0);          // ... holding the text
     uint64_t pane = call(c, 0x55f16c, 2, view + 0x28, MAIN + 0x1784196, 0); // the countdown pane, found by name in the layout
     uint64_t setter = call(c, 0x915110, 1, pane, 0, 0);
     call(c, 0x9172a0, 2, setter, variant, 0);                               // the pane's text setter
     call(c, 0x926214, 1, variant, 0, 0);                                    // the variant released
 }
+// A session of the add-on is up (online_ext_on, the one writer: the add-on's online_ext_session) and the Online mode gives it the join card: the card
+// asks for no passcode, it goes to the add-on at once and the details screen opens for the session the player is in.
+static int session_card(void) {
+    return online_ext_on() && route_is_coop() && card_route(MOD_NATIVE_PLAY_PRIVATE) == OWN_EXT && details_enabled();
+}
+#ifdef XCX_MOD_TESTING
+int rt_native_ui_test_card_call(unsigned option, const char *text, unsigned wait, int in_squad) { return card_call(option, text, wait, in_squad); }
+#endif
 static int waiting_option = -1;
 static uint64_t waiting_since; // kern_now_ns() when the wait began
 static int local_failure; // the add-on refused: the wait ends as a failure at once, with no busy window
 // Asks the add-on for a Create or Join (the card's handler, through card_call) and puts the view into the matching wait state. A 0 from the
 // handler ends the wait as a failure through the same road as a bad passcode; a 1 was answered by card_call already; anything else is
 // pending and the wait reads mod_native_ui_result(). Returns the handler's value.
-static int start_card(Cpu *c, uint64_t view, unsigned option, const char *text) {
+static int start_card(Cpu *c, uint64_t view, unsigned option, const char *text, int in_squad) {
     unsigned wait = mod_native_ui_begin(); // a new wait, with a number: no answer or text is left over, and the earlier wait takes no more answers
-    int r = card_call(option, text, wait);
+    int r = card_call(option, text, wait, in_squad);
     local_failure = r == 0;
     waiting_option = (int)option;
     waiting_since = kern_now_ns();
@@ -492,7 +573,7 @@ static void busy_abandon(Cpu *c) {
     unsigned ended = mod_native_ui_end();
     rt_log("native ui: the wait is no longer on this screen; it is ended and its busy window is closed");
     const OnlineAddon *a = online_addon();
-    if (!refused && ended == MOD_NATIVE_PENDING && a && a->leave) a->leave();
+    if (!refused && ended == MOD_NATIVE_PENDING && a && a->leave) a->leave(), session_code_forget();
 }
 // The join passcode is asked with the recomp's own text entry (runtime/swkbd.h), not the game's keyboard, so no game memory is read or written for
 // it. text_entry_run blocks its caller until the player answers, so it runs on a thread of its own and the game thread never waits: the view stays
@@ -570,7 +651,7 @@ static int entry_poll(Cpu *c, uint64_t view) {
         return 1;
     }
     ensure_rows();
-    int r = start_card(c, view, MOD_NATIVE_PLAY_PRIVATE, text);
+    int r = start_card(c, view, MOD_NATIVE_PLAY_PRIVATE, text, 0);
     rt_log("native ui: passcode entered (%zu characters); the add-on was asked to join (%s)", n,
            r == 0 ? "refused, it will end as a failure" : r == 1 ? "answered at once" : "pending");
     return 1;
@@ -593,11 +674,12 @@ static int squad_state(Cpu *c) {
         int32_t answer = (int32_t)call(c, 0x92a0d4, 1, holder, 0, 0);
         if (!answer) return 1; // still open
         call(c, 0x92a0a4, 1, holder, 0, 0);
-        if (answer == 1 && option == MOD_NATIVE_PLAY_PRIVATE) { // Join: the passcode comes first
+        int in_squad = option == MOD_NATIVE_PLAY_PRIVATE && session_card(); // decided once, here: the join for a session already up, which asks no passcode
+        if (answer == 1 && option == MOD_NATIVE_PLAY_PRIVATE && !in_squad) { // Join: the passcode comes first
             entry_start(view);
-        } else if (answer == 1) { // Confirm
+        } else if (answer == 1) { // Confirm (a join with a session already up: the add-on is asked with no text)
             ensure_rows(); // find the message rows now, before the mod answers (the first search can take a moment)
-            int r = start_card(c, view, option, NULL);
+            int r = start_card(c, view, option, NULL, in_squad);
             rt_log("native ui: squad screen option %u confirmed in the game's dialog (%s)", option,
                    r == 0 ? "the add-on refused it, it will end as a failure" : r == 1 ? "answered at once" : "pending");
         } else if (answer == -1 || answer == 2) { // Cancel or Back
@@ -634,7 +716,7 @@ static int squad_state(Cpu *c) {
             // The game now calls the attempt failed, so the add-on is told to drop it (leave), once; it must not go on to host a squad
             // that the game reported as failed. A refused or reported failure needs no such call: the add-on knows.
             const OnlineAddon *a = online_addon();
-            if (timed_out && a && a->leave) a->leave();
+            if (timed_out && a && a->leave) a->leave(), session_code_forget();
         }
         return 1;
     }
@@ -663,8 +745,7 @@ static void squad_message(Cpu *c) {
 // through here, so the caller test goes first. It does not need a card: an add-on that serves only some cards still opens the entry.
 static int story_hook(Cpu *c) {
     if (c->x[30] != MAIN + 0x8383e8 || c->x[0] != 0x2280 || c->x[1] != 0) return 0;
-    int mode = online_mode();
-    if (mode != ONLINE_COOP && mode != ONLINE_HYBRID) return 0;
+    if (!route_is_coop()) return 0;
     c->x[0] = 1;
     return 1;
 }
@@ -672,6 +753,8 @@ int rt_native_ui_hook(unsigned id, Cpu *c) {
     if (id == HOOK_STORY) return story_hook(c);
     // The route is fixed at start: with no add-on card the game's own path costs this one test.
     if (!atomic_load_explicit(&cards_owned, memory_order_relaxed)) return 0;
+    if (id == HOOK_ONLINE_READY) return session_hook(CHECK_READY, c);
+    if (id == HOOK_DETAILS_ONLINE) return details_hook(id, c) || session_hook(CHECK_IN_SQUAD, c);
     if (id >= HOOK_DETAILS_ONLINE) return details_hook(id, c);
     uint64_t caller = c->x[30];
     switch (id) {

@@ -274,6 +274,8 @@ typedef enum {
     UI_CHEATS_ALL_OFF_DESC, UI_CHEATS_ALL_OFF_COUNT, UI_CHEATS_ALL_OFF_NONE, UI_CHEATS_ALL_OFF_AGAIN,
     // The text entry the native squad screens open for the join code (runtime/native_ui_adapter.c): its prompt
     UI_NATIVE_JOIN_CODE_PROMPT,
+    // The in-squad details screen's timer label when the add-on sends none (it must fit the label's 13 bytes)
+    UI_NATIVE_IN_SQUAD_LABEL,
     UI_TEXT_COUNT
 } UiTextId;
 

@@ -368,7 +368,7 @@ typedef struct {
     const char *name;                                  // for the log
     unsigned options;                                  // 1u << OPT_* for each Online option served
     int  (*create)(char *passcode, int passcode_cap);  // the create card: 1 = created, 0 = failed, 2 = pending; the buffer holds ONLINE_ADDON_PASSCODE_MAX characters and a NUL
-    int  (*join)(const char *passcode);                // the join card: 1 = joined, 0 = failed, 2 = pending; the passcode the player typed
+    int  (*join)(const char *passcode);                // the join card: 1 = joined, 0 = failed, 2 = pending; the passcode the player typed, or "" when the add-on's session is already up (online_ext_on): then it is no passcode to look up, answer 1 (that session) or 0
     int  (*friends)(void);                             // Play with Friends: 1 = session started
     void (*leave)(void);                               // drop the pending create or join: called once when its wait times out, and by the details screen's Leave button
     const char *credit;                                // who built it, for Online mode Co-op's credit line in the F1
@@ -422,6 +422,7 @@ enum { SESSION_NONE, SESSION_SIM, SESSION_EXT };
 int online_session(void);                                   // who holds the squad session now (SESSION_*)
 void online_ext_session(int on);                            // an external owner's session began (1) or ended (0)
 int online_ext_on(void);                                    // an external owner's session is on, whatever online_session says
+unsigned online_ext_generation(void);                       // which session of the add-on this is: one more each time one begins; a value kept for a session is the same only while that session is the one on
 // The answer table for the game's online checks (session_answers.c, docs/sim-online/coop.md): while online_ext_on,
 // owners' rows answer a check (the main offset of the function asked) per caller (the return address as a main
 // offset); no row = the game's own answer. The session test main+0x45e710 is asked through it by its entry hook.

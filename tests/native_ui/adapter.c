@@ -18,6 +18,10 @@ void rt_dispatch(Cpu *c){(void)c;abort();}
 // The Online routing (runtime/online_route.c) is not linked: the fixture sets the Online mode and who owns each option. set_routes also does
 // what rt_boot does once the route is fixed (rt_native_ui_route_fixed), so every case starts from a route the adapter has read.
 static int route_table[OPT_COUNT],mode_now;int online_owner(int opt){return opt>=0&&opt<OPT_COUNT?route_table[opt]:OWN_GAME;}int online_mode(void){return mode_now;}
+static RtLoaded main_mod={"main",0x7000000000ull,0x3000000ull,0,0,0,0,0,0};const RtLoaded *ldr_module(int i){return i==0?&main_mod:NULL;} // the answer table's view of main
+static int ext_on_now;int online_ext_on(void){return ext_on_now;} // the one session flag: the add-on's online_ext_session (sim_online.c is not linked)
+static unsigned ext_gen_now;unsigned online_ext_generation(void){return ext_gen_now;} // and its session number: one more at each session's start
+static void session_begins(void){ext_on_now=1;ext_gen_now++;}
 static void set_routes(int quick,int friends,int create,int passcode){route_table[OPT_QUICK]=quick;route_table[OPT_FRIENDS]=friends;route_table[OPT_CREATE]=create;route_table[OPT_PASSCODE]=passcode;rt_native_ui_route_fixed();}
 static char rows_log[200];static unsigned rows_logs;
 void rt_log(const char *s,...){if(!strncmp(s,"native ui: message rows found",29)){va_list ap;va_start(ap,s);vsnprintf(rows_log,sizeof rows_log,s,ap);va_end(ap);rows_logs++;}} // the row search's line, to see which rows it looked for
@@ -85,7 +89,8 @@ int plat_thread_spawn(PlatThreadFn fn,void *arg,const char *name,size_t stack){(
 void input_block(int on){if(on)blocks_on++;else blocks_off++;}
 // The prompt is the menu language's text for UI_NATIVE_JOIN_CODE_PROMPT: the fixture's menu language answers a non-ASCII text, to see it cross as UTF-16.
 static const char *menu_prompt="Join \xc3\xa9\xe5\x8a\xa0";static uint16_t entry_prompt[0x101];
-const char *menu_text(UiTextId id){return id==UI_NATIVE_JOIN_CODE_PROMPT?menu_prompt:"";}
+static const char *menu_label="In squad";const char *menu_text(UiTextId id){return id==UI_NATIVE_JOIN_CODE_PROMPT?menu_prompt:"";} // the label is the game's language (ui_text), not the menu's
+const char *ui_text(UiTextId id){return id==UI_NATIVE_IN_SQUAD_LABEL?menu_label:"";}
 size_t swkbd_utf8_to_utf16(const char *s,uint16_t *out,size_t cap){size_t k=0;for(const unsigned char *p=(const unsigned char *)s;*p&&k<cap;){if(*p<0x80){out[k++]=*p++;}else if(*p<0xe0){out[k++]=(uint16_t)(((p[0]&0x1f)<<6)|(p[1]&0x3f));p+=2;}else{out[k++]=(uint16_t)(((p[0]&0x0f)<<12)|((p[1]&0x3f)<<6)|(p[2]&0x3f));p+=3;}}return k;}
 int text_entry_run(const SwkbdRequest *req,uint16_t *out,size_t cap,size_t *n){memcpy(entry_prompt,req->prompt,sizeof entry_prompt);entry_max=req->max_len;entry_min=req->min_len;entry_game_presents=req->game_presents;size_t len=strlen(entry_text),k=len<cap?len:cap;for(size_t i=0;i<k;++i)out[i]=(uint8_t)entry_text[i];*n=k;return entry_confirmed;}
 static int player_answers(int confirmed,const char *text){if(!entry_fn)return 0;entry_confirmed=confirmed;entry_text=text;void (*f)(void *)=entry_fn;void *a=entry_arg;entry_fn=NULL;f(a);return 1;}
@@ -189,6 +194,25 @@ static void entry_cases(void){
  assert(blocks_on==blocks_off);
  fake_ret[3]=saved;set_routes(OWN_GAME,OWN_GAME,OWN_GAME,OWN_GAME);
 }
+// The Online rows of the main menu while the add-on's session is up (online_ext_on, the one flag): the answer table gives yes at the named callers of the
+// session query (hook 7) and the ready query (hook 10), and the game's own answer at every other caller. Nothing changes unless the route is ours.
+static const struct { unsigned hook; uint64_t site; } row_sites[]={{7,0x838360},{7,0x838440},{10,0x838448},{7,0x838558},{10,0x838560},{7,0x838640},{10,0x838648}};
+static int rows_answer(int yes){uint64_t r=9;for(unsigned i=0;i<sizeof row_sites/sizeof *row_sites;++i){r=9;int a=hook(row_sites[i].hook,B+row_sites[i].site,0,0,&r);if(yes?!(a&&r==1):a)return 0;}return 1;}
+static int others_decline(void){uint64_t r;return !hook(7,B+0x16190,0,0,&r)&&!hook(7,B+0x6affa8,0,0,&r)&&!hook(7,B+0x929144,0,0,&r)&&!hook(10,B+0x6ec624,0,0,&r)&&!hook(10,B+0x83873c,0,0,&r)&&!hook(10,B+0x929134,0,0,&r) // callers with no row
+  &&!hook(7,B+0x838448,0,0,&r)&&!hook(10,B+0x838360,0,0,&r)&&!hook(7,B+0x715c88,0,0,&r) // a row's caller asked the other check
+  &&!hook(1,B+0x6aff50,0,0,&r)&&!hook(1,B+0xc88d8,0,0,&r)&&!hook(1,B+0x78b5b8,0,0,&r);} // the game's online check: no blanket yes
+static void session_rows_cases(void){
+ const OnlineAddon *saved=addon_test_override;addon_test_override=&fake_addon;
+ mode_now=ONLINE_COOP;set_routes(OWN_GAME,OWN_EXT,OWN_EXT,OWN_EXT);
+ ext_on_now=0;assert(rows_answer(0)&&others_decline()); // no session: the game's answer at every caller, rows or not
+ ext_on_now=1;assert(rows_answer(1)&&others_decline()); // a session: yes at the rows' callers only
+ mode_now=ONLINE_HYBRID;assert(rows_answer(1)&&others_decline()); // Hybrid with a session: the same
+ ext_on_now=0;assert(rows_answer(0)); // Hybrid without one: the game's
+ ext_on_now=1;mode_now=ONLINE_OFF;assert(rows_answer(0)&&others_decline()); // Off and Simulated: the game's answer whatever the flag says
+ mode_now=ONLINE_SIMULATED;assert(rows_answer(0)&&others_decline());
+ mode_now=ONLINE_COOP;set_routes(OWN_GAME,OWN_SIM,OWN_SIM,OWN_SIM);assert(rows_answer(0)); // no card is the add-on's
+ set_routes(OWN_GAME,OWN_EXT,OWN_EXT,OWN_EXT);assert(rows_answer(1)); // the route is ours again
+ ext_on_now=0;mode_now=ONLINE_COOP;set_routes(OWN_EXT,OWN_EXT,OWN_EXT,OWN_EXT);addon_test_override=saved;}
 int main(void){
  uint64_t r;(void)animated_component;
  rt_native_ui_read64=fake_guest_word; // the dialog holder word lives at a guest address the fixture does not have
@@ -474,6 +498,19 @@ int main(void){
     assert(hook(7,B+0x715c84,0,0,&r)&&r==1); // fading out after Start: still answered while the view runs state 0x11
     ST8((uint64_t)view_page+0x94,1);state_hook(B+0x71631c);assert(!hook(7,B+0x715c84,0,0,&r)&&!hook(8,B+0x715ca4,(uint64_t)view_page,0,&r)); // the view's exit flag: the hooks stand down
     hook(2,B+0x78bab4,0,0,&r);ST8((uint64_t)view_page+0x94,0); }
+  // The add-on's session is up (online_ext_on): in Co-op or Hybrid the join card asks for no passcode, the add-on is asked with no text and the details screen
+  // shows the session the player is in (the last passcode, in-squad mode). Nothing else asks: with no session, or in another Online mode, the entry opens.
+  { unsigned opens=details_opens,before=spawns,calls=fake_calls[3];fake_ret[3]=1;
+    for(int m=ONLINE_COOP;m<=ONLINE_HYBRID;++m){mode_now=m;if(m==ONLINE_COOP)session_begins();ext_on_now=1;calls=fake_calls[3];before=spawns;opens=details_opens;
+     ST8((uint64_t)view_page+0x94,0xe);dialog_answer=1;
+     assert(state_hook(B+0x71631c));assert(view_state()==0xf);assert(spawns==before&&fake_calls[3]==calls+1&&!fake_text[0]);assert(state_hook(B+0x71631c)&&view_state()==0);assert(details_opens==opens+1&&open_mode==ONLINE_ADDON_MODE_IN_SQUAD&&!strcmp(open_text,"4242"));
+     hook(2,B+0x78bab4,0,0,&r);ST8((uint64_t)view_page+0x94,0);}
+    ext_on_now=0;mode_now=ONLINE_COOP;calls=fake_calls[3];before=spawns;assert(open_entry()&&spawns==before+1&&fake_calls[3]==calls&&player_answers(0,"")&&poll_state()&&view_state()==0); // no session: the entry
+    ext_on_now=1;mode_now=ONLINE_SIMULATED;assert(open_entry()&&spawns==before+2&&fake_calls[3]==calls&&player_answers(0,"")&&poll_state()&&view_state()==0); // another Online mode: the entry
+    mode_now=ONLINE_OFF;assert(open_entry()&&spawns==before+3&&player_answers(0,"")&&poll_state()&&view_state()==0);
+    { static OnlineAddon bare;bare=fake_addon;addon_test_override=&bare;mode_now=ONLINE_COOP;ext_on_now=1; // an add-on without `details`, in Co-op with its session up: the entry opens, the add-on is not asked with an empty text
+      assert(open_entry()&&spawns==before+4&&fake_calls[3]==calls&&player_answers(0,"")&&poll_state()&&view_state()==0);addon_test_override=&dets; }
+    mode_now=ONLINE_COOP;ext_on_now=0;fake_ret[3]=2; }
   // The in-squad mode's button is the return button: no start. Create's own buffer (handler 1) is what the screen shows; nothing reported: an empty field.
   { d=(OnlineAddonDetails){.mode=ONLINE_ADDON_MODE_IN_SQUAD};unsigned starts=fake_starts;
     assert(confirm_option_fake(0xb)&&online_addon_report_details(OPEN_WAIT,&d)&&state_hook(B+0x71631c)&&open_mode==ONLINE_ADDON_MODE_IN_SQUAD&&!open_text[0]); // no passcode: an empty field, never a made-up code
@@ -481,6 +518,43 @@ int main(void){
     fake_ret[2]=1;assert(confirm_option_fake(0xb)&&state_hook(B+0x71631c)&&open_mode==ONLINE_ADDON_MODE_CREATED&&!strcmp(open_text,"31337"));fake_ret[2]=2;hook(2,B+0x78bab4,0,0,&r);ST8((uint64_t)view_page+0x94,0);
     assert(confirm_option_fake(0xb)&&mod_native_ui_addon_report(OPEN_WAIT,MOD_NATIVE_OK,NULL)&&!online_addon_report_details(OPEN_WAIT,&d)&&state_hook(B+0x71631c)&&!open_text[0]); // OK, then details: refused, the screen has none
     hook(2,B+0x78bab4,0,0,&r);ST8((uint64_t)view_page+0x94,0); }
+  // A session's code is that session's. Create in one session, then the join card in the next one shows no code of the old squad and copies nothing:
+  // (0) the session ended and another began, the adapter looked in between; (1) it ended and began again between two looks (the flag was up both times);
+  // (2) the same session: the code is shown again, the control.
+  { unsigned clips=clip_calls,opens=details_opens;
+    for(int v=0;v<3;++v){
+     session_begins();fake_ret[2]=1;assert(confirm_option_fake(0xb)&&state_hook(B+0x71631c)&&open_mode==ONLINE_ADDON_MODE_CREATED&&!strcmp(open_text,"31337"));fake_ret[2]=2;hook(2,B+0x78bab4,0,0,&r);ST8((uint64_t)view_page+0x94,0);
+     if(v==0){ext_on_now=0;session_begins();} // Leave, then the friends card: a new session with no code
+     else if(v==1)ext_gen_now++; // a session that ended and began again unseen
+     fake_ret[3]=1;ST8((uint64_t)view_page+0x94,0xe);dialog_answer=1;opens=details_opens;
+     assert(state_hook(B+0x71631c)&&view_state()==0xf&&state_hook(B+0x71631c)&&view_state()==0&&details_opens==opens+1&&open_mode==ONLINE_ADDON_MODE_IN_SQUAD);
+     assert(v==2?!strcmp(open_text,"31337"):!open_text[0]);assert(clip_calls==clips);
+     hook(2,B+0x78bab4,0,0,&r);ST8((uint64_t)view_page+0x94,0);ext_on_now=0;fake_ret[3]=2; }
+    mode_now=ONLINE_COOP; }
+  // A code shown while no session is up belongs to the next one: the add-on starts its session once players can see each other, often after the created
+  // screen. (0) create (no session), then the session begins, then the join card: the code is shown again. (1) create (no session), Leave, then another
+  // session (the friends card): no code of the dead attempt. (2) create (no session), a retry that times out (the add-on is told to leave), then a session: no code; (3) the same with the retry's screen left.
+  { unsigned clips=clip_calls,opens=details_opens;
+    for(int v=0;v<4;++v){
+     ext_on_now=0;fake_ret[2]=1;assert(confirm_option_fake(0xb)&&state_hook(B+0x71631c)&&open_mode==ONLINE_ADDON_MODE_CREATED&&!strcmp(open_text,"31337"));fake_ret[2]=2;
+     if(v==1){Cpu cl={0};ST32((uint64_t)close_page+0x70,1);cl.x[19]=(uint64_t)close_page;cl.x[30]=B+0x715d78;assert(!rt_native_ui_hook(9,&cl));} // the Leave button
+     hook(2,B+0x78bab4,0,0,&r);ST8((uint64_t)view_page+0x94,0);
+     if(v==2){fake_ret[2]=2;assert(confirm_option_fake(0xb));fake_now+=20000000000ull;assert(state_hook(B+0x71631c)&&view_state()==0x17);ST8((uint64_t)view_page+0x94,0);} // a retry that times out: the add-on is told to leave
+     if(v==3){fake_ret[2]=2;assert(confirm_option_fake(0xb));ST8((uint64_t)view_page+0x94,0x11);assert(!state_hook(B+0x71631c));ST8((uint64_t)view_page+0x94,0);} // a retry whose screen is left: the wait is dropped and the add-on told to leave
+     session_begins();
+     fake_ret[3]=1;ST8((uint64_t)view_page+0x94,0xe);dialog_answer=1;opens=details_opens;
+     assert(state_hook(B+0x71631c)&&view_state()==0xf&&state_hook(B+0x71631c)&&view_state()==0&&details_opens==opens+1&&open_mode==ONLINE_ADDON_MODE_IN_SQUAD);
+     assert(v==0?!strcmp(open_text,"31337"):!open_text[0]);assert(clip_calls==clips);
+     hook(2,B+0x78bab4,0,0,&r);ST8((uint64_t)view_page+0x94,0);ext_on_now=0;fake_ret[3]=2; }
+    mode_now=ONLINE_COOP; }
+  // The in-squad branch is the squad screen's decision (session_card), not an empty text: a join handed "" is an ordinary join unless the screen says in_squad.
+  { extern int rt_native_ui_test_card_call(unsigned,const char *,unsigned,int);ModNativeDetails nd;
+    session_begins();fake_ret[2]=1;assert(confirm_option_fake(0xb)&&state_hook(B+0x71631c)&&!strcmp(open_text,"31337"));fake_ret[2]=2;hook(2,B+0x78bab4,0,0,&r);ST8((uint64_t)view_page+0x94,0);
+    fake_ret[3]=1;
+    assert(rt_native_ui_test_card_call(MOD_NATIVE_PLAY_PRIVATE,"",mod_native_ui_begin(),0)==1);mod_native_ui_details(&nd);assert(nd.mode==ONLINE_ADDON_MODE_JOINED&&!nd.passcode[0]); // empty text, no decision: the typed text (none)
+    assert(rt_native_ui_test_card_call(MOD_NATIVE_PLAY_PRIVATE,NULL,mod_native_ui_begin(),0)==1);mod_native_ui_details(&nd);assert(nd.mode==ONLINE_ADDON_MODE_JOINED&&!nd.passcode[0]);
+    assert(rt_native_ui_test_card_call(MOD_NATIVE_PLAY_PRIVATE,NULL,mod_native_ui_begin(),1)==1);mod_native_ui_details(&nd);assert(nd.mode==ONLINE_ADDON_MODE_IN_SQUAD&&!strcmp(nd.passcode,"31337")); // the decision: that session
+    fake_ret[3]=2;ext_on_now=0; }
   // A long passcode does not fit the field: the field shows the add-on's short text (or nothing) and the whole code is on the clipboard.
   { const char *code="ABCDEFGH-12345";d=(OnlineAddonDetails){.passcode=code,.mode=ONLINE_ADDON_MODE_DEFAULT,.field="ABC-12"};unsigned clips=clip_calls;
     assert(confirm_option_fake(0xb)&&online_addon_report_details(OPEN_WAIT,&d)&&state_hook(B+0x71631c)&&!strcmp(open_text,"ABC-12")&&clip_calls==clips+1&&!strcmp(clip,code));hook(2,B+0x78bab4,0,0,&r);ST8((uint64_t)view_page+0x94,0);
@@ -493,6 +567,22 @@ int main(void){
   // The timer label is a row of the message table: written while the screen is open, put back when it closes.
   { d=(OnlineAddonDetails){.passcode="1234",.mode=ONLINE_ADDON_MODE_DEFAULT,.label="Players:"};assert(confirm_option_fake(0xb)&&online_addon_report_details(OPEN_WAIT,&d)&&state_hook(B+0x71631c)&&row_says(MESSAGE_LABEL_ROW,"Players:"));
     Cpu c={0};ST32((uint64_t)close_page+0x70,1);c.x[19]=(uint64_t)close_page;c.x[30]=B+0x715d78;rt_native_ui_hook(9,&c);assert(row_says(MESSAGE_LABEL_ROW,NULL));hook(2,B+0x78bab4,0,0,&r);ST8((uint64_t)view_page+0x94,0); }
+  // The in-squad screen with no label and no status from the add-on: the menu's short label in the timer's label row and an empty countdown, put back when
+  // it closes. A label or status of the add-on's own wins. Other modes keep the screen's own. A menu text longer than the row is not written.
+  { Cpu c={0};ST32((uint64_t)close_page+0x70,1);c.x[19]=(uint64_t)close_page;c.x[30]=B+0x715d78;unsigned calls;
+    #define IN_SQUAD_OPEN(det) (d=(det),confirm_option_fake(0xb)&&online_addon_report_details(OPEN_WAIT,&d)&&state_hook(B+0x71631c))
+    #define IN_SQUAD_CLOSE() (rt_native_ui_hook(9,&c),hook(2,B+0x78bab4,0,0,&r),ST8((uint64_t)view_page+0x94,0))
+    assert(IN_SQUAD_OPEN(((OnlineAddonDetails){.mode=ONLINE_ADDON_MODE_IN_SQUAD}))&&row_says(MESSAGE_LABEL_ROW,"In squad"));
+    calls=status_calls;snprintf(status_text,sizeof status_text,"x");assert(hook(8,B+0x715ca4,(uint64_t)view_page,0,&r)&&status_calls==calls+1&&!status_text[0]);
+    IN_SQUAD_CLOSE();assert(row_says(MESSAGE_LABEL_ROW,NULL));
+    assert(IN_SQUAD_OPEN(((OnlineAddonDetails){.mode=ONLINE_ADDON_MODE_IN_SQUAD,.label="Players:",.status="2 / 4"}))&&row_says(MESSAGE_LABEL_ROW,"Players:"));
+    calls=status_calls;assert(hook(8,B+0x715ca4,(uint64_t)view_page,0,&r)&&status_calls==calls+1&&!strcmp(status_text,"2 / 4"));IN_SQUAD_CLOSE();
+    for(int m=ONLINE_ADDON_MODE_CREATED;m<=ONLINE_ADDON_MODE_JOINED;++m){ // created and joined: the screen's own label and countdown
+     assert(IN_SQUAD_OPEN(((OnlineAddonDetails){.mode=m}))&&row_says(MESSAGE_LABEL_ROW,NULL));calls=status_calls;assert(hook(8,B+0x715ca4,(uint64_t)view_page,0,&r)&&status_calls==calls);IN_SQUAD_CLOSE(); }
+    menu_label="A label longer than its row";assert(IN_SQUAD_OPEN(((OnlineAddonDetails){.mode=ONLINE_ADDON_MODE_IN_SQUAD}))&&row_says(MESSAGE_LABEL_ROW,NULL));IN_SQUAD_CLOSE();menu_label="In squad";
+    #undef IN_SQUAD_OPEN
+    #undef IN_SQUAD_CLOSE
+  }
   // A late details report after a timeout and a retry is refused: the retry's number settles it.
   { assert(confirm_option_fake(0xb));unsigned first=OPEN_WAIT;d=(OnlineAddonDetails){.passcode="1234",.mode=ONLINE_ADDON_MODE_DEFAULT};
     fake_now+=20000000000ull;assert(state_hook(B+0x71631c)&&view_state()==0x17);ST8((uint64_t)view_page+0x94,0);
@@ -631,8 +721,11 @@ set_routes(OWN_EXT,OWN_EXT,OWN_EXT,OWN_EXT);hook(2,B+0x78bab4,0,0,&r); }
   ST64((uint64_t)view_page+0x88,0);ST8((uint64_t)view_page+0x94,0);
  }
 
+ session_rows_cases();
  // Shutdown withdraws the registration: hooks decline, intents are refused.
  mod_native_ui_invalidate();
+ // A native add-on's session outlives the mod worker (a state only native code can reach: no Lua call turns the session on): the registry is cleared, and the screens still follow online_ext_on(), the one session flag.
+ ext_on_now=1;assert(rows_answer(1));ext_on_now=0;assert(rows_answer(0));
  assert(hook(1,B+0x78b8e4,0,0,&r)&&online_input(2,B+0x7174a4,&r)); // the route does not change: the native add-on keeps the screen
  assert(confirm_option_fake(0xb)&&state_hook(B+0x71631c)&&view_state()==0x17&&post_message(B+0x716cb8,0x12f5)==0x12f5);ST8((uint64_t)view_page+0x94,0); // the Lua add-on's handler now refuses: the game's failure window
  assert(!mod_native_ui_confirm(2)&&!mod_native_ui_report_message("alpha",OPEN_WAIT,MOD_NATIVE_OK,NULL)&&!mod_native_ui_toast("alpha","Hello"));

@@ -168,7 +168,12 @@ table, the same clash rules and the same log once something hooks them.
   session's run shows which callers came up and who answered. Call it from your own thread: the table can be a few
   hundred lines.
 
-No rows are registered yet, and nothing turns an add-on's session on, so the game's answer stands. Simulated online's
+The native screen hooks use the table: while an add-on's session is on in Online mode Co-op or Hybrid with an add-on
+owning a card, hook 7 (`main+0xc8960`, "in an online squad?", outside the details screen) and hook 10
+(`main+0xc8908`, "online state ready?") ask it. The owner `native ui` has one row per named caller: the enabled checks
+of four rows of the main menu's Online submenu (`main+0x838360`, `0x838440`, `0x838448`, `0x838558`, `0x838560`,
+`0x838640`, `0x838648`), each answering yes, each with its reason in the log. Hook 7's yes replaces a tail call to
+`main+0x4dd310`, so only callers that read no online object have a row; no other caller gets a yes. Simulated online's
 own rows (offline growth, its own buffs' follow-ups) come with the features that need them, and an add-on's rows with
 the add-on. A deny list and an allow list both fit: rows for the callers you name, and the game's
 answer (your provider's) for the rest; or rows that answer up for the callers you name and down for the others you know
@@ -241,7 +246,7 @@ typedef struct {
     const char *name;                                  // for the log and the Online mode row
     unsigned options;                                  // 1u << OPT_* for each Online option served
     int  (*create)(char *passcode, int passcode_cap);  // Create Private Squad: 1 = created, passcode filled in
-    int  (*join)(const char *passcode);                // Play in Private Squad: 1 = joined, 0 = failed, 2 = pending
+    int  (*join)(const char *passcode);                // the join card: 1 = joined, 0 = failed, 2 = pending; "" when the session is already up
     int  (*friends)(void);                             // Play with Friends: 1 = session started
     void (*leave)(void);                               // the player left the add-on's squad
     const char *credit;                                // who built it, for the F1 menu: GitHub names joined by "|"
@@ -285,7 +290,8 @@ What it does:
    times out (below); the details screen's Leave button calls it too; nothing calls it when the player leaves the squad any other way yet. `create` is given a
    buffer for the squad's passcode, `passcode_cap` bytes long (the buffer's size, not a player count: the party size
    stays the add-on's own). `join` gets the passcode the player typed in the recomp's own text entry (1 to
-   `ONLINE_ADDON_PASSCODE_MAX` = 64 letters, digits or hyphens); `create`'s buffer holds the same length and is shown by the details screen
+   `ONLINE_ADDON_PASSCODE_MAX` = 64 letters, digits or hyphens), or `""` while the add-on's session is already up (`online_ext_on()`, Online mode
+   Co-op or Hybrid): that is no passcode, so the add-on must not look it up as one; it answers 1 (the player is in that session) or 0. `create`'s buffer holds the same length and is shown by the details screen
    when the add-on has one. `create` answers 1 (created), 0 (failed) or 2 (pending: still setting up), and `join` 1 (joined),
    0 (failed) or 2 (pending: still connecting to the host). After a 2, the add-on answers with
    `online_addon_report(wait, ok, text)` (`runtime/host.h`; `wait` is the number `online_addon_wait()` returns inside
