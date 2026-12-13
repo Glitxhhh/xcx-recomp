@@ -1,6 +1,6 @@
 // Catalog of the text the host shows the player (ui_text.h). One array per catalog language, indexed by UiTextId: a new
 // string gets an id in ui_text.h and an entry in every language that has one (a missing entry falls back to English).
-// Every catalog includes the software keyboard, menu and performance overlay.
+// All languages have keyboard labels. Only rows with a menu title can be selected for the menu.
 #include <stdatomic.h>
 #include <string.h>
 

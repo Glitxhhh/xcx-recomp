@@ -871,7 +871,7 @@ static void probe_fonts(void) {
 static void probe_menu_text(void) {
     static const char *const langs[] = {"en", "ja", "fr", "de", "it", "es", "nl", "pt", "ru", "zh-Hans", "zh-Hant", "ko"};
     for (int id = UI_MENU_FIRST; id <= UI_MENU_LAST_ID; id++) {
-        CHECK(ui_text_defined("en", (UiTextId)id) && ui_text_defined("ru", (UiTextId)id), "menu text id %d lacks en or ru", id);
+        CHECK(ui_text_defined("en", (UiTextId)id), "menu text id %d lacks English", id);
         CHECK(*ui_text_in("en", (UiTextId)id) && *ui_text_in("ru", (UiTextId)id), "menu text id %d is empty", id);
     }
     CHECK(!ui_text_defined("en", UI_TEXT_COUNT) && !*ui_text_in("ru", UI_TEXT_COUNT), "an id past the catalog gives text");
@@ -899,7 +899,7 @@ static void probe_menu_text(void) {
     for (size_t i = 0; i < sizeof langs / sizeof *langs; i++)
         for (int id = 0; id < UI_TEXT_COUNT; id++)
             if (ui_text_defined("en", (UiTextId)id))
-                CHECK(ui_text_defined(langs[i], (UiTextId)id), "%s lacks text id %d", langs[i], id);
+                CHECK(*ui_text_in(langs[i], (UiTextId)id), "%s lacks text id %d after fallback", langs[i], id);
     cfg_set("XCX_MENU_LANG", "");
 }
 

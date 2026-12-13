@@ -112,8 +112,16 @@ class MenuText(unittest.TestCase):
             self.skipTest('requires clang')
         with tempfile.TemporaryDirectory() as d:
             exe = Path(d) / ('menu-check.exe' if os.name == 'nt' else 'menu-check')
+            # Simulate a new setting with no translation in an otherwise complete catalog.
+            src = (ROOT / 'runtime/ui_text.c').read_text(encoding='utf-8')
+            before, ru = src.split('static const char *const text_ru[UI_TEXT_COUNT]', 1)
+            ru, tail = ru.split('\n};', 1)
+            ru, count = re.subn(r'\[UI_MENU_CONTINUE\]\s*=\s*"[^"]+",', '', ru, count=1)
+            self.assertEqual(count, 1)
+            fixture = Path(d) / 'partial.c'
+            fixture.write_text(before + 'static const char *const text_ru[UI_TEXT_COUNT]' + ru + '\n};' + tail, encoding='utf-8')
             subprocess.run([cc, '-std=gnu11', '-I', 'runtime', '-I', 'tools/runtime-layout',
-                            'runtime/ui_text.c', 'tests/menu_locale_check.c', '-o', str(exe)], cwd=ROOT, check=True)
+                            str(fixture), 'tests/menu_locale_check.c', '-o', str(exe)], cwd=ROOT, check=True)
             subprocess.run([str(exe)], check=True)
 
 
@@ -139,13 +147,15 @@ class MenuText(unittest.TestCase):
         t = tables()
         meta = (ROOT / 'runtime/cfg_rows/game.inc').read_text(encoding='utf-8')
         codes = re.search(r'CFG_ROW\("MENU_LANG", "game", "", "([^"]+)"', meta).group(1).split('|')
-        self.assertEqual(set(t), {'text_' + c.lower().replace('-', '_') for c in codes})
+        self.assertEqual({name for name, entries in t.items() if entries.get("UI_MENU_TITLE")}, {'text_' + c.lower().replace('-', '_') for c in codes})
         menu = (ROOT / 'runtime/ui/menu.cpp').read_text(encoding='utf-8')
         selector = re.search(r'UiTextId langs\[\] = \{UI_MENU_MENU_LANG_AUTO,(.*?)\};', menu, re.S)
         self.assertEqual(re.findall(r'UI_MENU_LANGNAME_(\w+)', selector.group(1)),
                          [c.upper().replace('-', '_') for c in codes])
         for lang, entries in t.items():
             for key, source in t['text_en'].items():
+                if not entries.get(key):  # ui_text_in supplies the English format
+                    continue
                 places = rb'%[0-9.]*[dfsuX%]'
                 self.assertEqual(re.findall(places, source), re.findall(places, entries.get(key, b'')), (lang, key))
                 self.assertEqual(source.count(b'%'), entries.get(key, b'').count(b'%'), (lang, key))
@@ -169,12 +179,8 @@ class MenuText(unittest.TestCase):
             if re.search(r'\b(?:LANG_NAMES\b|SWKBD\()', bodies[name]):   # SWKBD(...) ends in LANG_NAMES
                 have[name] |= lang_names
         menu = range(value['UI_MENU_FIRST'], value['UI_MENU_LAST_ID'] + 1)
-        for name in t:
-            missing = [first[v] for v in menu if v not in have[name]]
-            self.assertFalse(missing, f'{name} lacks menu id(s): {", ".join(missing)}')
-        for name in t:
-            missing = [first[v] for v in sorted(have['text_en'] - have[name])]
-            self.assertFalse(missing, f'{name} lacks id(s) English has: {", ".join(missing)}')
+        missing = [first[v] for v in menu if v not in have['text_en']]
+        self.assertFalse(missing, f'English lacks menu id(s): {", ".join(missing)}')
 
     def test_battle_music_texts(self):
         t = tables()

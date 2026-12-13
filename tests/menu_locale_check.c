@@ -21,6 +21,7 @@ int64_t plat_file_size(const char *path) { return 1024; }
 const char *cfg_get(const char *name) { return NULL; }
 void rt_log(const char *fmt, ...) {}
 static void check_lang(const char *value, const char *want) {
+    if (!ui_text_defined(want, UI_MENU_TITLE)) want = "en";
     setting = value;
     version++;
     assert(!strcmp(menu_lang(), want));
@@ -33,8 +34,12 @@ int main(void) {
     for (size_t i = 0; i < sizeof codes / sizeof *codes; i++) {
         check_lang(codes[i], codes[i]);
         for (int id = 0; id < UI_TEXT_COUNT; id++)
-            if (ui_text_defined("en", id)) assert(ui_text_defined(codes[i], id));
+            if (ui_text_defined("en", id) && !ui_text_defined(codes[i], id))
+                assert(ui_text_in(codes[i], id) == ui_text_in("en", id));
     }
+    check_lang("ru", "ru");
+    assert(!ui_text_defined("ru", UI_MENU_CONTINUE));
+    assert(menu_text(UI_MENU_CONTINUE) == ui_text_in("en", UI_MENU_CONTINUE));
     system_lang = "zh_HK.UTF-8";
     check_lang("", "zh-Hant");
     check_lang("zh-Hans-TW", "zh-Hans");

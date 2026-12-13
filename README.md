@@ -28,11 +28,13 @@ Report problems as issues, following [CONTRIBUTING.md](CONTRIBUTING.md). Ideas a
 
 ## Menu languages
 
-In **F1 → Game → Menu language**, choose English, Russian, Simplified or Traditional Chinese, Japanese, Korean,
-French, German, Italian, Spanish, Dutch or Portuguese. This changes the settings and performance overlay immediately.
-Automatic follows the system UI language. The game text and voice settings remain independent.
-Chinese, Japanese and Korean require system fonts. On Ubuntu, install `fonts-noto-cjk`. If a required font is
-missing, the menu uses English. The new translations are machine-assisted drafts and need native-speaker review.
+**F1 → Game → Menu language** changes the settings and performance overlay immediately.
+Automatic follows the system language. The game text, keyboard and voices remain independent.
+Missing entries use English. Chinese, Japanese and Korean need a system font. On Ubuntu install
+`fonts-noto-cjk`. If a font is missing, the menu uses English without changing your preference.
+
+Additional menu translations are machine-assisted. Corrections are welcome, especially from native speakers.
+Please include the language, the setting and the wording you suggest.
 
 ## Experimental source mods
 
