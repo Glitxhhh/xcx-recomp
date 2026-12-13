@@ -33,10 +33,20 @@ static ImGuiKey key_of(SDL_Scancode sc) {
     case SDL_SCANCODE_PAGEDOWN: return ImGuiKey_PageDown;
     case SDL_SCANCODE_LSHIFT: case SDL_SCANCODE_RSHIFT: return ImGuiKey_LeftShift;
     case SDL_SCANCODE_LCTRL: case SDL_SCANCODE_RCTRL: return ImGuiKey_LeftCtrl;
+    case SDL_SCANCODE_V: return ImGuiKey_V;   // Ctrl+V pastes in the text entry
     case SDL_SCANCODE_Q: return ImGuiKey_Q;   // previous tab
     case SDL_SCANCODE_E: return ImGuiKey_E;   // next tab
     default: return ImGuiKey_None;
     }
+}
+
+// A key event for the menu. Dear ImGui takes Ctrl and Shift from ImGuiMod_* key events only (the ImGuiKey_LeftCtrl event
+// does not set them), so the modifiers go with every key from SDL's own state: Ctrl+V pastes and Shift+arrow selects,
+// and Ctrl stays held when one of the two Ctrl keys is let go while the other is down.
+static void send_key(const SDL_Event *e) {
+    menu_event_key(ImGuiMod_Ctrl, (e->key.mod & SDL_KMOD_CTRL) != 0);
+    menu_event_key(ImGuiMod_Shift, (e->key.mod & SDL_KMOD_SHIFT) != 0);
+    if (ImGuiKey k = key_of(e->key.scancode)) menu_event_key(k, e->type == SDL_EVENT_KEY_DOWN);
 }
 
 extern "C" void menu_sdl_event(const SDL_Event *e) {
@@ -48,7 +58,7 @@ extern "C" void menu_sdl_event(const SDL_Event *e) {
             return;
         }
         if (e->type == SDL_EVENT_KEY_DOWN || e->type == SDL_EVENT_KEY_UP) {
-            if (ImGuiKey k = key_of(e->key.scancode)) menu_event_key(k, e->type == SDL_EVENT_KEY_DOWN);
+            send_key(e);
             return;
         }
     }
@@ -68,7 +78,7 @@ extern "C" void menu_sdl_event(const SDL_Event *e) {
         [[fallthrough]];
     case SDL_EVENT_KEY_UP:
         if (!menu_is_open()) return;
-        if (ImGuiKey k = key_of(e->key.scancode)) menu_event_key(k, e->type == SDL_EVENT_KEY_DOWN);
+        send_key(e);
         return;
     case SDL_EVENT_MOUSE_MOTION:
         if (ui) menu_event_mouse_pos(e->motion.x * d, e->motion.y * d);

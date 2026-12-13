@@ -7,6 +7,9 @@ whatever picture its row's `UI2` column names. A mod region's page in the By Reg
 "Collectopedia") has a banner of its own the same way: the banners are one sheet of 624x136 cells, the five
 continents'.
 
+![The Collectopedia's By Region page with a mod region's banner and a collectible's own picture.](images/collectopedia-pictures-region.webp)
+*By Region: the mod region's banner and a collectible's own picture*
+
 ## For mod authors
 
 Ship one BC7 DDS file per collectible, 80x80 with its mips, outside the mod's RomFS (the game never reads it itself):

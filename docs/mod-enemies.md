@@ -58,6 +58,12 @@ lists under "Materials Dropped" (0: none). An entry appears in the Enemy Index o
 
 **`BTL_EnBookZone`**: the region's own row, which gives it its checkbox in the filter ([regions.md](regions.md)).
 
+![The Enemy Index filter with a mod region's checkbox ticked.](images/mod-enemies-filter.webp)
+*Enemy Index filter: the mod region ticked*
+
+![The Enemy Index listing the mod's enemy under its region.](images/mod-enemies-listed.webp)
+*Its enemy listed under the region*
+
 ## Names and numbers
 
 The mod's `mod.json` names each added row ([mod-ids.md](mod-ids.md)); the row itself says `"$name"`, and the cells that

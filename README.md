@@ -26,6 +26,8 @@ Report problems as issues, following [CONTRIBUTING.md](CONTRIBUTING.md). Ideas a
 - HDR10 output with peak, game and HUD brightness settings
 - Keyboard, mouse and gamepad
 
+XCX Recomp is more than a port. It fills in what a PC version would otherwise lose, and adds things you won't find in any other version of the game. **[See everything it adds](docs/README.md)**.
+
 ## Menu languages
 
 **F1 → Game → Menu language** changes the settings and performance overlay immediately.
@@ -58,15 +60,7 @@ Requirements: Windows 10 or later, an x86-64 CPU with AVX2, a GPU with Vulkan 1.
 
 To update, run a newer `XCX-Setup.exe` on the same folder; saves and settings are kept. Settings are in the in-game menu and in `xcx.ini` ([xcx.ini.example](xcx.ini.example) lists every key), or for one run on the command line (`xcx.exe --fullscreen --set fps_limit=40`, [docs/command-line.md](docs/command-line.md)). Controls: [docs/controls.md](docs/controls.md). Started from [RecompLauncher](https://recomplauncher.com), the game reports Recomp Achievements ([docs/achievements.md](docs/achievements.md)).
 
-Game settings explained: [World detail](docs/world-detail.md) (grass, object detail and crowd distance).
-
-Game settings explained: [Day and night](docs/day-and-night.md) (day length, dawn and dusk, night darkness), [Effects](docs/effects.md) (ambient occlusion, bloom, camera rain droplets, depth of field), [Online mode](docs/sim-online/settings.md) (simulated online).
-
-Game settings explained: [Battle results](docs/battle-results.md) (the EXP, the Battle Spoils window and the notices at the end of a fight).
-Game settings explained: [Target lines](docs/target-lines.md) (an arc from each fighter to the one it is attacking).
-Sound settings explained: [Battle music](docs/battle-music.md) (the field's music through ordinary fights).
-
-Bug reports and crash reports carry the game state as ids and numbers, so it can be rebuilt: [Game state in the log](docs/state-log.md).
+The [documentation](docs/README.md#settings) explains the settings in more detail.
 
 How the game's file reads work, and the wrong cancel the recomp corrects: [File reads](docs/file-reads.md).
 
