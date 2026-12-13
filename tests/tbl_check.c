@@ -1,7 +1,8 @@
 // runtime/simd.h sv_tbl (TBL/TBX) against the byte loop it replaces: for 1-4 table registers, TBL and TBX, the 8- and
 // 16-byte forms, every index byte value in every lane position, with random tables, destinations and other index
-// bytes, and with register numbers that wrap past V31 or alias the destination. Built and run by tests/tbl_check.py.
-// Prints the first mismatches and exits 1 on any. Based on TotK Recomp's check.
+// bytes, and with register numbers that wrap past V31 or alias the destination. Built and run by tests/tbl_check.py,
+// also with RT_VLOCALS (registers split between the local array and the Cpu). Prints the first mismatches and exits
+// 1 on any. Based on TotK Recomp's check.
 #include <stdio.h>
 #include <string.h>
 
@@ -26,10 +27,25 @@ static void ref_tbl(u128 *v, int Q, int len, int tbx, int d, int n, int m) {
     memcpy(&v[d], r, 16);
 }
 
+#ifdef RT_VLOCALS
+// A function's view under gen.py --v-locals: the registers in VMASK live in vr, the rest in c->v.
+static void run_tbl(Cpu *c, unsigned VMASK, int Q, int len, int tbx, int d, int n, int m) {
+    u128 vr[32];
+    unsigned vd_ = 0, *vdp = &vd_;
+    for (int i = 0; i < 32; i++) {
+        vr[i] = VMASK >> i & 1 ? c->v[i] : 0;
+        if (VMASK >> i & 1) c->v[i] = ~(u128)0;   // stale copy: a read through the wrong side shows
+    }
+    sv_tbl(c, Q, len, tbx, d, n, m);
+    for (int i = 0; i < 32; i++)
+        if (VMASK >> i & 1) c->v[i] = vr[i];
+}
+#else
 static void run_tbl(Cpu *c, unsigned mask, int Q, int len, int tbx, int d, int n, int m) {
     (void)mask;
     sv_tbl(c, Q, len, tbx, d, n, m);
 }
+#endif
 
 static int fails;
 static long cases;

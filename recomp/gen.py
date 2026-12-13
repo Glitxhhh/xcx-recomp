@@ -71,6 +71,7 @@ import session_test  # noqa: E402
 import jumptables  # noqa: E402
 import patches  # noqa: E402
 import regs  # noqa: E402
+import vlocals  # noqa: E402
 from check_content import GENERATED_MARKER  # noqa: E402
 from layout import layout, write as write_layout  # noqa: E402
 from lifter import hx  # noqa: E402
@@ -248,7 +249,7 @@ class Emitter:
     """C for the functions of one module. starts is the set of every function start of the module."""
 
     def __init__(self, mod, starts, patched=None, reg_locals=regs.LOCALS, callee_saved=True, spins=None, mod_menu_hook=False,
-                 avatar_hair_hook=False):
+                 avatar_hair_hook=False, v_locals=vlocals.LOCALS):
         # Everything the emitted text depends on is also in the --emit-cache keys (generator_key, module_key,
         # chunk_key): a new argument goes into opts in main(), or into chunk_key.
         self.mod_menu_hook = mod_menu_hook and mod.name == "main"
@@ -273,6 +274,7 @@ class Emitter:
         self.spins = spins or {}       # {spin wait back-edge: its head} (recomp/patches.py `spin`)
         self.reg_locals = reg_locals   # recomp/regs.py: registers per function in C locals
         self.kept = regs.CALLEE_SAVED if callee_saved else frozenset()   # not reloaded after a call
+        self.v_locals = v_locals   # recomp/vlocals.py: V registers per function in C locals (0: all in c->v)
         self.uses_patches = False
         self.stats = Counter()
         self.unsupported = Counter()
@@ -739,6 +741,8 @@ class Emitter:
         else:
             out += [line for _, line in body]
         out.append('}')
+        if self.v_locals:
+            out = vlocals.rewrite('\n'.join(out), self.v_locals, self.stats).split('\n')
         self.stats['functions'] += 1
         self.stats['instructions'] += len(insns)
         return out, refs
@@ -771,8 +775,9 @@ def chunk_text(name, number, emitter, fns):
         hook_header += '#include "avatar_hair.h"\n'
     if any('avatar_beard_' in s for s in body):
         hook_header += '#include "avatar_beard.h"\n'
-    return (header(f'{name} chunk {number:04d}') + '#include "cpu.h"\n#include "simd.h"\n' + hook_header + '\n' + protos + '\n'
-            + '\n\n'.join(body) + '\n')
+    vdef = '#define RT_VLOCALS 1\n' if emitter.v_locals else ''   # runtime/simd.h: the V-locals accessors
+    return (header(f'{name} chunk {number:04d}') + vdef + '#include "cpu.h"\n#include "simd.h"\n' + hook_header + '\n'
+            + protos + '\n' + '\n\n'.join(body) + '\n')
 
 
 def write_if_changed(path, text):
@@ -977,6 +982,8 @@ def generator_key(opts):
             files.add(Path(f).resolve())
     for f in sorted(files):
         h.update(f.relative_to(ROOT).as_posix().encode() + b'\0' + f.read_bytes() + b'\0')
+    # recomp/vlocals.py reads the helpers it knows from runtime headers: their names shape the emitted text too
+    h.update(repr(sorted(vlocals.KNOWN)).encode())
     return h.hexdigest()
 
 
@@ -1032,6 +1039,9 @@ def main():
     ap.add_argument('--no-callee-saved-trust', action='store_true',
                     help='reload X19-X29 and SP after every call too, instead of trusting AAPCS64 (slower; for '
                          'telling a broken callee from a generator bug)')
+    ap.add_argument('--v-locals', type=int, default=vlocals.LOCALS, choices=range(33), metavar='0..32',
+                    help='V registers per function kept in C locals that clang holds in XMM registers, the most used '
+                         f'ones (recomp/vlocals.py; default {vlocals.LOCALS}, 0: all in the Cpu)')
     ap.add_argument("--mod-menu-hook", action="store_true", help="validated XCX 2.0.0 registered Online-child insertion")
     ap.add_argument('--avatar-hair-hook', action='store_true',
                     help='validated XCX 2.0.0 character creator hooks: every hairstyle of both genders on every face, the '
@@ -1041,7 +1051,7 @@ def main():
                          'for development builds that keep --out between runs')
     args = ap.parse_args()
     opts = {'reg_locals': args.reg_locals, 'callee_saved': not args.no_callee_saved_trust, 'mod_menu_hook': args.mod_menu_hook,
-            'avatar_hair_hook': args.avatar_hair_hook}
+            'avatar_hair_hook': args.avatar_hair_hook, 'v_locals': args.v_locals}
 
     t0 = time.perf_counter()
     mods = layout(args.exefs)
@@ -1223,6 +1233,7 @@ def main():
                 'largest_chunk_bytes': max((r['bytes'] for r in rs), default=0),
                 'chunks_written': sum(r['written'] for r in rs) + table_written,
                 'stale_chunks_removed': removed,
+                **{k: v for k, v in sorted(stats.items()) if k.startswith('v_')},   # recomp/vlocals.py
             },
             'unsupported_census': dict(unsupported.most_common(50)),
             'timings': {

@@ -1,6 +1,7 @@
 """Build and run tests/tbl_check.c: runtime/simd.h's TBL/TBX against the byte loop, exhaustively over index bytes.
 
-Builds for x86-64-v3 and v2 (the PSHUFB form) and plain x86-64 (the byte loop, which has no SSSE3), at -O0, -O1 and -O2.
+Builds for x86-64-v3 and v2 (the PSHUFB form) and plain x86-64 (the byte loop, which has no SSSE3), at -O0, -O1 and -O2,
+each with and without RT_VLOCALS.
 Based on TotK Recomp's check.
 
 Usage: tbl_check.py
@@ -24,7 +25,7 @@ def main():
         env['PATH'] = str(MSYS_BIN) + os.pathsep + env.get('PATH', '')
     for march in ('x86-64-v3', 'x86-64-v2', 'x86-64'):
         for opt in ('-O0', '-O1', '-O2'):
-            for vl in ([],):
+            for vl in ([], ['-DRT_VLOCALS=1']):
                 subprocess.check_call([compiler(), opt, f'-march={march}', '-fno-strict-aliasing', *vl,
                                        '-I', str(ROOT / 'runtime'), str(ROOT / 'tests' / 'tbl_check.c'),
                                        '-o', str(exe)], env=env)

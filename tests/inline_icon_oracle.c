@@ -7,6 +7,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+// The generated chunks define RT_VLOCALS (gen.py --v-locals); the extracted functions use its accessors.
+#define RT_VLOCALS 1
 #include "cpu.h"
 #include "simd.h"
 
