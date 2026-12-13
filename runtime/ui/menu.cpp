@@ -1987,8 +1987,8 @@ static uint32_t g_text_disabled;
 static int g_text_row, g_text_col, g_text_upper, g_text_shift, g_text_once, g_text_edit, g_text_select_initial;
 static int g_text_pad_ready, g_text_repeat_dir = -1;
 static uint64_t g_text_repeat_at;
-static const int text_columns[] = {11, 10, 10, 8, 1, 2};
-static const char *const text_letters[] = {"1234567890", "qwertyuiop", "asdfghjkl", "zxcvbnm"};
+static const int text_columns[] = {11, 10, 10, 9, 1, 2};
+static const char *const text_letters[] = {"1234567890", "qwertyuiop", "asdfghjkl", "zxcvbnm-"};
 enum { TEXT_CASE = -1, TEXT_BACKSPACE = -2, TEXT_OK = -3, TEXT_CANCEL = -4, TEXT_DELETE = -5, TEXT_LEFT = -6, TEXT_RIGHT = -7, TEXT_SHIFT = -8 };
 
 static void registered_route(bool &open,bool text){

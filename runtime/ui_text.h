@@ -272,6 +272,8 @@ typedef enum {
     // The Cheats tab: a cheat on until the next start only, and Turn all off (runtime/ui/menu.cpp tab_cheats)
     UI_CHEATS_SESSION_MARK, UI_CHEATS_MARK_PAD, UI_CHEATS_MARK_MOUSE, UI_CHEATS_SESSION_HINT, UI_CHEATS_GROUP_SESSION_HINT, UI_CHEATS_ALL_OFF,
     UI_CHEATS_ALL_OFF_DESC, UI_CHEATS_ALL_OFF_COUNT, UI_CHEATS_ALL_OFF_NONE, UI_CHEATS_ALL_OFF_AGAIN,
+    // The text entry the native squad screens open for the join code (runtime/native_ui_adapter.c): its prompt
+    UI_NATIVE_JOIN_CODE_PROMPT,
     UI_TEXT_COUNT
 } UiTextId;
 

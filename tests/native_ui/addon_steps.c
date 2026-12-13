@@ -1,6 +1,6 @@
 // Test double for the Online routing (runtime/online_route.c) and the extra steps of the Lua driver that exercise the add-on
 // behind host.online.register_addon. online_addon_register records the struct it is given; no game, no Lua of its own.
-// Steps: addon=create | addon=join[:text] | addon=friends | addon=leave | areport=<status>[:failure text] | oreport=<0|1>[:failure text] | areport0=<status> | oreport0=<0|1> | oreportold=<0|1> | atoast=<text> | wait=begin | wait=end | wait=result
+// Steps: screen=<0|1> | dstatus=<text> | addon=create | addon=join[:text] | addon=friends | addon=leave | areport=<status>[:failure text] | oreport=<0|1>[:failure text] | areport0=<status> | oreport0=<0|1> | oreportold=<0|1> | atoast=<text> | wait=begin | wait=end | wait=result
 // ADDON_TEST_TAKEN=1 pretends another add-on registered first.
 #include "host.h"
 #include "mod_native_ui.h"
@@ -37,6 +37,10 @@ __attribute__((weak)) void online_ext_session(int on) { (void)on; }
 // mod_native_ui.c logs a dropped leave; the adapter fixture has its own rt_log.
 __attribute__((weak)) void rt_log(const char *fmt, ...) { (void)fmt; }
 
+// The add-on the registry handed to online_addon_register, and a way to forget it so the fixture can go on without one.
+const OnlineAddon *addon_test_seen(void) { return have ? &seen : NULL; }
+void addon_test_forget(void) { have = 0; }
+
 const OnlineAddon *online_addon(void) { return addon_test_override ? addon_test_override : have ? &seen : taken(); }
 
 int addon_step(const char *arg) {
@@ -48,9 +52,12 @@ int addon_step(const char *arg) {
         else if (!strncmp(what, "join", 4)) { int r = a->join(what[4] == ':' ? what + 5 : ""); printf("addon join %d\n", r); }
         else if (!strcmp(what, "friends")) printf("addon friends %d\n", a->friends());
         else if (!strcmp(what, "leave")) { a->leave(); printf("addon leave\n"); }
+        else if (!strcmp(what, "start")) { if (a->start) a->start(); printf("addon start %d\n", a->start != NULL); }
         else return 0;
         return 1;
     }
+    if (!strncmp(arg, "screen=", 7)) { mod_native_ui_details_screen(atoi(arg + 7)); printf("screen %d\n", atoi(arg + 7)); return 1; } // the adapter's open or close of the details screen
+    if (!strncmp(arg, "dstatus=", 8)) { printf("dstatus %d\n", mod_native_ui_details_status("alpha", arg + 8)); return 1; }
     if (!strncmp(arg, "areport=", 8)) {
         unsigned status = (unsigned)atoi(arg + 8);
         const char *colon = strchr(arg + 8, ':');
@@ -90,6 +97,6 @@ int addon_step(const char *arg) {
 
 void addon_summary(void) {
     if (!have) { printf("addon registered=0 calls=%d\n", calls); return; }
-    printf("addon registered=1 calls=%d name=%s name_len=%lu options=%u size=%u create=%d join=%d friends=%d leave=%d\n", calls, seen.name,
-           seen_name_len, seen.options, seen.size, seen.create != NULL, seen.join != NULL, seen.friends != NULL, seen.leave != NULL);
+    printf("addon registered=1 calls=%d name=%s name_len=%lu options=%u size=%u create=%d join=%d friends=%d leave=%d flags=%u start=%d\n", calls, seen.name,
+           seen_name_len, seen.options, seen.size, seen.create != NULL, seen.join != NULL, seen.friends != NULL, seen.leave != NULL, seen.flags, seen.start != NULL);
 }

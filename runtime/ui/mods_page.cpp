@@ -24,8 +24,8 @@ void rt_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 struct ModsWidget {ImGuiID id;ImGuiWindow *window;ImVec2 low,high;char mod[65],field[65];};
 static ModsWidget mods_widgets[128];static int mods_widget_count;
 static ImVec2 mods_row_low[MOD_UI_MAX],mods_row_high[MOD_UI_MAX];
-static ImGuiID mods_button_id[4];static ImGuiWindow *mods_button_window[4];
-static ImVec2 mods_button_low[4],mods_button_high[4];static int mods_button_count;
+static ImGuiID mods_button_id[MOD_BUTTON_MAX];static ImGuiWindow *mods_button_window[MOD_BUTTON_MAX];
+static ImVec2 mods_button_low[MOD_BUTTON_MAX],mods_button_high[MOD_BUTTON_MAX];static int mods_button_count;
 static ImVec2 mods_retry_low,mods_retry_high;static bool mods_retry_visible;
 // the library list as drawn (tests/mods_library_check.cpp): its rows' labels, its entries with parts (label, parts on
 // text, rect), the height of its scroll box and the most the box may take
@@ -728,7 +728,7 @@ void mods_page(float scale,float bottom,bool focus_first) {
                     ImGui::BeginDisabled(mod.status!=MOD_LOADED||!button.enabled||(button.provider&&(!mod.provider_available||mod.provider_pending)));
                     if(ImGui::Button(button.label)){ModIntent a={};a.generation=snapshot.generation;a.session=snapshot.session;snprintf(a.mod,sizeof a.mod,"%s",mod.id);snprintf(a.action,sizeof a.action,"%s",button.id);rt_mods_ui_intent(&a);}
 #ifdef XCX_MOD_UI_TESTING
-                    if(mods_button_count<4){mods_button_id[mods_button_count]=GImGui->LastItemData.ID;mods_button_window[mods_button_count]=ImGui::GetCurrentWindow();mods_button_low[mods_button_count]=ImGui::GetItemRectMin();mods_button_high[mods_button_count++]=ImGui::GetItemRectMax();}
+                    if(mods_button_count<MOD_BUTTON_MAX){mods_button_id[mods_button_count]=GImGui->LastItemData.ID;mods_button_window[mods_button_count]=ImGui::GetCurrentWindow();mods_button_low[mods_button_count]=ImGui::GetItemRectMin();mods_button_high[mods_button_count++]=ImGui::GetItemRectMax();}
 #endif
                     ImGui::EndDisabled();ImGui::PopID();
                 }
