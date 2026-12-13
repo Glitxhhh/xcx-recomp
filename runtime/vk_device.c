@@ -406,6 +406,10 @@ static int create_device(void) {
     g_vk.min_imported_host_alignment = (uint32_t)emh.minImportedHostPointerAlignment;
     vk_caps_init(&g_vk);
 
+    int pressure = cfg_int("XCX_TEX_VRAM_PRESSURE");
+    g_vk.texture_pressure = pressure >= 0 && pressure <= 100 ? (unsigned)pressure : 90;
+    if (g_vk.texture_pressure != 90)
+        rt_log("vk: texture pressure threshold %u%% (0 disables the budget check)", g_vk.texture_pressure);
     VmaAllocatorCreateInfo ai = {.physicalDevice = g_vk.phys, .device = g_vk.device, .instance = g_vk.instance,
                                  .vulkanApiVersion = VK_API_VERSION_1_3,
                                  .flags = (g_vk.has_buffer_device_address ? VMA_ALLOCATOR_CREATE_BUFFER_DEVICE_ADDRESS_BIT : 0) |

@@ -44,6 +44,7 @@ typedef struct VkCtx {
     int feedback;                           // VK_FEEDBACK_*
     uint32_t min_imported_host_alignment;   // VK_EXT_external_memory_host
     int device_index;                       // index in vkEnumeratePhysicalDevices
+    unsigned texture_pressure;              // percent of the device-local budget, zero disables periodic trimming
     uint64_t vram_limit;                    // XCX_VRAM_LIMIT: bytes VMA may allocate from heap vram_limit_heap, 0 none
     uint32_t vram_limit_heap;               //   (vk_device.c vram_limit)
 } VkCtx;
@@ -69,6 +70,7 @@ int vk_caps_gpl(const VkPhysicalDeviceGraphicsPipelineLibraryFeaturesEXT *f,
                 const VkPhysicalDeviceGraphicsPipelineLibraryPropertiesEXT *p);
 void vk_caps_init(VkCtx *c);                          // after it: pretend limits, fallbacks, the boot report
 
+uint64_t vk_texture_trim_goal(uint64_t used, uint64_t budget, unsigned pressure);
 VkCtx *vk_ctx(void);                        // NULL until vk_init() succeeded
 int vk_init(void);                          // idempotent; 1 on success, 0 on failure (reason logged with rt_log)
 void vk_shutdown(void);

@@ -311,6 +311,9 @@
 # imported into Vulkan), mirror (pools used as buffers get a copy in video memory) or verify (mirror plus a check of
 # every copy; slow).
 # memory = auto
+# Drop released textures above this percentage of the GPU memory budget (1 to 100). Restart required.
+# 0 disables periodic budget checks. Cache size limits and allocation failure recovery still apply.
+# tex_vram_pressure = 90
 # A new texture created over a live texture's memory starts with that content instead of empty.
 # tex_alias = 1
 # Host zstd decoder in place of the game's (0 = the game's), and a check that decodes every call both ways and logs
