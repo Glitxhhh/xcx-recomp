@@ -17,6 +17,12 @@ The colors come from the game's own palette at even brightness: your party light
 salmon, an enemy attacking you rose. Each arc has a soft wide stroke under a 2-pixel core (at 720 lines, scaled with the
 window), a small ring at the attacker and a chevron near the target.
 
+![Colored arcs between suids and the party fighting them.](images/target-lines-crowd.webp)
+*Target lines All: suids and the party, party arcs blue, an enemy arc salmon*
+
+![Arcs from the party members up to a giant they are fighting.](images/target-lines-giant.webp)
+*Target lines All: the party on a giant*
+
 An unknown word means Off. The setting applies at once. It needs game version 2.0.0: on another version the row stays
 in the menu, grayed out with "Needs game version 2.0.0.".
 
