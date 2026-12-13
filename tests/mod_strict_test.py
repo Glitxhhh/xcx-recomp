@@ -17,6 +17,7 @@ sys.path.insert(0, str(ROOT / 'tests'))
 sys.path.insert(0, str(ROOT / 'tools'))
 import file_patch  # noqa: E402
 from bdat_merge_test import Table, clang, mm3, write_file  # noqa: E402
+from gimk_merge_test import gimk  # noqa: E402
 
 LOCATIONS, PLACE_NAMES, REWARDS = 0xD12FB959, 0xF05B0D47, 0xFA12D19B
 REGION = {'table': 'SEG_TerminalZone@region:isle',
@@ -37,7 +38,13 @@ def game():
         Table(h('SHP_Prices'), [(h('ID'), 9), (h('Price'), 3), (h('reward'), 2)], [(0x5000 + i, 100, 0) for i in range(4)]),
         Table(h('CHR_EnList'), [(h('ID'), 9), (h('ZoneID'), 1)], [(0x6000 + i, 2) for i in range(10)], base=0),
         Table(REWARDS, [(h('ID'), 9), (h('zone'), 1), (0x91C93FAD, 2)], [(0x7000 + i, 2, 1 + i) for i in range(4)]),
+        Table(LOCATIONS, [(h('ID'), 9), (h('name'), 7), (0x9759C6FA, 2)],
+              [(h('FLD_ZONE01_%02d' % r), b'FLD_ZONE01_%02d' % r, r) for r in range(1, 6)]),
     ]
+
+
+GAME_LABELS = [b'FLD_ZONE01_%02d' % r for r in range(1, 6)]
+LOC_FIX = 'write "@label:<name>" and declare the row of that name in mod.json\'s "rows"'
 
 
 def text():
@@ -89,6 +96,9 @@ class ModStrict(unittest.TestCase):
         (cls.game / 'bdat/us').mkdir(parents=True)
         (cls.game / 'bdat/common.bdat').write_bytes(write_file(game()))
         (cls.game / 'bdat/us/common_ms.bdat').write_bytes(write_file(text()))
+        (cls.game / 'gimmick/1501').mkdir(parents=True)
+        (cls.game / 'gimmick/1501/arrangement_locationdata.gimk').write_bytes(
+            gimk([(0, float(i), i) for i in range(5)], GAME_LABELS))
 
     @classmethod
     def tearDownClass(cls):
@@ -337,6 +347,62 @@ class ModStrict(unittest.TestCase):
                           'romfs/bdat/common/x.json: ' + by_number, manifest=json.dumps(manifest))
         self.refused_with({'bdat/common/Litemlist20005.json': {k: v for k, v in lists.items() if k != 'table'}},
                           'romfs/bdat/common/Litemlist20005.json: ' + by_number, manifest=json.dumps(manifest))
+
+    # ---- labels of new locations
+
+    def test_a_new_location_with_its_label_written_by_hand(self):
+        rows = json.dumps({'id': 'm', 'rows': [{'table': 'FLD_Location', 'name': 'loc/shore'}],
+                           'regions': [{'name': 'isle', 'set': 'ashen'}]})
+        table = 'romfs/bdat/common/FLD_Location.json: row 0: a new location with its label written by hand '
+        # a row added by "$name", or by a key the game's table doesn't have
+        for row in ({'$name': 'loc/shore', 'ID': 'my_place', 'name': 'my_place'},
+                    {'$name': 'loc/shore', 'ID': '@label:loc/shore', 'name': 'my_place'},
+                    {'ID': 'my_place', 'name': 'my_place'}, {'ID': 'my_place'}):
+            self.refused_with({'bdat/common/FLD_Location.json': patch(row)}, table + '("my_place"); ' + LOC_FIX, rows)
+        self.refused_with({'bdat/common/FLD_Location.json': patch({'$id': 2}, {'ID': 'FLD_ZONE01_03'},
+                                                                  {'ID': '<12345678>', 'name': 'x'})},
+                          table.replace('row 0', 'row 2') + '("<12345678>"); ' + LOC_FIX, rows)
+        # the table named by its hash, and a key given as a number
+        self.refused_with({'bdat/common/D12FB959.json': patch({'$name': 'loc/shore', 'ID': 'my_place'})},
+                          table.replace('FLD_Location', 'D12FB959') + '("my_place"); ' + LOC_FIX, rows)
+        self.refused_with({'bdat/common/FLD_Location.json': patch({'ID': 0x12345678})},
+                          table[:-1] + '; ' + LOC_FIX, rows)
+        # a box with a label the game's location file for the zone lacks; every one in a region set (the game has no
+        # file there), and in a zone of the game's without a location file
+        box = {'x': 1, 'y': 2, 'z': 3, 'size': [5, 5, 0], 'kind': 2, 'type': 5}
+        for folder, label in (('1501', 'MY_PLACE'), ('1501', 'FLD_ZONE01_06'), ('@ashen', 'FLD_ZONE01_01'),
+                              ('1502', 'FLD_ZONE01_01')):
+            path = 'gimmick/%s/arrangement_locationdata/a.json' % folder
+            self.refused_with({path: {'records': [dict(box, label='@label:loc/shore'), dict(box, label=label)]}},
+                              'romfs/%s: record 2: a new location with its label written by hand ("%s"); %s'
+                              % (path, label, LOC_FIX), rows)
+        # the game's locations edited, by "$id" or by key, and boxes added under their labels
+        self.loads({'bdat/common/FLD_Location.json': patch({'$id': 2, 'name': 'renamed'},
+                                                           {'ID': 'FLD_ZONE01_03', 'name': 'FLD_ZONE01_03'},
+                                                           {'ID': '<%08X>' % mm3(b'FLD_ZONE01_04'), 'name': 'x'}),
+                    'gimmick/1501/arrangement_locationdata/a.json': {'records': [
+                        dict(box, label='FLD_ZONE01_05'), {'label': 'FLD_ZONE01_01', 'index': 0, 'x': 7}]}}, rows)
+        # a new location by name: neither the game's table nor its location file is read
+        named = {'bdat/common/FLD_Location.json': patch({'$name': 'loc/shore', 'ID': '@label:loc/shore',
+                                                         'name': '@label:loc/shore'}),
+                 'gimmick/1501/arrangement_locationdata/a.json': {'records': [dict(box, label='@label:loc/shore')]},
+                 'gimmick/@ashen/arrangement_locationdata/a.json': {'records': [dict(box, label='@label:loc/shore')]}}
+        self.assertEqual(self.loads(named, rows), 0)
+        # rows past the game's in a whole copy are rows by number
+        g = game()
+        g[-1].rows.append((mm3(b'my_place'), b'my_place', 6))
+        self.refused({'bdat/common.bdat': write_file(g)}, 'adds row 6 of table D12FB959', manifest=rows)
+
+    def test_new_location_labels_before_the_games_files_are_mounted(self):
+        box = {'label': 'MY_PLACE', 'x': 1, 'y': 2, 'z': 3, 'size': [5, 5, 0], 'kind': 2, 'type': 5}
+        manifest = json.dumps({'id': 'm', 'regions': [{'name': 'isle', 'set': 'ashen'}]})
+        table, records = 'bdat/common/FLD_Location.json', 'arrangement_locationdata/a.json'
+        for files, refused in (({table: patch({'ID': 'my_place', 'name': 'my_place'})}, False),
+                               ({'gimmick/1501/' + records: {'records': [box]}}, False),
+                               ({table: patch({'$name': 'p', 'ID': 'my_place'})}, True),
+                               ({'gimmick/@ashen/' + records: {'records': [box]}}, True)):
+            bad, _, later, _ = self.look(files, manifest, mounted=False)
+            self.assertEqual((bad, later), (refused, not refused), files)
 
     # ---- the other files
 

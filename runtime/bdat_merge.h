@@ -95,9 +95,9 @@ static inline int bdat_region_is_new(int64_t v) { return v >= 24 && v <= 255 && 
 // (gimmick/<zone>/arrangement_<x>/<any>.json) or a paint file (zone/zone0001/<any>.json). 1 when the file
 // says the number of something the mod adds, where and what to write instead in why; 0 when not, and for a file that
 // can't be read as its kind (the merge leaves it out with a line).
-// game gives the game's own copy of a data table file, unpacked, kept until this returns (NULL: can't be read now; what
-// only the game's rows can tell is then let through). Asked only where a number needs it: never for a mod that writes
-// names alone.
+// game gives the game's own copy of a data table file or a placement file, unpacked, kept until this returns (NULL:
+// can't be read now, and what only the game's file can tell is then let through; a size of 0: the game has no such
+// file). Asked only where a number or a label written by hand needs it: never for a mod that writes names alone.
 typedef const uint8_t *(*BdatGameFile)(void *ctx, const char *key, size_t *n);
 int bdat_strict_file(const char *key, const uint8_t *data, size_t size, BdatGameFile game, void *ctx, char *why,
                      size_t cap);
@@ -180,6 +180,9 @@ typedef struct {
 } BdatGimkEdits;
 // The spawn groups (labels) of an enemy spawn file ('GMEP'); -1 when b is not one this reads.
 int bdat_gimk_group_count(const uint8_t *b, size_t n);
+// Whether placement file b, whose labels are names, has label (16 bytes at most): 1 or 0; -1 when b is not one this
+// reads or its labels are not names.
+int bdat_gimk_has_label(const uint8_t *b, size_t n, const char *label);
 // The records and groups of one such file added to *into (several files of one mod go into one); "@row:<name>" in an
 // enemy's row is the number ids gave that row (runtime/mod_ids.c), "@label:<name>" in a label the one ids give that
 // location. 0, or -1 with the reason in why (into unchanged).

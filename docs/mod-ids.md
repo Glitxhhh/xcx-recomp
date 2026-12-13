@@ -162,7 +162,9 @@ the other cells, as a game location's row has them, left out here):
 - A landmark also needs its row of the map's location menu (`FLD_SkipTravel`, at the same row id) and, for fast travel, a
   landing spot (`FLD_FormationList`) that row names; its icon and name on the map screen are a row of `<1035774A>`
   with the location's id.
-- A game location's label stays as the game has it, and a label written by hand for a new location still works.
+- A game location's label stays as the game has it: its row edited by `"$id"` or by its key, boxes added under it.
+  A new location's label written by hand leaves a mod with a `mod.json` out ("Only names for what a mod adds"); in a
+  mod without one it still works, and two such mods can pick the same one.
 
 ### Only names for what a mod adds
 
@@ -187,11 +189,12 @@ whose requirements aren't met says that, and its files aren't read.
 | a region set's folder by number, `gimmick/<number>/` from 20000 to 59999 | the set's files in `romfs/gimmick/@<name>/` |
 | a whole `.gimk` file, or its `.xpatch`, in a region set's folder (`gimmick/@<set>/`) | its records as JSON ([placement-files.md](placement-files.md)) |
 | a set's item list named by its number (`Litemlist20005`) | `"table": "Litemlist@set:<name>"` |
+| a new location with its label written by hand: a row put on `FLD_Location` with `"$name"`, or with a key the game's table lacks, whose `ID` or `name` is not `"@label:"`; a record of `arrangement_locationdata` with a label the game's file for that zone lacks (any label in a region set's) | `"@label:<name>"` with the row declared in `mod.json`'s `rows` ("Labels of new locations") |
 
 Numbers of things the game has are fine everywhere: rows edited by `"$id"` or left out of a whole copy, the game's
 regions, zones (their `gimmick/<zone>/` folders are below 20000), enemies, flags and items, a raster or zone table that
 only changes the game's own regions, whole placement files of the game's zones. So are positions and map pieces, which
-hold no such numbers.
+hold no such numbers, and the game's own location labels.
 
 How a number is told from a value: only columns known to hold that kind are looked at, since the same numbers are
 prices, damage and experience elsewhere. The region columns are the ones named `zone`, `ZoneID`, `zoneID` and
@@ -205,8 +208,10 @@ the story is, not a flag.) A number in a column not listed is not noticed, and s
 The check reads the mod's data tables, paint files and records once when the enabled mods change (at start, or on the
 frame of a click in the Mods tab). A mod with only names costs about 2 ms with its map pieces. The game's own table
 file is read too when a mod has rows with a `"$id"`, numbers in a column that points at rows, or a whole copy (about
-10 ms for a whole `common.bdat`). Before the game has mounted its files such a mod can't be told yet: it is looked at
-again as soon as they are there, before any data table is served.
+10 ms for a whole `common.bdat`), and when a row of `FLD_Location` without `"$id"` or `"$name"` has a key written by
+hand. A zone's location file of the game's is read when the mod's records for it have a label written by hand.
+Before the game has mounted its files such a mod can't be told yet: it is looked at again as soon as they are there,
+before any data table is served.
 
 **A mod without a `mod.json`** (one made before all this, or for other loaders) is never left out for its numbers. When
 it adds rows to the game's tables by number, the merge report and the Mods tab have a caveat saying how many and where:
@@ -291,7 +296,9 @@ Before anything is compared, in each mod's copy of each data table:
   has a caveat line.
 - Only data tables, the world raster's paint files and placement records take names. A script, a model, a map file or
   a whole placement file of a game zone (an added enemy in a spawn group) that holds such a number keeps it, and the
-  check for numbers doesn't look in them.
+  check for numbers doesn't look in them. The same holds for a label: a whole location file of a game zone with labels
+  of its own is not looked at (the location's row in `FLD_Location` is), nor is a spare row of the game's location
+  table given another label in a whole copy.
 - XCX Setup's Mods window doesn't make this check: it shows a mod left out for its numbers as on.
 - A flag or row number in a column the check doesn't list is not noticed ("Only names for what a mod adds").
 - A mod without a `mod.json` may still number its region sets (`FLD_RegionSet<id>`, a `gimmick/<number>/` folder,

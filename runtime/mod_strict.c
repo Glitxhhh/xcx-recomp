@@ -17,7 +17,9 @@
 // - a region set by number: an FLD_RegionSet table (bdat_strict_file) or a gimmick/<number>/ folder (20000 to 59999;
 //   the game's zones are below). A set is named in mod.json and its files are in gimmick/@<set>/;
 // - a whole placement file in a named set's folder: a set is a mod's own, and its records as JSON say everything it
-//   can hold, with names for what the mod adds.
+//   can hold, with names for what the mod adds;
+// - a new location whose label is written by hand, not made of a name ("@label:<name>"): a location table row added
+//   with one (bdat_strict_file), or a record of a location file with a label the game's file for its zone lacks.
 // What a number means in a model, a script or the map isn't known, so those files aren't looked at (map pieces hold no
 // region ids).
 //
@@ -57,8 +59,12 @@ static const uint8_t *game_file(void *ctx, const char *key, size_t *n) {
         char why[300];
         snprintf(f.key, sizeof f.key, "%s", key);
         f.data = bdat_game_copy(mount, key, &f.size, why, sizeof why);
-        if (!f.data) rt_log("mods: %s: the game's copy can't be read (%s): rows mods add to it by number are not looked "
-                            "for", key, why);
+        if (!f.data && !strncmp(why, "the game has no ", 16)) {
+            f.data = malloc(1);   // none at all: a size of 0 (a zone without the file: every label in it is new)
+            f.size = 0;
+        } else if (!f.data) {
+            rt_log("mods: %s: the game's copy can't be read (%s): what mods add to it is not looked at", key, why);
+        }
         if (g->n == GAME_FILES) free(g->f[i = 0].data);
     }
     // the last one asked for goes to the end, and the first gives way when there is no room (a mod with text in every
@@ -163,7 +169,8 @@ static void look(Walk *w) {
     const char *key = w->key;
     int json = ends(key, ".json"), patch = ends(key, FILE_PATCH_EXT), bad = 0;
     int table = !strncmp(key, "bdat/", 5) && (json || ends(key, ".bdat"));
-    int records = json && !strncmp(key, "gimmick/", 8) && strstr(key, "/arrangement_enemypopdata/");
+    int records = json && !strncmp(key, "gimmick/", 8) &&
+                  (strstr(key, "/arrangement_enemypopdata/") || strstr(key, "/arrangement_locationdata/"));
     int paint = json && !strncmp(key, "zone/zone0001/", 14) && !strchr(key + 14, '/');
     int map = !strcmp(key, BDAT_RASTER_KEY) || !strcmp(key, BDAT_RASTER_KEY FILE_PATCH_EXT);
     int zones = !strcmp(key, "gimmick/world_info.bin") || !strcmp(key, "gimmick/world_info.bin" FILE_PATCH_EXT);

@@ -64,7 +64,8 @@ Records by label, for files whose labels are names (all but the enemy spawn file
   error, so a typo doesn't pass unseen. Positions, rotations and sizes are numbers a 32-bit float holds; `kind`,
   `type` and `zone` are whole numbers from 0; a label is 1 to 16 printable ASCII characters, or in the location file
   (`arrangement_locationdata`) `"@label:<name>"` for a new location the mod's `mod.json` names
-  ([mod-ids.md](mod-ids.md), "Labels of new locations").
+  ([mod-ids.md](mod-ids.md), "Labels of new locations"). There a label the game's file lacks, written by hand,
+  leaves a mod with a `mod.json` out ([mod-ids.md](mod-ids.md), "Only names for what a mod adds").
 
 `zone` is for a new label in the NPC and collection point files, whose 20-byte labels end in a zone: the zone whose
 list the label is a row of (`Litemlist<zone>` for a collection point's items). Without it a new label keeps the

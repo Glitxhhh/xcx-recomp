@@ -3582,6 +3582,44 @@ static uint32_t tab_cell_of(const void *row, uint32_t col) {
     return c == NONE || !int_type(ctype(x->t, c)) ? NONE : (uint32_t)ival(x->t, x->r, c);
 }
 
+// A new location's label is made of a name, "@label:<name>" (docs/mod-ids.md, "Labels of new locations"): one written
+// by hand may be another mod's too.
+#define STRICT_LABEL "a new location with its label written by hand"
+#define STRICT_LABEL_FIX "write \"@label:<name>\" and declare the row of that name in mod.json's \"rows\""
+
+// Row r of a table of only some rows put on the location table (FLD_Location) of the game's table file file: 1 with
+// the line in s->why when it adds a location with a label written by hand. A row with "$id" edits a location; one with
+// "$name" is new; one with neither is new when the game's table has no row with its key (the game's file is read).
+static int strict_location(Strict *s, const char *file, const JNode *row, size_t r) {
+    const JNode *kv = NULL, *nv = NULL;
+    uint32_t id_col = hashname("ID", 2);
+    if (jget(row, "$id", 3)) return 0;
+    for (size_t i = 0; i < row->len; i++) {
+        uint32_t h = hashname(row->keys[i], row->klen[i]);
+        if (h == id_col) kv = row->items[i];
+        else if (h == H_NAME) nv = row->items[i];
+    }
+    const JNode *hand = kv && !is_label(kv) ? kv : nv && !is_label(nv) ? nv : NULL;
+    if (!hand) return 0;
+    if (!jget(row, "$name", 5)) {   // found by its key: a game location's is an edit
+        if (hand != kv) return 0;   // a row given by its "@label:" key: the merge tells whether it is one
+        uint32_t k;
+        if (kv->type == J_STR) k = hashname(kv->s, kv->len);
+        else if (kv->type == J_NUM && kv->isint == 1 && kv->i >= 0 && kv->i <= 0xFFFFFFFFll) k = (uint32_t)kv->i;
+        else return 0;   // the merge leaves it out
+        const Tab *g = game_table(s, file, BDAT_LOCATIONS);
+        if (!g) return 0;   // can't be told now
+        for (uint32_t i = 0; i < g->rc; i++)
+            if (key(g, i) == k) return 0;
+    }
+    if (hand->type == J_STR)
+        snprintf(s->why, s->cap, "row %zu: " STRICT_LABEL " (\"%.*s\"); " STRICT_LABEL_FIX, r,
+                 (int)(hand->len > 40 ? 40 : hand->len), hand->s);
+    else
+        snprintf(s->why, s->cap, "row %zu: " STRICT_LABEL "; " STRICT_LABEL_FIX, r);
+    return 1;
+}
+
 // A mod's JSON table (stem: its file name without .json) of the game's file key.
 static int strict_json_table(Strict *s, const char *key, const char *stem, const JNode *root) {
     const JNode *patch = jget(root, "patch", 5), *rows = jget(root, "rows", 4), *tn = jget(root, "table", 5);
@@ -3634,6 +3672,7 @@ static int strict_json_table(Strict *s, const char *key, const char *stem, const
                      "adds row %lld by number; add rows with \"patch\": true and \"$name\"", (long long)id->i);
             return 1;
         }
+        if (only_some && name == BDAT_LOCATIONS && strict_location(s, key, row, r)) return 1;
         for (size_t i = 0; i < row->len; i++) {
             const JNode *v = row->items[i];
             if (v->type != J_NUM || v->isint != 1 || v->i <= 0 || row->keys[i][0] == '$') continue;
@@ -3688,6 +3727,38 @@ static int strict_whole_file(Strict *s, const char *key, const uint8_t *data, si
     return bad;
 }
 
+// Records of a location file (gimmick/<zone or @set>/arrangement_locationdata/<any>.json): 1 with the line in s->why
+// for a label written by hand that the game's file for the zone lacks, which makes a new location. A region set's
+// file is the mod's own (the game has none), so every such label there is new; a zone's is read from the game.
+static int strict_location_records(Strict *s, const char *key, const JNode *root) {
+    const JNode *list = jget(root, "records", 7);
+    const char *dir = strstr(key, "/arrangement_locationdata/");
+    const uint8_t *game = NULL;
+    size_t n = 0;
+    int asked = 0;
+    for (size_t i = 0; list && list->type == J_ARR && i < list->len; i++) {
+        const JNode *l = jget(list->items[i], "label", 5);
+        if (!l || l->type != J_STR || !l->len || l->len > 16 || memchr(l->s, 0, l->len) || is_label(l)) continue;
+        char label[17];
+        memcpy(label, l->s, l->len);
+        label[l->len] = 0;
+        if (key[8] != '@') {   // a zone of the game's: its labels are fine
+            if (!asked++) {
+                char gkey[300];
+                if (snprintf(gkey, sizeof gkey, "%.*s/arrangement_locationdata.gimk", (int)(dir - key), key) <
+                    (int)sizeof gkey)
+                    game = s->game ? s->game(s->ctx, gkey, &n) : NULL;
+            }
+            if (!game) return 0;   // can't be told now
+            // the game's label, or a file this can't read
+            if (n && bdat_gimk_has_label(game, n, label) != 0) continue;
+        }
+        snprintf(s->why, s->cap, "record %zu: " STRICT_LABEL " (\"%s\"); " STRICT_LABEL_FIX, i + 1, label);
+        return 1;
+    }
+    return 0;
+}
+
 int bdat_strict_file(const char *key, const uint8_t *data, size_t size, BdatGameFile game, void *ctx, char *why,
                      size_t cap) {
     fam_make();
@@ -3710,6 +3781,8 @@ int bdat_strict_file(const char *key, const uint8_t *data, size_t size, BdatGame
                 snprintf(stem, sizeof stem, "%.*s", (int)(key + kl - 5 - slash - 1), slash + 1);
                 bad = strict_json_table(&s, file, stem, root);
             }
+        } else if (!strncmp(key, "gimmick/", 8) && strstr(key, "/arrangement_locationdata/")) {
+            bad = strict_location_records(&s, key, root);
         } else if (!strncmp(key, "gimmick/", 8)) {   // spawn groups: an enemy row past the game's
             list = jget(root, "groups", 6);
             for (size_t i = 0; list && list->type == J_ARR && i < list->len && !bad; i++) {

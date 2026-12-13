@@ -1,8 +1,8 @@
 // The check of numbers a mod gives what it adds (runtime/mod_strict.c, with the real mod.json reader and table rules),
 // for tests/mod_strict_test.py:
 //   mod_strict_check <folder>...      per mod of XCX_MOD_DIR "mod <folder> <refused> <later> <why>"
-// The game's data tables are files under XCX_TEST_GAME; unset, the game's files are not mounted yet. Last,
-// "game <n>": how many of them were read.
+// The game's data tables and placement files are files under XCX_TEST_GAME; unset, the game's files are not mounted
+// yet. Last, "game <n>": how many of them were read.
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -21,7 +21,7 @@ uint8_t *bdat_game_copy(const char *mount, const char *key, size_t *n, char *why
     (void)mount;
     snprintf(path, sizeof path, "%s/%s", getenv("XCX_TEST_GAME"), key);
     uint8_t *p = plat_file_read(path, &size);
-    if (!p) snprintf(why, cap, "no such file");
+    if (!p) snprintf(why, cap, "the game has no %s", key);
     reads += p != NULL;
     *n = (size_t)size;
     return p;

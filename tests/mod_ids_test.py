@@ -701,6 +701,18 @@ class ModIds(unittest.TestCase):
         self.assertEqual(t[LOCATIONS].rows[5:], [(0xC7FB6CF4, b'L_IKSE2OCFRUBYH', 6),
                                                  (0x557EA4E7, b'L_KY26TBSCUNPMW', 7)])
 
+    def test_a_location_row_by_name_alone(self):
+        # as docs/mod-ids.md has it: "$name" on the row, no number in mod.json or the row
+        named = lambda n: json.dumps({'patch': True,
+                                      'rows': [{'$name': n, 'ID': '@label:' + n, 'name': '@label:' + n}]})
+        ids = lambda n: [{'kind': 'row', 'name': 'loc/shore', 'table': '<D12FB959>', 'number': n}]
+        t, notes = self.merge(self.places(), [('ashen-shoal', None, {'FLD_Location': named('loc/shore')}),
+                                              ('second-shoal', None, {'FLD_Location': named('loc/shore')})],
+                              {'ashen-shoal': ids(6), 'second-shoal': ids(7)})
+        self.assertFalse([n for n in notes if n.startswith('left out')], notes)
+        self.assertEqual(t[LOCATIONS].rows[5:], [(0xC7FB6CF4, b'L_IKSE2OCFRUBYH', 6),
+                                                 (0x557EA4E7, b'L_KY26TBSCUNPMW', 7)])
+
     def test_game_labels_and_labels_by_hand_stay_as_they_are(self):
         js = json.dumps({'patch': True, 'rows': [{'ID': 'FLD_ZONE01_02', '<9759C6FA>': 9},
                                                  {'ID': 'my_place', 'name': 'my_place', '<9759C6FA>': 6}]})
