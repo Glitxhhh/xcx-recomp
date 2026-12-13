@@ -160,6 +160,9 @@ int text_entry_run(const SwkbdRequest *req, uint16_t *out, size_t cap, size_t *n
     SetFocus(e.edit);
     SendMessageW(e.edit, EM_SETSEL, 0, -1);
     SetTimer(e.wnd, TIMER_ID, TIMER_MS, NULL);
+    // Unless the game keeps presenting beside it (req->game_presents), nothing is presented while the window is open,
+    // and an owned window of the same process leaves the game "in focus" (WM_ACTIVATEAPP): hold the freeze report.
+    if (!req->game_presents) rt_freeze_watch_hold(1);
     MSG msg;
     int quit = 0;
     while (!e.result) {
@@ -176,6 +179,7 @@ int text_entry_run(const SwkbdRequest *req, uint16_t *out, size_t cap, size_t *n
         DispatchMessageW(&msg);
     }
     KillTimer(e.wnd, TIMER_ID);
+    if (!req->game_presents) rt_freeze_watch_hold(0);
     if (owner) EnableWindow(owner, TRUE);   // before the window goes, so activation returns to the game window
     DestroyWindow(e.wnd);
     if (owner) SetForegroundWindow(owner);

@@ -6,7 +6,8 @@
 // nn::swkbd::ShowKeyboard: text entry for the game. On the Switch the call starts the keyboard library applet, which
 // takes the screen until the player confirms or cancels. XCX calls it in one place, naming the player character after
 // the avatar is made, when Elma opens the pod (from main+0x3af700: header "Please enter a name.", 1 to 10 units,
-// disabled-key bits 0x100, UTF-8 out, no initial text). The game presents no frame while the call waits.
+// disabled-key bits 0x100, UTF-8 out, no initial text). The game presents no frame while the call waits (the front
+// end holds the freeze report meanwhile, boot.c rt_freeze_watch_hold).
 //
 // Front end: text_entry_run (swkbd.h), run on the guest thread that called (the call blocks, as on the Switch). The
 // thread gives its virtual core up meanwhile, so the other guest threads keep running; it holds no lock across the
