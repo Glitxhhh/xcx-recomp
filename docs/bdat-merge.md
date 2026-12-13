@@ -140,10 +140,10 @@ translation in a mod of its own goes above the mod it translates in the priority
 higher mod win over it like any change. The report names each table that stood in, and each that couldn't (below),
 so a missing translation shows there.
 
-An integer cell may hold `"@kind:name"`, and the `"table"` key a name ending in one: the number the mod was given for
-that name ([mod-ids.md](mod-ids.md)); a name neither its `mod.json` nor a row of its own new tables has
-leaves the table out. This holds in
-tables of only some rows (below) too.
+A new location's key and text in rows put on `FLD_Location` may be `"@label:<name>"` ([mod-ids.md](mod-ids.md),
+"Labels of new locations"). An integer cell may hold `"@kind:name"`, and the `"table"` key a name ending in one: the
+number the mod was given for that name ([mod-ids.md](mod-ids.md)); a name neither its `mod.json` nor a row of its own
+new tables has leaves the table out. This holds in tables of only some rows (below) too.
 
 ### Tables of only some rows
 
