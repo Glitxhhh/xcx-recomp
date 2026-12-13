@@ -1335,11 +1335,18 @@ FFX_LICENSE = ('AMD-FidelityFX-SDK-license.md', f'{FFX_SDK}/docs/license.md', 65
                '32357259b965d6a8001e9e508ba60eda6034027c5923a7d226ffbaff813c2bfb')
 
 
+VK_DISCRETE = 2   # VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU, the host check's "type" (hostcheck.c)
+
+
 def amd_gpu(host):
-    """An AMD GPU among the host check's Vulkan devices, by name ("AMD Radeon RX 9070 XT", RADV's "AMD Radeon RX
-    7900 XTX (RADV NAVI31)"): the GPUs FSR 4 may run on. Which of them it does run on, the game learns from the
-    library's version list."""
-    return any('AMD' in d['name'].upper() or 'RADEON' in d['name'].upper() for d in (host or {}).get('devices', []))
+    """An AMD GPU the game would run on among the host check's Vulkan devices: by name ("AMD Radeon RX 9070 XT", RADV's
+    "AMD Radeon RX 7900 XTX (RADV NAVI31)"), and integrated ones only on a PC without a discrete GPU, since the game
+    takes the first discrete one when there is one (an NVIDIA card beside a Ryzen's "AMD Radeon(TM) Graphics"). Which
+    AMD GPUs FSR 4 does run on, the game learns from the library's version list."""
+    devices = (host or {}).get('devices', [])
+    discrete = any(d.get('type') == VK_DISCRETE for d in devices)
+    return any(('AMD' in d['name'].upper() or 'RADEON' in d['name'].upper())
+               and (d.get('type') == VK_DISCRETE or not discrete) for d in devices)
 
 
 def ffx_windows():

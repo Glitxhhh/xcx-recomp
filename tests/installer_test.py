@@ -210,7 +210,7 @@ class HostProbe(runner.Step):
     def run(self, ctx):
         from installer.steps import Check
         Check.game_closed(ctx)
-        ctx.host = {'devices': [{'name': n} for n in self.devices]}
+        ctx.host = {'devices': [{'name': n, 'type': 2} for n in self.devices]}   # discrete
         Check.ffx_gpu_added(ctx)
         Check.game_closed(ctx)
         return {}
@@ -360,6 +360,24 @@ class FfxTest(unittest.TestCase):
         r = self.run_ffx(fsr4=False, fsr4_any_gpu=True, devices=('NVIDIA GeForce RTX 4090',))
         self.assertEqual(r.rec['installed'], self.steps.FFX_VERSION)
         self.assertTrue((self.dest / self.loader).is_file())
+
+    def test_an_amd_igpu_counts_only_without_a_discrete_gpu(self):
+        def host(*devices):   # (name, VkPhysicalDeviceType): 1 integrated, 2 discrete, 4 CPU
+            return {'devices': [{'name': n, 'type': t} for n, t in devices]}
+        igpu, nvidia = ('AMD Radeon(TM) Graphics', 1), ('NVIDIA GeForce RTX 4090', 2)
+        self.assertFalse(self.steps.amd_gpu(host(nvidia, igpu)))   # the game takes the NVIDIA card
+        self.assertTrue(self.steps.amd_gpu(host(igpu)))   # an AMD laptop or handheld
+        self.assertTrue(self.steps.amd_gpu(host(igpu, ('llvmpipe (LLVM 20.1.8, 256 bits)', 4))))
+        self.assertTrue(self.steps.amd_gpu(host(('AMD Radeon RX 9070 XT', 2), igpu)))
+        self.assertTrue(self.steps.amd_gpu(host(nvidia, ('AMD Radeon RX 7900 XTX (RADV NAVI31)', 2))))
+
+    def test_an_amd_igpu_beside_nvidia_fetches_nothing_and_is_not_planned_again(self):
+        devices = [{'name': 'NVIDIA GeForce RTX 4090', 'type': 2}, {'name': 'AMD Radeon(TM) Graphics', 'type': 1}]
+        with self.mock.patch.object(HostProbe, 'run', lambda probe, ctx: (
+                setattr(ctx, 'host', {'devices': devices}), self.steps.Check.ffx_gpu_added(ctx), {})[-1]):
+            r = self.run_ffx(windows=False)
+            self.assertEqual((r.rec.get('skipped'), self.fetched, self.built), ('no_amd', [], []))
+            self.assertFalse(self.run_ffx(windows=False).ran)
 
     def test_radv_names_count_as_amd(self):
         self.assertTrue(self.steps.amd_gpu({'devices': [{'name': 'AMD Radeon RX 7900 XTX (RADV NAVI31)'}]}))
