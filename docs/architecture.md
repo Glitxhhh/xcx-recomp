@@ -44,6 +44,14 @@ MacNativeGames cannot run on x86-64 as is: its CPU path executes ARM64 code nati
     (`recomp/vlocals.py`, the `RT_VLOCALS` accessors of `runtime/simd.h`, based on TotK Recomp): loaded at entry,
     stored where they may have changed before calls and exits, reloaded after calls. A function that passes the `Cpu`
     to a generator hook keeps every V register in the `Cpu`. `gen.py --v-locals 0` keeps them all there.
+  - the `Cpu` addressed from `c + 128`: each generated function rebases its pointer (`rt_cpu_rebase`), so X0-X30 and
+    SP (which sits in `x[31]`'s slot) take one-byte displacements. Callers pass the plain pointer.
+  - FP results checked against a per-thread threshold in the `Cpu` (`fp_th_s`, `fp_th_d`, `runtime/cpu.h`
+    `rt_fpcr_threshold`): a NaN result, one of magnitude exactly the smallest normal, and every result under a
+    directed FPCR.RMode go to a slow path that redoes the op as ARM defines it. Code that creates a `Cpu` must call
+    `rt_fpcr_threshold`; `rt_fpcr_sync` does after every FPCR write.
+  - a B.cond right after an FCMP compares the FCMP's operands directly (`recomp/flags.py` `fcmp_cond`) instead of
+    packing and testing NZCV.
 - Coverage oracle: MacNativeGames' NSO rewriter lists every site where game code touches the OS (SVCs, TLS reads, counter reads, `x18`, exclusive windows, jump tables): 68,968 sites in 1.4.3 `main`. The lifter must handle every one.
 - Memory: guest address equals host address, all below 2^39 (IPC encodes 39-bit addresses). The heap, stacks and the alias region are reserved with `MEM_WRITE_WATCH`, so the graphics back end can ask which pages the CPU wrote since the last upload (`runtime/memory.c`).
 - Indirect branches go through `rt_dispatch` (`runtime/dispatch.c`), which looks the target up in the address table and tail-calls it.

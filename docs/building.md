@@ -285,16 +285,20 @@ tag pushed to a fork, or a run started by hand, runs it without a pull request:
   (`runtime/cfg_rows/`) that `xcx.ini.example` lacks or gives another default, and patterns earlier reviews caught in the added lines (narrow
   Windows path calls, `open` without `O_CLOEXEC`, `setenv` while the game runs, unbounded string calls, `pacman -Sy`).
 
-The lifter (`recomp/`) and the CPU headers (`runtime/cpu.h`, `runtime/simd.h`) are checked against Unicorn. Every lifter
+The lifter (`recomp/`) and the CPU headers (`runtime/cpu.h`, `runtime/simd.h`, `runtime/simd_fp.h`) are checked against Unicorn. Every lifter
 change passes these, all run with `.venv`:
 
 | Test | Checks | Game files |
 |---|---|---|
 | `tests\diff\lift.py` | instructions sampled from the extracted modules; `--coverage` lists every word the lifter rejects or traps | yes |
-| `tests\diff\simd.py` | the whole FP/SIMD encoding space | no |
+| `tests\diff\simd.py` | the whole FP/SIMD encoding space; `--v-locals 8` through the V-locals accessors | no |
 | `tests\diff\atomic.py` | exclusive load/store sequences and ARMv8.1 atomics | no |
 | `tests\diff\func.py` | whole functions as the generator emits them, loops, jump tables and calls included (calls go to a stub that checks the registers at the call) | yes |
 | `tests\flags_check.py` | the function-local flag helpers of `runtime\cpu.h` against its packed ones | no |
+| `tests\fcmp_cond_check.py` | the direct FCMP conditions of `recomp/flags.py` against the packed flags | no |
+| `tests\tbl_check.py` | TBL/TBX of `runtime\simd.h` against the byte loop | no |
+| `tests\vlocals_test.py` | the V-locals rewrite of `recomp/vlocals.py` on made-up functions | no |
+| `tests\fpslim_check.py` | the scalar and vector FP ops against those before the TotK Recomp ports, under every FPCR mode (reads the old headers from git history, or `--base-dir`) | no |
 | `tests\save_pages_check.py` | the save slot pages: name mapping, page range, label, names file, pad hook | no |
 | `tests\save_pages_hook_test.py` | the C the save slot pages emit at the Save/Load screen's pad site | no |
 | `tests\excl_mt.py` | the exclusive monitor helpers under contention and ABA, on several threads | no |
