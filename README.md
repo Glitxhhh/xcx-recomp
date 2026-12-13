@@ -62,7 +62,7 @@ How the game's file reads work, and the wrong cancel the recomp corrects: [File 
 
 ## Low memory mode
 
-Enable **F1 → Advanced → Low memory** and restart, or launch once with `--set low_memory=1`.
+Enable **F1 → Advanced → Textures and memory → Low memory** and restart, or launch once with `--set low_memory=1`.
 This reduces Vulkan allocation and upload block sizes, limits the cache of released textures with their own
 storage to 16 MiB and uses one shader worker per stage by default. Explicit worker settings take priority.
 Loading can take longer and some scenes may stutter. Total memory still depends on the scene and driver.

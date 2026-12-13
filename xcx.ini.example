@@ -261,6 +261,8 @@
 # Low memory (restart): smaller Vulkan blocks (16 MiB), upload blocks (4 MiB) and a 16 MiB budget
 # for released textures with their own storage. Defaults to one shader worker per stage and no spare VRAM
 # blocks. Explicit worker and vram_headroom settings win. May increase shader loading time and stutter.
+# Low memory supplies defaults for vma_block_mib (16), tex_released_mib (16) and tex_vram_pressure (75%).
+# Explicit values, including zero, take precedence when those settings are available.
 # low_memory = 0
 # The keys of this section and of [diagnostics] are for testing and troubleshooting, and take effect at the next start.
 # The Advanced tab of the settings menu (F1) shows all of them except zstd_native, zstd_check and state_log.

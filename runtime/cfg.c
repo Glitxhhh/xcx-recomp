@@ -296,6 +296,9 @@ const char *cfg_get(const char *name) {
     if (v || strncmp(name, PREFIX, PREFIX_LEN)) return v;
     if (low_memory) {
         const char *key = name + PREFIX_LEN;
+        if (!strcasecmp(key, "VMA_BLOCK_MIB")) return "16";
+        if (!strcasecmp(key, "TEX_RELEASED_MIB")) return "16";
+        if (!strcasecmp(key, "TEX_VRAM_PRESSURE")) return "75";
         if (!strcasecmp(key, "VRAM_HEADROOM")) return "0";
         if (!strcasecmp(key, "XLATE_PROCS") || !strcasecmp(key, "PREWARM_XLATE") ||
             !strcasecmp(key, "LIB_PREBUILD_THREADS") || !strcasecmp(key, "SHADER_PREPARE_THREADS")) return "1";

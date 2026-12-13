@@ -504,6 +504,15 @@ int probe_cfg(void) {
     plat_setenv("XCX_PREWARM_XLATE", NULL);
     plat_setenv("XCX_VRAM_HEADROOM", NULL);
     if (cfg_low_memory()) {
+        const char *keys[] = {"XCX_VMA_BLOCK_MIB", "XCX_TEX_RELEASED_MIB", "XCX_TEX_VRAM_PRESSURE"};
+        const char *defaults[] = {"16", "16", "75"};
+        for (int i = 0; i < 3; i++) {
+            plat_setenv(keys[i], NULL);
+            CHECK(EQ(cfg_get(keys[i]), defaults[i]), "low memory supplies missing settings");
+            plat_setenv(keys[i], "0");
+            CHECK(EQ(cfg_get(keys[i]), "0"), "explicit zero takes precedence over low memory");
+            plat_setenv(keys[i], NULL);
+        }
         CHECK(EQ(cfg_get("XCX_PREWARM_XLATE"), "1"), "low memory: one translation worker");
         CHECK(EQ(cfg_get("XCX_VRAM_HEADROOM"), "0"), "low memory: no spare Vulkan blocks");
     } else {
