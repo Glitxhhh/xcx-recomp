@@ -503,9 +503,9 @@ int probe_cfg(void) {
     CHECK(low && !low->live && EQ(low->def, "0"), "low memory: opt in at startup");
     plat_setenv("XCX_PREWARM_XLATE", NULL);
     plat_setenv("XCX_VRAM_HEADROOM", NULL);
+    const char *keys[] = {"XCX_VMA_BLOCK_MIB", "XCX_TEX_RELEASED_MIB", "XCX_TEX_VRAM_PRESSURE"};
+    const char *defaults[] = {"16", "16", "75"};
     if (cfg_low_memory()) {
-        const char *keys[] = {"XCX_VMA_BLOCK_MIB", "XCX_TEX_RELEASED_MIB", "XCX_TEX_VRAM_PRESSURE"};
-        const char *defaults[] = {"16", "16", "75"};
         for (int i = 0; i < 3; i++) {
             plat_setenv(keys[i], NULL);
             CHECK(EQ(cfg_get(keys[i]), defaults[i]), "low memory supplies missing settings");
@@ -527,8 +527,12 @@ int probe_cfg(void) {
         listed++;
         char name[96];
         snprintf(name, sizeof name, "XCX_%s", m->key);
-        plat_setenv(name, "");
-        CHECK(EQ(cfg_value(name), m->def), "cfg_value returns the table default");
+        plat_setenv(name, NULL);
+        const char *expected = m->def;
+        if (cfg_low_memory())
+            for (int j = 0; j < 3; j++)
+                if (!strcmp(name, keys[j])) expected = defaults[j];
+        CHECK(EQ(cfg_value(name), expected), "cfg_value returns the effective default");
         int ok = 0;
         if (!m->values) ok = 1;
         else if (strstr(m->values, "..")) {
