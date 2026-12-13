@@ -565,6 +565,108 @@ def picture_detail(path):
     return len(set(raw[::7]))
 
 
+STEP = re.compile(r'menu: test step \d+/\d+ (\S+): (done: .*|.*)$')
+
+
+def step_lines(lines):
+    """A plan's log cut by its steps: {step name: the lines from its `step` line up to the next one}, in plan order.
+    The `done:` line that ends a step (stick rows) stays with it."""
+    out, cur = {}, None
+    for ln in lines:
+        m = STEP.search(ln)
+        if m and not m.group(2).startswith('done: '):
+            cur = m.group(1)
+            out.setdefault(cur, [])
+        if cur is not None:
+            out[cur].append(ln)
+    return out
+
+
+def png_pixels(path):
+    """A PNG's pixels as (width, height, channels, rows of bytes) for 8-bit gray, RGB or RGBA without interlacing (the
+    game writes 8-bit RGBA, runtime/boot.c; any row filter is read); None for anything else."""
+    try:
+        data = Path(path).read_bytes()
+    except OSError:
+        return None
+    if data[:8] != b'\x89PNG\r\n\x1a\n':
+        return None
+    pos, idat, head = 8, [], None
+    while pos + 8 <= len(data):
+        n = int.from_bytes(data[pos:pos + 4], 'big')
+        kind, body = data[pos + 4:pos + 8], data[pos + 8:pos + 8 + n]
+        if kind == b'IHDR':
+            head = body
+        elif kind == b'IDAT':
+            idat.append(body)
+        pos += 12 + n
+    if not head or len(head) != 13 or head[8] != 8 or head[12] or head[9] not in (0, 2, 6):
+        return None
+    w, h = int.from_bytes(head[0:4], 'big'), int.from_bytes(head[4:8], 'big')
+    ch = {0: 1, 2: 3, 6: 4}[head[9]]
+    try:
+        raw = zlib.decompress(b''.join(idat))
+    except zlib.error:
+        return None
+    stride, rows, prev = w * ch, [], bytearray(w * ch)
+    if len(raw) < h * (stride + 1):
+        return None
+    for y in range(h):
+        f, line = raw[y * (stride + 1)], bytearray(raw[y * (stride + 1) + 1:(y + 1) * (stride + 1)])
+        if f > 4:
+            return None
+        if f == 0:   # the game's own pictures: no filter, the row as it is
+            rows.append(bytes(line))
+            prev = line
+            continue
+        for i in range(stride):
+            a = line[i - ch] if i >= ch else 0
+            up = prev[i]
+            c = prev[i - ch] if i >= ch else 0
+            if f == 1:
+                line[i] = (line[i] + a) & 255
+            elif f == 2:
+                line[i] = (line[i] + up) & 255
+            elif f == 3:
+                line[i] = (line[i] + ((a + up) >> 1)) & 255
+            elif f == 4:
+                pa, pb, pc = abs(up - c), abs(a - c), abs(a + up - 2 * c)
+                line[i] = (line[i] + (a if pa <= pb and pa <= pc else up if pb <= pc else c)) & 255
+        rows.append(bytes(line))
+        prev = line
+    return w, h, ch, rows
+
+
+def picture_luma(path, w=160, h=90):
+    """A picture shrunk to w x h block averages of brightness (0 to 255), row by row; None when it is not readable."""
+    px = png_pixels(path)
+    if not px:
+        return None
+    pw, ph, ch, rows = px
+    sums, counts = [0.0] * (w * h), [0] * (w * h)
+    for y in range(ph):
+        line, by = rows[y], y * h // ph * w
+        for x in range(pw):
+            i = x * ch
+            v = line[i] if ch == 1 else 0.299 * line[i] + 0.587 * line[i + 1] + 0.114 * line[i + 2]
+            k = by + x * w // pw
+            sums[k] += v
+            counts[k] += 1
+    return [s / c if c else 0.0 for s, c in zip(sums, counts)]
+
+
+def picture_change(a, b, w=160, h=90):
+    """How far two pictures differ: the mean change of brightness (0 to 255) between them shrunk to w x h, leaving out
+    the top 12 % (the plan's test box, the clock) and the bottom 8 % (button hints). A view that moves gives about 10
+    and more; the same view twice gives a few at most (grass sway). None when either picture is not readable."""
+    la, lb = picture_luma(a, w, h), picture_luma(b, w, h)
+    if la is None or lb is None:
+        return None
+    y0, y1 = int(h * 0.12), int(h * 0.92)
+    d = [abs(la[y * w + x] - lb[y * w + x]) for y in range(y0, y1) for x in range(w)]
+    return sum(d) / len(d)
+
+
 # --- main -------------------------------------------------------------------------------------------------------
 
 def main(argv=None):
