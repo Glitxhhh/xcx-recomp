@@ -37,8 +37,6 @@
 #include <unistd.h>
 #include <wctype.h>
 
-#include <SDL3/SDL_clipboard.h>
-
 #include "platform.h"
 
 // The write-watch ABI of Linux 6.7 (uapi linux/fs.h and linux/userfaultfd.h), for headers older than it: the release
@@ -1767,7 +1765,7 @@ int plat_random(void *out, size_t n) {
 
 // ---- desktop
 
-int plat_clipboard_set(const char *utf8) { return SDL_SetClipboardText(utf8); }
+// plat_clipboard_set and plat_clipboard_get are in gfx_window_sdl.c: SDL's clipboard belongs to the window thread.
 
 static void reap_main(void *arg) {
     waitpid((pid_t)(intptr_t)arg, NULL, 0);

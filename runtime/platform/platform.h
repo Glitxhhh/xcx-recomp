@@ -469,8 +469,13 @@ int plat_os_version(char *out, size_t cap);
 // The file the process's stderr (the log) goes to, as a UTF-8 path; 0 when stderr is not a file (a console, a pipe).
 int plat_stderr_path(char *out, size_t cap);
 
-// ---- desktop: the in-game menu's "Copy system info" and "Open log folder"
+// ---- desktop: the in-game menu's "Copy system info" and "Open log folder", and the text entry's paste
 int plat_clipboard_set(const char *utf8);                 // replaces the clipboard's text; 1 on success
+// Copies the clipboard's text into out (UTF-8, at most cap - 1 bytes, which may cut a character in two, and a NUL);
+// returns the length, 0 when the clipboard has no text, cannot be read in time or cap is 0 (out is then "" when cap > 0).
+// Linux only: Windows has no caller (Dear ImGui's own handler there reads the system clipboard). On Linux both clipboard
+// functions are gfx_window_sdl.c's: SDL wants its video thread for them, which they wait for a short while at most.
+size_t plat_clipboard_get(char *out, size_t cap);
 int plat_open_folder(const char *path);                   // shows the folder in the file manager; 1 on success
 
 // ---- dynamic libraries: a library some machines lack (a GPU vendor's), loaded at run time. A bare name is searched
