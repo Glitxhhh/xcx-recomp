@@ -140,7 +140,7 @@ static uint64_t next_sample;
 static uint32_t differ_gen;
 static int held;                // the state is the one of the save the game holds
 static int pending_title;       // the slot was read at the title screen (a load), not in the world (the save screen)
-static uint32_t sites_world;    // romfs_mods_world_loads() when the sites were last moved for a loaded save
+static uint32_t sites_world;    // romfs_mods_world_loads() while reapply_sites may move the sites again (arm_sites)
 static uint32_t applied_world;  // the world load a slot's state was last applied for (stamp_world_now() then)
 static uint32_t stamp_world;    // the world load stamp belongs to (stamp_world_now() when it was taken)
 static int differ_title;        // the game data's save time left the stamp at the title: another save, not a fast travel
@@ -1223,6 +1223,14 @@ static void apply_sites(uint64_t gd) {
                "number now, or its mod is off", emptied);
 }
 
+// Lets reapply_sites move the sites again until the world loads, when the held save is in the game data before its world:
+// at the title, or at start-up before the title's files (scene 0). In the world the game has its sites; bytes put back
+// there are not moved (a sentinel no world load count reaches).
+static void arm_sites(void) {
+    uint32_t s = romfs_mods_scene();
+    sites_world = !s || (s & 1) ? s >> 1 : UINT32_MAX;
+}
+
 // After apply_sites, until the world loads: the title screen can load the same save again (it loads the newest one by
 // itself before the player picks), which puts the save's own bytes back, at the old numbers. Those exact bytes back
 // are moved again. A New Game's bytes (every site not found) are never taken for them; a save that found no site of
@@ -1547,7 +1555,7 @@ static void apply_pending(uint64_t gd) {
     read_outcome = READ_APPLIED;
     force_apply = 0;
     applied_world = stamp_world_now();
-    sites_world = romfs_mods_world_loads();
+    arm_sites();
     int ok = read_state(path, load_gen);
     if (ok) apply_sites(gd);
     else clear_state(load_gen);
@@ -1767,6 +1775,12 @@ void mod_state_update(void) {
             stamp_world = stamp_world_now();
             if (had) rt_log("mods: no mod state file was read for the save of %u: the mod state starts empty", stamp);
         }
+    }
+    if (gd && title && held && LD32(gd + GD_SAVE_TIME) == stamp && stamp_world != stamp_world_now()) {
+        // At the title with the save held before it back in the game data, its state not applied at this title (its slot
+        // was only read before the title's first file, or not at all): its sites move now, before the world loads,
+        // rather than with the file applied in the world (above, after the title).
+        arm_sites();
     }
     if (gd) reapply_sites(gd);
     if (gd) {

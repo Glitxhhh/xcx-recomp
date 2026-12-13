@@ -940,6 +940,20 @@ class ModState(unittest.TestCase):
         self.assertLessEqual(sum('was number 110' in x for x in out), 3)
         self.assertNotIn('go back to not found', '\n'.join(out))
 
+    def test_sites_after_a_return_to_the_title_that_reads_the_slots_only_before_its_first_file(self):
+        # the save's own bytes come back with the return: moved at the title, before the world loads, and not in the world
+        self.site_mods('shoal')
+        raw = ['newgame', 'site 5 1 0 0', 'site 110 1 0 0']
+        self.run_script(*raw, *self.save())
+        self.enable('cove', 'shoal')
+        boot = [*raw, 'title', 'read gamedata01', 'time 1000', 'present 5', 'world', 'present 5']
+        for travel in (['time 1500', 'present 600'], []):
+            for played in ([], ['site 111 5 0 0']):
+                out = self.run_script(*boot, *played, *travel, 'read gamedata02', 'read gamedata01', *raw, 'time 1000',
+                                      'present 5', 'title', 'present 5', 'sites', *raw, 'present 5', 'sites', 'world',
+                                      'present 600', 'sites', *raw, 'present 5', 'sites')
+                self.assertEqual(self.sites(out), ['111:1.0.0', '111:1.0.0', '111:1.0.0', '110:1.0.0'], (travel, played))
+
     def edit_state(self, old, new):
         p = self.working / 'mods' / 'state-gamedata01.json'   # where the game reads its save
         text = p.read_bytes().decode()
