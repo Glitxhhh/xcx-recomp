@@ -114,6 +114,24 @@ CPU_LEVELS = ('x86-64-v3', 'x86-64-v2')
 # name carries its source path by default; the base name alone keeps the names equal between the training build and a
 # build from another tree (a worktree, an install).
 PGO_NAMES = ['-mllvm', '-static-func-full-module-prefix=false']
+
+# CodeGenPrepare folds a field address such as &c->x[20] (the base register plus a displacement) into each load and
+# store only after scanning every user of the address, and gives up past 100 users. In a large lifted function the
+# address of a hot field, of a V register's slot in c->v or of the Cpu pointer itself has hundreds of users, so it
+# stays a value of its own, live across the function: a register while there is one, then a stack slot reloaded
+# before each access. A higher limit lets every access take the displacement form. The option is LLVM's own; a clang
+# that does not know it builds without it. (Based on TotK Recomp.)
+CGP_SCAN = ['-mllvm', '-cgp-max-address-users-to-scan=100000']
+
+
+def set_cgp_scan():
+    """Add CGP_SCAN to the generated code's flags when CLANG accepts it."""
+    r = subprocess.run([str(CLANG)] + CGP_SCAN + ['-x', 'c', '-S', '-o', os.devnull, '-'], input='',
+                       capture_output=True, text=True)
+    if r.returncode == 0:
+        GEN_FLAGS.extend(CGP_SCAN)
+    else:
+        print(f'build_game: {CLANG} does not take {" ".join(CGP_SCAN)}; generated code builds without it', flush=True)
 PGO_INPUT = None   # the .profdata of --pgo FILE: every compile depends on it, so a new profile rebuilds them
 
 
@@ -856,6 +874,7 @@ def main():
         if not tool.is_file():
             sys.exit(f'{tool} not found: install ' + ('MSYS2 UCRT64 clang, lld and ninja' if WIN else 'clang, lld and ninja')
                      + ' (docs/building.md)')
+    set_cgp_scan()
     if not (gen / 'layout.json').is_file():
         sys.exit(f'{gen / "layout.json"} not found: run the generator first')
 
