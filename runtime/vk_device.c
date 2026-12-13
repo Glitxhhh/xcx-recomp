@@ -406,6 +406,9 @@ static int create_device(void) {
     g_vk.min_imported_host_alignment = (uint32_t)emh.minImportedHostPointerAlignment;
     vk_caps_init(&g_vk);
 
+    int cache_mib = cfg_int("XCX_TEX_RELEASED_MIB");
+    g_vk.released_limit = cache_mib > 0 && cache_mib <= 65536 ? (uint64_t)cache_mib << 20 : 0;
+    if (g_vk.released_limit) rt_log("vk: released texture cache limit %d MiB", cache_mib);
     VmaAllocatorCreateInfo ai = {.physicalDevice = g_vk.phys, .device = g_vk.device, .instance = g_vk.instance,
                                  .vulkanApiVersion = VK_API_VERSION_1_3,
                                  .flags = (g_vk.has_buffer_device_address ? VMA_ALLOCATOR_CREATE_BUFFER_DEVICE_ADDRESS_BIT : 0) |

@@ -311,6 +311,9 @@
 # imported into Vulkan), mirror (pools used as buffers get a copy in video memory) or verify (mirror plus a check of
 # every copy; slow).
 # memory = auto
+# Cache up to this many MiB of released textures that can be reloaded from game memory (1 to 65536).
+# 0 removes this byte limit. The entry count and VRAM pressure checks still apply. Restart required.
+# tex_released_mib = 0
 # A new texture created over a live texture's memory starts with that content instead of empty.
 # tex_alias = 1
 # Host zstd decoder in place of the game's (0 = the game's), and a check that decodes every call both ways and logs
