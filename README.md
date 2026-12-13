@@ -25,6 +25,7 @@ Report problems as issues, following [CONTRIBUTING.md](CONTRIBUTING.md). Ideas a
 - In-game settings menu (F1) and performance overlay (F10)
 - HDR10 output with peak, game and HUD brightness settings
 - Keyboard, mouse and gamepad
+- Surround sound on 5.1 speaker systems
 
 ## Experimental source mods
 
@@ -55,6 +56,7 @@ Game settings explained: [Day and night](docs/day-and-night.md) (day length, daw
 Game settings explained: [Battle results](docs/battle-results.md) (the EXP, the Battle Spoils window and the notices at the end of a fight).
 Game settings explained: [Target lines](docs/target-lines.md) (an arc from each fighter to the one it is attacking).
 Sound settings explained: [Battle music](docs/battle-music.md) (the field's music through ordinary fights).
+Sound settings explained: [Surround sound](docs/surround-sound.md) (stereo or 5.1 speakers).
 
 Bug reports and crash reports carry the game state as ids and numbers, so it can be rebuilt: [Game state in the log](docs/state-log.md).
 
