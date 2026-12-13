@@ -68,6 +68,52 @@ static uint32_t side(uint32_t v, unsigned m) { return v >> m ? v >> m : 1; }
 static uint32_t rnd = 12345;
 static uint8_t next(void) { rnd = rnd * 1103515245u + 12345u; return (uint8_t)(rnd >> 16); }
 
+
+// A sheet of any layout, its blocks random (lin[m]: each mip's blocks, row by row, malloc'd): for the plain cell's
+// edges.
+static uint8_t *make_sheet(uint32_t w, uint32_t h, uint32_t cols, uint32_t rows, uint32_t cw, uint32_t ch,
+                           uint32_t mips, size_t *out_n, uint8_t **lin) {
+    nvn_texdesc t;
+    memset(&t, 0, sizeof t);
+    t.target = 1, t.format = 77, t.width = w, t.height = h, t.depth = 1, t.levels = mips;
+    nvn_texlayout L;
+    nvn_tex_layout(&t, &L);
+    uint32_t count = cols * rows, size = (uint32_t)((L.size + 0xfff) & ~0xfffull), sec = 0x214 + count * 0x1c;
+    size_t n = 0x1000 + size + 0x1000;
+    uint8_t *s = calloc(1, n);
+    memcpy(s, "LAHD", 4);
+    wr32(s + 0x24, sec);
+    wr32(s + 0x1e8, count);
+    wr32(s + 0x1f0, cols);
+    wr32(s + 0x1f4, rows);
+    wrf(s + 0x1f8, 1.0f / (float)cols);
+    wrf(s + 0x1fc, 1.0f / (float)rows);
+    wr32(s + 0x200, 0x2c);
+    for (uint32_t k = 0; k < count; k++) {
+        uint8_t *r = s + 0x214 + k * 0x1c;
+        wrf(r, 1), wrf(r + 4, 1);
+        wrf(r + 8, (float)((cw - 1) / (double)w));
+        wrf(r + 12, (float)((ch - 1) / (double)h));
+        wrf(r + 16, (float)(((k % cols) * cw + 0.5) / w));
+        wrf(r + 20, (float)(((k / cols) * ch + 0.5) / h));
+        uint16_t wh[2] = {(uint16_t)cw, (uint16_t)ch};
+        memcpy(r + 24, wh, 4);
+    }
+    wr32(s + sec, 0x18);
+    wr32(s + sec + 0x1c, 0x1000 - sec);
+    wr32(s + sec + 0x20, size + 0x1000);
+    for (unsigned m = 0; m < mips; m++) {
+        uint32_t mw = w >> m ? w >> m : 1, mh = h >> m ? h >> m : 1, rb = (mw + 3) / 4 * 16, br = (mh + 3) / 4;
+        lin[m] = malloc((size_t)rb * br);
+        for (size_t i = 0; i < (size_t)rb * br; i++) lin[m][i] = next();
+        nvn_swizzle(&t, m, 0, lin[m], rb, s + 0x1000);
+    }
+    uint32_t foot[9] = {size, 0x1000, w, h, 1, 1, 77, mips, 10001};
+    memcpy(s + n - 40, foot, 36);
+    memcpy(s + n - 4, "LBIM", 4);
+    *out_n = n;
+    return s;
+}
 int main(void) {
     // the sheet: header page, texture, footer page
     nvn_texdesc d = desc(SHEET_H);
@@ -210,6 +256,89 @@ int main(void) {
                 }
         }
         free(lin);
+    }
+    // a plain (solid) cell: cell 6 gets the plain block in every block of every mip where cells start on whole blocks
+    // (as a picture does), the pictures stay as they were
+    CollectSheetPic with[PICS + 1];
+    memcpy(with, pics, sizeof pics);
+    memset(&with[PICS], 0, sizeof with[PICS]);
+    with[PICS].cell = 6;
+    with[PICS].solid = 1;
+    size_t pn = 0;
+    uint8_t *pg = collect_sheet_grow(s, n, GROWN, with, PICS + 1, &pn);
+    if (!pg || pn != on) FAIL("the sheet with a plain cell");
+    for (unsigned m = 0; m < MIPS; m++) {
+        uint32_t rb = BLK(side(SHEET_W, m)) * 16, rows = BLK(side(GH, m));
+        uint8_t *a = malloc((size_t)rb * rows), *b = malloc((size_t)rb * rows);
+        nvn_deswizzle(&gd, m, 0, g + gi.base, a, rb);
+        nvn_deswizzle(&gd, m, 0, pg + gi.base, b, rb);
+        uint32_t by = ((6 / COLS) * CH >> m) / 4, bx = ((6 % COLS) * CW >> m) / 4;
+        uint32_t pw = (CW >> m) / 4, ph = (CH >> m) / 4;
+        int whole = !(CW % (4u << m)) && !(CH % (4u << m));
+        for (uint32_t y = 0; y < rows; y++)
+            for (uint32_t x = 0; x < rb / 16; x++) {
+                int in6 = whole && y >= by && y < by + ph && x >= bx && x < bx + pw;
+                const uint8_t *got = b + (size_t)y * rb + x * 16;
+                if (memcmp(got, in6 ? collect_sheet_plain : a + (size_t)y * rb + x * 16, 16))
+                    FAIL("mip %u: block %u,%u is not %s", m, x, y,
+                         in6 ? "the plain block" : "as without the plain cell");
+            }
+        free(a);
+        free(b);
+    }
+    free(pg);
+    // the banner plan: mod regions (24 and up) with a banner get 5, 6, ... in the order given, the others the plain
+    // cell after those; a region under 24 gets none, and with no mod region there is no plain cell (no sheet to grow)
+    {
+        int cell[8];
+        if (collect_banner_plan(NULL, NULL, 0, cell) != -1) FAIL("no regions: a plain cell");
+        static const uint32_t low[] = {20, 3};
+        static const int low_has[] = {1, 0};
+        if (collect_banner_plan(low, low_has, 2, cell) != -1 || cell[0] != -1 || cell[1] != -1)
+            FAIL("regions under 24 only: a plain cell or a banner cell");
+        static const uint32_t mix[] = {24, 30, 20, 31, 40};
+        static const int mix_has[] = {1, 0, 1, 1, 0};
+        int plain = collect_banner_plan(mix, mix_has, 5, cell);
+        if (plain != 7 || cell[0] != 5 || cell[1] != 7 || cell[2] != -1 || cell[3] != 6 || cell[4] != 7)
+            FAIL("plan: plain %d, cells %d %d %d %d %d", plain, cell[0], cell[1], cell[2], cell[3], cell[4]);
+        static const int none_has[] = {0, 0, 0, 0, 0};
+        plain = collect_banner_plan(mix, none_has, 5, cell);
+        if (plain != 5 || cell[0] != 5 || cell[1] != 5 || cell[2] != -1 || cell[4] != 5) FAIL("plan without banners");
+    }
+    // a plain cell whose edges fall inside blocks (one column of 16x12 cells: at mip 1 a cell is 6 pixels tall): like a
+    // picture it goes only into the mips where cells start on whole blocks; at the others the neighbor keeps its bytes
+    {
+        uint8_t *el[2];
+        size_t en = 0, eo = 0;
+        uint8_t *es = make_sheet(16, 24, 1, 2, 16, 12, 2, &en, el);
+        CollectSheetPic plain;
+        memset(&plain, 0, sizeof plain);
+        plain.cell = 1;   // pixel rows 12-23; at mip 1, rows 6-11: block row 1 (rows 4-7) is shared with cell 0
+        plain.solid = 1;
+        uint8_t *eg = collect_sheet_grow(es, en, 3, &plain, 1, &eo);
+        CollectSheetInfo ei;
+        if (!eg || collect_sheet_parse(eg, eo, &ei) || ei.h != 36) FAIL("the edge sheet doesn't grow");
+        nvn_texdesc ed;
+        memset(&ed, 0, sizeof ed);
+        ed.target = 1, ed.format = 77, ed.width = 16, ed.height = 36, ed.depth = 1, ed.levels = 2;
+        uint8_t m0[64 * 9], m1[32 * 5];
+        nvn_deswizzle(&ed, 0, 0, eg + ei.base, m0, 64);
+        nvn_deswizzle(&ed, 1, 0, eg + ei.base, m1, 32);
+        for (uint32_t y = 0; y < 9; y++)   // mip 0: block rows 3-5 are cell 1 (plain), 0-2 cell 0's as they were
+            for (uint32_t x = 0; x < 4; x++) {
+                const uint8_t *got = m0 + y * 64 + x * 16;
+                int bad = y >= 3 && y < 6 ? memcmp(got, collect_sheet_plain, 16)
+                                          : y < 3 && memcmp(got, el[0] + y * 64 + x * 16, 16);
+                if (bad)
+                    FAIL("edge sheet mip 0 block %u,%u", x, y);
+            }
+        for (uint32_t x = 0; x < 2; x++) {   // mip 1: cells don't start on whole blocks: nothing goes in
+            if (memcmp(m1 + 1 * 32 + x * 16, el[1] + 1 * 32 + x * 16, 16))
+                FAIL("edge sheet mip 1: a shared block was filled");
+            if (!memcmp(m1 + 2 * 32 + x * 16, collect_sheet_plain, 16))
+                FAIL("edge sheet mip 1: a block was filled where cells don't start on whole blocks");
+        }
+        free(eg), free(es), free(el[0]), free(el[1]);
     }
     printf("ok: %zu -> %zu bytes\n", n, on);
     return 0;

@@ -14,7 +14,8 @@
 Early development. New Game, cutscenes and gameplay run on Windows with sound, text and the menu, at 60 fps by
 default (30 to 360 in the settings; above 60 is experimental).
 
-Report problems as issues, following [CONTRIBUTING.md](CONTRIBUTING.md).
+Report problems as issues, following [CONTRIBUTING.md](CONTRIBUTING.md). Ideas and feature requests go to
+[Discussions > Ideas](https://github.com/jmars125/xcx-recomp/discussions/categories/ideas).
 
 ## Features
 
@@ -79,6 +80,7 @@ Bug reports and crash reports carry the game state as ids and numbers, so it can
 - [GJJS](https://github.com/GJJS): The performance overlay scale
 - [lcd1232](https://github.com/lcd1232): Russian text in the Linux setup
 - [tuwary](https://github.com/tuwary): An alpha-to-coverage fix for older AMD GPUs
+- [simonwjackson](https://github.com/simonwjackson): Linux builds from folders with special characters in their path
 
 Each setting in the F1 menu names who added it under its description; the Credits tab lists the people above, the authors whose mods the mod library lists, the projects below and the community cheat list's authors.
 

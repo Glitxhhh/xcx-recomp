@@ -65,6 +65,7 @@ import ctypes.wintypes as wt   # the job-object structures below; importing it w
 import hashlib
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -229,7 +230,10 @@ def flag_path(p):
 
 def cmd_arg(s):
     """s for a Ninja command line: Ninja-escaped, and quoted when it holds a space (a user or folder name), as clang and
-    lld split their Windows command line at unquoted spaces."""
+    lld split their Windows command line at unquoted spaces. Elsewhere Ninja runs the command with /bin/sh -c, which
+    expands $ and ` inside double quotes, so the argument is quoted for that shell (shlex.quote) instead."""
+    if not WIN:
+        return shlex.quote(s).replace('$', '$$')
     s = s.replace('$', '$$')
     return f'"{s}"' if ' ' in s else s
 
@@ -444,7 +448,11 @@ def ninja_file(gen, out, mods, pool_depth, skip=(), prebuilt=False, runtime_lib=
     exe = out / EXE
     if make_lib:
         exe = out / LIB_NAME
-        lines += ['', 'rule ar', f'  command = {cmd_arg(AR.as_posix())} rcs $out $in', '  description = AR $out', '', f'build {ninja_path(exe)}: ar ' + ' '.join(ninja_path(o) for o in every),
+        # A response file, as in the link rules: some 200 object paths, written in full when --out is outside the
+        # checkout, can pass Windows' 32K command line limit
+        lines += ['', 'rule ar', f'  command = {cmd_arg(AR.as_posix())} rcs $out @$out.rsp', '  rspfile = $out.rsp',
+                  '  rspfile_content = $in_newline', '  description = AR $out', '',
+                  f'build {ninja_path(exe)}: ar ' + ' '.join(ninja_path(o) for o in every),
                   'build objects: phony ' + ' '.join(ninja_path(o) for o in every), f'default {ninja_path(exe)}', '']
         return '\n'.join(lines), objs, exe
     rule = 'link'

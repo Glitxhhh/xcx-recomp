@@ -45,6 +45,7 @@ CREDIT_CONTRIBUTOR("s-ilent", "Anisotropic filtering")
 CREDIT_CONTRIBUTOR("GJJS", "The performance overlay scale")
 CREDIT_CONTRIBUTOR("lcd1232", "Russian text in the Linux setup")
 CREDIT_CONTRIBUTOR("tuwary", "An alpha-to-coverage fix for older AMD GPUs")
+CREDIT_CONTRIBUTOR("simonwjackson", "Linux builds from folders with special characters in their path")
 
 CREDIT_PROJECT("TotK Recomp", "Valiantsin Dzerakh")
 CREDIT_PROJECT("Ryujinx", "the Ryujinx team")

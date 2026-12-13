@@ -8,3 +8,4 @@ CFG_ROW("SIM_ONLINE", NULL, "1", "0|1", RESTART)   // the patch set's key; onlin
 CFG_CREDIT("SIM_ONLINE", NULL, "TechnoOerba", NULL)
 CFG_ROW("SIM_ACTIVITY", "game", "steady", "quiet|steady|lively", LIVE)   // sim_roster.c: how many squad mates are online
 CFG_CREDIT("SIM_ACTIVITY", NULL, "TechnoOerba", NULL)
+CFG_KEY("SQUAD_TASKS_PATCH")   // squad_local.c: the patch set's key, switched at the join and the leave

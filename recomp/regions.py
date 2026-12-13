@@ -240,7 +240,7 @@ SET_WORDS = {0x36cf40: 0xa9be7bfd, 0x36cf90: 0xa9be7bfd, 0x36cfe0: 0xa9be7bfd, 0
 # (region_collect_pane_ui2 / region_collect_pane_index). They sit here, not in recomp/mod_state.py with the other
 # collectible hooks, because this module is the one with call hooks; the region_ prefix is what makes the generator
 # include runtime/regions.h, where they are declared.
-COLLECT_GETTER = 0x3ddbcc   # the table getter the eight calls go to
+COLLECT_GETTER = 0x3ddbcc   # the table getter these calls (and the Collectopedia zoneID reads below) go to
 PANE_UI2_CALLS = (0x549f08, 0x591764, 0x591f40, 0x5934c8)     # x0 = the item table, w2 = the item row
 PANE_INDEX_CALLS = (0x549f1c, 0x591778, 0x591f54, 0x5934dc)   # x0 = the picture table, w2 = the UI2 value
 PANE_WORDS = {0x549f08: 0x97fa4f31, 0x549f1c: 0x97fa4f2c, 0x591764: 0x97f9311a, 0x591778: 0x97f93115,
@@ -260,6 +260,26 @@ BOOK_ZONE = 0x61a340
 BOOK_LABEL = 0x5dcf04
 BOOK_WORDS = {BOOK_LIST: 0xf947ead6, BOOK_MATCH: 0x529fffe8, BOOK_ZONE: 0x12001c08, BOOK_LABEL: 0x97fe096d,
               0x61a344: 0x7101e75f}   # cmp w26, #0x79 right after the zone
+
+# The Collectopedia (runtime/collect_regions.c, notes in its header): its page list is built from ITM_CollectList's
+# zoneID (main+0x78ef90, zones above 15 dropped, 16 at most), and every read of a zoneID column in the menu goes through
+# the table getter main+0x3ddbcc (COLLECT_GETTER). Those reads (the list build first) pass the value and the row through
+# region_collect_zone, which gives a mod region (24..255) a free page slot (8..12; the menu has room for 10 pages). The
+# menu's five page entries (name string, picture index; pushed by hand in main+0x78f8a0) and the banner list's five names
+# (main+0x5d0d50..0x5d1104) get one more each per mod region page after the game's.
+COLLECT_LIST = 0x78ef90          # the page list build: stp x29, x30, [sp, #-0x40]!
+COLLECT_LIST_ZONE = 0x78f02c     # its zoneID read
+COLLECT_ZONE_CALLS = (0x792004, 0x792104, 0x792308, 0x792628, 0x792838, 0x7929fc, 0x792c1c,
+                      0x792e14)   # the menu's other zoneID reads (cells, percents, rewards; x1 = the "zoneID" string)
+COLLECT_BY_CATEGORY = 0x7929fc     # the By Category view's (main+0x792960) group count and fill: the game's pages only
+COLLECT_CATEGORY_FILL = 0x792c1c
+COLLECT_ENTRIES = 0x78fcdc       # add x21, x19, #0xda0: right after the fifth page entry (x19 = the menu)
+COLLECT_NAMES = 0x5d1108         # ldr x8, [x20, #0xe8]: right after the banner list's fifth name (x20 = the list)
+COLLECT_WORDS = {COLLECT_LIST: 0xa9bc7bfd, COLLECT_ENTRIES: 0x91368275, COLLECT_NAMES: 0xf9407688,
+                 COLLECT_LIST_ZONE: 0x97f13ae8, 0x792004: 0x97f12ef2, 0x792104: 0x97f12eb2, 0x792308: 0x97f12e31,
+                 0x792628: 0x97f12d69, 0x792838: 0x97f12ce5, 0x7929fc: 0x97f12c74, 0x792c1c: 0x97f12bec,
+                 0x792e14: 0x97f12b6e}
+
 WORDS = {SITE: 0x94000393,  # bl +0xe4c
          LAYER_LIST_END: 0xf9076a68,
          0x7fd1cc: 0xa9434ff4,     # ldp x20, x19, [sp, #0x30]
@@ -277,7 +297,7 @@ WORDS = {SITE: 0x94000393,  # bl +0xe4c
          0x855f3c: 0xb94ac108,     # ldr w8, [x8, #0xac0]
          0x85686c: 0xaa1f03e8, 0x855fd0: 0xaa1f03e8,   # mov x8, xzr
          **INTEL_WORDS, **SHORTCUT_WORDS, **BP_WORDS, **SLOT_WORDS, **INIT_WORDS,
-         **LOOP_WORDS, **RW_WORDS, **MI_WORDS, **SET_WORDS, **BOOK_WORDS, **PANE_WORDS}
+         **LOOP_WORDS, **RW_WORDS, **MI_WORDS, **SET_WORDS, **BOOK_WORDS, **PANE_WORDS, **COLLECT_WORDS}
 
 
 def verified(mod):
@@ -321,6 +341,8 @@ def entry(mod, address):
         return 'if (region_intel_row(c)) return;'
     if address - mod.base == INTEL_DTOR:
         return 'region_intel_free(c);'
+    if address - mod.base == COLLECT_LIST:
+        return 'region_collect_list_begin();'
     builder = FIELD_LAYERS.get(address - mod.base)
     return f'region_field_layers(c, {mod.base + builder:#x}ull);' if builder else None
 
@@ -411,6 +433,10 @@ def after(mod, address):
         return f'c->x[8] = region_reward_region(c->x[{reg}], c->x[8]);'
     if address - mod.base == LAYER_LIST_END:
         return 'region_layer_entries(c->x[19], c->x[0]);'
+    if address - mod.base == COLLECT_ENTRIES:
+        return 'region_collect_entries(c, c->x[19]);'
+    if address - mod.base == COLLECT_NAMES:
+        return 'region_collect_names(c, c->x[20]);'
     if address - mod.base != MINIMAP_LOAD:
         return None
     return 'c->x[13] = region_minimap_case(c->x[9], c->x[13]);'
@@ -418,6 +444,14 @@ def after(mod, address):
 
 def call(mod, address, target):
     """C for the BL at address (to target), or None to emit the plain call."""
+    if address - mod.base == COLLECT_LIST_ZONE or address - mod.base in COLLECT_ZONE_CALLS:
+        assert target == mod.base + COLLECT_GETTER
+        site = address - mod.base
+        listing = {COLLECT_LIST_ZONE: 1, COLLECT_BY_CATEGORY: 2, COLLECT_CATEGORY_FILL: 3}.get(site, 0)
+        # through c, not c->x[0] in this text: the register planner keeps x0 of some of these functions in a local and
+        # reloads it from c->x[0] right after the call, so the value must be in c->x[0] when the call returns. The
+        # getter's row argument (w2, the row id from 1) goes along: mod rows are told from the game's by it
+        return f'{{ uint64_t row_ = c->x[2]; f_{target:x}(c); region_collect_zone_call(c, {listing}, row_); }}'
     if address - mod.base in BP_FILL_CALLS:
         return f'{{ uint64_t panel_ = c->x[0]; f_{target:x}(c); region_bp_fill(c, panel_); }}'
     if address - mod.base in SET_CURRENT_CALLS:
