@@ -18,7 +18,8 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 from installer import fsr4up  # noqa: E402
 
-# tools/make_release_linux.py's work and download folders: the LLVM release, the sniper sysroot, the Vulkan headers
+# tools/make_release_linux.py's work and download folders: the LLVM release, the sniper sysroot, the Vulkan headers.
+# The two pinned inputs are not fetched by any tool: put them in RELEASE_DL by hand to run the real build.
 RELEASE_WORK = ROOT / 'toolchain' / 'release-work'
 RELEASE_DL = ROOT / 'toolchain' / 'release-dl'
 AMD_DLL = RELEASE_DL / 'amd_fidelityfx_upscaler_vk.dll'
@@ -174,7 +175,9 @@ class BuildFailureTest(unittest.TestCase):
 
 
 @unittest.skipUnless(all(p.exists() for p in (AMD_DLL, ARCHIVE, CXX, SYSROOT, VK_INCLUDE)),
-                     'the release toolchain (tools/make_release_linux.py --fsr4-lib) or the pinned inputs are absent')
+                     "the release toolchain (toolchain/release-work: tools/make_release_linux.py makes it) or "
+                     "the pinned inputs are absent (toolchain/release-dl: AMD's upscaler DLL, installer/steps.py "
+                     "FFX_PINS, and fsr4up-vk's archive, installer/fsr4up.py FSR4UP_URL, named as fetched)")
 class RealBuildTest(unittest.TestCase):
     def test_build_exports_the_ffx_api_and_needs_glibc_alone(self):
         self.check_build(CXX, SYSROOT, VK_INCLUDE, Path(sys.executable))
