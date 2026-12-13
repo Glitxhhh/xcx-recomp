@@ -35,6 +35,11 @@ In a crowded fight it's hard to tell who's attacking whom. Target lines draw an 
 colored by side, so you can follow the whole fight at a glance. It's off by default: turn it on in the F1 menu's Game
 tab.
 
+### [Every hairstyle in the character creator](character-creator.md) *(coming soon)*
+
+Pick from all 122 hairstyles on any face, for either gender. The original game gives each face its own short list; this
+opens the whole set, and a cut made for the other gender is fitted to your character's head.
+
 ## Settings
 
 Each page covers one group of settings in the F1 menu: what each option does and its `xcx.ini` key.
@@ -120,7 +125,6 @@ These pages cover experimental features and features in development builds only,
 
 | Page | What it covers |
 |---|---|
-| [Every hairstyle in the character creator](character-creator.md) | every hairstyle on every face (development builds) |
 | [Beards in the character creator](character-creator-beards.md) | Mustache and Beard rows, with the [facial hair mod](facial-hair-mod.md) (development builds) |
 | [Name entry](naming-and-controller-keyboard.md) | typing your character's name with a keyboard or a controller |
 | [HUD button styles](input-glyph-styles.md) | button icons that match your controller ([review guide](input-glyph-review.md), [coverage](prompt-coverage.md)) |
