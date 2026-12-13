@@ -925,7 +925,7 @@ static void tab_game(float scale) {
     opt_group(UI_MENU_LANG_GROUP);
     row_game_lang();
     static const UiTextId langs[] = {UI_MENU_MENU_LANG_AUTO, UI_MENU_LANGNAME_EN, UI_MENU_LANGNAME_RU,
-                                     UI_MENU_LANGNAME_ZH_HANS};
+                                     UI_MENU_LANGNAME_ZH_HANS, UI_MENU_LANGNAME_FR, UI_MENU_LANGNAME_IT, UI_MENU_LANGNAME_ES};
     opt_choice("XCX_MENU_LANG", UI_MENU_MENU_LANG, langs, sizeof langs / sizeof *langs, UI_MENU_MENU_LANG_DESC);
     opt_group(UI_MENU_DAY_NIGHT_GROUP);   // the in-game clock and its light: Day length, Dawn and dusk, Night darkness
     row_day_length();
