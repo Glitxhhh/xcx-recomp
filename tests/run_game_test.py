@@ -159,6 +159,26 @@ class KeepSave(unittest.TestCase):
         self.assertEqual(json.loads((self.saves / 'st.json').read_text(encoding='utf-8')), {'exe': 'e1', 'key': 'k1'})
         self.assertFalse(rg.new_save('st').exists())
 
+    def test_save_name_from_the_account(self):
+        prof = Path(self.tmp.name) / 'acct'
+        prof.mkdir()
+        (prof / 'account.uid').write_bytes(bytes.fromhex('557e6fe1e8b6197baef00ff8ca5f34c7'))
+        self.assertEqual(rg.account_save_name(prof), 'c7345fcaf80ff0ae7b19b6e8e16f7e55')
+
+    def test_a_state_goes_into_a_profile_that_never_saved(self):
+        src = Path(self.tmp.name) / 'nosave'
+        src.mkdir()
+        (src / 'account.uid').write_bytes(bytes(range(16)))
+        (self.saves / 'st').mkdir(parents=True)
+        (self.saves / 'st' / 'slot.bin').write_bytes(b'kept')
+        rg.profile_copy(self.prof, 'st', src)
+        users = list((self.prof / 'save').iterdir())
+        self.assertEqual([u.name for u in users], [rg.account_save_name(src)])
+        (src / 'save-tx' / 'new').mkdir(parents=True)
+        rg.profile_copy(self.prof, 'st', src)
+        self.assertFalse((self.prof / 'save-tx').exists())
+        self.assertEqual((users[0] / 'slot.bin').read_bytes(), b'kept')
+
     def test_each_run_keeps_into_its_own_folder(self):
         self.assertIn(str(os.getpid()), rg.new_save('st').name)
 
