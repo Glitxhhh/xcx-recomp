@@ -74,8 +74,8 @@ typedef u128 __attribute__((aligned(1), may_alias)) u128u;
 #define VHI64(n) VLANE(n, vu64, 1)
 // the generated syncs: copy a local register in from c->v, out to c->v, out only if it may be dirty (the mask folds
 // to a constant on most paths, and a clean register's store then disappears)
-#define VSYNC_IN(r) (*(vu64 *)&vr[r] = *(vu64 *)&c->v[r])
-#define VSYNC_OUT(r) (*(vu64 *)&c->v[r] = *(vu64 *)&vr[r])
+#define VSYNC_IN(r) (*(vu64 *)&vr[r] = *(vu64 *)&((u128 *)(vb_ - 128))[r])
+#define VSYNC_OUT(r) (*(vu64 *)&((u128 *)(vb_ - 128))[r] = *(vu64 *)&vr[r])
 #define VSYNC_OUT_D(r) do { if (!__builtin_constant_p(*vdp >> (r) & 1) || (*vdp >> (r) & 1)) VSYNC_OUT(r); } while (0)
 #else
 #define VCTX Cpu *c

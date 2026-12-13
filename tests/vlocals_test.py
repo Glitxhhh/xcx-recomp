@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / 'recomp'))
 import vlocals  # noqa: E402
 
-HEAD = 'void f_7000001000(Cpu *c) {'
+HEAD = 'void f_7000001000(Cpu *c_) { Cpu *const c = rt_cpu_rebase(c_);'
 
 
 def rw(body, k=vlocals.LOCALS):
@@ -120,7 +120,7 @@ class Rewrite(unittest.TestCase):
         self.assertEqual(mask(out), 0)
 
     def test_three_functions(self):
-        text = ''.join(f'void f_70000010{i}0(Cpu *c) {{\n    c->v[{i}] = c->v[{i}];'
+        text = ''.join(f'void f_70000010{i}0(Cpu *c_) {{ Cpu *const c = rt_cpu_rebase(c_);\n    c->v[{i}] = c->v[{i}];'
                        f'\n    return;\n}}\n' for i in range(3))
         stats = Counter()
         out = vlocals.rewrite(text, vlocals.LOCALS, stats)
