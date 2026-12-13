@@ -1,4 +1,4 @@
-// Host check of runtime/clipboard_text.c (the clipboard text of the menu's own text entry): the paste is cut at the size
+// Host check of runtime/clipboard_text_sdl.c (the clipboard text of the menu's own text entry): the paste is cut at the size
 // and after a whole character, the returned string stays valid until the next call, an empty or unreadable clipboard
 // gives "", a platform that reports a length past its buffer is still bounded, and a set reaches the platform. The platform is a
 // fake with a clipboard buffer. Run by tests/clipboard_text_test.py. No game files.
@@ -6,7 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "../runtime/clipboard_text.c"
+#include "../runtime/clipboard_text_sdl.c"
 
 static int fails;
 #define CHECK(c) do { if (!(c)) { printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); fails++; } } while (0)

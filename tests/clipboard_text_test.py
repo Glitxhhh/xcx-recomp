@@ -1,4 +1,4 @@
-"""runtime/clipboard_text.c through tests/clipboard_text_check.c: the clipboard text of the menu's own text entry is cut
+"""runtime/clipboard_text_sdl.c through tests/clipboard_text_check.c: the clipboard text of the menu's own text entry is cut
 at the size and after a whole character, the returned string stays valid until the next call, an empty or unreadable
 clipboard gives "", and a set reaches the platform. A fake platform; no game files, no SDL.
 
@@ -40,6 +40,13 @@ class ClipboardText(unittest.TestCase):
             r = subprocess.run([str(exe)], capture_output=True, text=True, env=env)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             print(opt, r.stdout.splitlines()[-1])
+
+    def test_plat_clipboard_get_stays_off_windows(self):
+        """plat_clipboard_get is gfx_window_sdl.c's only; tools/build_game.py leaves *_sdl.* out of a Windows build, so a
+        runtime file that uses it must be one (clipboard_text.c once was not, and the Windows runtime did not link)."""
+        for src in sorted((ROOT / 'runtime').glob('*.c')):
+            if 'plat_clipboard_get' in src.read_text(encoding='utf-8', errors='replace'):
+                self.assertTrue(src.stem.endswith('_sdl'), f'{src.name} uses plat_clipboard_get but is built on Windows')
 
 
 if __name__ == '__main__':
