@@ -1236,6 +1236,10 @@ static void tab_controls(float scale) {
     opt_slider("XCX_RUMBLE_CURVE", UI_MENU_RUMBLE_CURVE, 0.2f, 1.5f, UI_MENU_RUMBLE_CURVE_DESC, 0.05f, "%.2f");
     opt_toggle("XCX_RUMBLE_TRIGGERS", UI_MENU_RUMBLE_TRIGGERS, UI_MENU_RUMBLE_TRIGGERS_DESC);
     opt_slider("XCX_MOUSE_SENS", UI_MENU_MOUSE_SENS, 0, 10, UI_MENU_MOUSE_SENS_DESC, 0.1f, "%.1f");
+    static const char *const walk_values[] = {"none", "lalt", "rshift", "rctrl", "capslock"};
+    const char *walk_names[] = {menu_text(UI_MENU_OFF), "L Alt", "R Shift", "R Ctrl", "Caps Lock"};
+    opt_choice_list("XCX_WALK_KEY", UI_MENU_WALK_KEY, walk_values, walk_names, 5, UI_MENU_WALK_KEY_DESC);
+    opt_slider("XCX_WALK_SCALE", UI_MENU_WALK_SCALE, 0.2f, 0.9f, UI_MENU_WALK_SCALE_DESC, 0.01f, "%.2f");
     stick_rows(scale);
     binds_rows(scale);
     opt_end();

@@ -336,6 +336,23 @@ int probe_cfg(void) {
     dn[KEY_A] = 1;
     input_map_stick(dn, 0, st);
     CHECK(st[0] == -23170 && st[1] == 23170, "keys: W A is a diagonal on the unit circle");
+    input_walk_configure("lalt", 0.51);
+    dn[KEY_LALT] = dn[KEY_LEFT] = 1;
+    input_map_stick(dn, 0, st);
+    CHECK(st[0] == -11817 && st[1] == 11817, "walk: diagonal has the same movement scale");
+    input_map_stick(dn, 1, st);
+    CHECK(st[0] == -32767 && !st[1], "walk: camera stays at full speed");
+    dn[KEY_A] = dn[KEY_LEFT] = 0;
+    input_walk_configure("lalt", 0.25);
+    input_map_stick(dn, 0, st);
+    CHECK(!st[0] && st[1] == 8192, "walk: live scale change");
+    input_walk_configure("lalt", 1.5);
+    input_map_stick(dn, 0, st);
+    CHECK(st[1] == 16711, "walk: invalid scale uses the default");
+    dn[KEY_LALT] = 0;
+    input_map_stick(dn, 0, st);
+    CHECK(st[1] == 32767, "walk: releasing the modifier restores full movement");
+    input_walk_configure("none", 0.51);
     dn[KEY_W] = dn[KEY_A] = dn[KEY_S] = 1;
     dn[KEY_D] = 1;
     input_map_stick(dn, 0, st);
@@ -509,9 +526,9 @@ int probe_cfg(void) {
         int ok = 0;
         if (!m->values) ok = 1;
         else if (strstr(m->values, "..")) {
-            long lo = strtol(m->values, NULL, 10), hi = strtol(strstr(m->values, "..") + 2, NULL, 10);
+            double lo = strtod(m->values, NULL), hi = strtod(strstr(m->values, "..") + 2, NULL);
             double d = strtod(m->def, NULL);
-            ok = d >= (double)lo && d <= (double)hi;
+            ok = d >= lo && d <= hi;
         } else {
             size_t dl = strlen(m->def);
             for (const char *v = m->values; *v;) {
