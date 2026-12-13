@@ -361,6 +361,7 @@ class Check(Step):
 
         rep.progress('check', 'host', force=True)
         self.host(ctx)
+        self.ffx_gpu_added(ctx)
         rep.progress('check', 'verify', force=True)
         ctx.verify_kept('check')
         ncas = 0
@@ -382,6 +383,15 @@ class Check(Step):
         A game started after Check is not caught here; Prepare's own check and, on Windows, Compile's still stop it."""
         if any(ctx.runs.get(s.id) for s in ctx.steps if not s.always) and game_running(ctx.dest / GAME_EXE):
             raise InstallError('compile.exe_in_use', path=str(ctx.dest / GAME_EXE))
+
+    @staticmethod
+    def ffx_gpu_added(ctx):
+        """Plan Ffx again when its last run found no AMD GPU and the host probe (ctx.host) finds one now. Such a record
+        counts as current (Ffx.current), so a run with nothing else to do goes on while the game runs; the GPU is known
+        only here, after the plan, as the update's version is known only in versions."""
+        rec = ctx.record('ffx') or {}
+        if rec.get('skipped') == 'no_amd' and 'ffx' in ctx.runs and not ctx.runs['ffx'] and amd_gpu(ctx.host):
+            ctx.plan(ctx.forced | {'ffx'})
 
     def host(self, ctx):
         layout, work = ctx.layout, ctx.temp / 'check'
@@ -1378,9 +1388,9 @@ class Ffx(Step):
         return fingerprint('ffx-2', 'windows' if ffx_windows() else 'linux', gate, *pins)
 
     def current(self, ctx, record):
-        # A run skipped for want of an AMD GPU runs again: the GPU is known only once the check ran, after the plan,
-        # and a player may have added one since. Without one that run is a log line.
-        if record.get('failed') or record.get('skipped') or record.get('kept') is True:   # True: see key()
+        # A run skipped for want of an AMD GPU is current, as Dlss's: Check plans it again once the host probe finds
+        # one (Check.ffx_gpu_added)
+        if record.get('failed') or record.get('kept') is True:   # True: see key()
             return False
         return all((ctx.dest / n).is_file() for n in (*record.get('files', {}), *record.get('kept', ())))
 

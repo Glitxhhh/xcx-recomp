@@ -199,6 +199,23 @@ class RunnerTest(unittest.TestCase):
         self.assertEqual(e.exception.id, 'state.newer_format')
 
 
+class HostProbe(runner.Step):
+    """Check's part that Ffx depends on: the game check, the host probe's devices, the re-plan once the GPU is known
+    (installer/steps.py Check.run, Check.ffx_gpu_added) and the game check again on the final plan."""
+    id, always = 'check', True
+
+    def __init__(self, devices):
+        self.devices = devices
+
+    def run(self, ctx):
+        from installer.steps import Check
+        Check.game_closed(ctx)
+        ctx.host = {'devices': [{'name': n} for n in self.devices]}
+        Check.ffx_gpu_added(ctx)
+        Check.game_closed(ctx)
+        return {}
+
+
 class FfxTest(unittest.TestCase):
     """The FidelityFX step (installer/steps.py Ffx) with fake downloads: pins of small fake files, urlopen serving
     them, and on Linux a fake installer.fsr4up whose build writes a library. No network, no compiler."""
@@ -270,22 +287,32 @@ class FfxTest(unittest.TestCase):
         (out_dir / 'libfsr4.so').write_bytes(b'so:' + dll.read_bytes())
         return out_dir / 'libfsr4.so'
 
-    def run_ffx(self, windows=True, devices=('AMD Radeon RX 9070 XT',), **opts):
+    def run_ffx(self, windows=True, devices=('AMD Radeon RX 9070 XT',), game_running=False, **opts):
         layout = Layout(root=Path('.'), dev=True, release='1.0', python=Path('python'), tools=Path('tools'),
                         recomp=Path('recomp'), llvm=Path('llvm'), deps=Path('deps'), runtime=Path('rt'),
                         runtime_lib=Path('lib'), ninja=Path('ninja'), hactool=Path('hactool'), xlate=Path('xlate'))
         options = SimpleNamespace(**{'fsr4': True, **opts})
         out = io.StringIO()
         ctx = runner.Context(layout, self.dest, self.temp, Reporter(out=out), options, state=state.load(self.dest))
-        ctx.host = {'devices': [{'name': n} for n in devices]}
         self.fetched.clear()
-        with self.mock.patch.object(self.steps, 'ffx_windows', lambda: windows):
-            result = runner.run_steps([self.steps.Ffx()], ctx)
+        with self.mock.patch.object(self.steps, 'ffx_windows', lambda: windows), \
+                self.mock.patch.object(self.steps, 'game_running', lambda exe: game_running):
+            result = runner.run_steps([HostProbe(devices), self.steps.Ffx()], ctx)
         events = [json.loads(line) for line in out.getvalue().splitlines()]
         rec = state.load(self.dest)['steps'].get('ffx', {})
         warnings = [e['id'] for e in events if e['type'] == 'warning']
-        ran = any(e['type'] == 'step' and e['state'] == 'started' for e in events)
-        return SimpleNamespace(result=result, rec=rec, warnings=warnings, ran=ran)
+        errors = [e['id'] for e in events if e['type'] == 'error']
+        ran = any(e['type'] == 'step' and e['step'] == 'ffx' and e['state'] == 'started' for e in events)
+        return SimpleNamespace(result=result, rec=rec, warnings=warnings, errors=errors, ran=ran)
+
+    def test_no_amd_gpu_is_current_and_lets_a_run_go_on_while_the_game_runs(self):
+        nvidia = ('NVIDIA GeForce RTX 4090',)
+        r = self.run_ffx(windows=False, devices=nvidia)
+        self.assertEqual(r.rec.get('skipped'), 'no_amd')
+        r = self.run_ffx(windows=False, devices=nvidia, game_running=True)
+        self.assertEqual((r.result, r.errors, r.ran), ('ok', [], False))
+        r = self.run_ffx(windows=False, game_running=True)   # an AMD GPU now: there is something to do
+        self.assertEqual((r.result, r.errors), ('failed', ['compile.exe_in_use']))
 
     def test_windows_downloads_both_dlls_and_the_license_once(self):
         r = self.run_ffx()
