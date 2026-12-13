@@ -174,11 +174,12 @@ static void look(Walk *w) {
         snprintf(why, sizeof why, "a region set by number (gimmick/%u/); write \"set\": \"<name>\" on its region in "
                  "mod.json and put the set's files in romfs/gimmick/@<name>/", set);
         bad = 1;
-    } else if (in_named_set(key) && ends(key, ".gimk")) {
-        size_t n = strlen(key) - 5;
+    } else if (in_named_set(key) && (ends(key, ".gimk") || ends(key, ".gimk" FILE_PATCH_EXT))) {
+        int whole = ends(key, ".gimk");
+        size_t n = strlen(key) - (whole ? 5 : 5 + sizeof FILE_PATCH_EXT - 1);
         const char *slash = strrchr(key, '/');
-        snprintf(why, sizeof why, "a whole file in a region set; write its records as JSON in %.*s/",
-                 (int)(key + n - slash - 1), slash + 1);
+        snprintf(why, sizeof why, "%s in a region set; write its records as JSON in %.*s/",
+                 whole ? "a whole file" : "a patch of a placement file", (int)(key + n - slash - 1), slash + 1);
         bad = 1;
     } else if (table || records || paint || map || zones) {
         uint64_t size = 0;

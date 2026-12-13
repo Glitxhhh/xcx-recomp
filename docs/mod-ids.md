@@ -128,7 +128,8 @@ whose requirements aren't met says that, and its files aren't read.
 | the zone table (`gimmick/world_info.bin`), whole or patched, with more rows than the game's or a mod region's | the region's set ([regions.md](regions.md), "Region sets") |
 | an `FLD_RegionSet` table (`FLD_RegionSet<id>` or `FLD_RegionSet@region:<name>`), as JSON or in a whole copy | `"set": "<name>"` on the region ([regions.md](regions.md), "Region sets") |
 | a region set's folder by number, `gimmick/<number>/` from 20000 to 59999 | the set's files in `romfs/gimmick/@<name>/` |
-| a whole `.gimk` file in a region set's folder (`gimmick/@<set>/`) | its records as JSON ([placement-files.md](placement-files.md)) |
+| a whole `.gimk` file, or its `.xpatch`, in a region set's folder (`gimmick/@<set>/`) | its records as JSON ([placement-files.md](placement-files.md)) |
+| a set's item list named by its number (`Litemlist20005`) | `"table": "Litemlist@set:<name>"` |
 
 Numbers of things the game has are fine everywhere: rows edited by `"$id"` or left out of a whole copy, the game's
 regions, zones (their `gimmick/<zone>/` folders are below 20000), enemies, flags and items, a raster or zone table that

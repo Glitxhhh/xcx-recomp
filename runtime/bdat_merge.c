@@ -3449,6 +3449,17 @@ static const char *numbered_table(uint32_t name) {
 #define STRICT_SET_TABLE                                                                                               \
     "a region set by number (FLD_RegionSet); write \"set\": \"<name>\" on its region in mod.json and put the set's "   \
     "files in romfs/gimmick/@<name>/"
+// A set's item list by its number (Litemlist20005): a set's number is the one it was handed (MOD_SET_FIRST to
+// MOD_SET_LAST in mod_ids.h), which another start or mod may give another set. Told by the spelled name.
+static int set_list_by_number(const char *s, size_t n) {
+    if (n != 14 || memcmp(s, "Litemlist", 9)) return 0;
+    uint32_t v = 0;
+    for (size_t i = 9; i < n; i++) {
+        if (s[i] < '0' || s[i] > '9') return 0;
+        v = v * 10 + (uint32_t)(s[i] - '0');
+    }
+    return v >= 20000 && v <= 59999;
+}
 static int set_table_name(uint32_t name) {
     for (uint32_t id = 0; id <= 255; id++)
         if (name_with(REGION_TABLES[NUM_OF(REGION_TABLES) - 1], id) == name) return 1;
@@ -3524,6 +3535,11 @@ static int strict_json_table(Strict *s, const char *key, const char *stem, const
     } else {
         name = tn ? hashname(tn->s, tn->len) : hashname(stem, strlen(stem));
         const char *region = tn ? numbered_table(name) : NULL;
+        if (tn ? set_list_by_number(tn->s, tn->len) : set_list_by_number(stem, strlen(stem))) {
+            snprintf(s->why, s->cap,
+                     "its table is named by a region set's number; write \"table\": \"Litemlist@set:<name>\"");
+            return 1;
+        }
         if (region) {
             snprintf(s->why, s->cap, "its table is named by a region's number; write \"table\": \"%s@region:<name>\"", region);
             return 1;

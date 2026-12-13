@@ -327,6 +327,16 @@ class ModStrict(unittest.TestCase):
         self.refused_with({'gimmick/@ashen/arrangement_itempopdata.gimk': b'SPT '},
                           'romfs/gimmick/@ashen/arrangement_itempopdata.gimk: a whole file in a region set; write its '
                           'records as JSON in arrangement_itempopdata/', manifest=json.dumps(manifest))
+        self.refused_with({'gimmick/@ashen/arrangement_itempopdata.gimk.xpatch': b'XPAT'},
+                          'romfs/gimmick/@ashen/arrangement_itempopdata.gimk.xpatch: a patch of a placement file in a '
+                          'region set; write its records as JSON in arrangement_itempopdata/',
+                          manifest=json.dumps(manifest))
+        # its list by the number the set was handed: another start or mod may give that number another set
+        by_number = 'its table is named by a region set\'s number; write "table": "Litemlist@set:<name>"'
+        self.refused_with({'bdat/common/x.json': dict(lists, table='Litemlist20005')},
+                          'romfs/bdat/common/x.json: ' + by_number, manifest=json.dumps(manifest))
+        self.refused_with({'bdat/common/Litemlist20005.json': {k: v for k, v in lists.items() if k != 'table'}},
+                          'romfs/bdat/common/Litemlist20005.json: ' + by_number, manifest=json.dumps(manifest))
 
     # ---- the other files
 
