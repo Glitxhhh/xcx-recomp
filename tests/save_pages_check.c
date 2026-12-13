@@ -16,7 +16,9 @@ void rt_log(const char *fmt, ...) { (void)fmt; }
 static char file_text[2048];
 int fs_host_profile_file(const char *name, char *out, size_t cap) { return snprintf(out, cap, "/profile/%s", name) < (int)cap; }
 static int file_exists;   // plat_file_exists answers this; plat_file_read never gives a file
+static int64_t file_size;   // plat_file_size answers this: -1 missing, 0 empty, above 0 has text
 int plat_file_exists(const char *path) { (void)path; return file_exists; }
+int64_t plat_file_size(const char *path) { (void)path; return file_size; }
 uint8_t *plat_file_read(const char *path, uint64_t *size) { (void)path, (void)size; return NULL; }
 int plat_file_write_atomic(const char *path, const void *data, size_t n) {
     (void)path;
@@ -182,17 +184,28 @@ int main(void) {
         save_pages_remember();
     }
 
-    // a file that exists but cannot be read is not taken as read, and nothing is written until it has been
+    // a file with text in it that cannot be read is not taken as read, and nothing is written until it has been
     {
         file_exists = 1;
+        file_size = 40;
         names_loaded = 0;
         file_text[0] = 0;
         save_pages_set_name(1, "Kept");
         names_save();
         CHECK(!names_loaded && !file_text[0], "an unreadable file is not written over: loaded %d text '%s'", names_loaded, file_text);
         file_exists = 0;
+        file_size = -1;
         names_save();
         CHECK(names_loaded && strstr(file_text, "Kept"), "a missing file counts as read, and then the names are written: '%s'", file_text);
+        // an empty file (the game writes one itself with no names and both kept pages at 1) counts as read too
+        file_exists = 1;
+        file_size = 0;
+        names_loaded = 0;
+        file_text[0] = 0;
+        names_save();
+        CHECK(names_loaded && strstr(file_text, "Kept"), "an empty file counts as read, and then the names are written: '%s'", file_text);
+        file_exists = 0;
+        file_size = -1;
         save_pages_set_name(1, "");
     }
 

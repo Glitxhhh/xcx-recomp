@@ -116,9 +116,11 @@ static void names_load(void) {
     if (!fs_host_profile_file(NAMES_FILE, path, sizeof path)) return;   // storage not up yet: try again later
     uint64_t size;
     uint8_t *data = plat_file_exists(path) ? plat_file_read(path, &size) : NULL;
-    // A file that exists but cannot be read now (another program has it locked) is tried again later; the names are
-    // not written before it has been read, so they are not lost. Only a file that does not exist counts as read.
-    if (!data && plat_file_exists(path)) return;
+    // A file with something in it that cannot be read now (another program has it locked) is tried again later; the
+    // names are not written before it has been read, so they are not lost. A missing file and an empty one count as
+    // read: plat_file_read gives NULL for an empty file too, and the game writes one itself when there are no names
+    // and both kept pages are 1.
+    if (!data && plat_file_size(path) > 0) return;
     names_loaded = 1;
     if (!data) return;
     save_pages_names_parse((const char *)data);
