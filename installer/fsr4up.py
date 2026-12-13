@@ -171,12 +171,15 @@ def build(dll, src_archive, work, out_dir, *, cxx, sysroot, vk_include, python, 
          '-ffp-contract=off', '-Wno-deprecated-declarations', '-Wno-unknown-pragmas', '-I', vk_include,
          '-I', src / 'third_party' / 'amd-fidelityfx-api', '-I', gen, '-c', src / 'src' / 'fsr4up.cpp',
          '-o', obj / 'fsr4up.o'], log, cwd=work)
-    run([cxx, *target, '-fPIC', f'-Wa,-I{gen}', '-c', src / 'src' / 'assets.S', '-o', obj / 'assets.o'], log, cwd=work)
+    # A path never goes into a -Wa, or -Wl, argument: clang splits those at commas, and the work folder is inside the
+    # install folder, whose path may hold one. -Xassembler and -Xlinker pass an argument whole.
+    run([cxx, *target, '-fPIC', '-Xassembler', f'-I{gen}', '-c', src / 'src' / 'assets.S', '-o', obj / 'assets.o'],
+        log, cwd=work)
     # The five FFX entry points and nothing else: libstdc++'s headers give some template instances default visibility
     (obj / 'exports.map').write_text('{ global: %s; local: *; };\n' % '; '.join(sorted(FFX_EXPORTS)))
     so = obj / FSR4UP_SO
     run([cxx, *target, '-fuse-ld=lld', '-shared', '-static-libstdc++', '-static-libgcc', '-Wl,--exclude-libs,ALL',
-         f'-Wl,--version-script={obj / "exports.map"}', '-Wl,--no-undefined', '-Wl,-z,defs',
+         '-Xlinker', f'--version-script={obj / "exports.map"}', '-Wl,--no-undefined', '-Wl,-z,defs',
          obj / 'fsr4up.o', obj / 'assets.o', '-ldl', '-lm', '-o', so], log, cwd=work)
     strip = cxx.parent / 'llvm-strip'
     if strip.is_file():

@@ -144,6 +144,25 @@ class BuildFailureTest(unittest.TestCase):
         self.assertIn('not a 64-bit little-endian ELF', str(e.exception))
         self.assertFalse((self.tmp / 'out' / fsr4up.FSR4UP_SO).exists())
 
+    @unittest.skipIf(sys.platform == 'win32', 'a shell script stands in for clang++')
+    def test_no_path_in_a_comma_split_argument(self):
+        # clang splits -Wa, and -Wl, arguments at commas, and the work folder may be under an install path that holds
+        # one ("/run/media/deck/SD, 1TB/XCX"): every path must reach the tools whole
+        args = self.tmp / 'args'
+        cxx = self.fake_cxx(f'for a; do printf "%s\\n" "$a" >> "{args}"; done\n'
+                            'for a; do prev="$o"; o="$a"; [ "$prev" = -o ] && out="$a"; done\n'
+                            'printf "not an elf" > "$out"\n')
+        self.tmp = self.tmp / 'SD, 1TB'
+        self.tmp.mkdir()
+        with self.assertRaises(OSError) as e:   # the stand-in's output is no library; the arguments are what counts
+            self.build(cxx)
+        self.assertIn('not a 64-bit little-endian ELF', str(e.exception))
+        lines = args.read_text().splitlines()
+        self.assertIn('--version-script=' + str(self.tmp / 'work' / 'obj' / 'exports.map'), lines)
+        self.assertIn('-I' + str(self.tmp / 'work' / 'gen'), lines)
+        split = [a for a in lines if a.startswith(('-Wa,', '-Wl,', '-Wp,')) and ('/' in a or '\\' in a)]
+        self.assertEqual(split, [])
+
     def test_other_archive_is_refused(self):
         other = make_archive(self.tmp / 'other.tar.gz', [(f'{fsr4up.TOP}/x', b'y')])
         with self.assertRaises(OSError) as e:
@@ -160,6 +179,9 @@ class RealBuildTest(unittest.TestCase):
     def test_build_exports_the_ffx_api_and_needs_glibc_alone(self):
         self.check_build(CXX, SYSROOT, VK_INCLUDE, Path(sys.executable))
 
+    def test_build_under_a_folder_with_a_comma(self):   # the install folder may be "/run/media/deck/SD, 1TB/XCX"
+        self.check_build(CXX, SYSROOT, VK_INCLUDE, Path(sys.executable), folder='SD, 1TB')
+
     @unittest.skipUnless(os.environ.get('XCX_SETUP_RELEASE'),
                          'XCX_SETUP_RELEASE names no unpacked Linux setup release folder')
     def test_build_with_a_release_folders_tools(self):
@@ -169,8 +191,10 @@ class RealBuildTest(unittest.TestCase):
         lay = release_layout(Path(os.environ['XCX_SETUP_RELEASE']).resolve())
         self.check_build(lay.llvm / 'bin' / 'clang++', lay.sysroot, lay.deps / 'include', lay.python)
 
-    def check_build(self, cxx, sysroot, vk_include, python):
+    def check_build(self, cxx, sysroot, vk_include, python, folder=''):
         with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp) / folder
+            tmp.mkdir(exist_ok=True)
             lines = []
             so = fsr4up.build(AMD_DLL, ARCHIVE, Path(tmp) / 'work', Path(tmp) / 'out', cxx=cxx, sysroot=sysroot,
                               vk_include=vk_include, python=python, log=lines.append)
