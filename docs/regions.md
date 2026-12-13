@@ -103,7 +103,7 @@ which the objects' loading and lookups use in place of any row of the game's, an
   (`Litemlist1501`) and a row per label ([making-a-region-mod.md](making-a-region-mod.md), step 6, has one). A record
   with `zone` uses a row of that zone's list (`1501`: Primordia's).
 
-A mod without a `mod.json` may also number its set itself, as mods did before sets had names: a table
+A mod without a `mod.json` may also number its set itself, with an `FLD_RegionSet` table: a table
 `FLD_RegionSet<id>` of one row with the number in column 1 (an integer, 20000 to 59999), and the files in
 `romfs/gimmick/<number>/`, records as JSON or whole `.gimk` files, whose labels hold a zone number as they are. Two
 mods that pick the same number share the set, and their records for it are combined. A number with no mod's files in

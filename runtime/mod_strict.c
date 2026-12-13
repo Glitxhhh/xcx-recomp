@@ -22,7 +22,10 @@
 //   with one (bdat_strict_file), or a record of a location file with a label that is no location of the game's (in
 //   neither the game's file for its zone nor its location table).
 // What a number means in a model, a script or the map isn't known, so those files aren't looked at (map pieces hold no
-// region ids).
+// region ids). Two label gaps are accepted: a whole placement file of a game zone may add labels of its own (whole
+// placement files of the game's zones are allowed; the location's row is still checked), and a whole copy of the
+// table file may give a spare row of the game's a new key (its rows aren't compared by key). A set's item list named
+// by its hash, not spelled (Litemlist<number>), isn't told either.
 //
 // A mod without a mod.json is an older one: nothing here applies, and the merge has a caveat for the rows it adds.
 #include "mod_strict.h"
@@ -180,8 +183,7 @@ static void look(Walk *w) {
     const char *file;
     uint32_t set = mod_set_of_key(key, &file);   // the folder of a set by number, as the mod loader tells one
     if (set) {
-        snprintf(why, sizeof why, "a region set by number (gimmick/%u/); write \"set\": \"<name>\" on its region in "
-                 "mod.json and put the set's files in romfs/gimmick/@<name>/", set);
+        snprintf(why, sizeof why, "a region set by number (gimmick/%u/); " BDAT_STRICT_SET_FIX, set);
         bad = 1;
     } else if (in_named_set(key) && (ends(key, ".gimk") || ends(key, ".gimk" FILE_PATCH_EXT))) {
         int whole = ends(key, ".gimk");

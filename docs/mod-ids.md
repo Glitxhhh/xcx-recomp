@@ -189,7 +189,7 @@ whose requirements aren't met says that, and its files aren't read.
 | a region set's folder by number, `gimmick/<number>/` from 20000 to 59999 | the set's files in `romfs/gimmick/@<name>/` |
 | a whole `.gimk` file, or its `.xpatch`, in a region set's folder (`gimmick/@<set>/`) | its records as JSON ([placement-files.md](placement-files.md)) |
 | a set's item list named by its number (`Litemlist20005`) | `"table": "Litemlist@set:<name>"` |
-| a new location with its label written by hand: a row put on `FLD_Location` with `"$name"`, or with a key the game's table lacks, whose `ID` or `name` is not `"@label:"`; a record of `arrangement_locationdata` with a label that is no location of the game's (in neither the game's file for that zone nor its `FLD_Location`) | `"@label:<name>"` with the row declared in `mod.json`'s `rows` ("Labels of new locations") |
+| a new location with its label written by hand: a row put on `FLD_Location` with `"$name"`, or with a key the game's table lacks, whose `ID` or `name` is not `"@label:"`; a record of `arrangement_locationdata` with a label that is no location of the game's (in neither the game's file for that zone nor its `FLD_Location`) | for a row, `"$name": "<name>"` and `"@label:<name>"` as its `ID` and `name`; for a record, `"@label:<name>"`; the row declared in `mod.json`'s `rows` ("Labels of new locations") |
 
 Numbers of things the game has are fine everywhere: rows edited by `"$id"` or left out of a whole copy, the game's
 regions, zones (their `gimmick/<zone>/` folders are below 20000), enemies, flags and items, a raster or zone table that
@@ -299,7 +299,8 @@ Before anything is compared, in each mod's copy of each data table:
   a whole placement file of a game zone (an added enemy in a spawn group) that holds such a number keeps it, and the
   check for numbers doesn't look in them. The same holds for a label: a whole location file of a game zone with labels
   of its own is not looked at (the location's row in `FLD_Location` is), nor is a spare row of the game's location
-  table given another label in a whole copy.
+  table given another label in a whole copy. A set's item list is told by its spelled name (`Litemlist20005`), not by
+  its hash as a file name.
 - XCX Setup's Mods window doesn't make this check: it shows a mod left out for its numbers as on.
 - A flag or row number in a column the check doesn't list is not noticed ("Only names for what a mod adds").
 - A mod without a `mod.json` may still number its region sets (`FLD_RegionSet<id>`, a `gimmick/<number>/` folder,

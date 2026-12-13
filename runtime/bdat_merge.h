@@ -213,6 +213,9 @@ int bdat_rewrite_check(const uint8_t *data, size_t size);
 // The game's own copy of RomFS file key from its archive, unpacked (malloc'd, size in *n); NULL with the reason in
 // why, which starts with BDAT_GAME_NO when the archive has no such file. mount: the RomFS mount. For runtime/sim_text.c.
 #define BDAT_GAME_NO "the game has no "
+// What a mod with a mod.json writes in place of a region set by number (runtime/mod_strict.c, bdat_strict_file).
+#define BDAT_STRICT_SET_FIX                                                                                            \
+    "write \"set\": \"<name>\" on its region in mod.json and put the set's files in romfs/gimmick/@<name>/"
 uint8_t *bdat_game_copy(const char *mount, const char *key, size_t *n, char *why, size_t cap);
 
 // Whether a JSON table is a table of only some rows ({"patch": true, ...}; docs/bdat-merge.md). For the English

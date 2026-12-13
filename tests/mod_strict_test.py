@@ -45,6 +45,8 @@ def game():
 
 GAME_LABELS = [b'FLD_ZONE01_%02d' % r for r in range(1, 6)]
 LOC_FIX = 'write "@label:<name>" and declare the row of that name in mod.json\'s "rows"'
+ROW_FIX = ('give the row "$name": "<name>" and "@label:<name>" as its ID and name, and declare that name in mod.json\'s '
+           '"rows"')
 
 
 def text():
@@ -358,15 +360,15 @@ class ModStrict(unittest.TestCase):
         for row in ({'$name': 'loc/shore', 'ID': 'my_place', 'name': 'my_place'},
                     {'$name': 'loc/shore', 'ID': '@label:loc/shore', 'name': 'my_place'},
                     {'ID': 'my_place', 'name': 'my_place'}, {'ID': 'my_place'}):
-            self.refused_with({'bdat/common/FLD_Location.json': patch(row)}, table + '("my_place"); ' + LOC_FIX, rows)
+            self.refused_with({'bdat/common/FLD_Location.json': patch(row)}, table + '("my_place"); ' + ROW_FIX, rows)
         self.refused_with({'bdat/common/FLD_Location.json': patch({'$id': 2}, {'ID': 'FLD_ZONE01_03'},
                                                                   {'ID': '<12345678>', 'name': 'x'})},
-                          table.replace('row 0', 'row 2') + '("<12345678>"); ' + LOC_FIX, rows)
+                          table.replace('row 0', 'row 2') + '("<12345678>"); ' + ROW_FIX, rows)
         # the table named by its hash, and a key given as a number
         self.refused_with({'bdat/common/D12FB959.json': patch({'$name': 'loc/shore', 'ID': 'my_place'})},
-                          table.replace('FLD_Location', 'D12FB959') + '("my_place"); ' + LOC_FIX, rows)
+                          table.replace('FLD_Location', 'D12FB959') + '("my_place"); ' + ROW_FIX, rows)
         self.refused_with({'bdat/common/FLD_Location.json': patch({'ID': 0x12345678})},
-                          table[:-1] + '; ' + LOC_FIX, rows)
+                          table[:-1] + '; ' + ROW_FIX, rows)
         # a box with a label that is no location of the game's: in a zone, in a region set (the game has no file
         # there), and in a zone of the game's without a location file
         box = {'x': 1, 'y': 2, 'z': 3, 'size': [5, 5, 0], 'kind': 2, 'type': 5}
@@ -391,9 +393,9 @@ class ModStrict(unittest.TestCase):
         self.loads({path: {'records': []}}, rows)
         # a key of "@label:" with a name written by hand, and a label shown with its odd bytes as '?'
         self.refused_with({'bdat/common/FLD_Location.json': patch({'ID': '@label:loc/shore', 'name': 'my_place'})},
-                          table + '("my_place"); ' + LOC_FIX, rows)
+                          table + '("my_place"); ' + ROW_FIX, rows)
         self.refused_with({'bdat/common/FLD_Location.json': patch({'$name': 'loc/shore', 'ID': 'my\nplace\u00e9'})},
-                          table + '("my?place??"); ' + LOC_FIX, rows)
+                          table + '("my?place??"); ' + ROW_FIX, rows)
         # a box for a location of the game's outside its zone's file: in a set, and in another zone
         self.loads({'gimmick/@ashen/arrangement_locationdata/a.json': {'records': [dict(box, label='FLD_ZONE01_01')]},
                     'gimmick/1502/arrangement_locationdata/a.json': {'records': [dict(box, label='FLD_ZONE01_02')]}},

@@ -16,6 +16,7 @@
 //
 // Mod files come from anywhere, so every offset is checked before it is read.
 #include "bdat_merge.h"
+#include "mod_ids.h"
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -3508,11 +3509,9 @@ static const char *numbered_table(uint32_t name) {
     return NULL;
 }
 // FLD_RegionSet<id>, which numbers a region's set: a set is named in mod.json, its files in gimmick/@<set>/.
-#define STRICT_SET_TABLE                                                                                               \
-    "a region set by number (FLD_RegionSet); write \"set\": \"<name>\" on its region in mod.json and put the set's "   \
-    "files in romfs/gimmick/@<name>/"
-// A set's item list by its number (Litemlist20005): a set's number is the one it was handed (MOD_SET_FIRST to
-// MOD_SET_LAST in mod_ids.h), which another start or mod may give another set. Told by the spelled name.
+#define STRICT_SET_TABLE "a region set by number (FLD_RegionSet); " BDAT_STRICT_SET_FIX
+// A set's item list by its number (Litemlist20005): a set's number is one a mod picked or was handed (MOD_SET_FIRST to
+// MOD_SET_LAST), which another start or mod may give another set. Told by the spelled name (not by its hash).
 static int set_list_by_number(const char *s, size_t n) {
     if (n != 14 || memcmp(s, "Litemlist", 9)) return 0;
     uint32_t v = 0;
@@ -3520,7 +3519,7 @@ static int set_list_by_number(const char *s, size_t n) {
         if (s[i] < '0' || s[i] > '9') return 0;
         v = v * 10 + (uint32_t)(s[i] - '0');
     }
-    return v >= 20000 && v <= 59999;
+    return v >= MOD_SET_FIRST && v <= MOD_SET_LAST;
 }
 static int set_table_name(uint32_t name) {
     for (uint32_t id = 0; id <= 255; id++)
@@ -3586,6 +3585,19 @@ static uint32_t tab_cell_of(const void *row, uint32_t col) {
 // by hand may be another mod's too.
 #define STRICT_LABEL "a new location with its label written by hand"
 #define STRICT_LABEL_FIX "write \"@label:<name>\" and declare the row of that name in mod.json's \"rows\""
+#define STRICT_ROW_FIX                                                                                                 \
+    "give the row \"$name\": \"<name>\" and \"@label:<name>\" as its ID and name, and declare that name in "    \
+    "mod.json's \"rows\""
+
+// 1 when the location table of the game's table file file has a row with key k, 0 when not, -1 when it can't be told
+// now.
+static int game_location(Strict *s, const char *file, uint32_t k) {
+    const Tab *g = game_table(s, file, BDAT_LOCATIONS);
+    if (!g) return -1;
+    for (uint32_t i = 0; i < g->rc; i++)
+        if (key(g, i) == k) return 1;
+    return 0;
+}
 
 // Row r of a table of only some rows put on the location table (FLD_Location) of the game's table file file: 1 with
 // the line in s->why when it adds a location with a label written by hand. A row with "$id" edits a location; one with
@@ -3609,10 +3621,7 @@ static int strict_location(Strict *s, const char *file, const JNode *row, size_t
             if (kv->type == J_STR) k = hashname(kv->s, kv->len);
             else if (kv->type == J_NUM && kv->isint == 1 && kv->i >= 0 && kv->i <= 0xFFFFFFFFll) k = (uint32_t)kv->i;
             else return 0;   // the merge leaves it out
-            const Tab *g = game_table(s, file, BDAT_LOCATIONS);
-            if (!g) return 0;   // can't be told now
-            for (uint32_t i = 0; i < g->rc; i++)
-                if (key(g, i) == k) return 0;
+            if (game_location(s, file, k)) return 0;   // the game's location, or can't be told now
         }
     }
     if (hand->type == J_STR) {
@@ -3620,9 +3629,9 @@ static int strict_location(Strict *s, const char *file, const JNode *row, size_t
         size_t n = hand->len > 40 ? 40 : hand->len;
         for (size_t i = 0; i < n; i++) shown[i] = hand->s[i] >= 0x20 && hand->s[i] < 0x7F ? hand->s[i] : '?';
         shown[n] = 0;
-        snprintf(s->why, s->cap, "row %zu: " STRICT_LABEL " (\"%s\"); " STRICT_LABEL_FIX, r, shown);
+        snprintf(s->why, s->cap, "row %zu: " STRICT_LABEL " (\"%s\"); " STRICT_ROW_FIX, r, shown);
     } else
-        snprintf(s->why, s->cap, "row %zu: " STRICT_LABEL "; " STRICT_LABEL_FIX, r);
+        snprintf(s->why, s->cap, "row %zu: " STRICT_LABEL "; " STRICT_ROW_FIX, r);
     return 1;
 }
 
@@ -3733,15 +3742,7 @@ static int strict_whole_file(Strict *s, const char *key, const uint8_t *data, si
     return bad;
 }
 
-// 1 when the game's location table has a location with label as its key, 0 when not, -1 when it can't be told now.
-static int game_location(Strict *s, const char *label) {
-    const Tab *g = game_table(s, "bdat/common.bdat", BDAT_LOCATIONS);
-    if (!g) return -1;
-    uint32_t k = hashname(label, strlen(label));
-    for (uint32_t i = 0; i < g->rc; i++)
-        if (key(g, i) == k) return 1;
-    return 0;
-}
+
 
 // Records of a location file (gimmick/<zone or @set>/arrangement_locationdata/<any>.json): 1 with the line in s->why
 // for a label written by hand that is no location of the game's, which makes a new location: one the game's file for
@@ -3770,8 +3771,7 @@ static int strict_location_records(Strict *s, const char *key, const JNode *root
             // the game's label, or a file this can't read
             if (n && bdat_gimk_has_label(game, n, label) != 0) continue;
         }
-        int known = game_location(s, label);
-        if (known) continue;   // the game's location, or can't be told now
+        if (game_location(s, "bdat/common.bdat", hashname(label, strlen(label)))) continue;   // or can't be told now
         snprintf(s->why, s->cap, "record %zu: " STRICT_LABEL " (\"%s\"); " STRICT_LABEL_FIX, i + 1, label);
         return 1;
     }
