@@ -59,15 +59,32 @@ int mod_requires_unmet(const char *folder, char *why, size_t cap) {
     if (why && cap) snprintf(why, cap, "%s", unmet == 1 ? "globe" : "");
     return unmet;
 }
+// Numbers (runtime/mod_strict.c's mod_strict_refused) stand in: mod numbered has one; mod waits needs the game's tables
+// to tell, which are there once game_there is set.
+static int game_there, strict_asked, slow;   // slow: 1 takes a while over mod waits; 2 it is at it
+int mod_strict_refused(const char *folder, char *why, size_t cap, int *later) {
+    int bad = !strcmp(folder, "numbered") || (!strcmp(folder, "waits") && game_there);
+    strict_asked++;
+    if (slow && !strcmp(folder, "waits")) {
+        __atomic_store_n(&slow, 2, __ATOMIC_RELEASE);   // being looked at
+        plat_sleep_ms(200);
+    }
+    if (later) *later = !strcmp(folder, "waits") && !game_there;
+    if (why && cap) snprintf(why, cap, "%s", bad ? "mod.json: region \"isle\": leave \"id\" out" : "");
+    return bad;
+}
 // Placement files: combined (a made-up path) only for the location file, as if the others could not be; what the
 // combine was given is kept for the checks.
 static int whole_calls, whole_n, whole_full, whole_json;
+static char whole_key[200], whole_file[300];   // the key asked for, and the first JSON file given
 int bdat_merge_serve_whole(const char *mount, const char *key, const BdatModFiles *mods, int n, char *out,
                            size_t cap) {
     (void)mount;
     whole_calls++;
     whole_n = n;
     whole_full = whole_json = 0;
+    snprintf(whole_key, sizeof whole_key, "%s", key);
+    snprintf(whole_file, sizeof whole_file, "%s", n && mods[0].njson ? mods[0].json[0] : "");
     for (int k = 0; k < n; k++) {
         whole_full += mods[k].full != NULL;
         whole_json += mods[k].njson;
@@ -83,6 +100,14 @@ int mod_ids_moved(const char *mod, uint32_t kinds) {
     moved_asked = kinds;
     return moved_mod && !strcmp(mod, moved_mod) && (kinds >> BDAT_ID_REGION & 1u);
 }
+// Region sets by name: mods a and b both call one "ashen"; a's got 20000, b's 20001.
+int mod_ids_set_of(uint32_t number, char *folder, size_t fcap, char *name, size_t ncap) {
+    if (number != 20000 && number != 20001) return 0;
+    snprintf(folder, fcap, "%s", number == 20000 ? "a" : "b");
+    snprintf(name, ncap, "ashen");
+    return 1;
+}
+void mod_ids_sets_start(void) {}
 // No row waits for where its table ends here (runtime/mod_ids.c, mod_ids_rows_waiting): nothing is settled.
 int mod_ids_rows_waiting(const char *mod, uint32_t *tables, int cap) {
     (void)mod; (void)tables; (void)cap;
@@ -109,9 +134,11 @@ static int auto_on;
 int cfg_bool(const char *name) { return !strcmp(name, "XCX_BDAT_MERGE_AUTO") && auto_on; }
 void cfg_set(const char *name, const char *value) { (void)name; (void)value; }
 int cfg_save(void) { return 1; }
-const char *romfs_mount_name(void) { return "rom"; }
+static const char *mounted = "rom";   // "": the game has not mounted its RomFS yet
+const char *romfs_mount_name(void) { return mounted; }
 // simulated online's own text file (sim_text.c): not one this test looks up
 int sim_text_wanted(const char *key) { (void)key; return 0; }
+int sim_text_language(const char *key) { (void)key; return -1; }
 int sim_text_serve(const char *key, const char *mount, const char *base, char *out, size_t cap) {
     (void)key; (void)mount; (void)base; (void)out; (void)cap;
     return 0;
@@ -158,6 +185,11 @@ static void put(const char *rel, const char *text) {   // a file under the mods 
     plat_file_write_atomic(path, text, strlen(text));
 }
 
+static void reads_another_file(void *arg) {
+    char out[ROMFS_MOD_PATH_CAP];
+    (void)arg;
+    romfs_mod_file("rom:/f/nobodys.bin", out, sizeof out);
+}
 static void game_reads(void) {   // the game opening a file now and then: maybe_reload's 0.5 s check runs at once
     char out[ROMFS_MOD_PATH_CAP];
     __atomic_store_n(&next_check_ms, 0, __ATOMIC_RELAXED);
@@ -273,6 +305,25 @@ int main(void) {
     verify(got && !strcmp(out, "patched:a:gimmick/1503/arrangement_npcpopdata.gimk"),
            "a placement file no mod combines takes a mod's patch");
     // (this check's combine makes only location files: 1504's fails, as a real one can)
+    // region sets by name: each mod's gimmick/@ashen/ answers for the number its "ashen" was given, and only its own
+    got = romfs_mod_file("rom:/gimmick/20000/arrangement_locationdata.gimk", out, sizeof out);
+    verify(got && !strcmp(out, "combined/gimmick/20000/arrangement_locationdata.gimk") && whole_n == 1 &&
+               whole_json == 1 && !strcmp(whole_key, "gimmick/20000/arrangement_locationdata.gimk") &&
+               strstr(whole_file, "a/romfs/gimmick/@ashen/arrangement_locationdata/r.json"),
+           "a set's records are combined under its number");
+    got = romfs_mod_file("rom:/gimmick/20001/arrangement_locationdata.gimk", out, sizeof out);
+    verify(got && whole_n == 1 && strstr(whole_file, "b/romfs/gimmick/@ashen/arrangement_locationdata/r.json"),
+           "another mod's set of the same name is its own");
+    verify(romfs_mod_file("gimmick/20001/arrangement_tboxpopdata.gimk", NULL, 0) == 1 &&
+               romfs_mod_file("gimmick/20000/arrangement_tboxpopdata.gimk", NULL, 0) == 0,
+           "a file only one of the two sets has is only that one's");
+    got = romfs_mod_file("rom:/gimmick/20001/arrangement_tboxpopdata.gimk", out, sizeof out);
+    verify(got && strstr(out, "b/romfs/gimmick/@ashen/arrangement_tboxpopdata.gimk"), "a whole file of a set is served");
+    verify(romfs_mod_file("gimmick/20002/arrangement_tboxpopdata.gimk", NULL, 0) == 0 &&
+               romfs_mod_file("gimmick/30000/arrangement_tboxpopdata.gimk", NULL, 0) == 1,
+           "a number no name has is none, and a folder by number is served as before");
+    uint32_t sets[4];
+    verify(romfs_mods_set_folders(sets, 4) == 1 && sets[0] == 30000, "only folders by number count as numbers in use");
     got = romfs_mod_file("rom:/gimmick/1504/arrangement_itempopdata.gimk", out, sizeof out);
     verify(got && whole_n == 2 && strstr(out, "a/romfs/gimmick/1504/arrangement_itempopdata.gimk"),
            "two mods' whole copies go to the combine; when it fails, the top whole copy, not the patch beside it");
@@ -508,6 +559,49 @@ int main(void) {
     game_reads();
     snprintf(head, sizeof head, "chr/fc/fc111002.wimdo");
     verify(declines_key(head, 77) == (uint64_t)(uintptr_t)head, "the same mod without its manifest is served");
+
+    // a mod that numbers what it adds: left out the same way, with the file and the fix
+    put("romfs-enabled.txt", "numbered\na\n");
+    logged[0] = 0;
+    game_reads();
+    verify(!romfs_mod_file("rom:/f/numbered_only.bin", out, sizeof out), "a numbered mod's file is not served");
+    verify(romfs_mods_enabled(ids, ROMFS_MODS_MAX) == 1 && !strcmp(ids[0], "a"), "nor is the mod loaded");
+    verify(romfs_mods_priority(ids, ROMFS_MODS_MAX) == 2 && !strcmp(ids[0], "numbered"), "the list still holds it");
+    verify(romfs_mods_unmet("numbered", why, sizeof why) == ROMFS_MOD_NUMBERED && strstr(why, "leave \"id\" out"),
+           "the verdict with the fix");
+    verify(strstr(logged, "romfs mods: numbered left out: a mod names what it adds, and this one gives it a number: "
+                          "mod.json: region \"isle\": leave \"id\" out") != NULL, "and the log says it");
+    // a mod that needs something and has a number: what it needs is said, its files aren't looked at
+    globe_on = 0;
+    strict_asked = 0;
+    put("romfs-enabled.txt", "needy\n");
+    game_reads();
+    verify(romfs_mods_unmet("needy", why, sizeof why) == 1 && !strict_asked, "an unmet requirement comes first");
+    // a mod that can't be told yet is loaded until the game's files are there, and then looked at again, once
+    put("romfs-enabled.txt", "waits\na\n");
+    mounted = "";
+    game_reads();
+    verify(romfs_mods_enabled(ids, ROMFS_MODS_MAX) == 2, "before the game's files are mounted: not left out yet");
+    uint32_t before_mount = romfs_mods_generation();
+    game_reads();
+    verify(romfs_mods_generation() == before_mount, "and not looked at again while they aren't");
+    mounted = "rom";
+    game_there = 1;
+    {   // the first file read after that, whenever the list was last looked at (no wait for the next look)
+        __atomic_store_n(&next_check_ms, plat_now_ms() + 100000, __ATOMIC_RELAXED);
+        slow = 1;
+        PlatThread *first = plat_thread_new(reads_another_file, NULL, "reader");
+        for (int i = 0; i < 2000 && __atomic_load_n(&slow, __ATOMIC_ACQUIRE) != 2; i++) plat_sleep_ms(1);
+        verify(!romfs_mod_file("rom:/f/waits_only.bin", out, sizeof out),
+               "a read while another thread looks at the mod waits for the verdict");
+        plat_thread_join(first);
+        slow = 0;
+    }
+    verify(romfs_mods_enabled(ids, ROMFS_MODS_MAX) == 1 && romfs_mods_unmet("waits", NULL, 0) == ROMFS_MOD_NUMBERED,
+           "once they are, the mod is left out");
+    before_mount = romfs_mods_generation();
+    game_reads();
+    verify(romfs_mods_generation() == before_mount, "with the list unchanged, nothing is looked at again");
 
     if (!failures) printf("ok %d\n", checks);
     return failures;

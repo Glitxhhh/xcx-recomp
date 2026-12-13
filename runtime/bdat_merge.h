@@ -15,12 +15,13 @@ typedef struct {
 // files use (if any) and the one it was given. The merge puts the given numbers in before anything is compared:
 // '@kind:name' in a JSON table's integer cells and "table" name, the local number in the cells known to hold one of
 // that kind, and a region's FLD_FieldNameList row or a new row at the row id it was given.
-enum { BDAT_ID_REGION, BDAT_ID_FLAG, BDAT_ID_REWARD, BDAT_ID_ROW, BDAT_ID_SITE, BDAT_ID_KINDS };
+enum { BDAT_ID_REGION, BDAT_ID_FLAG, BDAT_ID_REWARD, BDAT_ID_ROW, BDAT_ID_SITE, BDAT_ID_SET, BDAT_ID_KINDS };
 #define BDAT_FIELD_NAMES 0x97991FA4u   // FLD_FieldNameList: a region's row is its id
 #define BDAT_VEIN 0xF63C8049u          // FnetVeinList: a FrontierNav site's row is its number
+#define BDAT_LOCATIONS 0xD12FB959u     // FLD_Location: a location's id is its row id, its key its label's hash
 // A kind's name, as mod.json, '@kind:name' cells, the records file and the lines say it ("?" for no kind).
 static inline const char *bdat_id_kind_name(int kind) {
-    static const char *const names[] = {"region", "flag", "reward", "row", "site"};
+    static const char *const names[] = {"region", "flag", "reward", "row", "site", "set"};
     _Static_assert(sizeof names / sizeof names[0] == BDAT_ID_KINDS, "a name for every BDAT_ID_ kind");
     return kind >= 0 && kind < BDAT_ID_KINDS ? names[kind] : "?";
 }
@@ -32,7 +33,26 @@ typedef struct {
     uint32_t table;         // BDAT_ID_ROW: the name hash of its table
     const uint32_t *refs;   // BDAT_ID_ROW: (table, column) name hash pairs whose cells hold its row id
     int nrefs;
+    char label[16];         // BDAT_ID_ROW of BDAT_LOCATIONS: the location's label (bdat_label_of); "" for other names
+    uint8_t label_taken;    // another location of an enabled mod has that label's key: every "@label:" of it is refused
 } BdatId;
+
+// 1 for a name ("@label:<name>") that stands for a location: a declared row of BDAT_LOCATIONS.
+static inline int bdat_is_location(int kind, uint32_t table) { return kind == BDAT_ID_ROW && table == BDAT_LOCATIONS; }
+
+// The label of the location mod names name (a row of BDAT_LOCATIONS in its mod.json), for "@label:<name>": "L_" and 13
+// characters (A-Z, 2-7) of the 64-bit FNV-1a hash of "<mod>/<name>", 15 in all: the game's own labels leave the last of
+// an entry's 16 bytes 0. Never changed: it is the same in every build, so nothing keeps it.
+static inline void bdat_label_of(const char *mod, const char *name, char out[16]) {
+    uint64_t h = 0xcbf29ce484222325ull;
+    const char *part[3] = {mod, "/", name};   // a mod id has no '/', so no two (mod, name) pairs read alike
+    for (int i = 0; i < 3; i++)
+        for (const char *s = part[i]; *s; s++) h = (h ^ (uint8_t)*s) * 0x100000001b3ull;
+    out[0] = 'L';
+    out[1] = '_';
+    for (int i = 14; i >= 2; i--, h >>= 5) out[i] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"[h & 31];
+    out[15] = 0;
+}
 
 typedef struct {
     const uint8_t *data;  // the whole file; NULL for a mod that has only JSON tables of it
@@ -42,6 +62,7 @@ typedef struct {
     int njson;
     const BdatId *ids;    // the numbers it was given; none: nothing is moved (its JSON names are then undeclared)
     int nids;
+    int loose;            // 1: the mod has no mod.json (a caveat says which rows it adds by number)
 } BdatInput;
 
 // A name as the game's tables and bdat-toolset write it: "<8 hex digits>" is the hash itself, anything else its
@@ -54,6 +75,32 @@ uint32_t bdat_merge_name_hash(const char *s, size_t n);
 // ends[t]; 0 when the game's copy has no such table. 0 when the game's copy can't be read.
 int bdat_merge_row_ends(const BdatInput *base, const BdatInput *mods, int n, const uint32_t *tables, int nt,
                         const uint8_t *counts, uint32_t *ends);
+
+// Region ids past the game's that the game's zone table (gimmick/world_info.bin) keys story versions of its zones by: a
+// mod region given one would load that version's placement files, so none is handed out.
+#define BDAT_REGION_RESERVED(v) ((v) == 80 || (v) == 90 || (v) == 100)
+// A region id only a region a mod adds can have: past the game's 24, within a byte, and none of those.
+static inline int bdat_region_is_new(int64_t v) { return v >= 24 && v <= 255 && !BDAT_REGION_RESERVED(v); }
+
+// The first number of the mods' ranges for the other kinds, as mod_ids.h and mod_state.h have them (asserted in
+// mod_ids.c: this file stands alone in its tests).
+#define BDAT_SITE_NEW 110
+#define BDAT_REWARD_NEW 0x8000
+#define BDAT_FLAG_NEW 0xC000
+#define BDAT_FLAG_NONE 0xFFFF
+
+// What a mod with a mod.json may not number (runtime/mod_strict.c; docs/mod-ids.md, "Only names for what a mod adds"), in
+// one of its files. key is the file's place in its romfs folder, in lower case but for a JSON table's name: a data
+// table (bdat/common.bdat), a JSON table (bdat/common/<table>.json), placement records
+// (gimmick/<zone>/arrangement_<x>/<any>.json) or a paint file (zone/zone0001/<any>.json). 1 when the file
+// says the number of something the mod adds, where and what to write instead in why; 0 when not, and for a file that
+// can't be read as its kind (the merge leaves it out with a line).
+// game gives the game's own copy of a data table file or a placement file, unpacked, kept until this returns (NULL:
+// can't be read now, and what only the game's file can tell is then let through; a size of 0: the game has no such
+// file). Asked only where a number or a label written by hand needs it: never for a mod that writes names alone.
+typedef const uint8_t *(*BdatGameFile)(void *ctx, const char *key, size_t *n);
+int bdat_strict_file(const char *key, const uint8_t *data, size_t size, BdatGameFile game, void *ctx, char *why,
+                     size_t cap);
 
 // For tests/bdat_merge_check.c: mod's entries of an ids file ({mod: [{kind, name, local, number, table, refs}]}, as
 // the check command line takes it) as one malloc'd block (free it); NULL when it has none or can't be read.
@@ -104,8 +151,9 @@ uint8_t *bdat_gimk_combine(const BdatInput *game, const BdatInput *mods, int n, 
 #define BDAT_GIMK_ZONE (1u << 12)
 #define BDAT_GIMK_NO_LIKE 0xFFFFFFFFu   // a spawn group's like when the JSON gives none
 #define BDAT_GIMK_WORDS 38   // a spawn group's 32-bit words (152 bytes)
-typedef struct {
+typedef struct {      // hashed whole for the cache's key (runtime/bdat_merge_serve.c): no pointers
     char label[17];   // a record by label; "" for a spawn group's point
+    uint8_t made;     // 1: label was made of a location's name ("@label:<name>"); 0: as the JSON gives it
     int index;        // the record of that label it changes, from 0; -1: every one
     int group;        // a spawn group's point: its group in BdatGimkEdits.grp; -1 otherwise
     uint32_t set;
@@ -132,8 +180,12 @@ typedef struct {
 } BdatGimkEdits;
 // The spawn groups (labels) of an enemy spawn file ('GMEP'); -1 when b is not one this reads.
 int bdat_gimk_group_count(const uint8_t *b, size_t n);
+// Whether placement file b, whose labels are names, has label (16 bytes at most): 1 or 0; -1 when b is not one this
+// reads or its labels are not names.
+int bdat_gimk_has_label(const uint8_t *b, size_t n, const char *label);
 // The records and groups of one such file added to *into (several files of one mod go into one); "@row:<name>" in an
-// enemy's row is the number ids gave that row (runtime/mod_ids.c). 0, or -1 with the reason in why (into unchanged).
+// enemy's row is the number ids gave that row (runtime/mod_ids.c), "@label:<name>" in a label the one ids give that
+// location. 0, or -1 with the reason in why (into unchanged).
 int bdat_gimk_records_json(const uint8_t *data, size_t n, const BdatId *ids, int nids, BdatGimkEdits *into, char *why,
                            size_t cap);
 void bdat_gimk_edits_free(BdatGimkEdits *e);
@@ -159,7 +211,11 @@ uint8_t *bdat_merge(const BdatInput *base, const BdatInput *mods, int n, size_t 
 int bdat_rewrite_check(const uint8_t *data, size_t size);
 
 // The game's own copy of RomFS file key from its archive, unpacked (malloc'd, size in *n); NULL with the reason in
-// why. mount: the RomFS mount. For runtime/sim_text.c.
+// why, which starts with BDAT_GAME_NO when the archive has no such file. mount: the RomFS mount. For runtime/sim_text.c.
+#define BDAT_GAME_NO "the game has no "
+// What a mod with a mod.json writes in place of a region set by number (runtime/mod_strict.c, bdat_strict_file).
+#define BDAT_STRICT_SET_FIX                                                                                            \
+    "write \"set\": \"<name>\" on its region in mod.json and put the set's files in romfs/gimmick/@<name>/"
 uint8_t *bdat_game_copy(const char *mount, const char *key, size_t *n, char *why, size_t cap);
 
 // Whether a JSON table is a table of only some rows ({"patch": true, ...}; docs/bdat-merge.md). For the English

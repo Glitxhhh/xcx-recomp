@@ -52,6 +52,20 @@ int main(void) {
     online_ext_session(0);
     CHECK(online_session() == SESSION_NONE && !online_ext_on());
 
+    // The generation moves when a session begins, not when it is told again or ends.
+    unsigned gen = online_ext_generation();
+    online_ext_session(1);
+    CHECK(online_ext_generation() == gen + 1);
+    online_ext_session(1);
+    online_ext_session(5);
+    CHECK(online_ext_generation() == gen + 1);
+    online_ext_session(0);
+    CHECK(online_ext_generation() == gen + 1);
+    online_ext_session(0);
+    online_ext_session(1);
+    CHECK(online_ext_generation() == gen + 2);
+    online_ext_session(0);
+
     // Hybrid: Quick Assignment's squad joined, then the add-on's session. Ours is reported first; the add-on's
     // still shows.
     join("check");

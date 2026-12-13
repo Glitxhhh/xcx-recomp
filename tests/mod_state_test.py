@@ -14,6 +14,8 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'tests'))
+from gimk_ref import label_of   # noqa: E402
 FLAG = 0xC000 + 1           # the first mod flag id used here
 REWARD = 0x8000 + 1         # a mod survey reward row's flag_index
 MAP_TRIES = 5               # sessions started per script when the harness can't map the guest addresses (run_script)
@@ -1132,6 +1134,59 @@ class ModState(unittest.TestCase):
         self.assertNotIn('moves from', '\n'.join(out))
         self.assertEqual(sorted(rec2), sorted(rec))
 
+    def test_region_sets_by_name(self):
+        # two mods with a set of one name get a number each, two regions of a mod that name one set share its number,
+        # and a game region a mod takes over may have one too
+        self.mod('north', {'id': 'north', 'regions': [{'name': 'isle', 'set': 'ashen'}, {'name': 'water', 'set': 'ashen'},
+                                                      {'name': 'bare'}, {'name': 'taken', 'id': 20, 'set': 'old'}]})
+        self.mod('south', {'id': 'south', 'regions': [{'name': 'isle', 'set': 'ashen'}]})
+        self.enable('north', 'south')
+        out, rec = self.handed('sets')
+        self.assertEqual([x for x in out if x.startswith('set ')],
+                         ['set north/isle ashen 20000 north/ashen', 'set north/water ashen 20000 north/ashen',
+                          'set north/bare - 0 -/-', 'set north/taken old 20001 north/old',
+                          'set south/isle ashen 20002 south/ashen'])
+        self.assertEqual(sorted(x for x in rec if x.startswith('set ')),
+                         ['set - 20000 north ashen', 'set - 20001 north old', 'set - 20002 south ashen'])
+        self.enable('south')                       # alone it keeps its number
+        out, _ = self.handed('sets')
+        self.assertIn('set south/isle ashen 20002 south/ashen', out)
+
+    def test_a_set_never_gets_a_number_a_mods_files_use(self):
+        # a mod whose files are in gimmick/20000/ (a set it numbered itself): no name gets 20000, and one recorded
+        # with it, from before that mod was on, gets another
+        self.mod('north', {'id': 'north', 'regions': [{'name': 'isle', 'set': 'ashen'}]})
+        self.enable('north')
+        out, rec = self.handed('sets')
+        self.assertIn('set - 20000 north ashen', rec)
+        out, rec = self.handed('setfolder 20000', 'setfolder 20001', 'sets')
+        self.assertIn('mod ids: north\'s set "ashen" gives up 20000', '\n'.join(out))
+        self.assertIn('set north/isle ashen 20002 north/ashen', out)
+        self.assertEqual([x for x in rec if x.startswith('set ')], ['set - 20002 north ashen'])
+
+    def test_a_set_keeps_its_number_and_owner_while_the_game_runs(self):
+        # mods turned on and off after the game read its tables: the sets it started with stay, whoever gets their
+        # numbers in the new hand-out, and a set that came later is the next start's
+        self.mod('north', {'id': 'north', 'regions': [{'name': 'isle', 'set': 'ashen'}, {'name': 'bare'}]})
+        self.mod('south', {'id': 'south', 'regions': [{'name': 'cove', 'set': 'ashen'}]})
+        self.enable('north')
+        out, rec = self.handed('start', 'setfolder 20000', 'enable south north', 'sets', 'keptsets', 'enable south',
+                               'keptsets')
+        self.assertIn('set south/cove ashen 20001 -/-', out)
+        self.assertIn('set north/isle ashen 20002 -/-', out)
+        kept = [x for x in out if x.startswith('kept ')]
+        self.assertEqual(kept, ['kept 24 ashen 20000 north/ashen'] * 2)
+        self.assertFalse([x for x in rec if ' 20000 ' in x and x.startswith('set ')])
+
+    def test_a_bad_set_name_is_left_out_and_the_region_kept(self):
+        for bad in ('Ashen', 'a/b', '', '@ashen', 'ashen.', 'ashen\0x', 20240, None, 'a' * 64):
+            self.mod('north', {'id': 'north', 'regions': [{'name': 'isle', 'set': bad}]})
+            self.enable('north')
+            out, rec = self.handed('sets')
+            self.assertIn('set north/isle - 0 -/-', out, bad)
+            self.assertIn('a region\'s "set" left out: not a set\'s name', '\n'.join(out), bad)
+            self.assertFalse([x for x in rec if x.startswith('set ')], bad)
+
     def test_a_damaged_records_file_is_kept_and_its_bad_lines_ignored(self):
         prof = Path(self.tmp.name) / 'profile'
         prof.mkdir(exist_ok=True)
@@ -1184,6 +1239,30 @@ class ModState(unittest.TestCase):
         self.assertEqual([x for x in out if x.startswith('place ')],
                          ['place 24 isle #24 - -', 'place 20 low cove before primordia', 'place 26 low isle after cove',
                           'place 25 low #25 - -', 'place 30 low cape after isle/isle'])
+
+    def test_the_labels_of_locations_and_two_with_one_key(self):
+        # "modb/loc/6931" and "moda/loc/101481" are two labels with one 32-bit key (found by search), which is all the
+        # game finds a location by: the lower mod's is refused, whichever it is, and nothing else is
+        rows = lambda *names: [{'table': 'FLD_Location', 'name': x, 'id': 467 + i} for i, x in enumerate(names)]
+        self.mod('moda', {'id': 'moda', 'rows': rows('loc/101481', 'loc/shore')})
+        self.mod('modb', {'id': 'modb', 'rows': rows('loc/6931', 'loc/shore')})
+        for order, left in ((('moda', 'modb'), 'modb'), (('modb', 'moda'), 'moda')):
+            self.enable('isle', *order)
+            out, _ = self.handed(f'get 1 {FLAG}', 'labels moda', 'labels modb')
+            text = '\n'.join(out)
+            self.assertEqual(text.count("can't be used: its key is that of"), 1)
+            self.assertIn('mod ids: %s: "@label:loc/%s" can\'t be used: its key is that of %s\'s'
+                          % (left, {'moda': 101481, 'modb': 6931}[left], order[0]), text)
+            got = [x.split() for x in out if x.startswith('label ')]
+            self.assertEqual(sorted(got), sorted([
+                ['label', 'loc/101481', 'L_FBN74TC3W6MPX', '1' if left == 'moda' else '0'],
+                ['label', 'loc/6931', 'L_GE2KZDJYN4LPC', '1' if left == 'modb' else '0'],
+                ['label', 'loc/shore', label_of('moda', 'loc/shore'), '0'],
+                ['label', 'loc/shore', label_of('modb', 'loc/shore'), '0']]))
+            self.assertIn('mod ids: moda: "@label:loc/shore" is ' + label_of('moda', 'loc/shore'), text)
+        self.enable('isle', 'modb')   # alone, each keeps its location
+        out, _ = self.handed(f'get 1 {FLAG}')
+        self.assertNotIn("can't be used", '\n'.join(out))
 
     def test_a_mods_folder_by_its_mod_json_id(self):
         # an id mod.json renames is found under its folder; the folder's own name, an unknown id and a mod that is off

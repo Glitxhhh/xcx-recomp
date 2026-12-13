@@ -159,6 +159,13 @@ uint32_t mem_unmap(uint64_t dst, uint64_t src, uint64_t n);                     
 uint32_t mem_query(uint64_t a, RtMemoryInfo *out);                              // 0x06
 uint32_t mem_map_physical(uint64_t a, uint64_t n);                              // 0x2C
 uint32_t mem_unmap_physical(uint64_t a, uint64_t n);                            // 0x2D
+// The mapped pages of the alias region in [lo, hi), as runs: fn(ctx, start, bytes) is called with the memory lock held,
+// so no page of a run is unmapped or decommitted until fn returns. The lock is let go between runs of at most a few
+// thousand pages, so the game's MapPhysicalMemory and UnmapPhysicalMemory wait for one run at most; fn must not call
+// any mem_* function and should only read. Moved thread stacks are left out.
+void mem_alias_runs(uint64_t lo, uint64_t hi, void (*fn)(void *ctx, uint64_t a, uint64_t n), void *ctx);
+// Copies n bytes at a when every page of them is mapped in the alias region (not a moved thread stack); 0 otherwise.
+int mem_alias_read(uint64_t a, void *out, size_t n);
 int mem_info(uint32_t id, uint64_t *out);                  // GetInfo memory ids 2-7, 12-17, 21, 22, 28; 0 if not a memory id
 void *mem_kernel_alloc(uint64_t size, uint64_t align);     // zeroed, guest-visible, in the kernel region; align <= 64 KiB
 uint64_t mem_written_pages(uint64_t addr, uint64_t size, uint64_t *pages, uint64_t max);
@@ -367,11 +374,26 @@ typedef struct {
     unsigned size;                                     // sizeof(OnlineAddon) as the add-on built it, so the struct can grow
     const char *name;                                  // for the log
     unsigned options;                                  // 1u << OPT_* for each Online option served
-    int  (*create)(char *passcode, int passcode_cap);  // Create Private Squad: 1 = created, 0 = failed, 2 = pending
-    int  (*join)(const char *passcode);                // Play in Private Squad: 1 = joined, 0 = failed, 2 = pending
+    int  (*create)(char *passcode, int passcode_cap);  // the create card: 1 = created, 0 = failed, 2 = pending; the buffer holds ONLINE_ADDON_PASSCODE_MAX characters and a NUL
+    int  (*join)(const char *passcode);                // the join card: 1 = joined, 0 = failed, 2 = pending; the passcode the player typed, or "" when the add-on's session is already up (online_ext_on): then it is no passcode to look up, answer 1 (that session) or 0
     int  (*friends)(void);                             // Play with Friends: 1 = session started
-    void (*leave)(void);                               // drop the pending create or join: called once when its wait times out (leaving the squad comes later)
+    void (*leave)(void);                               // drop the pending create or join: called once when its wait times out, and by the details screen's Leave button
+    const char *credit;                                // who built it, for Online mode Co-op's credit line in the F1
+                                                       // menu: GitHub names joined by "|", the lead first; copied,
+                                                       // under 128 bytes (credits.h credit_set). NULL: the row file's
+                                                       // line stands
+    unsigned flags;                                    // ONLINE_ADDON_* bits; read only when size covers it, 0 for an add-on built without it
+    void (*start)(void);                               // the Start button of the details screen; read only when size covers it and ONLINE_ADDON_DETAILS is set
 } OnlineAddon;
+// flags: the add-on has a details screen. After its create or join answered OK, the game's own details screen opens (when the Online mode
+// routes the card to the add-on); its Start button calls `start` and its Leave button calls `leave`. Bits this build does not know are
+// dropped at registration. Like create, join, friends and leave, `start` runs on the game's UI thread, inside the details screen hook: return at once.
+// The screen shows what the add-on answered with (online_addon_report_details below); create's passcode buffer and join's typed text are
+// shown when the handler returns 1 and the add-on reports nothing more.
+enum { ONLINE_ADDON_DETAILS = 1 };
+// The longest passcode: what the player may type for join (letters, digits and hyphens, entered with the recomp's own text entry, not the
+// game's keyboard) and what create's buffer holds. One cap for both.
+enum { ONLINE_ADDON_PASSCODE_MAX = 64 };
 int online_addon_register(const OnlineAddon *addon);        // 1 = accepted; reads only the fields that fit in size
 const OnlineAddon *online_addon(void);                      // the registered add-on (fields it lacked are zero), or NULL
 // A toast with the add-on's own words (1 to 46 printable ASCII characters, one line), shown by the game's own toast while the
@@ -388,6 +410,18 @@ int online_addon_toast(const char *text);
 enum { ONLINE_ADDON_FAILED = 0, ONLINE_ADDON_OK = 1 };
 unsigned online_addon_wait(void);
 int online_addon_report(unsigned wait, int ok, const char *text);
+// The answer with what the details screen shows (an add-on with ONLINE_ADDON_DETAILS; its create or join returned 2): the same numbered wait as
+// online_addon_report, once, and it is the OK answer. 1 when accepted; 0 when the add-on has no details screen, wait is 0, closed or answered, or a
+// field is not valid. passcode: 1 to ONLINE_ADDON_PASSCODE_MAX letters, digits or hyphens, or NULL for none (the field is then empty or shows `field`).
+// A passcode longer than ONLINE_ADDON_FIELD_MAX does not fit the screen's passcode field: the field shows `field` (or stays empty) and the whole
+// passcode is copied to the clipboard for the player. mode: ONLINE_ADDON_MODE_*, DEFAULT for the mode the card implies (created, joined).
+// field: ONLINE_ADDON_FIELD_MAX printable ASCII characters at most. label replaces the label of the timer and status its countdown, both
+// printable ASCII (ONLINE_ADDON_LABEL_MAX and ONLINE_ADDON_STATUS_MAX characters at most); NULL leaves the screen's own.
+enum { ONLINE_ADDON_MODE_DEFAULT = -1, ONLINE_ADDON_MODE_CREATED = 0, ONLINE_ADDON_MODE_JOINED = 1, ONLINE_ADDON_MODE_IN_SQUAD = 2 };
+enum { ONLINE_ADDON_FIELD_MAX = 6, ONLINE_ADDON_LABEL_MAX = 13, ONLINE_ADDON_STATUS_MAX = 8 };
+typedef struct { const char *passcode; int mode; const char *field, *label, *status; } OnlineAddonDetails;
+int online_addon_report_details(unsigned wait, const OnlineAddonDetails *details);
+int online_addon_details_status(const char *status);        // changes the countdown text while the screen is open; 1 when accepted, 0 when no screen is open (or the text is not valid)
 int online_mode_setting(void);                              // online_route.c: the Online mode as set (ONLINE_*), for the menu row
 void online_route_close(void);                             // online_route.c: no patch set on this game build: Off
 int online_route_apply(void);                               // online_route.c, once at start: fill the table; 1 = an option is ours
@@ -395,6 +429,7 @@ enum { SESSION_NONE, SESSION_SIM, SESSION_EXT };
 int online_session(void);                                   // who holds the squad session now (SESSION_*)
 void online_ext_session(int on);                            // an external owner's session began (1) or ended (0)
 int online_ext_on(void);                                    // an external owner's session is on, whatever online_session says
+unsigned online_ext_generation(void);                       // which session of the add-on this is: one more each time one begins; a value kept for a session is the same only while that session is the one on
 // The answer table for the game's online checks (session_answers.c, docs/sim-online/coop.md): while online_ext_on,
 // owners' rows answer a check (the main offset of the function asked) per caller (the return address as a main
 // offset); no row = the game's own answer. The session test main+0x45e710 is asked through it by its entry hook.
@@ -418,7 +453,9 @@ int party_slot_reserved(int slot);                          // entry slot is hel
 unsigned party_slots_reserved(void);                        // the held set, bit s for entry s
 int party_slot_listen(void (*fn)(int slot, int reserved));  // told of each entry held (1) or freed (0); 0 = no room
 void party_slots_reset(void);                               // back at the title: every entry released
-int sim_text_wanted(const char *key);                       // sim_text.c: key is the text file our lines go in (NULL: any)
+int sim_text_wanted(const char *key);                       // sim_text.c: key is a text file our lines go in (NULL: any)
+#define SIM_TEXT_LANGS 9                                    // sim_text.c: the game's language folders, one text file each
+int sim_text_language(const char *key);                     // sim_text.c: 0..SIM_TEXT_LANGS-1 for a file ours, else -1
 int sim_text_serve(const char *key, const char *mount, const char *base, char *out, size_t cap);
 const char *sim_text_mount(void);                           // sim_text.c: the RomFS mount its text file came from
 // The squad's BLADEs (sim_roster.c the pool and the squad, sim_build.c what each has played to, sim_looks.c looks)

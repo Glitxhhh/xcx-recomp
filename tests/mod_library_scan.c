@@ -1,7 +1,8 @@
 // The game's reading of the mods folder (runtime/mod_library.c: normalise and rescan) on its own, for
 // tests/mods_manager_test.py, which compares it with XCX Setup's (installer/mods.py). Prints one line per note
 // ("note <error> <text>") and per mod row ("row <id> <kind> <name>"). With an id and a game path, it also turns that
-// mod on and asks runtime/romfs_mods.c for the path ("lookup <found> <host path>").
+// mod on and asks runtime/romfs_mods.c for the path ("lookup <found> <host path>"). With XCX_MOD_INDEX, it reads that
+// index as modlib_authors does and prints the Credits tab's mod authors ("authors <state>", then "author <author>|<mod name>").
 //
 //   mod_library_scan.exe                      the mods folder is XCX_MOD_DIR
 //   mod_library_scan.exe <id> rom:/<path>
@@ -37,6 +38,15 @@ int mod_ids_moved(const char *mod, uint32_t kinds) {
     (void)kinds;
     return 0;
 }
+int mod_ids_set_of(uint32_t number, char *folder, size_t fcap, char *name, size_t ncap) {   // nor a region set's
+    (void)number;
+    (void)folder;
+    (void)fcap;
+    (void)name;
+    (void)ncap;
+    return 0;
+}
+void mod_ids_sets_start(void) {}
 int mod_ids_rows_waiting(const char *mod, uint32_t *tables, int cap) {
     (void)mod;
     (void)tables;
@@ -73,6 +83,12 @@ int mod_requires_unmet(const char *folder, char *why, size_t cap) {
     if (why && cap) why[0] = 0;
     return 0;
 }
+// nor any mod checked for numbers (runtime/mod_strict.c)
+int mod_strict_refused(const char *folder, char *why, size_t cap, int *later) {
+    (void)folder; (void)why; (void)cap;
+    if (later) *later = 0;
+    return 0;
+}
 int bdat_merge_prepare(const char *mount, const char *key, const BdatModFiles *mods, int n) {
     (void)mount; (void)key; (void)mods; (void)n;
     return 0;
@@ -91,6 +107,7 @@ int cfg_save(void) { return 1; }
 const char *romfs_mount_name(void) { return "rom"; }
 // simulated online's own text file (sim_text.c): not one this test looks up
 int sim_text_wanted(const char *key) { (void)key; return 0; }
+int sim_text_language(const char *key) { (void)key; return -1; }
 int sim_text_serve(const char *key, const char *mount, const char *base, char *out, size_t cap) {
     (void)key; (void)mount; (void)base; (void)out; (void)cap;
     return 0;
@@ -108,6 +125,12 @@ int main(int argc, char **argv) {
     for (int i = 0; i < view.nnotes; i++) printf("note %d %s\n", view.notes[i].error, view.notes[i].text);
     for (int i = 0; i < view.count; i++) printf("row %s %s %s\n", view.rows[i].id, view.rows[i].kind, view.rows[i].name);
     printf("hidden %d\n", view.hidden);
+    if (getenv("XCX_MOD_INDEX")) {
+        authors_thread(NULL);
+        printf("authors %d\n", authors_view.state);
+        for (int i = 0; i < authors_view.count; i++)
+            printf("author %s|%s\n", authors_view.rows[i].author, authors_view.rows[i].name);
+    }
     if (argc > 2) {
         char out[4200] = "";
         romfs_mods_set(argv[1], 1);

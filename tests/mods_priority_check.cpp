@@ -80,8 +80,9 @@ __attribute__((weak)) int bdat_merge_mod_lines(const char *id, int next, char (*
 }
 // "needy" requires a capability this run lacks (runtime/romfs_mods.c's romfs_mods_unmet)
 __attribute__((weak)) int romfs_mods_unmet(const char *id, char *why, size_t cap) {
-    int unmet = !strcmp(id, "needy") ? 1 : !strcmp(id, "broken") ? 2 : 0;   // "broken": its requires is no list
-    if (why && cap) snprintf(why, cap, "%s", unmet == 1 ? "globe" : "");
+    // "broken": its requires is no list; "numbered": it numbers what it adds (runtime/mod_strict.c)
+    int unmet = !strcmp(id, "needy") ? 1 : !strcmp(id, "broken") ? 2 : !strcmp(id, "numbered") ? ROMFS_MOD_NUMBERED : 0;
+    if (why && cap) snprintf(why, cap, "%s", unmet == 1 ? "globe" : unmet == ROMFS_MOD_NUMBERED ? "mod.json: the fix" : "");
     return unmet;
 }
 __attribute__((weak)) int romfs_mods_auto_merge(void) { return test_auto; }
@@ -446,6 +447,13 @@ int main() {
     refresh();
     verify(find('L', "is not a list of names") == find('P', "Broken mod") + 1,
            "a mod whose requires is not a list of names says so");
+    // a mod that numbers what it adds: the file and the fix, as the check gave them
+    row("numbered", "Numbered mod");
+    strcpy(test_ids[3], "numbered");
+    test_n = 4;
+    refresh();
+    verify(find('L', "naming it. mod.json: the fix") == find('P', "Numbered mod") + 1,
+           "a mod left out for its numbers says which and what to write");
 
     ImGui::DestroyContext();
     if (!failures) printf("ok %d\n", checks);
