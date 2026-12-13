@@ -371,6 +371,10 @@ typedef struct {
     int  (*join)(const char *passcode);                // the join card: 1 = joined, 0 = failed, 2 = pending; the passcode the player typed, or "" when the add-on's session is already up (online_ext_on): then it is no passcode to look up, answer 1 (that session) or 0
     int  (*friends)(void);                             // Play with Friends: 1 = session started
     void (*leave)(void);                               // drop the pending create or join: called once when its wait times out, and by the details screen's Leave button
+    const char *credit;                                // who built it, for Online mode Co-op's credit line in the F1
+                                                       // menu: GitHub names joined by "|", the lead first; copied,
+                                                       // under 128 bytes (credits.h credit_set). NULL: the row file's
+                                                       // line stands
     unsigned flags;                                    // ONLINE_ADDON_* bits; read only when size covers it, 0 for an add-on built without it
     void (*start)(void);                               // the Start button of the details screen; read only when size covers it and ONLINE_ADDON_DETAILS is set
 } OnlineAddon;
