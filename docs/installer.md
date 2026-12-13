@@ -292,7 +292,8 @@ python -m installer --base FILE --update FILE --keys FILE --lang CODE --dest DIR
   a folder holding the base game, the update and the add-on content in place of `--base`, `--update` and `--dlc`,
   and sorts the files by content (`installer/game_files.py`); `--lang auto` keeps the language already in `xcx.ini`;
   `--dlss-file PATH` copies a DLSS library, only NVIDIA's release the download takes (`DLSS_SHA256`), instead of
-  downloading one; `--progress-lines` prints `progress 0.4 Text` lines instead of JSON events. Empty values
+  downloading one; `--fsr4` runs the FidelityFX step (step 7) as the window's box does, ticked by default there;
+  `--progress-lines` prints `progress 0.4 Text` lines instead of JSON events. Empty values
   (`--dlc=`, `--update=`, a launcher's optional input left empty) count as not given.
 - `--play` (`installer/play.py`): once the folder holds a finished build of this release, start the game and wait for
   it; the exit code is then the game's. A folder that already holds one, given no game files, starts at once without

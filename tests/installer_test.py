@@ -838,6 +838,17 @@ class CliTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             self.assertIn(auto_language(Path(d), None), ini.LANGUAGES)
 
+    def test_launcher_passes_options_the_setup_knows(self):
+        # recomplauncher.json's prepare arguments: every option is one cli.py takes, and FSR 4 is asked for, as the
+        # Setup window's box is ticked by default
+        import re
+        root = Path(__file__).resolve().parent.parent
+        args = json.loads((root / 'recomplauncher.json').read_text(encoding='utf-8'))['prepare']['args']
+        known = set(re.findall(r"add_argument\('(--[a-z0-9-]+)'", (root / 'installer' / 'cli.py').read_text()))
+        options = [a.split('=')[0] for a in args if a.startswith('--')]
+        self.assertEqual([o for o in options if o not in known], [])
+        self.assertIn('--fsr4', options)
+
 
 class RecentTest(unittest.TestCase):
     """installer/recent.py: the paths of the last install, filled in by the next setup window (issue #155)."""
