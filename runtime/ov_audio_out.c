@@ -87,34 +87,47 @@ static uint32_t open_out(Cpu *c, uint64_t guest, uint64_t event, const uint8_t *
     if (!channels) channels = 2;
     if (channels != 1 && channels != 2 && channels != 6) rt_fatal("audout: %u channels", channels);
     if (event) kern_bind_system_event(c, event, 1);
-    plat_mutex_lock(&lock);
     // After a device notification the game opens its AudioOut again without closing the old one, at the same address
     // or a new one. XCX has a single AudioOut, so every Out from an earlier device generation is retired here: its
     // slot is freed and its stream destroyed (after the unlock, as in ov_close). Unbinding the callback first keeps a
-    // pull already under way off the slot's new contents.
+    // pull already under way off the slot's new contents. The old streams go before the new one opens: SDL keeps a
+    // physical device at the channel count it opened with while any stream is open on it (settle_channels), so a
+    // 6-channel stream opened next to a stereo one would be mixed down to two.
     SDL_AudioStream *stale[OUT_MAX];
-    int nstale = 0;
+    int nstale = 0, retired = 0;
+    plat_mutex_lock(&lock);
     for (int i = 0; i < OUT_MAX; i++) {
         Out *x = &outs[i];
         if (!x->guest || (x->guest != guest && x->gen == device_gen)) continue;
+        retired += x->gen != device_gen;
         if (x->stream) SDL_SetAudioStreamGetCallback(x->stream, NULL, NULL), stale[nstale++] = x->stream;
         memset(x, 0, sizeof *x);
     }
+    plat_mutex_unlock(&lock);
+    for (int i = 0; i < nstale; i++) SDL_DestroyAudioStream(stale[i]);
+    plat_mutex_lock(&lock);
     Out *o = find(0);
     if (!o) rt_fatal("audout: more than %d AudioOuts open", OUT_MAX);
     if (sdl_ready < 0) sdl_ready = SDL_InitSubSystem(SDL_INIT_AUDIO) ? 1 : 0;
     *o = (Out){.guest = guest, .event = event, .channels = channels, .state = STATE_STOPPED, .gen = device_gen,
                .volume = 1.0f};
+    SDL_AudioSpec dev = {0};
     if (sdl_ready) {
         SDL_AudioSpec spec = {SDL_AUDIO_S16LE, channels, RATE};
         o->stream = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, NULL, NULL);
-        if (o->stream) SDL_SetAudioStreamGetCallback(o->stream, device_pull, o);
+        if (o->stream) {
+            SDL_SetAudioStreamGetCallback(o->stream, device_pull, o);
+            // The count the device itself runs at: fewer than the stream's means SDL mixes the stream down
+            if (!SDL_GetAudioDeviceFormat(SDL_GetAudioStreamDevice(o->stream), &dev, NULL)) dev.channels = 0;
+        }
     }
+    int has_stream = o->stream != NULL;
     plat_mutex_unlock(&lock);
-    for (int i = 0; i < nstale; i++) SDL_DestroyAudioStream(stale[i]);
-    rt_log("audout: opened %#llx (event %#llx), %u channels at %d Hz, %s%s", (unsigned long long)guest,
-           (unsigned long long)event, channels, RATE, o->stream ? "on the default device" : "without a device (timed)",
-           nstale ? ", in place of the one opened before the speaker setup changed" : "");
+    char devch[48] = "";
+    if (dev.channels) snprintf(devch, sizeof devch, " (the device runs %d channels)", dev.channels);
+    rt_log("audout: opened %#llx (event %#llx), %u channels at %d Hz, %s%s%s", (unsigned long long)guest,
+           (unsigned long long)event, channels, RATE, has_stream ? "on the default device" : "without a device (timed)",
+           devch, retired ? ", in place of the one opened before the speaker setup changed" : "");
     return 0;
 }
 
@@ -358,32 +371,76 @@ static int decide_channels(void) {
     return 2;
 }
 
-// The count as last reported, settled again when the settings change (cfg_version). A change while the game runs fires
-// the device notification the game took (AcquireAudioDeviceNotificationForOutput), as a console does when it is docked
-// or undocked: the game asks the count again and opens its AudioOut again with it (open_out retires the old one).
-// Called with `lock` held; returns the event to signal after the unlock, or 0.
+// The count as last reported. SDL opens a physical device with the channel count of the first stream on it and keeps
+// it while any stream stays open, and SDL_GetAudioDeviceFormat then reports that count rather than the device's own
+// (SDL_audio.c OpenPhysicalAudioDevice). So a stream opened at 6 channels next to a stereo one is mixed down to two
+// (only the front speakers play), and auto, asked while a stream is open, sees the count the stream opened with.
+//
+// So a change of the setting while the game runs (cfg_version, then the setting's own value) does not decide the count
+// at once. It starts a new device generation and fires the device notification the game took
+// (AcquireAudioDeviceNotificationForOutput), as a console does when it is docked or undocked. The game then asks the
+// count again: every stream from an older generation is closed first (retire_streams), the device closes with the last
+// of them, and the count is decided with nothing open. The game then opens its AudioOut again with that count, and the
+// device opens again with it. Settled under `lock`; returns the event to signal after the unlock, or 0.
 static int reported;
 static unsigned reported_ver = ~0u;
-static uint64_t notify_ev;   // the game's device notification event, 0 until it takes one
+static char reported_setting[32];
+static uint32_t decided_gen = ~0u;   // the device generation `reported` was decided in
+static uint64_t notify_ev;     // the game's device notification event, 0 until it takes one
 static uint64_t settle_channels(void) {
     unsigned ver = cfg_version();
     if (ver == reported_ver) return 0;
     reported_ver = ver;
-    int n = decide_channels();
-    if (n == reported) return 0;
-    int was = reported;
-    reported = n;
-    rt_log("audout: the output device reports %d channels to the game", n);
-    if (!was) return 0;
+    const char *want = cfg_value("XCX_SPEAKER_SETUP");
+    if (!strncmp(want, reported_setting, sizeof reported_setting - 1)) return 0;
+    snprintf(reported_setting, sizeof reported_setting, "%s", want);
+    // Before the first count, or before the game took the notification, nothing would open again: decide at the next
+    // ask, as at start-up.
+    if (!reported || !notify_ev) {
+        decided_gen = device_gen + 1;   // never equal: decided again at the next ask
+        return 0;
+    }
     device_gen++;
     return notify_ev;
 }
+
+// Closes the SDL stream of every AudioOut from an older device generation, so the device closes with the last of them.
+// Their buffers count as consumed from here: the game is about to open its AudioOut again and drops them. Takes `lock`
+// itself; the streams are destroyed after the unlock (as in ov_close).
+static void retire_streams(void) {
+    SDL_AudioStream *stale[OUT_MAX];
+    int nstale = 0;
+    plat_mutex_lock(&lock);
+    for (int i = 0; i < OUT_MAX; i++) {
+        Out *x = &outs[i];
+        if (!x->guest || !x->stream || x->gen == device_gen) continue;
+        SDL_SetAudioStreamGetCallback(x->stream, NULL, NULL);
+        stale[nstale++] = x->stream;
+        x->stream = NULL;
+        x->consumed_at_stop = x->appended, x->start_ns = now_ns();
+    }
+    plat_mutex_unlock(&lock);
+    for (int i = 0; i < nstale; i++) SDL_DestroyAudioStream(stale[i]);
+}
+
 int audio_out_device_channels(void) {
     plat_mutex_lock(&lock);
     uint64_t ev = settle_channels();
-    int n = reported;
+    int decide = decided_gen != device_gen;
     plat_mutex_unlock(&lock);
     if (ev) kern_signal_system_event(ev);
+    if (decide) {
+        retire_streams();
+        plat_mutex_lock(&lock);
+        int n = decide_channels();
+        decided_gen = device_gen;
+        if (n != reported) rt_log("audout: the output device reports %d channels to the game", n);
+        reported = n;
+        plat_mutex_unlock(&lock);
+    }
+    plat_mutex_lock(&lock);
+    int n = reported;
+    plat_mutex_unlock(&lock);
     return n;
 }
 // From ov_append, the game's audio thread, with `lock` held, a few hundred times a second: a cheap check that picks up
