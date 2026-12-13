@@ -1398,7 +1398,10 @@ class Ffx(Step):
         # one (Check.ffx_gpu_added)
         if record.get('failed') or record.get('kept') is True:   # True: see key()
             return False
-        return all((ctx.dest / n).is_file() for n in (*record.get('files', {}), *record.get('kept', ())))
+        # Our files must still be there only after a run that installed them: an unticked or skipped run keeps their
+        # hashes for later, and a player who deleted the libraries since has nothing for this step to do
+        ours = record.get('files', {}) if record.get('installed') else {}
+        return all((ctx.dest / n).is_file() for n in (*ours, *record.get('kept', ())))
 
     def run(self, ctx):
         o, rep = ctx.options, ctx.reporter

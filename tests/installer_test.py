@@ -448,6 +448,31 @@ class FfxTest(unittest.TestCase):
                         self.assertEqual(self.run_ffx(windows=windows).warnings, [])
                     self.assertIn(b'new', (self.dest / name).read_bytes())
 
+    def test_libraries_deleted_after_an_untick_or_a_skip_let_a_run_go_on(self):
+        for windows in (True, False):
+            for i, between in enumerate(({'fsr4': False}, {'devices': ('NVIDIA GeForce RTX 4090',)})):
+                with self.subTest(windows=windows, between=between):
+                    self.dest = Path(self.tmp.name) / f'removed-{windows}-{i}'
+                    self.run_ffx(windows=windows)
+                    # new pins, so that the step runs again and writes an unticked or no-AMD record
+                    with self.mock.patch.dict(self.steps.FFX_PINS, {self.upscaler: self.pinned('upscaler-2.dll', b'2')}):
+                        r = self.run_ffx(windows=windows, **between)
+                        self.assertEqual(r.rec.get('skipped'), 'no_amd' if 'devices' in between else None)
+                        self.assertTrue(r.rec['files'])   # their hashes kept for later
+                        for n in r.rec['files']:
+                            (self.dest / n).unlink()
+                        r = self.run_ffx(windows=windows, game_running=True, **between)
+                    self.assertEqual((r.result, r.errors, r.ran), ('ok', [], False))
+
+    def test_an_installed_library_deleted_is_not_current(self):
+        for windows in (True, False):
+            with self.subTest(windows=windows):
+                self.dest = Path(self.tmp.name) / f'installed-{windows}'
+                self.run_ffx(windows=windows)
+                (self.dest / self.steps.Ffx().files()[0] if not windows else self.dest / self.loader).unlink()
+                r = self.run_ffx(windows=windows, game_running=True)
+                self.assertEqual((r.result, r.errors), ('failed', ['compile.exe_in_use']))
+
     def test_untick_and_tick_again_with_the_same_pins(self):   # the Linux library has no pin to know it by
         self.run_ffx(windows=False)
         self.assertTrue(self.run_ffx(windows=False, fsr4=False).ran)
