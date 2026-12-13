@@ -645,6 +645,21 @@ class Emitter:
         def emit(i, line):
             body.append((i, line))
 
+        def fcmp_cond(i):
+            """A B.cond right after an FCMP/FCMPE tests the FCMP's operands directly (recomp/flags.py fcmp_cond) when
+            only the FCMP reaches it and nothing runs between them: the function keeps its flags local, and the last
+            line emitted is the FCMP's plain op line and the only line of it, so no label (a branch target, a jump
+            table case), patch site or generator hook sits on either word. The FCMP still writes the packed flags for
+            any other reader; None keeps the B.cond on them. (Based on TotK Recomp.)"""
+            if not (fp and fp.used) or i == 0 or insns[i - 1].kind != 'op' or len(body) < 1:
+                return None
+            if body[-1] != (i - 1, '    ' + op(i - 1, insns[i - 1].code)) or (len(body) > 1 and body[-2][0] == i - 1):
+                return None
+            e = flags.fcmp_cond(insns[i - 1].code or '', insns[i].cond)
+            if e:
+                self.stats['fcmp_bcond_direct'] += 1
+            return e
+
         k = None
         for i, ins in enumerate(insns):
             a = entry + 4 * i
@@ -683,7 +698,7 @@ class Emitter:
                 if self.spins.get(a) == ins.target and entry <= ins.target < end:
                     j = f'rt_spin_gate(c, {hx(ins.target)}); {j}'   # a pass of a spin wait
                     self.stats['spin_gates'] += 1
-                emit(i, '    ' + j if k == 'b' else f'    if ({fx(i, ins.cond)}) {{ {j} }}')
+                emit(i, '    ' + j if k == 'b' else f'    if ({fx(i, fcmp_cond(i) or ins.cond)}) {{ {j} }}')
             elif k == 'bl':
                 emit(i, '    ' + call(ins.target, a))
             elif k == 'blr':
@@ -1199,6 +1214,7 @@ def main():
                 'flag_entry_reads': stats['flag_entry_reads'],
                 'flag_reads_after_call': stats['flag_reads_after_call'],
                 'flag_publishing_exits': stats['flag_publishing_exits'],
+                'fcmp_bcond_direct': stats['fcmp_bcond_direct'],
                 'spin_gates': stats['spin_gates'],
                 'unsupported': stats['unsupported'],
                 'external_branches': stats['external_branches'],
