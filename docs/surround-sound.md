@@ -24,7 +24,9 @@ audio stream with the same channel count, which SDL hands to the system's device
 
 When the row changes while the game runs, the recomp fires the game's audio device notification, the event a console
 fires when it is docked or undocked. The game then asks for the channel count again and opens its sound output again
-with the new count, and the old output is closed.
+with the new count. The old output is closed before the count is decided: SDL keeps a device at the channel count it
+was opened with while any output is open on it, so the device has to close for the new count to reach it (and for
+*Automatic* to see the device's own count rather than the old output's).
 
 ## Cost and limits
 

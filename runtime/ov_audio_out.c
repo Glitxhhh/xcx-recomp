@@ -40,7 +40,8 @@ static Out outs[OUT_MAX];
 static PlatMutex lock = PLAT_MUTEX_INIT;
 static int sdl_ready = -1;
 static int suspended;   // audio_out_suspend: out of focus, every started stream is paused
-static uint32_t device_gen;   // bumped when the reported channel count changes while the game runs
+static uint32_t device_gen;   // bumped when the speaker setup changes while the game runs (settle_channels)
+static uint32_t decided_gen;  // the device generation the reported count was decided in; new AudioOuts take it
 
 static uint64_t setting_check(void);
 static uint64_t now_ns(void) { return plat_now_ns(); }
@@ -94,22 +95,32 @@ static uint32_t open_out(Cpu *c, uint64_t guest, uint64_t event, const uint8_t *
     // physical device at the channel count it opened with while any stream is open on it (settle_channels), so a
     // 6-channel stream opened next to a stereo one would be mixed down to two.
     SDL_AudioStream *stale[OUT_MAX];
+    // The slots are freed only after the streams are gone: until then they stay findable, so a call on the old
+    // AudioOut from another thread meanwhile finds it (on the device-less clock) rather than failing.
     int nstale = 0, retired = 0;
     plat_mutex_lock(&lock);
     for (int i = 0; i < OUT_MAX; i++) {
         Out *x = &outs[i];
-        if (!x->guest || (x->guest != guest && x->gen == device_gen)) continue;
-        retired += x->gen != device_gen;
-        if (x->stream) SDL_SetAudioStreamGetCallback(x->stream, NULL, NULL), stale[nstale++] = x->stream;
-        memset(x, 0, sizeof *x);
+        if (!x->guest || (x->guest != guest && x->gen == decided_gen)) continue;
+        if (!x->stream) continue;
+        SDL_SetAudioStreamGetCallback(x->stream, NULL, NULL);
+        stale[nstale++] = x->stream;
+        x->stream = NULL;
+        x->consumed_at_stop = x->appended, x->start_ns = now_ns();
     }
     plat_mutex_unlock(&lock);
     for (int i = 0; i < nstale; i++) SDL_DestroyAudioStream(stale[i]);
     plat_mutex_lock(&lock);
+    for (int i = 0; i < OUT_MAX; i++) {
+        Out *x = &outs[i];
+        if (!x->guest || (x->guest != guest && x->gen == decided_gen)) continue;
+        retired += x->gen != decided_gen;
+        memset(x, 0, sizeof *x);
+    }
     Out *o = find(0);
     if (!o) rt_fatal("audout: more than %d AudioOuts open", OUT_MAX);
     if (sdl_ready < 0) sdl_ready = SDL_InitSubSystem(SDL_INIT_AUDIO) ? 1 : 0;
-    *o = (Out){.guest = guest, .event = event, .channels = channels, .state = STATE_STOPPED, .gen = device_gen,
+    *o = (Out){.guest = guest, .event = event, .channels = channels, .state = STATE_STOPPED, .gen = decided_gen,
                .volume = 1.0f};
     SDL_AudioSpec dev = {0};
     if (sdl_ready) {
@@ -385,8 +396,8 @@ static int decide_channels(void) {
 static int reported;
 static unsigned reported_ver = ~0u;
 static char reported_setting[32];
-static uint32_t decided_gen = ~0u;   // the device generation `reported` was decided in
-static uint64_t notify_ev;     // the game's device notification event, 0 until it takes one
+static int count_stale = 1;   // the count is decided again at the next ask (set at start-up and by a change)
+static uint64_t notify_ev;    // the game's device notification event, 0 until it takes one
 static uint64_t settle_channels(void) {
     unsigned ver = cfg_version();
     if (ver == reported_ver) return 0;
@@ -396,10 +407,8 @@ static uint64_t settle_channels(void) {
     snprintf(reported_setting, sizeof reported_setting, "%s", want);
     // Before the first count, or before the game took the notification, nothing would open again: decide at the next
     // ask, as at start-up.
-    if (!reported || !notify_ev) {
-        decided_gen = device_gen + 1;   // never equal: decided again at the next ask
-        return 0;
-    }
+    count_stale = 1;
+    if (!reported || !notify_ev) return 0;
     device_gen++;
     return notify_ev;
 }
@@ -409,7 +418,8 @@ static uint64_t settle_channels(void) {
 // itself; the streams are destroyed after the unlock (as in ov_close).
 static void retire_streams(void) {
     SDL_AudioStream *stale[OUT_MAX];
-    int nstale = 0;
+    uint64_t wake[OUT_MAX];
+    int nstale = 0, nwake = 0;
     plat_mutex_lock(&lock);
     for (int i = 0; i < OUT_MAX; i++) {
         Out *x = &outs[i];
@@ -418,15 +428,19 @@ static void retire_streams(void) {
         stale[nstale++] = x->stream;
         x->stream = NULL;
         x->consumed_at_stop = x->appended, x->start_ns = now_ns();
+        // Its device pull no longer runs, so a game thread waiting on its buffer event is woken here: every queued
+        // buffer is released now.
+        if (x->event && x->nq) wake[nwake++] = x->event;
     }
     plat_mutex_unlock(&lock);
     for (int i = 0; i < nstale; i++) SDL_DestroyAudioStream(stale[i]);
+    for (int i = 0; i < nwake; i++) kern_signal_system_event(wake[i]);
 }
 
 int audio_out_device_channels(void) {
     plat_mutex_lock(&lock);
     uint64_t ev = settle_channels();
-    int decide = decided_gen != device_gen;
+    int decide = count_stale;
     plat_mutex_unlock(&lock);
     if (ev) kern_signal_system_event(ev);
     if (decide) {
@@ -434,6 +448,7 @@ int audio_out_device_channels(void) {
         plat_mutex_lock(&lock);
         int n = decide_channels();
         decided_gen = device_gen;
+        count_stale = 0;
         if (n != reported) rt_log("audout: the output device reports %d channels to the game", n);
         reported = n;
         plat_mutex_unlock(&lock);
