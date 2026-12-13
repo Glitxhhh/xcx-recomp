@@ -265,17 +265,17 @@ Setup's look (`installer/theme.py`) takes the colors of the F1 menu (`runtime/ui
      FidelityFX SDK repository at tag v2.4.0 (`Kits/FidelityFX/signedbin`, about 36 MB) and check each one's size
      and SHA-256; one already there with the pinned hash is not downloaded again.
    - Linux: AMD ships no Linux library, so the step builds one: fsr4up-vk's `amd_fidelityfx_upscaler_vk.so`, an
-     implementation of the same API that carries AMD's FSR 4 shaders and network data. It downloads AMD's upscaler DLL
-     (as on Windows) and fsr4up-vk's source archive at a pinned commit (both checked by size and SHA-256), reads the
-     DLL as data with fsr4up-vk's `tools/setup.py` (the setup's own Python, `-I`: nothing in the DLL runs) and compiles
-     the library with the setup's clang against its sniper sysroot (`installer/fsr4up.py`). On a Ryzen 5 7600X the
-     build takes about 10 s, plus the downloads (about 36 MB for the DLL, 0.1 MB for the source), and needs about
-     200 MB of temporary space. A release uses nothing from the system for it; a dev layout on Linux (a repository)
+     implementation of the same API that carries AMD's FSR 4 shaders and network data. fsr4up-vk's source is in the
+     release (`third_party/fsr4up-vk`, unmodified at a pinned commit; the build checks one SHA-256 over its files). The
+     step downloads AMD's upscaler DLL (as on Windows, checked by size and SHA-256), reads it as data with fsr4up-vk's
+     `tools/setup.py` (the setup's own Python, `-I`: nothing in the DLL runs) and compiles the library with the setup's
+     clang against its sniper sysroot (`installer/fsr4up.py`). On a Ryzen 5 7600X the build takes about 10 s, plus the
+     download (about 36 MB), and needs about 200 MB of temporary space. A release uses nothing from the system for it; a dev layout on Linux (a repository)
      builds with the system's clang, against `/` as the sysroot and `/usr/include`'s Vulkan headers.
    The SDK's licence (both DLLs are under its MIT terms), downloaded first, goes to the folder's `licenses/` as
    `AMD-FidelityFX-SDK-license.md`; on Linux fsr4up-vk's `LICENSE` and `THIRD_PARTY_NOTICES.md` (its notices for the
    AMD code and data it carries) go there as `fsr4up-vk-LICENSE` and `fsr4up-vk-THIRD_PARTY_NOTICES.md`, and the build
-   does not start when the archive lacks them. The libraries are put in place last, so a failed download or build leaves
+   does not start when the source lacks them. The libraries are put in place last, so a failed download or build leaves
    the old ones. A library in the folder that is neither the pinned one nor what the last run installed is the player's:
    it is kept, with a warning, and the other DLL is still fetched. A failed download or build warns: the game runs
    without FSR 4 (the upscaler setting keeps the game's FXAA and the log says why), and the next run of the setup
@@ -387,6 +387,7 @@ AppRun                starts python/bin/python3 -m installer.gui (no bytecode wr
 xcx-setup             the tarball's start script: AppRun with the same arguments
 xcx-setup.desktop, xcx-setup.png
 installer/, recomp/, tools/, data/, licenses/, THIRD_PARTY_NOTICES.md, xcx.ini.example, VERSION   as on Windows
+third_party/fsr4up-vk/   fsr4up-vk's source, which the FidelityFX step builds (Linux only)
 python/               python-build-standalone 3.14 (with tkinter) + the installer's packages; a .pth puts the folder,
                       tools/ and recomp/ on sys.path
 llvm/                 LLVM 23 (clang, lld, llvm-ar) and llvm/sysroot: the files of the Steam Runtime 3 "sniper" SDK the

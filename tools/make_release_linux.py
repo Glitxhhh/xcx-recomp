@@ -20,6 +20,7 @@ the .NET 10 SDK and Python 3.12+ with Pillow (.venv). The folder holds:
                built static; SDL3, Opus and libvpx come from the sysroot)
     bin/       xcx_xlate (+ .id), hactool, ninja, xcx-unpack (tools/build_unpack.py), libSDL3.so.0 (the sysroot's;
                the game finds it beside itself)
+    third_party/fsr4up-vk/   fsr4up-vk's source, which the setup's FidelityFX step builds (installer/fsr4up.py)
     recomp/, tools/, data/, installer/, licenses/, THIRD_PARTY_NOTICES.md, xcx.ini.example, docs/mods/, public API references and examples/mods/hello/, VERSION
     AppRun, xcx-setup.desktop, xcx-setup.png   the AppImage entry: python/bin/python3 -m installer.gui
     xcx-setup  the start script of the unpacked folder (the tarball): runs AppRun with its arguments
@@ -381,6 +382,17 @@ def build_tk_xft(out, llvm, sysroot):
         shutil.copy2(src / 'license.terms', licenses / f'{name}-license.terms')
 
 
+def build_fsr4up_source(out):
+    """third_party/fsr4up-vk into the folder, for the setup's FidelityFX step (installer/fsr4up.py build). Linux only:
+    Windows takes AMD's own DLLs. A copy that does not hash to the pin stops the release, as build() would refuse it."""
+    sys.path.insert(0, str(ROOT))
+    from installer import fsr4up
+    dst = out.joinpath(*fsr4up.FSR4UP_DIR.parts)
+    shutil.copytree(ROOT.joinpath(*fsr4up.FSR4UP_DIR.parts), dst)
+    if fsr4up.tree_sha256(dst) != fsr4up.FSR4UP_TREE_SHA256:
+        sys.exit(f'{fsr4up.FSR4UP_DIR} does not hash to installer/fsr4up.py FSR4UP_TREE_SHA256')
+
+
 def build_python(out, llvm, sysroot):
     src = mr.unpack('python-linux') / 'python'
     py = out / 'python'
@@ -658,6 +670,7 @@ def main():
     build_sysroot(out, sysroot, used_sysroot_files(out, llvm, sysroot, rtlib))
     build_python(out, llvm, sysroot)
     mr.build_sources(out)
+    build_fsr4up_source(out)
     collect_licenses(out, sysroot)
     build_entry(out)
     mr.check_folder(out)
