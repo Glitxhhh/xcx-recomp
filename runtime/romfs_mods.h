@@ -14,6 +14,9 @@ uint64_t romfs_mod_declines(uint64_t list, uint64_t path);
 // at boot; runtime/creator_layout.c, set by creator_layout_want; runtime/collect_sheets.c, set at boot). Any number of
 // parts; adding one already there does nothing.
 void romfs_mods_claim_also(int (*claims)(const char *key));
+// 1 in a build that has the Mustache and Beard hooks: defined by gen.py in main_table.c (recomp/avatar_beard.py
+// TABLE_TEXT), else romfs_mods.c's weak copy answers 0 and a facial hair head mod's files are left to the game.
+int avatar_beard_hooks_built(void);
 
 // The room fs_host.c's open_file gives romfs_mod_file's path (its PATH_CAP): a data table is claimed only when the
 // file served for it fits, so a claimed path is always one the open can take.
@@ -32,11 +35,21 @@ int rt_world_loaded(void);   // 1 in the world after the title screen; 0 at the 
 uint32_t romfs_mods_scene(void);   // both in one read: romfs_mods_world_loads() * 2 + romfs_mods_at_title()
 // A save loaded from the in-game menu: the next world files are a new load of the world, as after the title.
 void romfs_mods_load_started(void);
-// The enabled mods' ids as this file reads romfs-enabled.txt (valid ids, in order, without repeats; each 65 bytes); how
-// many. A generation bumped whenever the list changed or a mod was updated in place.
+// The enabled mods' ids as this file reads romfs-enabled.txt (valid ids, in order, without repeats; each 65 bytes),
+// without those whose mod.json requires a capability that is unknown or off, or whose requires is not a list of names
+// (mod_requires_unmet); how many.
+// A generation bumped whenever the list changed or a mod was updated in place.
 #define ROMFS_MODS_MAX 32
 int romfs_mods_enabled(char (*ids)[65], int cap);
+// Whether the enabled mod id is left out for its mod.json's requires, as the last rebuild of the file map decided
+// (mod_requires_unmet's answer: 1 with the missing names in why, 2 for a requires that is not a list of names, 0
+// loaded); a mod that rebuild did not look at is asked now.
+int romfs_mods_unmet(const char *id, char *why, size_t cap);
 uint32_t romfs_mods_generation(void);
+// The region set numbers the enabled mods' files use as they are (a romfs/gimmick/<number>/ folder, MOD_SET_FIRST to
+// MOD_SET_GIVEN_LAST of runtime/mod_ids.h), each once, up to cap into out; how many. The hand-out gives them to no
+// set's name.
+int romfs_mods_set_folders(uint32_t *out, int cap);
 // The mods folder (XCX_MOD_DIR, else "mods" beside xcx.exe); NULL when there is none.
 const char *romfs_mods_dir(void);
 // Rebuilds the file map at the next lookup, for a mod whose files changed (an update) while its id stayed listed.
@@ -79,7 +92,8 @@ int romfs_mods_premerge_state(void);
 // AUTO_MS (romfs_mods.c) is merged ahead as by romfs_mods_premerge, without Merge now. Set saves xcx.ini.
 int romfs_mods_auto_merge(void);
 void romfs_mods_set_auto_merge(int on);
-// The ids of romfs-enabled.txt in order, the top (winning) mod first, into ids; the count.
+// The ids of romfs-enabled.txt in order, the top (winning) mod first, into ids; the count. All of them, those left out
+// for an unmet requirement too (the Mods tab lists those, saying why): what is loaded is romfs_mods_enabled.
 int romfs_mods_priority(char (*ids)[65], int cap);
 // Swaps the mod with the one above it (up) or below it in romfs-enabled.txt; 1 when the list was written, 0 when it
 // could not be (the log says why), -1 when there was nothing to move (the mod is no longer listed, or no mod is on

@@ -37,7 +37,51 @@ int mod_ids_moved(const char *mod, uint32_t kinds) {
     (void)kinds;
     return 0;
 }
+int mod_ids_set_of(uint32_t number, char *folder, size_t fcap, char *name, size_t ncap) {   // nor a region set's
+    (void)number;
+    (void)folder;
+    (void)fcap;
+    (void)name;
+    (void)ncap;
+    return 0;
+}
+void mod_ids_sets_start(void) {}
+int mod_ids_rows_waiting(const char *mod, uint32_t *tables, int cap) {
+    (void)mod;
+    (void)tables;
+    (void)cap;
+    return 0;
+}
+void mod_ids_rows_end(const uint32_t *tables, const uint32_t *ends, int n, uint32_t gen) {
+    (void)tables;
+    (void)ends;
+    (void)n;
+    (void)gen;
+}
+uint32_t bdat_merge_name_hash(const char *s, size_t n) {
+    (void)s;
+    (void)n;
+    return 0;
+}
+int bdat_merge_settle_rows(const char *mount, const char *key, const BdatModFiles *mods, int n, uint32_t *tables,
+                           uint32_t *ends_out, int *nt, int cap) {
+    (void)mount;
+    (void)key;
+    (void)mods;
+    (void)n;
+    (void)tables;
+    (void)ends_out;
+    (void)nt;
+    (void)cap;
+    return 1;
+}
 // nor a merge made ahead for the next start
+// No requirements here (runtime/mod_state.c's mod_requires_unmet): every mod on is loaded.
+int mod_requires_unmet(const char *folder, char *why, size_t cap) {
+    (void)folder;
+    if (why && cap) why[0] = 0;
+    return 0;
+}
 int bdat_merge_prepare(const char *mount, const char *key, const BdatModFiles *mods, int n) {
     (void)mount; (void)key; (void)mods; (void)n;
     return 0;
@@ -56,6 +100,7 @@ int cfg_save(void) { return 1; }
 const char *romfs_mount_name(void) { return "rom"; }
 // simulated online's own text file (sim_text.c): not one this test looks up
 int sim_text_wanted(const char *key) { (void)key; return 0; }
+int sim_text_language(const char *key) { (void)key; return -1; }
 int sim_text_serve(const char *key, const char *mount, const char *base, char *out, size_t cap) {
     (void)key; (void)mount; (void)base; (void)out; (void)cap;
     return 0;
