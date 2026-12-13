@@ -26,6 +26,14 @@ Report problems as issues, following [CONTRIBUTING.md](CONTRIBUTING.md). Ideas a
 - HDR10 output with peak, game and HUD brightness settings
 - Keyboard, mouse and gamepad
 
+## Menu languages
+
+In **F1 → Game → Menu language**, choose English, Russian, Simplified or Traditional Chinese, Japanese, Korean,
+French, German, Italian, Spanish, Dutch or Portuguese. This changes the settings and performance overlay immediately.
+Automatic follows the system UI language. The game text and voice settings remain independent.
+Chinese, Japanese and Korean require system fonts. On Ubuntu, install `fonts-noto-cjk`. If a required font is
+missing, the menu uses English. The new translations are machine-assisted drafts and need native-speaker review.
+
 ## Experimental source mods
 
 This feature branch supports explicitly enabled Lua source packages, settings/actions in F1/Esc → Mods, optional trusted native providers and one checked Online-menu shortcut to the existing Mods page. Start with the [mod-author guide](docs/mods/README.md). Linux candidate tests are recorded in the [reviewer guide](docs/review/lua-mod-support.md); native Windows acceptance for these additions is pending. This is separate from emulator asset mods and does not expose gameplay APIs or game-native content windows.
@@ -85,6 +93,7 @@ How the game's file reads work, and the wrong cancel the recomp corrects: [File 
 - [tuwary](https://github.com/tuwary): An alpha-to-coverage fix for older AMD GPUs
 - [h-a-forster](https://github.com/h-a-forster): A large CPU saving on Linux: each thread asks for its id once, not on every lock
 - [simonwjackson](https://github.com/simonwjackson): Linux builds from folders with special characters in their path
+- [ShannoonRuaaa](https://github.com/ShannoonRuaaa): Settings menu contributions
 
 Each setting in the F1 menu names who added it under its description; the Credits tab lists the people above, the authors whose mods the mod library lists, the projects below and the community cheat list's authors.
 
