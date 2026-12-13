@@ -40,11 +40,14 @@ CREDIT_CONTRIBUTOR("JulienLEUILLIER", "AMD FSR 4, the shared upscaler layer it p
                    "curve, and a fix for RDNA 4 GPUs")
 CREDIT_CONTRIBUTOR("Xarishark", "RecompLauncher support: setup without a window, picked game files and keys handed "
                    "over by the launcher")
+CREDIT_CONTRIBUTOR("Quirkynoodle", "The fix for burnt-out daylight: found why the game's exposure was stuck at its "
+                   "brightest, and wrote the change that corrects it")
 CREDIT_CONTRIBUTOR("Zey0829", "The Simplified Chinese menu")
 CREDIT_CONTRIBUTOR("s-ilent", "Anisotropic filtering")
 CREDIT_CONTRIBUTOR("GJJS", "The performance overlay scale")
 CREDIT_CONTRIBUTOR("lcd1232", "Russian text in the Linux setup")
 CREDIT_CONTRIBUTOR("tuwary", "An alpha-to-coverage fix for older AMD GPUs")
+CREDIT_CONTRIBUTOR("h-a-forster", "A large CPU saving on Linux: each thread asks for its id once, not on every lock")
 CREDIT_CONTRIBUTOR("simonwjackson", "Linux builds from folders with special characters in their path")
 
 CREDIT_PROJECT("TotK Recomp", "Valiantsin Dzerakh")

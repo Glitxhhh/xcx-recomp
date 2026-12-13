@@ -75,11 +75,13 @@ Bug reports and crash reports carry the game state as ids and numbers, so it can
 - [valentderah](https://github.com/valentderah): TotK Recomp, which XCX Recomp is forked from. Here: stability on AMD GPUs, reports when the GPU is lost, 3D compressed textures and Linux fixes
 - [JulienLEUILLIER](https://github.com/JulienLEUILLIER): AMD FSR 4, the shared upscaler layer it plugs into beside DLSS, the HDR shadow curve, and a fix for RDNA 4 GPUs
 - [Xarishark](https://github.com/Xarishark): RecompLauncher support: setup without a window, picked game files and keys handed over by the launcher
+- [Quirkynoodle](https://github.com/Quirkynoodle): The fix for burnt-out daylight: found why the game's exposure was stuck at its brightest, and wrote the change that corrects it
 - [Zey0829](https://github.com/Zey0829): The Simplified Chinese menu
 - [s-ilent](https://github.com/s-ilent): Anisotropic filtering
 - [GJJS](https://github.com/GJJS): The performance overlay scale
 - [lcd1232](https://github.com/lcd1232): Russian text in the Linux setup
 - [tuwary](https://github.com/tuwary): An alpha-to-coverage fix for older AMD GPUs
+- [h-a-forster](https://github.com/h-a-forster): A large CPU saving on Linux: each thread asks for its id once, not on every lock
 - [simonwjackson](https://github.com/simonwjackson): Linux builds from folders with special characters in their path
 
 Each setting in the F1 menu names who added it under its description; the Credits tab lists the people above, the authors whose mods the mod library lists, the projects below and the community cheat list's authors.
