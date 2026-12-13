@@ -72,6 +72,7 @@ TESTS = [
     (['tests/menu/test_validation.py', '-v'], BOTH, [], 'menu validation rejections'),
     (['tests/menu/load_menu_check.py'], LINUX, [], "the Load menu hooks on synthetic memory (it maps memory at the "
      "game's addresses: POSIX only)"),
+    (['tests/file_cancel_test.py', '-v'], BOTH, [], 'a file holder that may only cancel its own read'),
     (['tests/online_route_test.py', '-v'], BOTH, [], "the Online routing table and the co-op add-on registration"),
     (['tests/credits_test.py', '-v'], BOTH, [], "the credit lines beside the settings rows and the README's People section"),
     (['tests/session_answers_test.py', '-v'], BOTH, [], "the answer table for the game's online checks"),

@@ -19,6 +19,7 @@ import avatar_beard  # noqa: E402
 import avatar_hair  # noqa: E402
 import battle_results  # noqa: E402
 import battle_music  # noqa: E402
+import file_cancel  # noqa: E402
 import hook_checks  # noqa: E402
 import render_lists  # noqa: E402
 import mod_state  # noqa: E402
@@ -123,6 +124,10 @@ class HookSites(unittest.TestCase):
     def test_battle_music(self):
         self.check(battle_music)
         self.mismatch(battle_music)
+
+    def test_file_cancel(self):
+        self.check(file_cancel)
+        self.mismatch(file_cancel)
 
     def test_mod_state(self):
         self.check(mod_state)
