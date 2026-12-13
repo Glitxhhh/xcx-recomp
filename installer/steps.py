@@ -1358,11 +1358,9 @@ def ffx_windows():
 
 
 def fsr4up():
-    """installer/fsr4up.py, which builds fsr4up-vk; None in a release that predates it."""
-    try:
-        from . import fsr4up as m
-    except ImportError:
-        return None
+    """installer/fsr4up.py, which builds fsr4up-vk. Imported when used, so that the tests can put a stand-in for it in
+    sys.modules; installer/ ships whole, so it is always there."""
+    from . import fsr4up as m
     return m
 
 
@@ -1381,8 +1379,7 @@ class Ffx(Step):
         """The library files in the install folder."""
         if ffx_windows():
             return list(FFX_PINS)
-        m = fsr4up()
-        return [m.FSR4UP_SO if m else 'amd_fidelityfx_upscaler_vk.so']
+        return [fsr4up().FSR4UP_SO]
 
     def key(self, ctx):   # ffx-2: the record changed ('kept' was True, now the names), so an older one runs again
         o = ctx.options
@@ -1392,7 +1389,7 @@ class Ffx(Step):
         if not ffx_windows():
             m = fsr4up()
             pins = [FFX_PINS[FFX_UPSCALER][2], FFX_LICENSE[3],
-                    *((m.FSR4UP_COMMIT, m.FSR4UP_SHA256) if m else ('no-builder',))]
+                    m.FSR4UP_COMMIT, m.FSR4UP_SHA256]
         gate = 'any-gpu' if getattr(o, 'fsr4_any_gpu', False) else 'amd'
         return fingerprint('ffx-2', 'windows' if ffx_windows() else 'linux', gate, *pins)
 
@@ -1466,8 +1463,6 @@ class Ffx(Step):
         """fsr4up-vk built from AMD's upscaler DLL and its source archive (installer/fsr4up.py build) and its notices
         into licenses/; {install name: path}."""
         m = fsr4up()
-        if not m:
-            raise OSError('this release has no fsr4up-vk builder (installer/fsr4up.py)')
         rep, lay = ctx.reporter, ctx.layout
         url, size, sha = FFX_PINS[FFX_UPSCALER]
         rep.log(f'ffx: {url}; fsr4up-vk {m.FSR4UP_URL}')
