@@ -356,6 +356,11 @@
 # vk_subgroup_pin = 1
 
 [diagnostics]
+# Fence readback for mirrored render targets. -1 keeps the original 256 KiB cutoff.
+# Set 0 to 1073741824 bytes to also copy larger targets until drawn for 16 consecutive frames.
+# Targets within the chosen limit and the exposure, grass and thumbnail sizes always get copied.
+# Higher limits can increase memory use and stalls. Use trace = gfx to see policy changes. Restart required.
+# wb_fence_limit = -1
 # Extra lines in the log, comma separated: svc, host, ipc, fs, gfx, perf, sched, audio, present or all. The menu's
 # Performance log sets perf (frame timings). Default: none.
 # trace = perf

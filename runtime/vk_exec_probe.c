@@ -15,6 +15,7 @@
 #include "nvn_tex.h"
 #include "vk.h"
 #include "vk_exec.h"
+#include "fence_writeback.h"
 #include "platform/platform.h"
 
 #define SUBMITS 100
@@ -148,6 +149,9 @@ static int test_present(const GfxBackend *b, uint8_t *guest, int *w_out, int *h_
     for (long k = 0, n = (long)w * h; k < n; k++)
         CHECK(p[k] == wv, "presented pixel %ld is %08x, expected %08x", k, p[k], wv);
     vk_present_capture(0);
+    b->cpu_synced(b->fence_done());
+    for (int i = 0; i < 4; i++)
+        CHECK(t.mem[i] == to_byte(rgba[i]), "fence readback channel %d was %u", i, t.mem[i]);
     b->texture_release(&t);
     b->pool_fini(&pool);
     *w_out = w, *h_out = h;
@@ -853,6 +857,21 @@ static int test_mirror(const GfxBackend *b, uint8_t *guest, int *bytes) {
 }
 
 int probe_vkexec(void) {
+    CHECK(wb_policy(-1, 262144, 512, 128) == WB_ALWAYS && wb_policy(-1, 262145, 512, 128) == WB_EXPLICIT,
+          "original fence writeback cutoff");
+    CHECK(wb_policy(65536, 65536, 512, 32) == WB_ALWAYS && wb_policy(65536, 65537, 512, 32) == WB_OCCASIONAL,
+          "adaptive fence writeback cutoff");
+    CHECK(wb_policy(0, 512, 1, 1) == WB_ALWAYS && wb_policy(0, 65536, 128, 128) == WB_ALWAYS &&
+          wb_policy(0, 262144, 256, 256) == WB_ALWAYS, "XCX pool reads at the minimum limit");
+    uint64_t last_frame = 0;
+    uint8_t count = 0;
+    for (uint64_t i = 1; i <= 17; i++) {
+        wb_render(i, &last_frame, &count);
+        wb_render(i, &last_frame, &count);
+        CHECK(count == (i < 16 ? i : 16), "writeback streak at frame %llu", (unsigned long long)i);
+    }
+    wb_render(19, &last_frame, &count);
+    CHECK(count == 1, "a gap restores fence writeback");
     vk_hdr_off();   // the present checks read 8-bit swapchain pixels
     layouts_equal = 0;
     main_tid = plat_thread_id();
