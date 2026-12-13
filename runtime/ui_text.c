@@ -72,8 +72,8 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_MENU_CHEATS] = "Cheats",
     [UI_MENU_CHEATS_DESC] = "Shows the Cheats tab, where cheats are switched on one by one. Off keeps every cheat off; "
                             "the ones chosen are kept for the next time.",
-    [UI_CHEATS_CREDITS] = "Cheat codes by pspmaster, TomSwitch, ranma99vn, Nic87, zzpong and WiduraGoez, collected by "
-                          "Muezaa. Thank you!",
+    [UI_CHEATS_CREDITS] = "Cheat codes by pspmaster, TomSwitch, ranma99vn, Nic87, zzpong, WiduraGoez and TechnoOerba, "
+                          "collected by Muezaa. Thank you!",
     [UI_CHEATS_WARN] = "Cheats change the running game and the save it writes. Back up your saves first.",
     [UI_CHEATS_NONE] = "No cheats for this version of the game. A mod's cheats go in mods/<mod>/cheats/, in a file "
                        "named after the build below.",
@@ -707,8 +707,8 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MENU_CHEATS] = "Читы",
     [UI_MENU_CHEATS_DESC] = "Показывает вкладку «Читы», где читы включаются по одному. Выключено: все читы выключены, "
                             "выбранные сохраняются до следующего раза.",
-    [UI_CHEATS_CREDITS] = "Коды читов: pspmaster, TomSwitch, ranma99vn, Nic87, zzpong и WiduraGoez, собрал Muezaa. "
-                          "Спасибо!",
+    [UI_CHEATS_CREDITS] = "Коды читов: pspmaster, TomSwitch, ranma99vn, Nic87, zzpong, WiduraGoez и TechnoOerba, "
+                          "собрал Muezaa. Спасибо!",
     [UI_CHEATS_WARN] = "Читы меняют запущенную игру и её сохранения. Сначала сделайте копию сохранений.",
     [UI_CHEATS_NONE] = "Для этой версии игры читов нет. Читы мода лежат в mods/<мод>/cheats/, в файле, названном по "
                        "сборке ниже.",
@@ -1889,7 +1889,8 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_CREDITS_THANKS] = "致谢",
     [UI_MENU_CHEATS] = "金手指",
     [UI_MENU_CHEATS_DESC] = "显示「金手指」标签页，可逐项开启金手指。关闭时所有金手指都不生效；已选的会保留到下次。",
-    [UI_CHEATS_CREDITS] = "金手指代码：pspmaster、TomSwitch、ranma99vn、Nic87、zzpong 和 WiduraGoez；Muezaa 收集。感谢！",
+    [UI_CHEATS_CREDITS] = "金手指代码：pspmaster、TomSwitch、ranma99vn、Nic87、zzpong、WiduraGoez 和 TechnoOerba；"
+                          "Muezaa 收集。感谢！",
     [UI_CHEATS_WARN] = "金手指会改变运行中的游戏及其写入的存档。请先备份存档。",
     [UI_CHEATS_NONE] = "此版本游戏没有金手指。模组的金手指放在 mods/<mod>/cheats/ 下，文件名与下方构建对应。",
     [UI_CHEATS_DESC] = "立即生效，每秒 12 次，重启后仍保持开启。",
