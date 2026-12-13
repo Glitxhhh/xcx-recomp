@@ -40,6 +40,9 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_MODS_STATE_ON] = "On",
     [UI_MODS_STATE_OFF] = "Off",
     [UI_MODS_STATE_UPDATE] = "Update available",
+    [UI_MODS_NEEDS] = "On, not loaded: needs %s",
+    [UI_MODS_NEEDS_BAD] = "On, not loaded: the requires list in its mod.json is not a list of names",
+    [UI_MODS_NUMBERED] = "On, not loaded: it numbers what it adds instead of naming it. %s",
     [UI_MODS_STATE_PARTS] = "%d of %d parts on",
     [UI_MODS_HIDDEN] = "%d more mods are not listed here: the list holds %d. XCX Setup's Mods window lists them all.",
     [UI_MODS_BY] = "by %s",
@@ -52,11 +55,25 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_MODS_LUA] = "Lua mod settings",
     [UI_MODS_NO_LUA] = "No Lua mods running. Lua mods turned on in the library start with the next start of the game.",
     [UI_MENU_TAB_CHEATS] = "Cheats",
+    [UI_MENU_TAB_CREDITS] = "Credits",
+    [UI_CREDIT_ADDED] = "Added by %s",
+    [UI_CREDIT_PART] = "%s by %s",
+    [UI_CREDIT_BASED] = " · based on %s",
+    [UI_CREDIT_AND] = " and ",
+    [UI_CREDIT_SEP] = ", ",
+    [UI_CREDITS_INTRO] = "The people who build XCX Recomp and what they built. A setting's description names who added it.",
+    [UI_CREDITS_COLLABORATORS] = "Collaborators",
+    [UI_CREDITS_CONTRIBUTORS] = "Contributors",
+    [UI_CREDITS_MOD_AUTHORS] = "Mod authors",
+    [UI_CREDITS_MODS_NOTE] = "Thanks to these authors for letting us list their mods.",
+    [UI_CREDITS_MODS_UNREACHABLE] = "The mod library can't be read right now.",
+    [UI_CREDITS_BUILT_ON] = "Built on",
+    [UI_CREDITS_THANKS] = "Thanks",
     [UI_MENU_CHEATS] = "Cheats",
     [UI_MENU_CHEATS_DESC] = "Shows the Cheats tab, where cheats are switched on one by one. Off keeps every cheat off; "
                             "the ones chosen are kept for the next time.",
-    [UI_CHEATS_CREDITS] = "Cheat codes by pspmaster, TomSwitch, ranma99vn, Nic87, zzpong and WiduraGoez, collected by "
-                          "Muezaa. Thank you!",
+    [UI_CHEATS_CREDITS] = "Cheat codes by pspmaster, TomSwitch, ranma99vn, Nic87, zzpong, WiduraGoez and TechnoOerba, "
+                          "collected by Muezaa. Thank you!",
     [UI_CHEATS_WARN] = "Cheats change the running game and the save it writes. Back up your saves first.",
     [UI_CHEATS_NONE] = "No cheats for this version of the game. A mod's cheats go in mods/<mod>/cheats/, in a file "
                        "named after the build below.",
@@ -142,6 +159,8 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_CHEATS_ALL_OFF_COUNT] = "%d on",
     [UI_CHEATS_ALL_OFF_NONE] = "none on",
     [UI_CHEATS_ALL_OFF_AGAIN] = "press again",
+    [UI_NATIVE_JOIN_CODE_PROMPT] = "Join code",
+    [UI_NATIVE_IN_SQUAD_LABEL] = "In squad",
     [UI_CHEATS_GROUP_SPEED] = "Moves this many times as fast.",
     [UI_CHEATS_GROUP_SOUL_VOICE] = "Gives more time to answer a Soul Voice prompt.",
     [UI_CHEATS_GROUP_AFFINITY] = "Raises affinity by this much each time it goes up.",
@@ -252,17 +271,19 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_MENU_SIM_ONLINE_GROUP] = "Online",
     [UI_MENU_SIM_ONLINE] = "Online mode",
     [UI_MENU_SIM_ONLINE_DESC] = "Simulated: online play with no server. Connect to Server (Online in the main "
-                                "menu) joins a squad that lives on this computer. Off: online play as the "
-                                "game ships, which can't connect. Co-op (play with real players) and Hybrid "
-                                "(your division simulated, friends and private squads real) are coming with the "
-                                "co-op add-on; until then they run as Simulated. Takes effect at the next start.",
+                                "menu) joins a squad that lives on this computer, with hourly squad tasks that "
+                                "pay Material Tickets. Off: online play as the game ships, which can't connect. "
+                                "Co-op (play with real players) and Hybrid (your division simulated, friends and "
+                                "private squads real) are coming with the co-op add-on; until then they run as "
+                                "Simulated. Takes effect at the next start.",
     [UI_MENU_ONLINE_OFF] = "Off", [UI_MENU_ONLINE_SIMULATED] = "Simulated", [UI_MENU_ONLINE_COOP] = "Co-op",
     [UI_MENU_ONLINE_HYBRID] = "Hybrid", [UI_MENU_ONLINE_SOON] = "Coming soon",
     [UI_MENU_SIM_ACTIVITY] = "Squad activity",
     [UI_MENU_SIM_ACTIVITY_DESC] = "How many of your squad mates are online. It follows this computer's clock: quietest "
                                   "overnight, busiest in the evening and at weekends. Quiet: a few at night, up to about "
                                   "14 on weekend evenings. Steady: about 7 to 24. Lively: about 12 at night and often the "
-                                  "full 32 in the evening. Takes effect within a few seconds.",
+                                  "full 32 in the evening. Busier squads finish squad tasks faster. Takes effect within a "
+                                  "few seconds.",
     [UI_MENU_SIM_ACTIVITY_QUIET] = "Quiet", [UI_MENU_SIM_ACTIVITY_STEADY] = "Steady",
     [UI_MENU_SIM_ACTIVITY_LIVELY] = "Lively",
     [UI_MENU_SIM_ACTIVITY_OFF] = "Online mode is Off.", [UI_MENU_SIM_COOP_NOTE] = "Co-op has real players only.",
@@ -380,8 +401,8 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_MENU_BATTLE_RESULTS_STREAMLINED] = "Streamlined",
     [UI_MENU_TARGET_LINES] = "Target lines",
     [UI_MENU_TARGET_LINES_DESC] = "In a fight, an arc from each fighter to the one it is attacking: blue from your party, "
-                                  "salmon from enemies, rose from an enemy attacking you. Enemies on you shows only "
-                                  "the rose ones, Only enemies leaves out your party's. Shown while your character fights; hidden in cutscenes.",
+                                  "red from enemies, thicker from an enemy attacking you. Enemies on you shows only "
+                                  "the thicker ones, Only enemies leaves out your party's. Shown while your character fights; hidden in cutscenes.",
     [UI_MENU_TARGET_LINES_ON_YOU] = "Enemies on you",
     [UI_MENU_TARGET_LINES_ENEMIES] = "Only enemies",
     [UI_MENU_TARGET_LINES_ALL] = "All",
@@ -654,6 +675,9 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MODS_STATE_ON] = "Включён",
     [UI_MODS_STATE_OFF] = "Выключен",
     [UI_MODS_STATE_UPDATE] = "Есть обновление",
+    [UI_MODS_NEEDS] = "Включён, не загружен: нужно %s",
+    [UI_MODS_NEEDS_BAD] = "Включён, не загружен: список requires в его mod.json не является списком имён",
+    [UI_MODS_NUMBERED] = "Включён, не загружен: даёт добавленному номера, а не имена. %s",
     [UI_MODS_STATE_PARTS] = "Включено частей: %d из %d",
     [UI_MODS_HIDDEN] = "Ещё %d модов здесь не показаны: список вмещает %d. В окне «Моды» XCX Setup видны все.",
     [UI_MODS_BY] = "автор: %s",
@@ -666,11 +690,25 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MODS_LUA] = "Настройки Lua-модов",
     [UI_MODS_NO_LUA] = "Lua-моды не запущены. Lua-моды, включённые в библиотеке, запустятся при следующем запуске игры.",
     [UI_MENU_TAB_CHEATS] = "Читы",
+    [UI_MENU_TAB_CREDITS] = "Авторы",
+    [UI_CREDIT_ADDED] = "Добавлено: %s",
+    [UI_CREDIT_PART] = "%s: %s",
+    [UI_CREDIT_BASED] = " · на основе %s",
+    [UI_CREDIT_AND] = " и ",
+    [UI_CREDIT_SEP] = ", ",
+    [UI_CREDITS_INTRO] = "Люди, которые создают XCX Recomp, и что они сделали (на английском). Описание настройки называет, кто её добавил.",
+    [UI_CREDITS_COLLABORATORS] = "Соавторы",
+    [UI_CREDITS_CONTRIBUTORS] = "Участники",
+    [UI_CREDITS_MOD_AUTHORS] = "Авторы модов",
+    [UI_CREDITS_MODS_NOTE] = "Спасибо этим авторам за то, что разрешили включить их моды в библиотеку.",
+    [UI_CREDITS_MODS_UNREACHABLE] = "Библиотеку модов сейчас не удаётся прочитать.",
+    [UI_CREDITS_BUILT_ON] = "На основе",
+    [UI_CREDITS_THANKS] = "Благодарности",
     [UI_MENU_CHEATS] = "Читы",
     [UI_MENU_CHEATS_DESC] = "Показывает вкладку «Читы», где читы включаются по одному. Выключено: все читы выключены, "
                             "выбранные сохраняются до следующего раза.",
-    [UI_CHEATS_CREDITS] = "Коды читов: pspmaster, TomSwitch, ranma99vn, Nic87, zzpong и WiduraGoez, собрал Muezaa. "
-                          "Спасибо!",
+    [UI_CHEATS_CREDITS] = "Коды читов: pspmaster, TomSwitch, ranma99vn, Nic87, zzpong, WiduraGoez и TechnoOerba, "
+                          "собрал Muezaa. Спасибо!",
     [UI_CHEATS_WARN] = "Читы меняют запущенную игру и её сохранения. Сначала сделайте копию сохранений.",
     [UI_CHEATS_NONE] = "Для этой версии игры читов нет. Читы мода лежат в mods/<мод>/cheats/, в файле, названном по "
                        "сборке ниже.",
@@ -758,6 +796,8 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_CHEATS_ALL_OFF_COUNT] = "включено: %d",
     [UI_CHEATS_ALL_OFF_NONE] = "ни один не включён",
     [UI_CHEATS_ALL_OFF_AGAIN] = "нажмите ещё раз",
+    [UI_NATIVE_JOIN_CODE_PROMPT] = "Код для входа",
+    [UI_NATIVE_IN_SQUAD_LABEL] = "Отряд",
     [UI_CHEATS_GROUP_SPEED] = "Движение во столько раз быстрее.",
     [UI_CHEATS_GROUP_SOUL_VOICE] = "Даёт больше времени на ответ на призыв Soul Voice.",
     [UI_CHEATS_GROUP_AFFINITY] = "Каждый раз, когда симпатия (Affinity) растёт, она растёт на это значение.",
@@ -867,9 +907,10 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MENU_BLOOM_ORIGINAL] = "Как в игре", [UI_MENU_BLOOM_SOFT] = "Мягкое", [UI_MENU_BLOOM_STRONG] = "Сильное", [UI_MENU_BLOOM_INTENSE] = "Интенсивное",
     [UI_MENU_SIM_ONLINE_GROUP] = "Онлайн",
     [UI_MENU_SIM_ONLINE] = "Онлайн-режим",
-    [UI_MENU_SIM_ONLINE_DESC] = "«Имитация»: онлайн без сервера, отряд живёт на этом компьютере. «Выкл.»: онлайн как "
-                                "в игре, без подключения. «Совместная игра» и «Гибрид» появятся с дополнением для совместной "
-                                "игры, пока работают как «Имитация». Вступает в силу после перезапуска.",
+    [UI_MENU_SIM_ONLINE_DESC] = "«Имитация»: онлайн без сервера, отряд живёт на этом компьютере, каждый час — задания "
+                                "отряда за материальные талоны. «Выкл.»: онлайн как в игре, без подключения. «Совместная "
+                                "игра» и «Гибрид» появятся с дополнением для совместной игры, пока работают как «Имитация». "
+                                "Вступает в силу после перезапуска.",
     [UI_MENU_ONLINE_OFF] = "Выкл.", [UI_MENU_ONLINE_SIMULATED] = "Имитация",
     [UI_MENU_ONLINE_COOP] = "Совместная игра", [UI_MENU_ONLINE_HYBRID] = "Гибрид",
     [UI_MENU_ONLINE_SOON] = "Скоро",
@@ -877,7 +918,8 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MENU_SIM_ACTIVITY_DESC] = "Сколько товарищей по отряду в сети. Следует часам компьютера: меньше всего ночью, "
                                   "больше всего вечером и в выходные. «Тихо»: несколько человек ночью, до 14 вечером в "
                                   "выходные. «Обычно»: примерно от 7 до 24. «Оживлённо»: около 12 ночью и часто все 32 "
-                                  "вечером. Вступает в силу через несколько секунд.",
+                                  "вечером. Чем больше людей в отряде, тем быстрее выполняются задания отряда. Вступает в "
+                                  "силу через несколько секунд.",
     [UI_MENU_SIM_ACTIVITY_QUIET] = "Тихо", [UI_MENU_SIM_ACTIVITY_STEADY] = "Обычно",
     [UI_MENU_SIM_ACTIVITY_LIVELY] = "Оживлённо",
     [UI_MENU_SIM_ACTIVITY_OFF] = "Онлайн-режим выключен.",
@@ -988,8 +1030,8 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MENU_BATTLE_RESULTS_STREAMLINED] = "По порядку",
     [UI_MENU_TARGET_LINES] = "Линии целей",
     [UI_MENU_TARGET_LINES_DESC] = "В бою дуга от каждого бойца к тому, кого он атакует: синяя от вашего отряда, "
-                                  "лососевая от врагов, розовая от врага, который атакует вас. «Враги на вас» "
-                                  "показывает только розовые, «Только враги» — все, кроме дуг вашего отряда. Видны, пока ваш персонаж в бою; скрыты в сценах.",
+                                  "красная от врагов, более толстая от врага, который атакует вас. «Враги на вас» "
+                                  "показывает только толстые, «Только враги» — все, кроме дуг вашего отряда. Видны, пока ваш персонаж в бою; скрыты в сценах.",
     [UI_MENU_TARGET_LINES_ON_YOU] = "Враги на вас",
     [UI_MENU_TARGET_LINES_ENEMIES] = "Только враги",
     [UI_MENU_TARGET_LINES_ALL] = "Все",
@@ -1460,18 +1502,18 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_BATTLE_RESULTS_DESC] = "战斗结束时显示什么、何时显示。精简会先显示获得的经验值一秒，然后打开战利品窗口，关闭窗口后再显示等级提升、战技和技能的通知。原始为游戏自带：窗口会盖住经验值，或者等所有通知播完才出现。立即生效。",
     [UI_MENU_BATTLE_RESULTS_STREAMLINED] = "精简",
     [UI_MENU_TARGET_LINES] = "目标连线",
-    [UI_MENU_TARGET_LINES_DESC] = "战斗中，从每个战斗者到其攻击对象画一条弧线：我方队伍为蓝色，敌人为橙粉色，"
-                                  "正在攻击你的敌人为玫红色。“攻击你的敌人”只显示玫红色的弧线，“仅敌人”不显示我方队伍的弧线。仅在你的角色战斗时显示，过场动画中隐藏。",
+    [UI_MENU_TARGET_LINES_DESC] = "战斗中，从每个战斗者到其攻击对象画一条弧线：我方队伍为蓝色，敌人为红色，"
+                                  "正在攻击你的敌人弧线更粗。“攻击你的敌人”只显示较粗的弧线，“仅敌人”不显示我方队伍的弧线。仅在你的角色战斗时显示，过场动画中隐藏。",
     [UI_MENU_TARGET_LINES_ON_YOU] = "攻击你的敌人",
     [UI_MENU_TARGET_LINES_ENEMIES] = "仅敌人",
     [UI_MENU_TARGET_LINES_ALL] = "全部",
     [UI_MENU_SIM_ONLINE_GROUP] = "在线",
     [UI_MENU_SIM_ONLINE] = "在线模式",
-    [UI_MENU_SIM_ONLINE_DESC] = "模拟：无需服务器的在线游玩。“连接到服务器”（主菜单中的“在线”）会加入一个只存在于本机的小队。关：游戏原本的在线功能，无法连接。联机（与真实玩家一起游玩）和混合（所属军团小队为模拟，好友和私人小队为真人）将随联机插件推出，在此之前按模拟运行。重启后生效。",
+    [UI_MENU_SIM_ONLINE_DESC] = "模拟：无需服务器的在线游玩。“连接到服务器”（主菜单中的“在线”）会加入一个只存在于本机的小队，每小时有可赚取材料券的小队任务。关：游戏原本的在线功能，无法连接。联机（与真实玩家一起游玩）和混合（所属军团小队为模拟，好友和私人小队为真人）将随联机插件推出，在此之前按模拟运行。重启后生效。",
     [UI_MENU_ONLINE_OFF] = "关", [UI_MENU_ONLINE_SIMULATED] = "模拟", [UI_MENU_ONLINE_COOP] = "联机",
     [UI_MENU_ONLINE_HYBRID] = "混合", [UI_MENU_ONLINE_SOON] = "即将推出",
     [UI_MENU_SIM_ACTIVITY] = "小队活跃度",
-    [UI_MENU_SIM_ACTIVITY_DESC] = "有多少小队队友在线。跟随本机时钟：深夜最少，傍晚和周末最多。安静：夜里几人，周末傍晚最多约14人。平稳：约7到24人。热闹：夜里约12人，傍晚常常满32人。几秒内生效。",
+    [UI_MENU_SIM_ACTIVITY_DESC] = "有多少小队队友在线。跟随本机时钟：深夜最少，傍晚和周末最多。安静：夜里几人，周末傍晚最多约14人。平稳：约7到24人。热闹：夜里约12人，傍晚常常满32人。小队越热闹，完成小队任务越快。几秒内生效。",
     [UI_MENU_SIM_ACTIVITY_QUIET] = "安静", [UI_MENU_SIM_ACTIVITY_STEADY] = "平稳",
     [UI_MENU_SIM_ACTIVITY_LIVELY] = "热闹",
     [UI_MENU_SIM_ACTIVITY_OFF] = "在线模式已关闭。", [UI_MENU_SIM_COOP_NOTE] = "联机模式下只有真实玩家。",
@@ -1818,6 +1860,9 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MODS_STATE_ON] = "开",
     [UI_MODS_STATE_OFF] = "关",
     [UI_MODS_STATE_UPDATE] = "有可用更新",
+    [UI_MODS_NEEDS] = "已开启，未加载：需要 %s",
+    [UI_MODS_NEEDS_BAD] = "已开启，未加载：其 mod.json 中的 requires 不是名称列表",
+    [UI_MODS_NUMBERED] = "已开启，未加载：它为新增内容写了编号，而不是名称。%s",
     [UI_MODS_BY] = "作者：%s",
     [UI_MODS_SOURCE] = "安装会从作者页面下载 %.1f MB（%s），并与模组库校验。",
     [UI_MODS_KIND_ROMFS] = "游戏文件。切换后作用于游戏接下来加载的内容（新区域、菜单、进入视野的模型）；修改数据表的模组需重启后生效。使用模组保存的存档，在移除该模组后可能丢失其添加的任务或物品。",
@@ -1828,9 +1873,24 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MODS_STATE_PARTS] = "%d/%d 个部分已启用",
     [UI_MODS_HIDDEN] = "另有 %d 个模组未在此列出：列表只显示 %d 个。XCX Setup 的模组窗口会列出全部。",
     [UI_MENU_TAB_CHEATS] = "金手指",
+    [UI_MENU_TAB_CREDITS] = "制作人员",
+    [UI_CREDIT_ADDED] = "添加者：%s",
+    [UI_CREDIT_PART] = "%s：%s",
+    [UI_CREDIT_BASED] = " · 基于 %s",
+    [UI_CREDIT_AND] = " 和 ",
+    [UI_CREDIT_SEP] = "、",
+    [UI_CREDITS_INTRO] = "制作 XCX Recomp 的人及其贡献（英文）。每项设置的说明也会写出是谁添加的。",
+    [UI_CREDITS_COLLABORATORS] = "合作者",
+    [UI_CREDITS_CONTRIBUTORS] = "贡献者",
+    [UI_CREDITS_MOD_AUTHORS] = "模组作者",
+    [UI_CREDITS_MODS_NOTE] = "感谢这些作者允许我们收录他们的模组。",
+    [UI_CREDITS_MODS_UNREACHABLE] = "暂时无法读取模组库。",
+    [UI_CREDITS_BUILT_ON] = "基于",
+    [UI_CREDITS_THANKS] = "致谢",
     [UI_MENU_CHEATS] = "金手指",
     [UI_MENU_CHEATS_DESC] = "显示「金手指」标签页，可逐项开启金手指。关闭时所有金手指都不生效；已选的会保留到下次。",
-    [UI_CHEATS_CREDITS] = "金手指代码：pspmaster、TomSwitch、ranma99vn、Nic87、zzpong 和 WiduraGoez；Muezaa 收集。感谢！",
+    [UI_CHEATS_CREDITS] = "金手指代码：pspmaster、TomSwitch、ranma99vn、Nic87、zzpong、WiduraGoez 和 TechnoOerba；"
+                          "Muezaa 收集。感谢！",
     [UI_CHEATS_WARN] = "金手指会改变运行中的游戏及其写入的存档。请先备份存档。",
     [UI_CHEATS_NONE] = "此版本游戏没有金手指。模组的金手指放在 mods/<mod>/cheats/ 下，文件名与下方构建对应。",
     [UI_CHEATS_DESC] = "立即生效，每秒 12 次，重启后仍保持开启。",
@@ -1904,6 +1964,8 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_CHEATS_ALL_OFF_COUNT] = "已开启 %d 个",
     [UI_CHEATS_ALL_OFF_NONE] = "没有开启的",
     [UI_CHEATS_ALL_OFF_AGAIN] = "再按一次",
+    [UI_NATIVE_JOIN_CODE_PROMPT] = "加入代码",
+    [UI_NATIVE_IN_SQUAD_LABEL] = "在队伍中",
     [UI_CHEATS_GROUP_SPEED] = "移动速度变为这个倍数。",
     [UI_CHEATS_GROUP_SOUL_VOICE] = "延长回应灵魂之声（Soul Voice）提示的时间。",
     [UI_CHEATS_GROUP_AFFINITY] = "每次好感度上升时，上升这个数值。",

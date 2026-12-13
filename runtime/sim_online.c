@@ -9,7 +9,8 @@
 // State: "logged in" whenever the set is on (Connect to Server then builds the online HUD); "joined" once the player
 // picks a squad (Quick Assignment's request, main+0x4de270), after which the manager's "connected" queries say yes.
 // Leaving: back at the title, or a save loading from the menu (the world unloads); the game's own disconnect is still
-// to find. While joined, the squad's members are BLADEs of sim_roster.c's pool, in the Player List (members_update).
+// to find. While joined, the squad's members are BLADEs of sim_roster.c's pool, in the Player List (members_update), and squad tasks run
+// (squad_local.c asks sim_online_joined).
 //
 // The switch: the Online mode row (xcx.ini online_mode, the F1 menu's Game tab; default Off). Off leaves the
 // game's online code as shipped. Read at start only, like the game's text file our wording goes in (sim_text.c), so a
@@ -32,6 +33,7 @@ static int sim_set = -1, join_on_load, leave_after_s;
 // (online_ext_session), read by them and by the add-on's thread (online_session, online_ext_on), so read and
 // written whole with relaxed atomics.
 static int joined, connected_seen, ext_session;
+static unsigned ext_generation; // counts the add-on's sessions: one more each time one begins
 static uint64_t joined_at;
 #define GET(v) __atomic_load_n(&(v), __ATOMIC_RELAXED)
 #define SET(v, x) __atomic_store_n(&(v), (x), __ATOMIC_RELAXED)
@@ -230,7 +232,10 @@ int sim_owns(int opt) { return sim_online_active() && online_owner(opt) == OWN_S
 // (Hybrid) it reports ours, so an add-on asks online_ext_on whether its own session is on.
 int online_session(void) { return GET(joined) ? SESSION_SIM : GET(ext_session) ? SESSION_EXT : SESSION_NONE; }
 int online_ext_on(void) { return GET(ext_session); }
+unsigned online_ext_generation(void) { return GET(ext_generation); }
 void online_ext_session(int on) {
+    // Counted before the flag goes up, so a reader that sees the session on sees its number.
+    if (on && !GET(ext_session)) __atomic_add_fetch(&ext_generation, 1, __ATOMIC_RELAXED);
     int was = __atomic_exchange_n(&ext_session, !!on, __ATOMIC_RELAXED);
     if (was != !!on) rt_log("sim online: external session %s", on ? "began" : "ended");
     if (on && !was) session_answers_log();   // who answers the game's session test from now on
@@ -450,4 +455,5 @@ void sim_online_poll(void) {
 void sim_online_on_input(Cpu *c) {
     sim_online_poll();
     if (sim_online_active()) sim_looks_init(c), sim_build_init(c);
+    squad_local_poll(c);   // squad_local.c: squad tasks
 }

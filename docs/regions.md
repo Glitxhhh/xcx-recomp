@@ -41,16 +41,18 @@ reads rows by id in the data the game loaded, whatever put them there ([installe
 - **Survey rewards**: rows in `SEG_ExploreReward` with the region's id. Their claimed marks are mod state: a
   `flag_index` of 0x8000 or more, named in the mod's `mod.json` ([mod-state.md](mod-state.md)).
 - **Discovery flag**: a far region's is its `flg` (an integer column); a mod flag (0xC000 or more,
-  [mod-state.md](mod-state.md)) is kept beside the save. A far region without one gets the mod flag 0xFE00 + id, never
-  the game's own discovery flags (whose numbers, past the game's regions, belong to other flags). Ids 20 and 23 use the
-  game's discovery flags 6168 and 6171.
+  [mod-state.md](mod-state.md)) is kept beside the save. A far region without one gets the mod flag 0xFE00 + id, never the
+  game's own discovery flags (whose numbers, past the game's regions, belong to other flags). Ids 20 and 23 use the
+  game's discovery flags 6168 and 6171. The mod state keeps that mod flag as `discovered/<region name>` of the mod whose
+  `mod.json` names the region, so it stays the region's when its id changes; for a region no `mod.json` names, or with
+  a name over 84 bytes, by number.
 - **Probe links** (optional, far regions only): `SEG_ProbeListZone<id>`, rows in the layout of `SEG_ProbeList`
   (integer columns: the site in column 3, up to 6 hexagon ids after it) that name a data probe site and hexagons of this
   region to uncover when a probe is installed there, after the game's own list for that site. A site that lies in one
   region can uncover hexagons of a neighboring far region this way.
 - **Missions** (optional): a mission counts for the region its point lies in on the region map, so missions on the
   region's cells count for it in the Map tab's Region Intel.
-- **Field objects** (optional): `FLD_RegionSet<id>` and the files it names, see "Region sets" below. Without it the
+- **Field objects** (optional): a region set and its files, see "Region sets" below. Without it the
   region loads no collection points, treasure boxes, sounds or locations of its own.
 - **Enemy Index** (optional): a `BTL_EnBookZone` row with the region's id as `ZoneID` gives the region a checkbox of its
   own in the filter's "Region Found" section; its enemies are those whose enemy row has that `ZoneID`. An enemy of the
@@ -67,30 +69,48 @@ files its row in `gimmick/world_info.bin` names, and a collection point appears 
 far region has no row there (80, 90 and 100 do, which is why they are not for mods). A mod region names a set instead,
 which the objects' loading and lookups use in place of any row of the game's, and a mod needs no copy of that file:
 
-- **`FLD_RegionSet<id>`**: one row with the set's number in column 1 (an integer, 20000 to 59999; pick one no other mod
-  uses). When the region's id is handed out ([mod-ids.md](mod-ids.md)), the table is renamed with it. Regions that
-  name the same number share the set, for example an island and the water around it: to the field objects they are one
-  region.
-- **The files**, in `gimmick/<number>/`, each optional: `arrangement_itempopdata.gimk` (collection points),
-  `arrangement_tboxpopdata.gimk` (treasure boxes), `arrangement_sepopdata.gimk` (sounds) and
-  `arrangement_locationdata.gimk` (locations). Their layout is the game's. They are looked for among the
-  enabled mods' loose files; the log says so when a set has none. Instead of a whole file a mod may give only its
-  records, as JSON in a folder named after the file (`gimmick/<number>/arrangement_itempopdata/<any>.json`,
-  [placement-files.md](placement-files.md)): they are put on an empty file of that kind, and several mods' records for
-  one set are combined, as are two mods' whole copies of one file. A collection point's record gives `zone`, the zone
-  of the item list its label is a row of (without it the label carries the set's number, which needs a
-  `FLD_Litemlist<number>` table of the mod's own):
+- **Its name**: the region's entry in `mod.json` names the set, and the recomp gives the set a number no other mod has
+  ([mod-ids.md](mod-ids.md)). Regions of a mod that name the same set share it, for example an island and the water
+  around it: to the field objects they are one region. Two mods may both call a set `ashen`; each has its own.
+
+```json
+"regions": [ { "name": "ashen-shoal", "set": "ashen" }, { "name": "ashen-reef", "set": "ashen" } ]
+```
+
+  The region needs its hexagon table (`SEG_TerminalZone<id>`, above): without one it is no region of the mod's to the
+  runtime, and the log says that its set is not used.
+
+- **The files**, in the mod's `romfs/gimmick/@<set>/` (`romfs/gimmick/@ashen/`), each optional:
+  `arrangement_itempopdata.gimk` (collection points), `arrangement_tboxpopdata.gimk` (treasure boxes),
+  `arrangement_sepopdata.gimk` (sounds) and `arrangement_locationdata.gimk` (locations). A mod gives its records, as
+  JSON in a folder named after the file (`gimmick/@<set>/arrangement_itempopdata/<any>.json`,
+  [placement-files.md](placement-files.md)); a whole `.gimk` file there leaves the mod out ([mod-ids.md](mod-ids.md),
+  "Only names for what a mod adds"). The records are put on an empty file of that kind, and the log says so when a set
+  has none:
 
 ```json
 {
   "records": [
-    { "label": "LI_A001", "zone": 1501, "x": -6310.0, "y": 2.5, "z": 7840.0, "size": [1, 0.1, 0], "kind": 1, "type": 4 }
+    { "label": "shoal_a", "x": -6310.0, "y": 2.5, "z": 7840.0, "size": [1, 0.1, 0], "kind": 1, "type": 4 },
+    { "label": "LI_A001", "zone": 1501, "x": -6298.0, "y": 51.2, "z": 7952.0, "size": [1, 0.1, 0], "kind": 1, "type": 4 }
   ]
 }
 ```
 
-A collection point's items come from the list its label names (`FLD_Litemlist<zone>`, with the zone beside the label),
-so they don't depend on the region.
+- **The item list**: what a collection point gives is its label's row of `Litemlist<zone>` in `bdat/common.bdat`, with
+  the zone beside the label, so it doesn't depend on the region. A record without `zone` has the set's own number there:
+  its list is a new table of the mod's, `"table": "Litemlist@set:ashen"`, with the columns of the game's lists
+  (`Litemlist1501`) and a row per label ([making-a-region-mod.md](making-a-region-mod.md), step 6, has one). A record
+  with `zone` uses a row of that zone's list (`1501`: Primordia's).
+
+A mod without a `mod.json` may also number its set itself, with an `FLD_RegionSet` table: a table
+`FLD_RegionSet<id>` of one row with the number in column 1 (an integer, 20000 to 59999), and the files in
+`romfs/gimmick/<number>/`, records as JSON or whole `.gimk` files, whose labels hold a zone number as they are. Two
+mods that pick the same number share the set, and their records for it are combined. A number with no mod's files in
+its folder may be given to another mod's named set; the table's region then has no set, and the log says why. A mod
+with a `mod.json` that has an `FLD_RegionSet` table (`FLD_RegionSet<id>` or `FLD_RegionSet@region:<name>`) or a folder
+`gimmick/<number>/` from 20000 to 59999 is left out whole, with a line that names the file and says to name the set
+([mod-ids.md](mod-ids.md), "Only names for what a mod adds"). The game's own zone folders are below 20000 and stay fine.
 
 ## Placing a region in the lists
 
@@ -99,8 +119,8 @@ Shortcuts). Its entry in `mod.json` ([mod-ids.md](mod-ids.md)) may name a neighb
 `"before"`:
 
 ```json
-"regions": [ { "name": "ashen-shoal", "id": 24, "after": "cauldros" },
-             { "name": "ashen-reef", "id": 25, "after": "ashen-shoal" } ]
+"regions": [ { "name": "ashen-shoal", "after": "cauldros" },
+             { "name": "ashen-reef", "after": "ashen-shoal" } ]
 ```
 
 - The neighbor is a game region: `primordia`, `noctilum`, `oblivia`, `sylvalum`, `cauldros`, `industrial-district`,
@@ -184,6 +204,27 @@ more gets a blank tile (the game tile's file with every block zero, which draws 
 file that isn't there (a flagged cell with no file stops it with a crash). A DDS edited while the game runs is read
 again when the mods change or at the next start.
 
+### The map screen
+
+The field map screen (Y) draws the same kind of grid, `map01`: 256 x 256 pixel tiles of about 4.866 m (measured from the
+player's mark at known spots; 1245.7 m a tile) from a fixed corner at (-14948, -13703), so the tile under a spot is
+column `floor((x + 14948) / 1245.7)`, row `floor((z + 13703) / 1245.7)`. The game's grid is 24 x 22 cells, every one
+with a picture, and the screen scrolls only as far as the grid's edge: past it the player's mark waits at the edge. A
+mod's map tiles go in a folder of their own, in the same form as its minimap tiles:
+
+    <mod>/mapscreen/<col>_<row>.dds    decimal column and row, e.g. mapscreen/44_7.dds
+
+The folder's name is `mapscreen` in lowercase, as `minimap` is (not `map`, a folder of the game's own RomFS). The
+runtime serves `ui/seg/map01.seg` grown and `ui/image/map01_<col><row>.wilay` for each tile, by the same rules as the
+minimap's: the highest mod wins a cell, a tile wins over a whole copy, a flagged cell without a file gets the blank
+tile, and nothing is served without tiles. A wider grid lets the screen scroll as far as its last column or row; a cell
+inside it that no one draws shows the screen's empty background. The game's own tiles are painted land and sea, so a
+mod's tiles that meet them are best painted in the same style.
+
+The screen reads the grid the first time it opens and keeps it for the rest of the run, fast travel included. A change
+of the mods' map tiles therefore shows from the next start; until then a cell the old grid flagged and no mod has any
+more gets the blank tile.
+
 ## Collectopedia pictures
 
 A region's Collectopedia banner and its collectibles' icons are pictures of the mod's own, in the format of the cells
@@ -220,7 +261,8 @@ box-filtered in premultiplied alpha; at an odd size the last pixel joins the las
 ## Setting
 
 `region_tables` in `xcx.ini`, or `XCX_REGION_TABLES`: `1` (default) on, `0` off. Off, a mod's `SEG_TerminalZone<id>`
-is not looked for, the minimap's tiles aren't served, and the game runs as without this feature. Read once a boot.
+is not looked for, the minimap's and the map screen's tiles aren't served, and the game runs as without this feature.
+Read once a boot.
 
 ## How it works
 
@@ -291,18 +333,23 @@ game.
   with 5 KB more.
 - With mod regions: the panels and the Segments tab do the game's own work for each extra region. The segment manager
   is 0x2510 bytes bigger per far region, plus one slot it skips (the 25th would overlap its own fields).
-- Region sets: one more table lookup per mod region once a boot, 1620 bytes per set, and four checks for a mod's file
-  once a boot and whenever a set is about to be loaded. A collection point's update makes one or two short calls into
-  the runtime, with or without sets.
-- Minimap tiles: every RomFS open and archive lookup compares its path with the minimap's (a short lowercase copy and
-  two compares). A minimap path also takes a lock; while the grid for the enabled mods isn't made yet it looks for a
-  mod's copy of the grid first. With mod tiles, the first minimap lookup after start-up or a change of the mods lists
-  the mods' `minimap` folders and reads each tile's DDS header (on Windows tens of microseconds a file, so about 0.25
-  s at the most, 8192 tiles) and makes the grid (2 to 6 ms in our runs with one to five tiles, the game's grid, a tile
-  read from its archive and the blank tile included); a tile's file is made when the game first asks for it (a 90 KB
-  read, the texture laid out, a write without a flush: 1 to 2.5 ms). Memory: 200 KB for the cell index and 200 KB for
-  the game's and the flagged cells once a mod has tiles, 1.1 KB per tile; none without. Files written: the grid (a few
-  KB) and 92 KB per tile, each generation of the mods under names of its own, cleared at the next start.
+- Region sets: one more table lookup per mod region once a boot (none for a set by name), 1620 bytes per set, and four
+  checks for a mod's file once a boot and whenever a set is about to be loaded. A check of a named set's file first asks
+  whose number it is, a look through the sets the game started with; no file outside `gimmick/20000/` to
+  `gimmick/32767/` asks. A collection point's update makes one or two short calls into the runtime, with or without
+  sets.
+- Minimap and map screen tiles: every RomFS open and archive lookup compares its path with the minimap's and the map
+  screen's (a short lowercase copy and four compares). A minimap or map screen path also takes that grid's own lock;
+  while the grid for the enabled mods isn't made yet it looks for a mod's copy of the grid first. With mod tiles, the
+  first lookup of a grid after start-up or a change of the mods lists the mods' `minimap` or `mapscreen` folders and
+  reads each tile's DDS header (on Windows tens of microseconds a file, so about 10 ms for 324 tiles and 0.25 s at the
+  most, 8192 tiles) and makes the grid (2 to 7 ms in our runs with one to 324 tiles, the game's grid, a tile read from
+  its archive and the blank tile included); a tile's file is made when the game first asks for it (a 90 KB read, the
+  texture laid out, a write without a flush: 1 to 3 ms in our runs, once 33 ms). The map screen asks for the tiles in
+  view about one a frame as it opens (70 over 112 frames with 324 mod tiles), so a frame holds one tile's build. Memory
+  per grid with mod tiles: 200 KB for the cell index and 200 KB for the game's and the flagged cells, 1.1 KB per tile;
+  none without. Files written: the grid (a few KB) and 92 KB per tile, each generation of the mods under names of its
+  own (every change of the mods list makes the tiles asked for again), cleared at the next start.
 - Enemy Index, with mod regions: when the filter first opens, one table lookup and a cell read per `BTL_EnBookZone`
   row, once a boot; while the list is filtered, a checked mod region box costs one cell read per enemy, as the game's
   own region boxes.
@@ -321,9 +368,10 @@ game.
   inside its region is gone once that continent's set has been replaced; put it in the region's set.
 - A mod region without a set (and without a row of the game's: 23 has an empty one) loads nothing and keeps the last
   two regions' objects loaded. Collection points among them don't appear there.
-- Which regions are mod regions is decided once a boot: a mod with regions switched on or off while the game runs takes
-  effect at the next start (as its data tables do). So is their order in the lists: a change of the Mods tab's
-  priority or of a `mod.json` takes effect at the next start.
+- Which regions are mod regions is decided once a boot: a mod with regions switched on or off while the game runs
+  takes effect at the next start (as its data tables do). Their sets, and whose each set's number is, stay as they
+  were too. So is their order in the lists: a change of the Mods tab's priority or of a `mod.json` takes effect at the
+  next start.
 - The minimap outlines a hexagon only while the player is in that hexagon's region (the region map decides, cell by
   cell), as for the game's regions; paint a region's cells to match its hexagons.
 - The Segments tab's region list holds 24 entries (the five continents and 19 mod regions): it lives inside the map
@@ -347,11 +395,15 @@ game.
   no mod region gets a page: a mod row's marks would be the game's own flags.
 - Minimap tiles: rows stay below 100 and columns below 1000, since a tile's file name is its column and row written
   together and two cells would share one name past that: the grid reaches about 41 km south of Mira's center and about
-  500 km east of it. Nothing covers z below -9984 (north of the game's map), where a row would be negative. The map
-  screen (Y) is a different picture and isn't changed.
+  500 km east of it; the map screen's about 110 km south and 1200 km east. Nothing covers z below -9984 on the
+  minimap or -13703 on the map screen (north of the game's map), or the land west of the game's map, where a row or
+  column would be negative.
+- The map screen's grid has four layers. The first says which cells have a picture; what the other three mean isn't
+  known (each flags three of the game's cells). A grown grid keeps them as the game has them, with new cells unflagged,
+  and a mod's own `map01.seg` keeps its own flags there (a cell it flags only in those layers gets no blank tile).
 - The Mods tab lists a mod with a `romfs` folder or a `mod.ini`, so a mod of minimap tiles alone needs one of them
-  (an empty `romfs` folder will do). Setup's Add archive and the F1 Mods tab keep a mod's `minimap` folder from beside
-  its `romfs` folder ([installer.md](installer.md)), but they refuse an archive with no game file in it, so a mod of
-  tiles alone is copied into the mods folder by hand. Releases up to 0.1.23 keep only the RomFS files.
+  (an empty `romfs` folder will do). Setup's Add archive and the F1 Mods tab keep a mod's `minimap` and `mapscreen`
+  folders from beside its `romfs` folder ([installer.md](installer.md)), but they refuse an archive with no game file in
+  it, so a mod of tiles alone is copied into the mods folder by hand. Releases up to 0.1.23 keep only the RomFS files.
 - A region whose hexagons the game can't find (no `SEG_TerminalZone<id>`) is not a mod region, even if other tables
   name it.

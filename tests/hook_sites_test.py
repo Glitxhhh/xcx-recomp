@@ -15,9 +15,11 @@ from types import ModuleType, SimpleNamespace
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'recomp'))
 
+import avatar_beard  # noqa: E402
 import avatar_hair  # noqa: E402
 import battle_results  # noqa: E402
 import battle_music  # noqa: E402
+import file_cancel  # noqa: E402
 import hook_checks  # noqa: E402
 import render_lists  # noqa: E402
 import mod_state  # noqa: E402
@@ -105,8 +107,15 @@ class HookSites(unittest.TestCase):
     def test_avatar_hair(self):
         self.check(avatar_hair)
         self.mismatch(avatar_hair)
-        self.refuses(avatar_hair, avatar_hair.HOOKS)
-        self.assertIn(f'{avatar_hair.AVT_READER:#x}', hook_checks.refusal({avatar_hair.AVT_READER}))
+        self.refuses(avatar_hair, avatar_hair.WORDS)
+        for site in (avatar_hair.AVT_READER, avatar_hair.ITEMS_DONE, avatar_hair.IBIND):   # an entry and two after sites
+            self.assertIn(f'{site:#x}', hook_checks.refusal({site}))
+
+    def test_avatar_beard(self):
+        self.check(avatar_beard)
+        self.mismatch(avatar_beard)
+        self.refuses(avatar_beard, avatar_beard.WORDS)
+        self.assertIn(f'{avatar_beard.LOADED:#x}', hook_checks.refusal({avatar_beard.LOADED}))
 
     def test_battle_results(self):
         self.check(battle_results)
@@ -115,6 +124,10 @@ class HookSites(unittest.TestCase):
     def test_battle_music(self):
         self.check(battle_music)
         self.mismatch(battle_music)
+
+    def test_file_cancel(self):
+        self.check(file_cancel)
+        self.mismatch(file_cancel)
 
     def test_mod_state(self):
         self.check(mod_state)
@@ -210,6 +223,14 @@ class HookSites(unittest.TestCase):
             self.assertIn(entry, native_ui.WORDS)
             self.assertIn(caller - 4, native_ui.WORDS)
         self.assertIn(native_ui.SQUAD_INPUT_ONLINE - 4, native_ui.WORDS)
+        # the busy window's on and off, called by the squad state hook. Their first word is the same as the next accessor's, so each
+        # is checked with its tail branch too, and the branch must go where that function's method is (not the other one's)
+        def branch(at, target):
+            return 0x14000000 | (((target - at) >> 2) & 0x3ffffff)
+        for fn, tail, method in ((0x40f1dc, 0x40f1e8, 0x9291e4), (0x40f1ec, 0x40f1f8, 0x929340)):
+            self.assertIn(fn, native_ui.WORDS)
+            self.assertEqual(native_ui.WORDS[tail], branch(tail, method), f'main+{tail:#x}')
+        self.assertNotEqual(native_ui.WORDS[0x40f1e8], native_ui.WORDS[0x40f1f8])
         self.refuses(native_ui, native_ui.WORDS)
 
     def test_render_lists(self):

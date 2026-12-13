@@ -237,8 +237,18 @@ typedef enum {
     // The Mods tab's game-file mods (runtime/ui/mods_page.cpp)
     UI_MODS_LIBRARY, UI_MODS_LOADING, UI_MODS_DOWNLOADING, UI_MODS_WORKING, UI_MODS_REFRESH, UI_MODS_INSTALL,
     UI_MODS_UPDATE, UI_MODS_REMOVE, UI_MODS_REMOVE_CONFIRM, UI_MODS_ON, UI_MODS_STATE_AVAILABLE, UI_MODS_STATE_ON,
-    UI_MODS_STATE_OFF, UI_MODS_STATE_UPDATE, UI_MODS_BY, UI_MODS_SOURCE, UI_MODS_KIND_ROMFS, UI_MODS_KIND_LUA,
+    UI_MODS_STATE_OFF, UI_MODS_STATE_UPDATE, UI_MODS_NEEDS, UI_MODS_NEEDS_BAD, UI_MODS_NUMBERED, UI_MODS_BY,
+    UI_MODS_SOURCE, UI_MODS_KIND_ROMFS, UI_MODS_KIND_LUA,
     UI_MODS_EMPTY, UI_MODS_LUA, UI_MODS_NO_LUA, UI_MODS_STATE_PARTS, UI_MODS_HIDDEN,
+    // Credits (credits.h): the line under a setting's description (ui/option_rows.cpp) and the Credits tab
+    UI_MENU_TAB_CREDITS,
+    UI_CREDIT_ADDED,          // "Added by %s": the row's credit (the names)
+    UI_CREDIT_PART,           // "%s by %s": a value's own credit (the value's name, the names)
+    UI_CREDIT_BASED,          // " · based on %s": after either, the project the code came from
+    UI_CREDIT_AND,            // " and " before the last name
+    UI_CREDIT_SEP,            // ", " between the other names
+    UI_CREDITS_INTRO, UI_CREDITS_COLLABORATORS, UI_CREDITS_CONTRIBUTORS, UI_CREDITS_MOD_AUTHORS, UI_CREDITS_MODS_NOTE,
+    UI_CREDITS_MODS_UNREACHABLE, UI_CREDITS_BUILT_ON, UI_CREDITS_THANKS,
     // The Cheats tab (runtime/ui/menu.cpp tab_cheats, runtime/cheats.c)
     UI_MENU_TAB_CHEATS, UI_MENU_CHEATS, UI_MENU_CHEATS_DESC, UI_CHEATS_CREDITS, UI_CHEATS_WARN, UI_CHEATS_NONE, UI_CHEATS_DESC, UI_CHEATS_BUILTIN, UI_CHEATS_MASTER,
     UI_CHEATS_REFUSED, UI_CHEATS_CODE, UI_CHEATS_BAD, UI_CHEATS_NOTE_CODE, UI_CHEATS_NOTE_BAD, UI_CHEATS_NOTE_MASTER,
@@ -262,6 +272,10 @@ typedef enum {
     // The Cheats tab: a cheat on until the next start only, and Turn all off (runtime/ui/menu.cpp tab_cheats)
     UI_CHEATS_SESSION_MARK, UI_CHEATS_MARK_PAD, UI_CHEATS_MARK_MOUSE, UI_CHEATS_SESSION_HINT, UI_CHEATS_GROUP_SESSION_HINT, UI_CHEATS_ALL_OFF,
     UI_CHEATS_ALL_OFF_DESC, UI_CHEATS_ALL_OFF_COUNT, UI_CHEATS_ALL_OFF_NONE, UI_CHEATS_ALL_OFF_AGAIN,
+    // The text entry the native squad screens open for the join code (runtime/native_ui_adapter.c): its prompt
+    UI_NATIVE_JOIN_CODE_PROMPT,
+    // The in-squad details screen's timer label when the add-on sends none (it must fit the label's 13 bytes)
+    UI_NATIVE_IN_SQUAD_LABEL,
     UI_TEXT_COUNT
 } UiTextId;
 
