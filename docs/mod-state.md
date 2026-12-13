@@ -26,7 +26,7 @@ still there when they are turned on again.
   {
     "id": "ashen-shoal",
     "version": "1",
-    "regions": [ { "name": "ashen-shoal", "id": 24 }, { "name": "ashen-reef", "id": 25 } ],
+    "regions": [ { "name": "ashen-shoal", "id": 24, "set": "ashen" }, { "name": "ashen-reef", "id": 25 } ],
     "flags":   [ { "name": "discovered/ashen-reef", "type": 1, "id": 49153 } ],
     "rewards": [ { "name": "ashen-reef/5", "index": 32788 } ]
   }
@@ -34,13 +34,18 @@ still there when they are turned on again.
 
   The recomp gives every region, flag and reward a number of its own ([mod-ids.md](mod-ids.md)): `id` and `index` are
   the numbers the mod's files use (optional for flags and rewards that the mod's JSON tables name as `@flag:` and
-  `@reward:`), and another mod that picked the same ones doesn't take them. The state is stored by mod id and name,
+  `@reward:`), and another mod that picked the same ones doesn't take them. Regions, sites and rows need no `id`
+  either: their rows in the mod's tables say `"$name"` ([mod-ids.md](mod-ids.md), "Names in place of numbers"). A
+  Collectopedia row named without an `id` gets its number before the first data table is merged; its marks are kept
+  by name from then on. The state is stored by mod id and name,
   not by number, so a later version of the mod may renumber its flags and rewards and keep the player's progress, as
   long as the names stay. `mod.json` may also name new rows and FrontierNav sites (`rows`, `sites`, [mod-ids.md](mod-ids.md)); `regions` may still
-  be a list of bare numbers, as older files have it. `id` defaults to the folder's name; like folder
+  be a list of bare numbers, as older files have it. `requires` names what the build must have for the mod to load
+  ("Mods that need a capability" below). `id` defaults to the folder's name; like folder
   ids it is lower case letters, digits, `.`, `_` and `-`, at most 63 bytes. Names are at most 95 bytes, with no
   quote, backslash or control character (UTF-8 is fine). `regions` lists the map regions that are the mod's own land
-  (see "Leaving a mod's land"), up to 16, by the numbers they were given. `type` is the game's flag type (the first argument of its flag test). A
+  (see "Leaving a mod's land"), up to 16, by the numbers they were given; a region's `set` names the region set its
+  field objects are in ([regions.md](regions.md), "Region sets"), of which the mod state keeps nothing. `type` is the game's flag type (the first argument of its flag test). A
   mod.json that breaks a rule, or isn't JSON (nested at most 32 deep), is left out with a log line; its saved state is
   kept.
 - A number another mod uses is handed out anew ([mod-ids.md](mod-ids.md)) and the mod's tables are rewritten to match;
@@ -60,10 +65,11 @@ game loads a slot, the file is used only once the loaded game holds that same ti
 that slot (one made without the recomp, or with mod state off) is never applied.
 
 The file is JSON with keys in a fixed order: `format` (1), `mods` (one section per mod: `flags`, `rewards`,
-`version`), `player`, `save_time`, `slot`, any top-level parts this version doesn't know, `written_by`, and a
-`checksum`: FNV-1a 64-bit, as 16 hex digits, over every byte before the line that holds it. A file whose checksum
-doesn't match (a hand edit voids it), or whose `format` is newer than this version writes, is not used and is renamed
-to `state-<slot>.json.bad`, so it is never overwritten; the log says so.
+`version`, and `values` when there are some), `player`, `save_time`, `sites` (when there are some), `slot`, any
+top-level parts this version doesn't know, `written_by`, and a `checksum`: FNV-1a 64-bit, as 16 hex digits, over every
+byte before the line that holds it. A file whose checksum doesn't match (a hand edit voids it), or
+whose `format` is newer than this version writes, is not used and is renamed to `state-<slot>.json.bad`, so it is
+never overwritten; the log says so.
 
 ## Rules
 
@@ -71,7 +77,7 @@ to `state-<slot>.json.bad`, so it is never overwritten; the log says so.
   file, so turning the mod on again brings its progress back. This also holds when mods are switched while the game
   runs (the recomp follows the enabled mods as the file loader reads `mods/romfs-enabled.txt`, and a mod updated in
   place has its `mod.json` read again). Top-level parts of the file this version doesn't know are kept as they are;
-  inside a mod's section only `flags`, `rewards` and `version` are kept.
+  inside a mod's section only `flags`, `rewards`, `values` and `version` are kept.
 - **Loads.** A slot's state replaces the one in memory when the slot is loaded. The save and load screens read every
   slot whole to list them; such a read changes nothing: the file of another save never matches the game's save time, and
   the save in play is read again from its file only when it is loaded again (from the title screen or the in-game menu's
@@ -86,6 +92,23 @@ to `state-<slot>.json.bad`, so it is never overwritten; the log says so.
   warp the position changes before the region does). A save made on a mod's land and loaded with that mod off would put
   the party in the sea or a void; the party is moved to that spot instead (all four positions of the game data, before
   the world loads them), and the log says so.
+- **FrontierNav sites.** The game saves a site's state (found, the data probe on it) in its own save data by site
+  number. A mod's site keeps its number as long as the records file does ([mod-ids.md](mod-ids.md)); with that file
+  lost, on another computer, or after its number went to another mod while it was off, it has another one. So the file
+  records every mod site by mod id and name, with its number and its state in that save:
+
+  ```json
+  "sites": { "mods": { "ashen-shoal": { "fn/ashen-shoal": [110, 1, 0, 0] } }, "save_time": 1797025283 }
+  ```
+
+  When the save loads, each recorded site's state goes to the number the site has now, before the world loads. A number
+  whose recorded site is elsewhere now, or off, goes back to not found, so a site never gets another site's probe. The
+  records of a mod that is off stay in the file, and its probes come back with it; the save's own data has them as not
+  found meanwhile, which is what a build without these records reads. A save without records is left as it is. An
+  older build copies the records unchanged into the saves it writes; the save time inside them no longer fits then, and
+  they are not used, as they may be older than the save. The game reads its site table once, at start-up: a mod
+  switched while the game runs brings or takes its sites at the next start, and until then the sites of this start stay
+  in play and are recorded.
 
 ## Features of the runtime that mods switch on
 
@@ -107,6 +130,61 @@ that a player turns off like any other:
 - **Loads.** `mod_state_loads()` changes each time the state is replaced: a slot loaded, another save or a New Game,
   or mods switched. `mod_state_current()` is 1 only while the state belongs to the save the game holds. So a feature
   reads its values again after each load, and it writes nothing while a load is under way.
+
+## Mods that need a capability
+
+Some game-file mods (those listed in `romfs-enabled.txt`) only make sense on a build that has something a given build
+may lack, or has switched off. Such a mod says so in its `mod.json`:
+
+```json
+{ "id": "ice-shelf", "version": "1", "requires": ["globe"] }
+```
+
+- **Capabilities** are names the runtime's own code registers, on or off (`mod_capability_set` in
+  `runtime/mod_state.h`); a name follows the mod id rule, and a build has at most 32. Which ones a build has, and when
+  each is on, is up to the code that registers it, at boot before the game opens its first file (`runtime/boot.c` is
+  the place). The mod loader keeps no list of its own. This build registers none yet, so every name a mod requires is
+  unmet here. Capabilities are not other mods: `requires` here names no mod (unlike `requires=` in a Lua mod's
+  `mod.ini`, which lists the mods it needs), and a mod id written there is a capability no build has, so the mod is
+  never loaded.
+- **A mod whose requirement is unknown to this build, or off, is left out as if it were turned off.** Each time
+  `runtime/romfs_mods.c` builds its map of the mods' files (a change of the enabled mods, a mod updated in place, or a
+  capability switched), it asks each enabled mod once (`mod_requires_unmet`) and keeps the answer; everything else
+  that reads the enabled mods takes that answer (`romfs_mods_unmet`). A left-out mod's files aren't
+  served, its tables aren't merged, its map pieces and minimap tiles aren't built, its numbers aren't handed out, and
+  its section of the mod state stays dormant like any turned-off mod's. It stays in `romfs-enabled.txt` in its place,
+  so the player's order is kept. Its cheats follow their own list (`cheats-enabled.txt`), as a turned-off mod's do.
+- **The log** says so at each change of the enabled mods (`romfs mods: ice-shelf left out: needs globe (unknown to
+  this build, or off)`). **The Mods tab** shows it on but not loaded, with what it needs: its state line in the
+  library reads "On, not loaded: needs globe", and its line in the priority list is greyed with the same words.
+- **Switching a capability applies at the next look at the list** (the next file the game opens, or the Mods tab's
+  next look). The mods are read again, so a mod that needs it comes in or goes out
+  as if the player had switched it, and its saved state comes back with it. As for any mod switched while the game
+  runs, its data tables and map pieces follow at the next start (the Mods tab shows the restart line).
+- A `requires` that is there but not a list of names (a single string, a number in the list, a name outside the mod
+  id rule; a name is compared as written, so one with an escape in it is outside the rule) leaves the mod out as well,
+  and the Mods tab and the log say that its list is not a list of names: a mistake there never loads the mod where it
+  doesn't belong. So does a `mod.json` that is not JSON before its `requires` but names one anywhere. A `mod.json` that
+  is not JSON and names no `requires` counts as having none; the mod state reports the file. A UTF-8 byte order mark
+  at the start is skipped.
+- A `requires` edited by hand while the game runs counts from the next change of the enabled mods.
+- Cost: each change of the enabled mods reads each enabled mod's `mod.json` once more. The other readers and the Mods
+  tab ask the kept answers (a mod listed since the last change is asked directly until the next one). Nothing per
+  frame or per file the game opens.
+- **XCX Setup's Mods window** says the same. Setup can't know what a build has, so the game writes what it
+  registered to `mods/capabilities.txt` at boot, after the boot's own registrations (`mod_capabilities_publish`,
+  called from `runtime/boot.c`), and again at each later registration or switch. Lines starting with `#` are
+  comments; each other line names a capability, then `on` or `off` (a reader ignores any words after those). A build
+  that registers none writes the comments alone. With that file, the window's State column for such a mod reads "On,
+  not loaded: needs globe" (or the same words about a `requires` that is not a list of names), and an Off mod reads
+  "Off. Needs: globe" while the build lacks it. Without it, or with one older than the game's exe (the game never
+  ran, or ran before there was a `mods` folder, a build from before the file, or an update not yet started: the game
+  rewrites it at each start), the window says what the mod requires: "On. Needs: globe". It reads each `mod.json`
+  the way the game does (`installer/mods.py`, `requires_unmet`, a port of `mod_requires_unmet` that
+  `tests/mod_state_test.py` holds to the game's answers), and it reads them at each listing, so a `requires` edited
+  while the game runs shows there before the game takes it (at its next change of the enabled mods).
+- Limits: a build without this check ignores `requires` and loads the mod, so the key keeps a mod out only of the
+  builds that know it.
 
 ## Collectibles
 
@@ -140,6 +218,10 @@ A mod can add collectibles: new rows of `ITM_CollectList` past the game's 300, w
   list, as the game keeps it there without this (one of its 300 entries).
 - `collect/` and `collect-reward/` begin the marks' names, so a mod's flag or reward whose name begins with them is
   not kept by its name: its values are kept by number under `_undeclared`, with a line in the log.
+
+`discovered/<region name>` is a mod region's own discovery flag, for a region whose row names none
+([regions.md](regions.md), "Discovery flag"). A flag the mod declares by that name is the same flag; a reward whose name
+begins with `discovered/` is kept by number, with a line in the log.
 
 ## Setting
 
