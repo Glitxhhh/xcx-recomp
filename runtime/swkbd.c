@@ -20,6 +20,8 @@
 //                                                 starting text (the game's, else the default name)
 //   XCX_SWKBD_TEST=ok|cancel                     open the entry, then press OK / Cancel (Win32: on the first timer tick;
 //                                                 SDL: 30 frames in, and type:<text> types <text> first, ui/menu.cpp)
+//   XCX_SWKBD_TEST_WAIT=<seconds>                with XCX_SWKBD_TEST: answer no sooner than that after the entry opens
+//                                                 (a player who takes a while; the freeze report must stay quiet)
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>

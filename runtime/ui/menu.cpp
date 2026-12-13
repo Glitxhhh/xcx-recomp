@@ -1989,6 +1989,7 @@ static int g_focus_page = -1;   // this tab's first row takes the cursor once it
 static PlatMutex text_lock = PLAT_MUTEX_INIT;
 static char g_text_buf[(KB_LIMIT + 1) * 3], g_text_prompt[0x101 * 3];
 static int g_text_max, g_text_min, g_text_digits, g_text_focus, g_text_answer, g_text_frames;
+static uint64_t g_text_test_at;   // XCX_SWKBD_TEST_WAIT: text_test answers no sooner than this plat_now_ms
 static uint32_t g_text_disabled;
 static int g_text_row, g_text_col, g_text_upper, g_text_shift, g_text_once, g_text_edit, g_text_select_initial;
 static int g_text_pad_ready, g_text_repeat_dir = -1;
@@ -2013,6 +2014,9 @@ extern "C" void menu_text_begin(const char *prompt, const char *initial, int max
     snprintf(g_text_buf, sizeof g_text_buf, "%s", initial);
     g_text_max = max_len, g_text_min = min_len, g_text_disabled = disabled, g_text_digits = digits_only;
     g_text_focus = 1, g_text_answer = g_text_frames = 0;
+    const char *wait = cfg_get("XCX_SWKBD_TEST_WAIT");
+    long wait_s = wait ? strtol(wait, NULL, 10) : 0;   // 0 to 600, as swkbd_win.c reads it
+    g_text_test_at = plat_now_ms() + (uint64_t)(wait_s > 0 ? (wait_s < 600 ? wait_s : 600) : 0) * 1000;
     g_text_row = 1, g_text_col = g_text_upper = g_text_shift = g_text_once = g_text_edit = 0;
     g_text_pad_ready = 0;
     g_text_select_initial = 1;
@@ -2247,17 +2251,19 @@ static int text_grid(float scale, bool short_text) {
 }
 
 // Test hook XCX_SWKBD_TEST=ok|cancel|type:<text>: OK or Cancel 30 frames into the entry; type: types <text> at frame
-// 20 (over the selected starting text) and presses OK at frame 40. The frame that answers goes to XCX_MENU_TEST_DIR as
+// 20 (over the selected starting text) and presses OK at frame 40. With XCX_SWKBD_TEST_WAIT=<seconds> the answer also
+// waits until that long after the entry opened. The frame that answers goes to XCX_MENU_TEST_DIR as
 // swkbd-test-<frame>.png. Returns the answer as text_pad does.
 static int text_test(ImGuiIO &io) {
     const char *t = cfg_get("XCX_SWKBD_TEST");
     if (!t) return 0;
     int f = ++g_text_frames;
+    int due = plat_now_ms() >= g_text_test_at;
     if (!strncmp(t, "type:", 5)) {
         if (f == 20) io.AddInputCharactersUTF8(t + 5);
-        return f >= 40;
+        return f >= 40 && due;
     }
-    return f < 30 ? 0 : !strcmp(t, "cancel") ? -1 : 1;
+    return f < 30 || !due ? 0 : !strcmp(t, "cancel") ? -1 : 1;
 }
 
 // The text entry's window; returns this frame's answer (1 OK, -1 Cancel, 0 none). pad: text_pad's answer.
