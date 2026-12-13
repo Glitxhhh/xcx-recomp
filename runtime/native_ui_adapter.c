@@ -138,10 +138,13 @@ static atomic_uint_fast64_t details_view;
 static int details_mode;
 static unsigned details_timer_calls, details_input_calls;
 // The passcode the details screen showed last, and the add-on's session it belongs to (online_ext_generation): what a join for a session already up
-// shows again. A session can end and begin again between two looks of the adapter, so the number says whether it is still the same one.
+// shows again. A session can end and begin again between two looks of the adapter, so the number says whether it is still the same one. A code
+// shown while no session is up belongs to the next one (the add-on starts its session once players can see each other, often after the screen);
+// it is dropped when that attempt ends: the details screen's Leave button, or the add-on told to leave when the wait is dropped or times out.
 static char session_code[ONLINE_ADDON_PASSCODE_MAX + 1];
 static unsigned session_code_gen;
 static const char *session_code_now(void) { return online_ext_on() && session_code_gen == online_ext_generation() ? session_code : ""; }
+static void session_code_forget(void) { session_code[0] = 0; }
 static int details_enabled(void) {
     const OnlineAddon *a = online_addon();
     return a && (a->flags & ONLINE_ADDON_DETAILS);
@@ -209,7 +212,7 @@ static void details_show(Cpu *c, uint64_t view, int create) {
     details_field(&d);
     if (d.passcode[0]) {
         snprintf(session_code, sizeof session_code, "%s", d.passcode);
-        session_code_gen = online_ext_generation();
+        session_code_gen = online_ext_generation() + !online_ext_on(); // this session's number, or the next one's
     }
     details_mode = d.mode != ONLINE_ADDON_MODE_DEFAULT ? d.mode : create ? ONLINE_ADDON_MODE_CREATED : ONLINE_ADDON_MODE_JOINED;
     details_label_apply(d.label); // the add-on's own timer label, if it sent one
@@ -267,6 +270,7 @@ static int details_hook(unsigned id, Cpu *c) {
         // The Leave button goes to the add-on's leave handler, the Start button (not the in-squad return button) to its start handler.
         const OnlineAddon *addon = online_addon();
         void (*handler)(void) = !addon ? NULL : button == 1 ? addon->leave : button == 0 && details_mode != ONLINE_ADDON_MODE_IN_SQUAD ? addon->start : NULL;
+        if (button == 1) session_code_forget(); // Leave: the attempt is over, its code belongs to no later session
         if (handler) handler();
         rt_log("native ui: Details closed by button %u (notice manager status was %u, %s; %s; %s)", button, before,
                leaves ? "kept for the exit" : "cleared", exits ? "squad screen leaves (state 0x11)" : "squad screen returns",
@@ -496,9 +500,9 @@ static void busy_set(Cpu *c, int on) {
 // the same calls the original makes to fill the pane (a variant holding the text, the pane found by name in the screen's layout, the pane's text setter)
 // are made with that text.
 static void details_label_apply(const char *label) {
-    // The in-squad screen has no countdown of its own to show: with no label from the add-on it gets the menu's short "in squad" (en, ru, zh-Hans),
-    // in the language of the menu. It must fit the row, which keeps the original's byte length.
-    if (!label[0] && details_mode == ONLINE_ADDON_MODE_IN_SQUAD) label = menu_text(UI_NATIVE_IN_SQUAD_LABEL);
+    // The in-squad screen has no countdown of its own to show: with no label from the add-on it gets the short "in squad" (en, ru, zh-Hans),
+    // in the language of the game (it sits beside the game's own texts; English for any other). It must fit the row, which keeps the original's byte length.
+    if (!label[0] && details_mode == ONLINE_ADDON_MODE_IN_SQUAD) label = ui_text(UI_NATIVE_IN_SQUAD_LABEL);
     if (!label[0]) return;
     ensure_rows();
     unsigned k = MESSAGE_LABEL_ROW;
@@ -569,7 +573,7 @@ static void busy_abandon(Cpu *c) {
     unsigned ended = mod_native_ui_end();
     rt_log("native ui: the wait is no longer on this screen; it is ended and its busy window is closed");
     const OnlineAddon *a = online_addon();
-    if (!refused && ended == MOD_NATIVE_PENDING && a && a->leave) a->leave();
+    if (!refused && ended == MOD_NATIVE_PENDING && a && a->leave) a->leave(), session_code_forget();
 }
 // The join passcode is asked with the recomp's own text entry (runtime/swkbd.h), not the game's keyboard, so no game memory is read or written for
 // it. text_entry_run blocks its caller until the player answers, so it runs on a thread of its own and the game thread never waits: the view stays
@@ -712,7 +716,7 @@ static int squad_state(Cpu *c) {
             // The game now calls the attempt failed, so the add-on is told to drop it (leave), once; it must not go on to host a squad
             // that the game reported as failed. A refused or reported failure needs no such call: the add-on knows.
             const OnlineAddon *a = online_addon();
-            if (timed_out && a && a->leave) a->leave();
+            if (timed_out && a && a->leave) a->leave(), session_code_forget();
         }
         return 1;
     }
