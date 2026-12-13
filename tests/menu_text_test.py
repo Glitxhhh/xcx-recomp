@@ -7,7 +7,11 @@ so a Russian text of the same length as its English one is about twice as long h
 
     python tests/menu_text_test.py
 """
+import os
 import re
+import shutil
+import subprocess
+import tempfile
 import sys
 import unittest
 from pathlib import Path
@@ -94,6 +98,16 @@ def text_ids():
 
 
 class MenuText(unittest.TestCase):
+    def test_wide_fit(self):
+        cc = os.environ.get('XCX_CLANG') or ('C:/msys64/ucrt64/bin/clang.exe' if os.name == 'nt' else 'clang')
+        if not shutil.which(cc):
+            self.skipTest('requires clang')
+        with tempfile.TemporaryDirectory() as d:
+            exe = Path(d) / ('menu-check.exe' if os.name == 'nt' else 'menu-check')
+            subprocess.run([cc, '-std=gnu11', '-I', 'runtime', '-I', 'tools/runtime-layout',
+                            'tests/wide_fit_check.c', '-o', str(exe)], cwd=ROOT, check=True)
+            subprocess.run([str(exe)], check=True)
+
     def test_descriptions_fit_the_pane(self):
         t = tables()
         self.assertIn('text_en', t)

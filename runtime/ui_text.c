@@ -210,8 +210,10 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_PERF_LINE_FPS] = "%.0f fps",
     [UI_MENU_PICTURE_GROUP] = "Picture", [UI_MENU_OVERLAY_GROUP] = "Overlay", [UI_MENU_QUALITY_GROUP] = "Image quality",
     [UI_MENU_OUTPUT_RES] = "Game resolution",
-    [UI_MENU_OUTPUT_RES_DESC] = "The size the game draws its picture and interface in. Above 1920 x 1080 the game needs "
-                                "more video memory and GPU time.",
+    [UI_MENU_UI_FIT] = "Fit interface to widescreen",
+    [UI_MENU_UI_FIT_DESC] = "Keep the interface in proportion on screens wider than 16:9. Turn off to stretch it. The 3D view stays wide.",
+    [UI_MENU_OUTPUT_RES_DESC] = "Resolutions wider than 16:9 expand the 3D view. Higher resolutions use more video "
+                                "memory and GPU time.",
     [UI_MENU_RENDER_SCALE] = "3D render scale",
     [UI_MENU_RENDER_SCALE_DESC] = "Size of the 3D scene relative to the game resolution; the game's FSR scales it to "
                                   "that size. Game leaves it to the game's dynamic resolution; a percentage fixes it. "
@@ -851,7 +853,9 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MENU_PICTURE_GROUP] = "Изображение", [UI_MENU_OVERLAY_GROUP] = "Индикатор",
     [UI_MENU_QUALITY_GROUP] = "Качество изображения",
     [UI_MENU_OUTPUT_RES] = "Разрешение игры",
-    [UI_MENU_OUTPUT_RES_DESC] = "Размер, в котором игра рисует картинку и интерфейс. Выше 1920 × 1080 игре нужно больше "
+    [UI_MENU_UI_FIT] = "Адаптировать интерфейс к широкому экрану",
+    [UI_MENU_UI_FIT_DESC] = "Сохранять пропорции интерфейса при формате шире 16:9. Если отключить, интерфейс растянется. Обзор останется широким.",
+    [UI_MENU_OUTPUT_RES_DESC] = "Форматы шире 16:9 расширяют обзор. Чем выше разрешение, тем больше требуется "
                                 "видеопамяти и времени GPU.",
     [UI_MENU_RENDER_SCALE] = "Масштаб 3D-отрисовки",
     [UI_MENU_RENDER_SCALE_DESC] = "Размер 3D-сцены относительно разрешения игры; FSR игры доводит её до него. «Как в "
@@ -1357,7 +1361,9 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_OVERLAY_GROUP] = "叠加层",
     [UI_MENU_QUALITY_GROUP] = "画质",
     [UI_MENU_OUTPUT_RES] = "游戏分辨率",
-    [UI_MENU_OUTPUT_RES_DESC] = "游戏绘制画面和界面的尺寸。高于 1920 x 1080 时，游戏需要更多显存和 GPU 时间。",
+    [UI_MENU_UI_FIT] = "适配超宽屏界面",
+    [UI_MENU_UI_FIT_DESC] = "在宽高比大于 16:9 时保持界面比例。关闭后界面会横向拉伸，不影响 3D 视野。",
+    [UI_MENU_OUTPUT_RES_DESC] = "宽高比大于 16:9 时，3D 视野会变宽。分辨率越高，占用的显存和 GPU 时间越多。",
     [UI_MENU_RENDER_SCALE] = "3D 渲染比例",
     [UI_MENU_RENDER_SCALE_DESC] = "3D 场景相对于游戏分辨率的尺寸，由游戏内 FSR 放大到该尺寸。游戏：交给游戏的动态分辨率决定；百分比：固定该比例。需要超采样时，把游戏分辨率设得高于窗口。重启后生效。",
     [UI_MENU_RENDER_SCALE_GAME] = "游戏（动态）",

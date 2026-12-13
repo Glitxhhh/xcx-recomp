@@ -548,12 +548,13 @@ static void list_gpus(VkInstance inst) {
 }
 
 // The sizes of the two resolution rows. Window sizes fit the monitor, but for the 1920x1080 default; the game resolution
-// has no such limit. 1280x720 is the Steam Deck's (letterboxed in its 1280x800 screen, XCX_PICTURE_FIT). Sizes of another
-// shape are listed only for a monitor of that shape, the monitor's own size and the current value always.
+// has no such limit. 1280x720 is the Steam Deck's (letterboxed in its 1280x800 screen, XCX_PICTURE_FIT). Offer wide output
+// even on a 16:9 desktop. Only window presets need to match the monitor. Always keep the current size.
 static const int kWindowSizes[][2] = {{1280, 720}, {1366, 768}, {1600, 900}, {1920, 1080}, {2560, 1440}, {3200, 1800},
                                       {3840, 2160}};
 static const int kOutputSizes[][2] = {{1280, 720}, {1600, 900}, {1920, 1080}, {2560, 1440}, {3200, 1800}, {3840, 2160}};
-static const int kWideSizes[][2] = {{2560, 1080}, {3440, 1440}, {3840, 1080}, {5120, 1440}, {5160, 2160}};
+static const int kWideSizes[][2] = {{2560, 1080}, {3440, 1440}, {3840, 1080}, {3840, 1600},
+                                    {5120, 1440}, {5120, 2160}, {5160, 2160}, {7680, 2160}};
 enum { MAX_SIZES = sizeof kWindowSizes / sizeof *kWindowSizes + sizeof kWideSizes / sizeof *kWideSizes + 2 };
 
 // Within 2%: 2560x1080 and 3440x1440 are both sold as 21:9.
@@ -581,9 +582,9 @@ static void row_sizes(const char *key, UiTextId label, UiTextId desc, const int 
         if (fit && have && (w > mw || h > mh) && !(w == 1920 && h == 1080)) continue;
         n = size_add(sz, n, w, h);
     }
-    for (size_t i = 0; have && i < sizeof kWideSizes / sizeof *kWideSizes; i++) {
+    for (size_t i = 0; i < sizeof kWideSizes / sizeof *kWideSizes; i++) {
         int w = kWideSizes[i][0], h = kWideSizes[i][1];
-        if (!same_shape(w, h, mw, mh) || (fit && (w > mw || h > mh))) continue;
+        if (fit && (!have || !same_shape(w, h, mw, mh) || w > mw || h > mh)) continue;
         n = size_add(sz, n, w, h);
     }
     if (have && mw <= 7680 && mh <= 4320) n = size_add(sz, n, mw, mh);   // resolution.c's limit
@@ -717,6 +718,7 @@ static void tab_display(float scale) {
     opt_choice("XCX_FULLSCREEN", UI_MENU_FULLSCREEN, mode, 3, UI_MENU_FULLSCREEN_DESC);
     row_window_size();
     row_output_res();
+    opt_toggle("XCX_UI_FIT", UI_MENU_UI_FIT, UI_MENU_UI_FIT_DESC);
     static const UiTextId present[] = {UI_MENU_PRESENT_MAILBOX, UI_MENU_PRESENT_VSYNC, UI_MENU_PRESENT_IMMEDIATE};
     opt_choice("XCX_VK_PRESENT", UI_MENU_PRESENT, present, 3, UI_MENU_PRESENT_DESC, present_note());
     row_fps_limit();   // under Presentation: VSync and the limit decide the frame rate together
