@@ -8,8 +8,9 @@
 // process. A game has one.
 //
 // Every function is called from one thread, the game's, and every callback runs on it, inside coop_session_poll or
-// coop_session_leave. A callback may call any function here, coop_session_leave and a new coop_session_create or
-// coop_session_join included, except coop_session_free.
+// coop_session_leave. A callback may call any function here except coop_session_free: coop_session_leave ends the
+// session, coop_session_poll does nothing, and coop_session_create and coop_session_join start the next session from
+// the end callback (from any other callback they answer 0, since a session is there or is ending).
 #ifndef COOP_SESSION_H
 #define COOP_SESSION_H
 
@@ -46,8 +47,8 @@ typedef struct {
 } CoopPeer;
 
 // What the session runs on: the five functions of a transport, the room's port, and its generation once the
-// transport's JOINED was polled. NULL in coop_session_new means
-// coop_tp_open and the rest. A test passes a transport that exists only in memory.
+// transport's JOINED was polled. NULL in coop_session_new means coop_tp_open and the rest. A test passes a transport
+// that exists only in memory.
 typedef struct {
     void *(*open)(void *context, const CoopTpConfig *config);
     int (*send)(void *tp, unsigned dst, unsigned kind, const void *bytes, size_t size);
@@ -61,7 +62,9 @@ typedef struct {
 typedef struct CoopSession CoopSession;
 
 CoopSession *coop_session_new(const CoopSessionTransport *transport, void *transport_context);
-void coop_session_free(CoopSession *s);     // leaves first; not from a callback
+// Leaves first, which tells the members as left and the end. Not from a callback. A coop_session_create or
+// coop_session_join from that end callback answers 0: the session is going away.
+void coop_session_free(CoopSession *s);
 
 // Creates a room (this game is its creator and the owner of every domain) or joins the one at config->port. `create`
 // in the config is set by the function. 1 when the transport opened: the session is JOINING, and a later
@@ -74,15 +77,16 @@ int coop_session_join(CoopSession *s, const CoopTpConfig *config);
 void coop_session_leave(CoopSession *s);
 
 // Once per frame: takes what the transport has, updates the roster and runs the callbacks, in the order things
-// happened. It also begins the next pass of the packet budget.
+// happened. It also begins the next pass of the packet budget. Nothing when called from a callback.
 void coop_session_poll(CoopSession *s);
 
-// ---- the roster. Everything answers 0 or NULL unless the session is ACTIVE.
-unsigned coop_session_state(const CoopSession *s);
+unsigned coop_session_state(const CoopSession *s);       // COOP_SESSION_IDLE, JOINING or ACTIVE
+unsigned coop_session_port(const CoopSession *s);        // the room's port; from JOINING on, 0 when IDLE
+
+// ---- the roster. Everything here answers 0 or NULL unless the session is ACTIVE.
 unsigned coop_session_self(const CoopSession *s);        // this game's peer id
 unsigned coop_session_creator(const CoopSession *s);
-unsigned coop_session_generation(const CoopSession *s);
-unsigned coop_session_port(const CoopSession *s);        // the room's port; from JOINING on
+unsigned coop_session_generation(const CoopSession *s);  // 0 is also a generation: ask the state for "no session"
 unsigned coop_roster_count(const CoopSession *s);        // members, this game included
 unsigned coop_roster_mask(const CoopSession *s);         // bit (id - 1) for each
 const CoopPeer *coop_peer(const CoopSession *s, unsigned id);           // NULL for an id that is no member
@@ -94,7 +98,9 @@ const CoopPeer *coop_peer_at_station(const CoopSession *s, unsigned station);
 unsigned coop_station_of(unsigned id, unsigned creator);
 
 // ---- authority
-unsigned coop_auth_owner(const CoopSession *s, unsigned domain);   // the owner's peer id: the creator. 0 unless ACTIVE
+// The owner's peer id: the creator. 0 unless ACTIVE. While an end is told the session is still ACTIVE, so it answers
+// the creator also in the peer-left callbacks after the creator's own, when coop_peer(creator) is NULL.
+unsigned coop_auth_owner(const CoopSession *s, unsigned domain);
 int coop_auth_is_mine(const CoopSession *s, unsigned domain);
 
 // ---- what the session reports. One callback of each kind; NULL takes it away.
@@ -118,7 +124,8 @@ int coop_session_send(CoopSession *s, unsigned dst, unsigned kind, const void *b
 unsigned coop_session_budget(const CoopSession *s, unsigned dst);
 
 unsigned coop_session_last_end(const CoopSession *s);           // why the last session ended; 0 before any did
-unsigned coop_session_last_generation(const CoopSession *s);    // the generation of the last session that started
+// The generation of the last session that started. 0 before any did, and 0 is also a generation.
+unsigned coop_session_last_generation(const CoopSession *s);
 uint64_t coop_session_refused(const CoopSession *s);            // transport events that broke its contract, ignored
 
 #endif

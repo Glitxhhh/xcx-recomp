@@ -49,7 +49,13 @@ struct Room {
 };
 
 static void put(End *t, CoopTpEvent e) {
-    if (!t->open || t->n == QUEUE) return;
+    if (!t->open) return;
+    // A test that queues more than the fake holds would go on with less than it meant to check: that is a failure.
+    if (t->n == QUEUE || (e.type == COOP_TP_MESSAGE && e.size > sizeof t->queue[0].bytes)) {
+        CHECK(0, "the fake transport holds %d events of %d bytes: event %d of %u bytes is lost", QUEUE,
+              (int)sizeof t->queue[0].bytes, t->n + 1, (unsigned)e.size);
+        return;
+    }
     Queued *q = &t->queue[t->n++];
     q->e = e;
     if (e.type == COOP_TP_MESSAGE) memcpy(q->bytes, e.bytes, e.size);
@@ -195,6 +201,7 @@ typedef struct {
     Told log[LOG];
     int n;
     int leave_on;                   // a callback of this kind leaves the session ('S', 'J', 'M', 'L'); 0: none
+    int poll_on_left;               // the peer-left callback polls the session, as a frame run from game code would
     Room *restart_room;             // set: the end callback creates the next room at once, in this room
     CoopTpConfig restart_config;
     int restarted;
@@ -226,6 +233,7 @@ static void on_peer(void *context, const CoopPeer *p, int joined, unsigned reaso
     Told *t = told(g, joined ? 'J' : 'L');
     t->peer = p->id, t->station = p->station, t->reason = reason, t->arrival = p->arrival, t->creator = p->creator;
     if (g->leave_on == (joined ? 'J' : 'L')) coop_session_leave(g->s);
+    if (!joined && g->poll_on_left) coop_session_poll(g->s);
 }
 
 static void on_message(void *context, const CoopPeer *from, unsigned kind, const uint8_t *bytes, size_t size,
@@ -565,6 +573,73 @@ static void test_callbacks_that_leave(void) {
     }
 }
 
+static void test_callbacks_that_poll(void) {
+    // A peer-left callback polls the session while the end is being told (the adapter removes a remote player there,
+    // which runs game code, and a frame from it is easy to reach). The poll does nothing: one end with its reason,
+    // one close, no poll of a transport that ended.
+    static Room r;
+    // The room ends under the game (ENDED from the transport).
+    room_of(&r, 3, 0);
+    game[1].n = 0, game[1].poll_on_left = 1;
+    coop_session_leave(game[0].s);
+    coop_session_poll(game[1].s);
+    STORY(&game[1], "L1.4 L3.4 E4");
+    CHECK(coop_session_state(game[1].s) == COOP_SESSION_IDLE && coop_session_last_end(game[1].s) == COOP_HUB_CLOSED,
+          "polled from a leave, room closed: idle, with the reason");
+    CHECK(r.end[1].closes == 1, "polled from a leave, room closed: closed once");
+    close_checks(&r);
+
+    // The game leaves by itself, outside a poll.
+    room_of(&r, 3, 0);
+    game[1].n = 0, game[1].poll_on_left = 1;
+    coop_session_leave(game[1].s);
+    STORY(&game[1], "L1.1 L3.1 E1");
+    CHECK(coop_session_last_end(game[1].s) == COOP_HUB_LEFT, "polled from a leave, own leave: the reason is LEFT");
+    CHECK(r.end[1].closes == 1, "polled from a leave, own leave: closed once");
+    close_checks(&r);
+
+    // A member is lost while the others go on: that leave is told inside a poll, where a second poll does nothing.
+    room_of(&r, 3, 0);
+    game[0].n = 0, game[0].poll_on_left = 1;
+    drop(&r, 2, COOP_HUB_LOST);
+    coop_session_send(game[2].s, 1, COOP_WIRE_STATE, "after", 5);
+    coop_session_poll(game[0].s);
+    STORY(&game[0], "L2.2 M3");
+    close_checks(&r);
+
+    // The end callback creates the next session, and the peer-left callbacks before it polled: the new session
+    // stands when the poll returns, and its transport was not closed.
+    static Room r2;
+    CoopTpConfig c = config;
+    c.generation_set = 1, c.generation = 0x4001;
+    room_of(&r2, 3, 0);
+    game[1].n = 0, game[1].poll_on_left = 1;
+    game[1].restart_room = &r2, game[1].restart_config = c;
+    coop_session_leave(game[0].s);
+    coop_session_poll(game[1].s);
+    CHECK(game[1].restarted && coop_session_state(game[1].s) == COOP_SESSION_JOINING,
+          "polled from a leave, then restarted: the new session is joining");
+    CHECK(r2.ends == 1 && r2.end[0].open && !r2.end[0].closes, "and its transport is open");
+    coop_session_poll(game[1].s);
+    STORY(&game[1], "L1.4 L3.4 E4 S");
+    CHECK(coop_session_generation(game[1].s) == 0x4001, "in the generation asked for");
+    // Games 0 and 2 point into the emptied room: they are idle and are only freed.
+
+    // coop_session_free leaves first and tells the end; a callback cannot start the next session from that end, so
+    // no transport is left open behind the freed session.
+    static Room r3, r4;
+    room_of(&r3, 2, 0);
+    int open_then = open_ends;
+    game[1].n = 0;
+    game[1].restart_room = &r4, game[1].restart_config = c;
+    coop_session_free(game[1].s);
+    game[1].s = NULL;
+    CHECK(game[1].n == 2 && game[1].log[0].what == 'L' && game[1].log[1].what == 'E' &&
+              game[1].log[1].reason == COOP_HUB_LEFT, "a free tells the member left and the end");
+    CHECK(!game[1].restarted && !r4.ends && open_ends == open_then - 1, "and no session starts from that end");
+    close_checks(&r3);
+}
+
 static void test_generations(void) {
     // A room ends and the next one is made in the same processes, by another game, under the next generation. Nothing
     // of the first session is met in the second.
@@ -770,6 +845,7 @@ int main(void) {
     test_creator_leaves();
     test_join_fails();
     test_callbacks_that_leave();
+    test_callbacks_that_poll();
     test_generations();
     test_other_creator();
     test_contract();

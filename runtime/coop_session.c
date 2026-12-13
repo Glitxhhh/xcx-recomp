@@ -20,6 +20,7 @@ struct CoopSession {
     unsigned last_end, last_generation;
     uint64_t refused;
     int polling;                // inside the transport's poll: the transport must not be closed
+    int freeing;                // inside coop_session_free: no session is started from the end it tells
 
     struct {                    // one session; all zero when IDLE
         void *tp;
@@ -57,6 +58,7 @@ CoopSession *coop_session_new(const CoopSessionTransport *transport, void *trans
 
 void coop_session_free(CoopSession *s) {
     if (!s) return;
+    s->freeing = 1;             // a session the end callback started here would lose its transport unclosed
     coop_session_leave(s);
     free(s);
 }
@@ -144,7 +146,7 @@ static void event(void *context, const CoopTpEvent *e) {
 }
 
 static int start(CoopSession *s, const CoopTpConfig *config, int create) {
-    if (s->now.state != COOP_SESSION_IDLE || s->now.ending) return 0;
+    if (s->now.state != COOP_SESSION_IDLE || s->now.ending || s->freeing) return 0;
     CoopTpConfig c = *config;
     c.create = (uint8_t)create;
     void *tp = s->transport.open(s->transport_context, &c);
@@ -170,7 +172,9 @@ void coop_session_leave(CoopSession *s) {
 }
 
 void coop_session_poll(CoopSession *s) {
-    if (s->now.state == COOP_SESSION_IDLE || s->polling) return;
+    // `ending` outside the transport's poll: a callback of the end sequence (finish) polls. The state is still
+    // ACTIVE there, and a second pass would run the end sequence again, on whatever session the end callback started.
+    if (s->now.state == COOP_SESSION_IDLE || s->polling || s->now.ending) return;
     s->polling = 1;
     s->transport.poll(s->now.tp, event, s);
     s->polling = 0;

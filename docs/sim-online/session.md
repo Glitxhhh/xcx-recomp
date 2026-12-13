@@ -58,6 +58,13 @@ with `COOP_SESSION_OWNER_LEFT`: the world and the enemies were the creator's, an
 poll is reported except the members as left and the end, and the transport is closed after its poll has returned, as
 its contract asks.
 
+**A callback may not poll or free.** `coop_session_poll` from inside a callback does nothing, in the transport's poll
+and during an end alike: the adapter removes a remote player in the "peer left" callback, that runs game code, and a
+frame tick reached from there must not take the session through its end a second time. `coop_session_create` and
+`coop_session_join` start the next session from the "session ended" callback only; from any other callback they
+answer 0. `coop_session_free` is never called from a callback; it leaves first and tells the end, and a create or
+join from that end answers 0, so no transport is left open behind a freed session.
+
 ## Peer ids and stations
 
 A member has two numbers:
@@ -85,12 +92,22 @@ holds the place). The new member has the same peer id and station and another **
 counts the members this game has seen arrive in this session, itself first. Code that keeps something per member
 keys it by peer id and compares the arrival number, never by a position in a list.
 
+This is the plan's "a rejoin is a leave followed by a join with a new station" (issue #396, "Joining late") seen from
+this layer: the game is told a leave and then a join of a new member, with nothing carried over. When the hub gives
+that member the seat the old one had, the peer id and the station number are the same; it is the same free place, not
+the same member, and the arrival number says so.
+
 ## Authority
 
 Both domains, `WORLD` (clock, weather, story state, fast travel) and `ENEMY` (which enemies exist and what they do),
 have one owner for the whole generation: the creator. `coop_auth_owner` answers its peer id and `coop_auth_is_mine`
 whether that is this game; both answer 0 outside a session and for any other domain number. They are two names so
 that the code that asks says what it asks about.
+
+While an end is told the session is still `ACTIVE`, and the members leave the roster lowest peer id first. When the
+creator is among them (the room ended, or the creator left a room that goes on), the "peer left" callbacks after its
+own still get the creator from `coop_auth_owner` while `coop_peer` of that id is NULL. The owner is a peer id for the
+generation, not a pointer into the roster.
 
 ## Generations
 
@@ -102,6 +119,11 @@ the same process starts from nothing: no member, arrival number or pending end o
 The game that makes a room's next session passes `generation_set` with the last generation plus one in the config,
 and the others join it as a first join. Who that game is, and when, is the re-create step of the plan and not decided
 here.
+
+**0 is a generation.** The transport picks a first generation at random from all 65536 values, and "plus one" wraps
+from 65535 to 0. `coop_session_generation` and `coop_session_last_generation` also answer 0 for "none", so neither is
+the question "is there a session" or "was there one": `coop_session_state` and the "session started" callback are.
+The session itself never reads 0 as "none".
 
 ## The transport underneath
 
@@ -129,7 +151,9 @@ Most of it runs on a fake transport in the test file: a room with seats and one 
 or clock, where the test decides when a game gets its seat and when a member goes. On it: a room of one, of three, a
 fourth joining late; messages to one and to all and the budget; a member that leaves, the seat given out again, a
 member lost, one kicked, a leave with no reason; the creator leaving a room that ends and one that goes on; a join
-that is refused and a leave while joining; callbacks that leave on a start, a join, a message and a leave; a second
+that is refused and a leave while joining; callbacks that leave on a start, a join, a message and a leave; a
+peer-left callback that polls, while the room ends, while this game leaves, and before an end callback that creates
+the next session; a free whose end callback tries to start a session; a second
 generation in the same sessions with another creator, and one created from inside the end callback; a creator that
 is not peer 1; ten kinds of event that break the contract. The fake also counts a close inside a poll, a second
 close and a poll after the end.
