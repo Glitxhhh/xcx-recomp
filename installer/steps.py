@@ -1444,7 +1444,9 @@ class Ffx(Step):
             rep.warning('warn.ffx_failed', detail=str(e)[:300])
             return {'failed': True, 'files': files}
         finally:
-            remove(work)
+            # The libraries may already be in place: a temp folder that will not go (a virus scanner still reading the
+            # .part) must not turn that into an error and lose the record. Cleanup removes it again.
+            shutil.rmtree(work, ignore_errors=True)
         return {'installed': FFX_VERSION, 'kept': kept, 'files': files}
 
     def fetch_windows(self, ctx, work, wanted, files):

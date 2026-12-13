@@ -586,6 +586,22 @@ class FfxTest(unittest.TestCase):
         r = self.run_ffx(windows=False)
         self.assertTrue((self.dest / 'libfsr4.so').is_file())
 
+    def test_a_temp_folder_that_will_not_go_leaves_a_good_install(self):
+        rmtree = shutil.rmtree
+
+        def held(path, ignore_errors=False, **kw):   # the .part is still open in a virus scanner
+            if path == self.temp / 'ffx' and not ignore_errors:
+                raise PermissionError('in use')
+            if path != self.temp / 'ffx':
+                rmtree(path, ignore_errors=ignore_errors, **kw)
+        with self.mock.patch.object(self.steps.shutil, 'rmtree', held):
+            for windows in (True, False):
+                with self.subTest(windows=windows):
+                    self.dest = Path(self.tmp.name) / f'held-{windows}'
+                    r = self.run_ffx(windows=windows)
+                    self.assertEqual((r.result, r.errors, r.warnings), ('ok', [], []))
+                    self.assertEqual(r.rec['installed'], self.steps.FFX_VERSION)
+
     def test_download_leaves_no_part_file(self):
         part = self.temp / 'x.part'
         with self.assertRaises(OSError):
