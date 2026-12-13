@@ -853,6 +853,10 @@ static int test_mirror(const GfxBackend *b, uint8_t *guest, int *bytes) {
 }
 
 int probe_vkexec(void) {
+    CHECK(vk_large_block(0) == (256ull << 20) && vk_large_block(-1) == vk_large_block(0) &&
+          vk_large_block(1025) == vk_large_block(0), "large heap block default and invalid values");
+    CHECK(vk_large_block(1) == (1ull << 20) && vk_large_block(64) == (64ull << 20) &&
+          vk_large_block(1024) == (1ull << 30), "large heap block sizes in MiB");
     vk_hdr_off();   // the present checks read 8-bit swapchain pixels
     layouts_equal = 0;
     main_tid = plat_thread_id();
