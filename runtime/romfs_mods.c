@@ -27,6 +27,10 @@
 // (gimmick/<zone>/arrangement_<x>/<any>.json). The game opens them at map loads; the combine runs when the archive
 // asks whether a mod has the file, so one that can't be made leaves the game reading its own.
 //
+// A mod region's set (docs/regions.md, "Region sets") is a folder the mod names, <id>/romfs/gimmick/@<set>/, which the
+// game opens as gimmick/<number>/, the number the set was given (runtime/mod_ids.c): the map keeps its files as
+// gimmick/@<id>/<set>/..., so two mods' sets of one name stay apart, and lookup_from turns the number into that key.
+//
 // A mod can also ship <id>/romfs/<path>.xpatch, a patch of the game's own copy of <path> (runtime/file_patch.c,
 // docs/file-patches.md). lookup decides between patches and whole copies: the higher mod's file wins whichever kind it
 // is, in one mod the patch wins, and only the top mod's patch is used (the lower ones are kept in the map to be counted
@@ -216,6 +220,17 @@ static void free_file(ModFile *f) {
     free(f->host);
 }
 
+// gimmick/@<set>/...: the mod's id goes in front of the set's name (the top of this file), in w->key. 0 when the key has
+// no room for it (the file is then left out, as one with too long a path is).
+static int set_key(Walk *w) {
+    size_t il = strlen(w->id), n = strlen(w->key);
+    if (n + il + 2 > sizeof w->key) return 0;
+    memmove(w->key + 9 + il + 1, w->key + 9, n - 9 + 1);
+    memcpy(w->key + 9, w->id, il);
+    w->key[9 + il] = '/';
+    return 1;
+}
+
 static int add_file(Walk *w) {
     for (size_t i = 0; i < w->n; i++)   // an earlier mod's file wins; lists are small enough for a scan at rebuild
         if (!strcmp(w->v[i].key, w->key)) return keeps_every_copy(w->key) ? add_alt(&w->v[i], w->host, w->id) : 1;
@@ -249,7 +264,16 @@ static int walk_entry(const char *name, int kind, uint64_t size, void *ctx) {
     w->hlen = hl + 1 + n;
     w->klen = (kl ? kl + 1 : 0) + n;
     if (kind == PLAT_FS_DIR) plat_fs_list(w->host, walk_entry, w);
-    else if (kind == PLAT_FS_FILE) add_file(w);
+    else if (kind == PLAT_FS_FILE) {
+        if (strncmp(w->key, "gimmick/@", 9)) add_file(w);
+        else {
+            char key[sizeof w->key];
+            memcpy(key, w->key, w->klen + 1);
+            if (set_key(w)) add_file(w);
+            else rt_log("romfs mods: %s: %s left out: its path is too long", w->id, key);
+            memcpy(w->key, key, w->klen + 1);
+        }
+    }
     w->hlen = hl;
     w->klen = kl;
     w->host[hl] = 0;
@@ -868,6 +892,33 @@ static void settle_rows(const char *mount) {
 // holds any kind, the raster only region ids.
 static uint32_t moved_kinds(const char *key) { return is_raster(key) ? 1u << BDAT_ID_REGION : MOD_IDS_ANY; }
 
+// The map's key for a file of a named set (the top of this file) asked for by the set's number, into out; 0 when key is
+// no such file. Asks the hand-out, so without the map's lock.
+static int named_set_key(const char *key, char *out, size_t cap) {
+    char mod[65], name[MOD_ID_NAME];
+    const char *file;
+    uint32_t set = mod_set_of_key(key, &file);
+    return set && set <= MOD_SET_GIVEN_LAST && mod_ids_set_of(set, mod, sizeof mod, name, sizeof name) &&
+           (size_t)snprintf(out, cap, "gimmick/@%s/%s%s", mod, name, file) < cap;
+}
+
+int romfs_mods_set_folders(uint32_t *out, int cap) {
+    int n = 0;
+    plat_mutex_lock_shared(&lock);
+    for (size_t i = 0; i < nfiles; i++) {   // by key: a folder's files stand together
+        const char *file;
+        uint32_t set = mod_set_of_key(files[i].key, &file);
+        if (!set || set > MOD_SET_GIVEN_LAST || (n && out[n - 1] == set)) continue;
+        if (n == cap) {
+            rt_log("romfs mods: more than %d region sets by number; the numbers of the rest may be given to others", cap);
+            break;
+        }
+        out[n++] = set;
+    }
+    plat_mutex_unlock_shared(&lock);
+    return n;
+}
+
 static int lookup_from(const char *key, char *out, size_t cap, const char *mount, int patches);
 static int lookup_mods(const char *key, char *out, size_t cap, const char *mount) {
     return lookup_from(key, out, cap, mount, 1);
@@ -878,14 +929,19 @@ static int lookup_from(const char *key, char *out, size_t cap, const char *mount
     if (mount && out && is_table(key)) {
         note_table(key, mount);   // the game reading a data table
         settle_rows(mount);       // rows named without an id: numbered before any table names them
+        mod_ids_sets_start();     // the region sets this run uses: the numbers these tables hold
     }
+    // a named set's file: at is its key in the map (key, the numbered one the game opens, stays the served file's)
+    // (whose number it is doesn't change once the game has read a data table, so a rebuilt map needs no second look)
+    char named[1100];
+    const char *at = named_set_key(key, named, sizeof named) ? named : key;
     plat_mutex_lock_shared(&lock);
-    ModFile *f = find(key);
+    ModFile *f = find(at);
     size_t lo = 0, hi = 0, nj = 0;
     int gimk = is_gimk(key), table = is_table(key) || gimk;
     if (table) {   // a data table's JSON tables, a placement file's records, the raster's paint files (<file>/<any>.json)
-        json_range(key, &lo, &hi);
-        for (size_t i = lo; i < hi; i++) nj += (size_t)is_json_of(files[i].key, json_prefix(key));
+        json_range(at, &lo, &hi);
+        for (size_t i = lo; i < hi; i++) nj += (size_t)is_json_of(files[i].key, json_prefix(at));
         nj += fallbacks(key);   // a language's text file: English tables of mods with none of their own (gather)
     }
     // a placement file is combined when a mod has records for it or two mods have it whole, and the raster is painted
@@ -896,7 +952,7 @@ static int lookup_from(const char *key, char *out, size_t cap, const char *mount
         // A file patch (<key>.xpatch, docs/file-patches.md): the top mod's patch put on the game's own copy, unless a
         // higher mod has the whole file
         char pk[1100];
-        ModFile *pf = (size_t)snprintf(pk, sizeof pk, "%s" FILE_PATCH_EXT, key) < sizeof pk ? find(pk) : NULL;
+        ModFile *pf = (size_t)snprintf(pk, sizeof pk, "%s" FILE_PATCH_EXT, at) < sizeof pk ? find(pk) : NULL;
         if (pf && (!f || rank_of(pf->host) <= rank_of(f->host))) {
             // made here also when asked only whether a mod has the file (the archive's claim): a file claimed must
             // then open, and one that can't be patched is left to a lower mod's whole copy or the game's own
@@ -963,7 +1019,7 @@ static int lookup_from(const char *key, char *out, size_t cap, const char *mount
     uint64_t gen = files_gen;
     BdatModFiles in[MOD_CAP];
     int ok = 1, many = 0;
-    int nin = gather(key, in, &ok, &many);
+    int nin = gather(at, in, &ok, &many);
     (void)many;   // decided above, from the map as the game reads it
     ModFile *pf = painted && npatches ? find(BDAT_RASTER_KEY FILE_PATCH_EXT) : NULL;
     if (pf)   // painted cells are taken from whole copies and paint files, not from patches (docs/region-paint.md)

@@ -339,7 +339,7 @@ static const Decl *decl_of(uint8_t kind, uint32_t type, uint32_t id) {
 
 // ---- mod.json: what a mod declares (docs/mod-state.md, docs/mod-ids.md); the one reader of that file
 //   { "id": "ashen-shoal", "version": "2",
-//     "regions": [ { "name": "ashen-reef", "id": 25 }, 24, ... ],               (a bare number: an old file)
+//     "regions": [ { "name": "ashen-reef", "id": 25, "set": "ashen" }, 24, ... ],   (a bare number: an old file)
 //     "flags":   [ { "name": "discovered/ashen-reef", "type": 1, "id": 49153 }, ... ],   ("id" optional)
 //     "rewards": [ { "name": "ashen-reef/5", "index": 32788 }, ... ],                    ("index" optional)
 //     "rows":    [ { "table": "FLD_NameCondition", "name": "cond/ashen-reef", "id": 23,
@@ -374,15 +374,30 @@ static int add_decl(ModManifest *m, int *cap, const ModIdDecl *d, const char *fo
     return 1;
 }
 
-// A region's place in the lists (its "after"/"before"), kept for every region the manifest keeps, in mod.json order.
-static void add_place(ModManifest *m, const char *name, const char *spot, int before, uint32_t fixed) {
+// A region's place in the lists (its "after"/"before") and its set, kept for every region the manifest keeps, in mod.json
+// order.
+static void add_place(ModManifest *m, const char *name, const char *spot, int before, const char *set,
+                      uint32_t fixed) {
     if (m->nplaces >= MOD_MANIFEST_REGIONS) return;   // the regions themselves are capped at the same count
     if (!m->places && !(m->places = malloc(MOD_MANIFEST_REGIONS * sizeof *m->places))) return;
     ModIdPlace *p = &m->places[m->nplaces++];
     snprintf(p->name, sizeof p->name, "%s", name);
     snprintf(p->spot, sizeof p->spot, "%s", spot);
+    snprintf(p->set, sizeof p->set, "%s", set);
     p->fixed = fixed;
     p->before = (uint8_t)before;
+}
+
+// The region set a region names (its "set"), as a name to hand a number out to: once for the regions that share it.
+static void add_set(ModManifest *m, int *cap, const char *set, const char *folder) {
+    if (!set[0]) return;
+    ModIdDecl d;
+    memset(&d, 0, sizeof d);
+    d.kind = BDAT_ID_SET;
+    snprintf(d.name, sizeof d.name, "%s", set);
+    for (int i = 0; i < m->n && i < MOD_ID_DECLS; i++)
+        if (m->decls[i].kind == BDAT_ID_SET && !strcmp(m->decls[i].name, set)) return;
+    add_decl(m, cap, &d, folder);
 }
 
 void mod_manifest_free(ModManifest *m) {
@@ -433,7 +448,7 @@ int mod_manifest_read(const char *folder, ModManifest *m) {
                 ModIdDecl d;
                 memset(&d, 0, sizeof d);
                 d.kind = (uint8_t)kind;
-                char spot[MOD_ID_SPOT] = "";   // a region's "after"/"before" (add_place)
+                char spot[MOD_ID_SPOT] = "", set[MOD_ID_NAME] = "";   // a region's "after"/"before", "set" (add_place)
                 int spot_before = 0;
                 int has_table = 0;
                 jws(&j);
@@ -470,6 +485,19 @@ int mod_manifest_read(const char *folder, ModManifest *m) {
                                 rt_log("mods: %s/mod.json: a region's \"%s\" left out: not a name (a string of at "
                                        "most %d bytes without quotes, backslashes or spaces at its ends)", folder,
                                        is_before ? "before" : "after", MOD_ID_SPOT - 1);
+                        } else if (kind == BDAT_ID_REGION && jeq(k2, kn2, "set")) {
+                            // the region set of the mod's own its field objects are in (docs/regions.md, "Region
+                            // sets"). The name is a folder's too (romfs/gimmick/@<set>/), so it is held to the mod
+                            // ids' letters and ends in no dot (Windows drops it); any other value is left out with
+                            // a log line, the region kept
+                            jws(&j);
+                            int ok = 0;
+                            if (j.p < j.end && *j.p == '"') ok = jstr(&j, &s, &n) && mod_id_ok(s, n) && s[n - 1] != '.';
+                            else jskip(&j);
+                            if (ok) jcopy(set, sizeof set, s, n);
+                            else if (!j.bad)
+                                rt_log("mods: %s/mod.json: a region's \"set\" left out: not a set's name (lower case "
+                                       "letters, digits, '.', '_' and '-', a letter first, no '.' last, at most 63)", folder);
                         } else if (kind == BDAT_ID_FLAG && jeq(k2, kn2, "type")) {
                             d.type = jnum(&j);
                         } else if (jeq(k2, kn2, kind == BDAT_ID_REWARD ? "index" : "id")) {
@@ -521,7 +549,8 @@ int mod_manifest_read(const char *folder, ModManifest *m) {
                     // a row of the game's region list without a hexagon table (docs/regions.md): the mod's as it is
                     if (m->nfixed + nregions < MAX_REGIONS) {
                         m->fixed[m->nfixed++] = d.local;
-                        add_place(m, d.name, spot, spot_before, d.local);
+                        add_place(m, d.name, spot, spot_before, set, d.local);
+                        add_set(m, &cap, set, folder);
                     } else rt_log("mods: %s/mod.json: region %u left out (%d regions at most)", folder, d.local,
                                 MAX_REGIONS);
                     continue;
@@ -542,8 +571,10 @@ int mod_manifest_read(const char *folder, ModManifest *m) {
                 nregions += kind == BDAT_ID_REGION;
                 int had = m->n;
                 add_decl(m, &cap, &d, folder);
-                if (kind == BDAT_ID_REGION && m->n == had + 1 && m->n <= MOD_ID_DECLS)
-                    add_place(m, d.name, spot, spot_before, UINT32_MAX);
+                if (kind == BDAT_ID_REGION && m->n == had + 1 && m->n <= MOD_ID_DECLS) {
+                    add_place(m, d.name, spot, spot_before, set, UINT32_MAX);
+                    add_set(m, &cap, set, folder);
+                }
             } while (!j.bad && jlit(&j, ','));
             if (!j.bad && !jlit(&j, ']')) j.bad = 1;
         } else {
@@ -635,7 +666,7 @@ static void read_manifest(const char *folder) {
             sites[nsites++] = st;
             continue;
         }
-        if (e->kind == BDAT_ID_ROW) continue;   // the merge's alone
+        if (e->kind == BDAT_ID_ROW || e->kind == BDAT_ID_SET) continue;   // in no save (rows: the merge's alone)
         if (e->kind != BDAT_ID_REGION &&
             (!strncmp(e->name, "collect/", 8) || !strncmp(e->name, "collect-reward/", 15))) {
             // the names of the Collectopedia marks of the mod's rows (above): a flag or reward of that name would share

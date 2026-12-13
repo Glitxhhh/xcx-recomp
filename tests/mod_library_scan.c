@@ -37,6 +37,15 @@ int mod_ids_moved(const char *mod, uint32_t kinds) {
     (void)kinds;
     return 0;
 }
+int mod_ids_set_of(uint32_t number, char *folder, size_t fcap, char *name, size_t ncap) {   // nor a region set's
+    (void)number;
+    (void)folder;
+    (void)fcap;
+    (void)name;
+    (void)ncap;
+    return 0;
+}
+void mod_ids_sets_start(void) {}
 int mod_ids_rows_waiting(const char *mod, uint32_t *tables, int cap) {
     (void)mod;
     (void)tables;

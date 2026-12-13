@@ -1064,6 +1064,59 @@ class ModState(unittest.TestCase):
         self.assertNotIn('moves from', '\n'.join(out))
         self.assertEqual(sorted(rec2), sorted(rec))
 
+    def test_region_sets_by_name(self):
+        # two mods with a set of one name get a number each, two regions of a mod that name one set share its number,
+        # and a game region a mod takes over may have one too
+        self.mod('north', {'id': 'north', 'regions': [{'name': 'isle', 'set': 'ashen'}, {'name': 'water', 'set': 'ashen'},
+                                                      {'name': 'bare'}, {'name': 'taken', 'id': 20, 'set': 'old'}]})
+        self.mod('south', {'id': 'south', 'regions': [{'name': 'isle', 'set': 'ashen'}]})
+        self.enable('north', 'south')
+        out, rec = self.handed('sets')
+        self.assertEqual([x for x in out if x.startswith('set ')],
+                         ['set north/isle ashen 20000 north/ashen', 'set north/water ashen 20000 north/ashen',
+                          'set north/bare - 0 -/-', 'set north/taken old 20001 north/old',
+                          'set south/isle ashen 20002 south/ashen'])
+        self.assertEqual(sorted(x for x in rec if x.startswith('set ')),
+                         ['set - 20000 north ashen', 'set - 20001 north old', 'set - 20002 south ashen'])
+        self.enable('south')                       # alone it keeps its number
+        out, _ = self.handed('sets')
+        self.assertIn('set south/isle ashen 20002 south/ashen', out)
+
+    def test_a_set_never_gets_a_number_a_mods_files_use(self):
+        # a mod whose files are in gimmick/20000/ (a set it numbered itself): no name gets 20000, and one recorded
+        # with it, from before that mod was on, gets another
+        self.mod('north', {'id': 'north', 'regions': [{'name': 'isle', 'set': 'ashen'}]})
+        self.enable('north')
+        out, rec = self.handed('sets')
+        self.assertIn('set - 20000 north ashen', rec)
+        out, rec = self.handed('setfolder 20000', 'setfolder 20001', 'sets')
+        self.assertIn('mod ids: north\'s set "ashen" gives up 20000', '\n'.join(out))
+        self.assertIn('set north/isle ashen 20002 north/ashen', out)
+        self.assertEqual([x for x in rec if x.startswith('set ')], ['set - 20002 north ashen'])
+
+    def test_a_set_keeps_its_number_and_owner_while_the_game_runs(self):
+        # mods turned on and off after the game read its tables: the sets it started with stay, whoever gets their
+        # numbers in the new hand-out, and a set that came later is the next start's
+        self.mod('north', {'id': 'north', 'regions': [{'name': 'isle', 'set': 'ashen'}, {'name': 'bare'}]})
+        self.mod('south', {'id': 'south', 'regions': [{'name': 'cove', 'set': 'ashen'}]})
+        self.enable('north')
+        out, rec = self.handed('start', 'setfolder 20000', 'enable south north', 'sets', 'keptsets', 'enable south',
+                               'keptsets')
+        self.assertIn('set south/cove ashen 20001 -/-', out)
+        self.assertIn('set north/isle ashen 20002 -/-', out)
+        kept = [x for x in out if x.startswith('kept ')]
+        self.assertEqual(kept, ['kept 24 ashen 20000 north/ashen'] * 2)
+        self.assertFalse([x for x in rec if ' 20000 ' in x and x.startswith('set ')])
+
+    def test_a_bad_set_name_is_left_out_and_the_region_kept(self):
+        for bad in ('Ashen', 'a/b', '', '@ashen', 'ashen.', 'ashen\0x', 20240, None, 'a' * 64):
+            self.mod('north', {'id': 'north', 'regions': [{'name': 'isle', 'set': bad}]})
+            self.enable('north')
+            out, rec = self.handed('sets')
+            self.assertIn('set north/isle - 0 -/-', out, bad)
+            self.assertIn('a region\'s "set" left out: not a set\'s name', '\n'.join(out), bad)
+            self.assertFalse([x for x in rec if x.startswith('set ')], bad)
+
     def test_a_damaged_records_file_is_kept_and_its_bad_lines_ignored(self):
         prof = Path(self.tmp.name) / 'profile'
         prof.mkdir(exist_ok=True)
