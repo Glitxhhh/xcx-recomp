@@ -163,6 +163,12 @@ One build at a time per work folder; a second one waits.
   replaces as `xcx.exe.release` (`xcx.release` on Linux) unless it is a dev build itself: renaming it back restores the
   release's exe, and the next setup run restores the rest (`romfs-index.bin`, the cheat status, the DLLs).
 
+  A dev build has no FidelityFX step (`installer/steps.py` `Ffx`): `upscaler = fsr4` finds its library beside the exe
+  only if the setup put it there. `--install` copies the exe into a game folder the setup made and leaves the library
+  the setup fetched or built there in place. For an exe elsewhere (`build\dev\...`), point `XCX_FFX_LIB` at the
+  library (Windows: the setup's `amd_fidelityfx_loader_vk.dll`, which finds the upscaler DLL beside itself or beside the
+  exe, so copy both; Linux: its `amd_fidelityfx_upscaler_vk.so`), or copy it beside the exe.
+
   The release's shader translator stays in the folder, and a change to a runtime shader needs `tools\build_shaders.py`
   (MSYS2's `glslc`) first. The setup's record of the install (`xcx-install.json`) is left alone: its exe hash no longer
   matches, so the next setup run compiles the release's code again (the folder's `xcx-build.json` then still describes
@@ -289,8 +295,12 @@ change passes these, all run with `.venv`:
 | `tests\diff\atomic.py` | exclusive load/store sequences and ARMv8.1 atomics | no |
 | `tests\diff\func.py` | whole functions as the generator emits them, loops, jump tables and calls included (calls go to a stub that checks the registers at the call) | yes |
 | `tests\flags_check.py` | the function-local flag helpers of `runtime\cpu.h` against its packed ones | no |
+| `tests\save_pages_check.py` | the save slot pages: name mapping, page range, label, names file, pad hook | no |
+| `tests\save_pages_hook_test.py` | the C the save slot pages emit at the Save/Load screen's pad site | no |
 | `tests\excl_mt.py` | the exclusive monitor helpers under contention and ABA, on several threads | no |
 | `tests\jumptables_check.py` | `recomp/jumptables.py` against a Unicorn oracle; must report 0 disagreements, on 1.4.3 too | yes |
+
+Screens are checked by replaying button presses and saving pictures of the window: [ui-testing.md](ui-testing.md).
 
 Runtime probes, each a mode of `xcx.exe` (the list is at the top of `runtime/main.c`): `--probe-kernel`,
 `--probe-vkexec`, `--probe-nvn-tex` and `--probe-shader` cover most runtime changes. `--probe-cheats` checks the cheat
