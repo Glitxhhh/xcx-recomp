@@ -276,7 +276,8 @@ Setup's look (`installer/theme.py`) takes the colors of the F1 menu (`runtime/ui
    tries again. The step's key is the option and the pins, so a release with new ones fetches again; a library
    deleted from the folder comes back on the next run. To remove the libraries, untick the box (or leave out `--fsr4`)
    and run the setup, then delete them (`amd_fidelityfx_*` in the install folder): with the step off, the setup leaves
-   them where they are and fetches nothing.
+   them where they are and fetches nothing. An install made by RecompLauncher cannot do this: the launcher always
+   passes `--fsr4`, so on a PC with an AMD GPU deleted libraries come back at the next setup run it starts.
 8. **Clean up** the temp folder (generated C and objects, about 1.3 GB).
 
 A canceled or failed setup resumes from the last finished step (`xcx-install.json`).
