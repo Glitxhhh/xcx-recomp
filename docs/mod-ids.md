@@ -189,7 +189,7 @@ whose requirements aren't met says that, and its files aren't read.
 | a region set's folder by number, `gimmick/<number>/` from 20000 to 59999 | the set's files in `romfs/gimmick/@<name>/` |
 | a whole `.gimk` file, or its `.xpatch`, in a region set's folder (`gimmick/@<set>/`) | its records as JSON ([placement-files.md](placement-files.md)) |
 | a set's item list named by its number (`Litemlist20005`) | `"table": "Litemlist@set:<name>"` |
-| a new location with its label written by hand: a row put on `FLD_Location` with `"$name"`, or with a key the game's table lacks, whose `ID` or `name` is not `"@label:"`; a record of `arrangement_locationdata` with a label the game's file for that zone lacks (any label in a region set's) | `"@label:<name>"` with the row declared in `mod.json`'s `rows` ("Labels of new locations") |
+| a new location with its label written by hand: a row put on `FLD_Location` with `"$name"`, or with a key the game's table lacks, whose `ID` or `name` is not `"@label:"`; a record of `arrangement_locationdata` with a label that is no location of the game's (in neither the game's file for that zone nor its `FLD_Location`) | `"@label:<name>"` with the row declared in `mod.json`'s `rows` ("Labels of new locations") |
 
 Numbers of things the game has are fine everywhere: rows edited by `"$id"` or left out of a whole copy, the game's
 regions, zones (their `gimmick/<zone>/` folders are below 20000), enemies, flags and items, a raster or zone table that
@@ -209,7 +209,8 @@ The check reads the mod's data tables, paint files and records once when the ena
 frame of a click in the Mods tab). A mod with only names costs about 2 ms with its map pieces. The game's own table
 file is read too when a mod has rows with a `"$id"`, numbers in a column that points at rows, or a whole copy (about
 10 ms for a whole `common.bdat`), and when a row of `FLD_Location` without `"$id"` or `"$name"` has a key written by
-hand. A zone's location file of the game's is read when the mod's records for it have a label written by hand.
+hand. A zone's location file of the game's is read when the mod's records for it have a label written by hand, and
+the game's `FLD_Location` when that file lacks it.
 Before the game has mounted its files such a mod can't be told yet: it is looked at again as soon as they are there,
 before any data table is served.
 

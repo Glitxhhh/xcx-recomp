@@ -3727,9 +3727,20 @@ static int strict_whole_file(Strict *s, const char *key, const uint8_t *data, si
     return bad;
 }
 
+// 1 when the game's location table has a location with label as its key, 0 when not, -1 when it can't be told now.
+static int game_location(Strict *s, const char *label) {
+    const Tab *g = game_table(s, "bdat/common.bdat", BDAT_LOCATIONS);
+    if (!g) return -1;
+    uint32_t k = hashname(label, strlen(label));
+    for (uint32_t i = 0; i < g->rc; i++)
+        if (key(g, i) == k) return 1;
+    return 0;
+}
+
 // Records of a location file (gimmick/<zone or @set>/arrangement_locationdata/<any>.json): 1 with the line in s->why
-// for a label written by hand that the game's file for the zone lacks, which makes a new location. A region set's
-// file is the mod's own (the game has none), so every such label there is new; a zone's is read from the game.
+// for a label written by hand that is no location of the game's, which makes a new location: one the game's file for
+// the zone has is fine, and so is one the game's location table has (a box in another zone or a set for a location of
+// the game's). A region set's file is the mod's own (the game has none); a zone's is read from the game.
 static int strict_location_records(Strict *s, const char *key, const JNode *root) {
     const JNode *list = jget(root, "records", 7);
     const char *dir = strstr(key, "/arrangement_locationdata/");
@@ -3753,6 +3764,8 @@ static int strict_location_records(Strict *s, const char *key, const JNode *root
             // the game's label, or a file this can't read
             if (n && bdat_gimk_has_label(game, n, label) != 0) continue;
         }
+        int known = game_location(s, label);
+        if (known) continue;   // the game's location, or can't be told now
         snprintf(s->why, s->cap, "record %zu: " STRICT_LABEL " (\"%s\"); " STRICT_LABEL_FIX, i + 1, label);
         return 1;
     }

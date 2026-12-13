@@ -367,11 +367,11 @@ class ModStrict(unittest.TestCase):
                           table.replace('FLD_Location', 'D12FB959') + '("my_place"); ' + LOC_FIX, rows)
         self.refused_with({'bdat/common/FLD_Location.json': patch({'ID': 0x12345678})},
                           table[:-1] + '; ' + LOC_FIX, rows)
-        # a box with a label the game's location file for the zone lacks; every one in a region set (the game has no
-        # file there), and in a zone of the game's without a location file
+        # a box with a label that is no location of the game's: in a zone, in a region set (the game has no file
+        # there), and in a zone of the game's without a location file
         box = {'x': 1, 'y': 2, 'z': 3, 'size': [5, 5, 0], 'kind': 2, 'type': 5}
-        for folder, label in (('1501', 'MY_PLACE'), ('1501', 'FLD_ZONE01_06'), ('@ashen', 'FLD_ZONE01_01'),
-                              ('1502', 'FLD_ZONE01_01')):
+        for folder, label in (('1501', 'MY_PLACE'), ('1501', 'FLD_ZONE01_06'), ('@ashen', 'MY_PLACE'),
+                              ('1502', 'MY_PLACE')):
             path = 'gimmick/%s/arrangement_locationdata/a.json' % folder
             self.refused_with({path: {'records': [dict(box, label='@label:loc/shore'), dict(box, label=label)]}},
                               'romfs/%s: record 2: a new location with its label written by hand ("%s"); %s'
@@ -382,6 +382,10 @@ class ModStrict(unittest.TestCase):
                                                            {'ID': '<%08X>' % mm3(b'FLD_ZONE01_04'), 'name': 'x'}),
                     'gimmick/1501/arrangement_locationdata/a.json': {'records': [
                         dict(box, label='FLD_ZONE01_05'), {'label': 'FLD_ZONE01_01', 'index': 0, 'x': 7}]}}, rows)
+        # a box for a location of the game's outside its zone's file: in a set, and in another zone
+        self.loads({'gimmick/@ashen/arrangement_locationdata/a.json': {'records': [dict(box, label='FLD_ZONE01_01')]},
+                    'gimmick/1502/arrangement_locationdata/a.json': {'records': [dict(box, label='FLD_ZONE01_02')]}},
+                   rows)
         # a new location by name: neither the game's table nor its location file is read
         named = {'bdat/common/FLD_Location.json': patch({'$name': 'loc/shore', 'ID': '@label:loc/shore',
                                                          'name': '@label:loc/shore'}),
@@ -399,8 +403,8 @@ class ModStrict(unittest.TestCase):
         table, records = 'bdat/common/FLD_Location.json', 'arrangement_locationdata/a.json'
         for files, refused in (({table: patch({'ID': 'my_place', 'name': 'my_place'})}, False),
                                ({'gimmick/1501/' + records: {'records': [box]}}, False),
-                               ({table: patch({'$name': 'p', 'ID': 'my_place'})}, True),
-                               ({'gimmick/@ashen/' + records: {'records': [box]}}, True)):
+                               ({'gimmick/@ashen/' + records: {'records': [box]}}, False),   # the game's table
+                               ({table: patch({'$name': 'p', 'ID': 'my_place'})}, True)):
             bad, _, later, _ = self.look(files, manifest, mounted=False)
             self.assertEqual((bad, later), (refused, not refused), files)
 
