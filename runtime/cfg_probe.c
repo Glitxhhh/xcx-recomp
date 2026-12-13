@@ -9,6 +9,7 @@
 #include "host.h"
 #include "input.h"
 #include "input_map.h"
+#include "low_memory.h"
 #include "platform/platform.h"
 
 static int fails;
@@ -497,6 +498,19 @@ int probe_cfg(void) {
     CHECK(cfg_bool("XCX_FREE_CORES") == 1, "free_cores 1: on");
     plat_setenv("XCX_FREE_CORES", NULL);
     cfg_load("cfg-probe-missing.ini");
+    // Exercise with both --set low_memory=1 and the default. The profile never replaces explicit choices.
+    const CfgMeta *low = cfg_meta("LOW_MEMORY");
+    CHECK(low && !low->live && EQ(low->def, "0"), "low memory: opt in at startup");
+    plat_setenv("XCX_PREWARM_XLATE", NULL);
+    plat_setenv("XCX_VRAM_HEADROOM", NULL);
+    if (cfg_low_memory()) {
+        CHECK(EQ(cfg_get("XCX_PREWARM_XLATE"), "1"), "low memory: one translation worker");
+        CHECK(EQ(cfg_get("XCX_VRAM_HEADROOM"), "0"), "low memory: no spare Vulkan blocks");
+    } else {
+        CHECK(!cfg_get("XCX_PREWARM_XLATE") && !cfg_get("XCX_VRAM_HEADROOM"), "default: automatic worker and block policy");
+    }
+    cfg_set("XCX_PREWARM_XLATE", "3");
+    CHECK(EQ(cfg_get("XCX_PREWARM_XLATE"), "3"), "explicit worker count overrides the memory preset");
     int listed = 0;
     for (int i = 0; cfg_meta_at(i); i++) {
         const CfgMeta *m = cfg_meta_at(i);

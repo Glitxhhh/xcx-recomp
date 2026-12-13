@@ -258,6 +258,10 @@
 # highfps_fix = 1
 
 [performance]
+# Low memory (restart): smaller Vulkan blocks (16 MiB), upload blocks (4 MiB) and a 16 MiB budget
+# for released textures with their own storage. Defaults to one shader worker per stage and no spare VRAM
+# blocks. Explicit worker and vram_headroom settings win. May increase shader loading time and stutter.
+# low_memory = 0
 # The keys of this section and of [diagnostics] are for testing and troubleshooting, and take effect at the next start.
 # The Advanced tab of the settings menu (F1) shows all of them except zstd_native, zstd_check and state_log.
 
