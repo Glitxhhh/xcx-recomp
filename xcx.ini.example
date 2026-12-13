@@ -167,6 +167,10 @@
 # audio_prefill_ms = 20
 # Volume in percent (0 to 100), on top of the game's own. Changes while the game runs take effect at once.
 # volume = 100
+# Speaker setup (the Sound tab's row): stereo (default), 5.1 or auto. At 5.1 the game gets six channels and writes its
+# surround mix into them; keep stereo for headphones and stereo speakers. auto follows the system's speaker setup (5.1
+# when it has six or more channels). Read at start.
+# speaker_setup = stereo
 # Voice language: ja (Japanese) or en (English), with the matching lip sync, whatever the text language. Unset, the
 # game picks: Japanese voices with Japanese or Chinese text, English otherwise. Takes effect when the game next
 # applies its options, as on loading a save.

@@ -987,10 +987,12 @@ static void tab_game(float scale) {
     opt_end();
 }
 
-// Sound: the volume, the voices' language and when a fight changes the music.
+// Sound: the volume, the speaker setup (stereo or 5.1), the voices' language and when a fight changes the music.
 static void tab_sound(float scale) {
     opt_begin("##sound", scale);
     opt_slider("XCX_VOLUME", UI_MENU_VOLUME, 0, 100, UI_MENU_VOLUME_DESC, 5, "%.0f %%");
+    static const UiTextId speakers[] = {UI_MENU_SPEAKER_STEREO, UI_MENU_SPEAKER_51, UI_MENU_AUTO};
+    opt_choice("XCX_SPEAKER_SETUP", UI_MENU_SPEAKER_SETUP, speakers, 3, UI_MENU_SPEAKER_SETUP_DESC);
     static const UiTextId voice[] = {UI_MENU_GAME_LANG_AUTO, UI_MENU_VOICE_JA, UI_MENU_VOICE_EN};
     opt_choice("XCX_VOICE_LANG", UI_MENU_VOICE_LANG, voice, 3, UI_MENU_VOICE_LANG_DESC);
     if (!rt_battle_music_available()) opt_disable_next(UI_MENU_NEEDS_GAME_200);

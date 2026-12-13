@@ -1,14 +1,18 @@
-// nn::audio AudioOut on SDL3: XCX streams PCM through AudioOut next to the audio renderer (XCX used only the
-// renderer). Each open AudioOut is an SDL audio stream of 16-bit samples at 48 kHz with the channel count the game
-// asked for. AppendAudioOutBuffer queues a buffer's data on the stream; a buffer is released once the device has
-// consumed every byte up to its end, which GetReleasedAudioOutBuffer reports in append order. Without an audio device
-// the data is consumed at the real-time rate, so the game's pacing stays the same.
+// nn::audio AudioOut on SDL3: XCX DE mixes its own sound and sends all of it through AudioOut; it never opens the audio
+// renderer (audren.c). Each open AudioOut is an SDL audio stream of 16-bit samples at 48 kHz with the channel count the
+// game asked for: 1, 2 or 6 (it asks for 6 when the output device reports 5.1, audio_out_device_channels).
+// AppendAudioOutBuffer queues a buffer's data on the stream; a buffer is released once the device has consumed every
+// byte up to its end, which GetReleasedAudioOutBuffer reports in append order. Without an audio device the data is
+// consumed at the real-time rate, so the game's pacing stays the same.
 //
 // Guest layouts (SDK 19.3.2): AudioOutBuffer {next, data, capacity, size} at +0, +8, +0x10, +0x18, filled by the SDK's
 // own SetAudioOutBufferInfo; AudioOutParameter {int32 sample rate, uint16 channel count, uint16 0xCAFE}, 0 meaning the
 // default. The AudioOut object itself is only a key here.
 #include <SDL3/SDL.h>
+#include <math.h>
+#include <stdatomic.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <string.h>
 
 #include "cfg.h"
@@ -30,6 +34,7 @@ typedef struct {
     uint64_t appended, consumed_at_stop, start_ns;   // byte counts; start_ns: the device-less clock
     Queued q[QUEUE_MAX];
     int nq;
+    double level[6]; uint64_t level_frames;   // XCX_TRACE=audio: sum of squares per channel (level_note)
 } Out;
 
 static Out outs[OUT_MAX];
@@ -166,7 +171,7 @@ static void ov_stop(Cpu *c) {
 }
 
 // XCX_VOLUME (0..100, the player's volume, see audio_mixer.c host_volume) applies to this output too, so a muted game
-// is silent on both of its outputs. Parsed again when cfg_version changes. Called with `lock` held.
+// is silent here as through the renderer. Parsed again when cfg_version changes. Called with `lock` held.
 static float player_volume(void) {
     static float v = 1.0f;
     static unsigned seen = ~0u;
@@ -176,6 +181,27 @@ static float player_volume(void) {
     double pct = cfg_double("XCX_VOLUME");
     v = (float)((pct < 0 ? 0 : pct > 100 ? 100 : pct) / 100);
     return v;
+}
+
+// XCX_TRACE=audio: every 5 s of appended sound, the RMS of each channel as the game wrote it (before the volume, so a
+// muted test run still shows which speakers carry sound: at 5.1, FL FR C LFE RL RR). Called with `lock` held.
+static void level_note(Out *o, const int16_t *pcm, uint64_t frames) {
+    unsigned n = o->channels;
+    for (uint64_t k = 0; k < frames; k++)
+        for (unsigned ch = 0; ch < n; ch++) {
+            double x = pcm[k * n + ch] / 32768.0;
+            o->level[ch] += x * x;
+        }
+    o->level_frames += frames;
+    if (o->level_frames < 5u * RATE) return;
+    char line[160];
+    int at = 0;
+    for (unsigned ch = 0; ch < n && at < (int)sizeof line; ch++)
+        at += snprintf(line + at, sizeof line - (size_t)at, " %.4f", sqrt(o->level[ch] / (double)o->level_frames));
+    rt_log("audout: %#llx rms per channel over 5 s (%s):%s", (unsigned long long)o->guest,
+           n == 6 ? "FL FR C LFE RL RR" : n == 2 ? "L R" : "mono", line);
+    memset(o->level, 0, sizeof o->level);
+    o->level_frames = 0;
 }
 
 // bool AppendAudioOutBuffer(AudioOut *, AudioOutBuffer *)
@@ -193,6 +219,7 @@ static void ov_append(Cpu *c) {
             SDL_SetAudioStreamGain(o->stream, o->volume * player_volume());
             SDL_PutAudioStreamData(o->stream, data, (int)size);
         }
+        if ((rt_trace & RT_TRACE_AUDIO) && size) level_note(o, data, size / frame_bytes(o));
         o->appended += size;
         o->q[o->nq++] = (Queued){buf, o->appended};
     }
@@ -274,7 +301,8 @@ static void ov_set_volume(Cpu *c) {
     plat_mutex_unlock(&lock);
 }
 
-// ---- the output device as the game sees it: one stereo TV output that never changes
+// ---- the output device as the game sees it: one TV output that never changes, stereo or 5.1
+// (audio_out_device_channels)
 #define DEVICE_NAME "AudioTvOutput"
 // Result GetActiveAudioDeviceName(AudioDeviceName *out): 256 bytes
 static void ov_device_name(Cpu *c) {
@@ -282,7 +310,43 @@ static void ov_device_name(Cpu *c) {
     if (out) memset(out, 0, 256), memcpy(out, DEVICE_NAME, sizeof DEVICE_NAME);
     ret_x(c, 0);
 }
-static void ov_device_channels(Cpu *c) { ret_x(c, 2); }
+// XCX_SPEAKER_SETUP (the Sound tab's Speaker setup): the channel count the output device reports, decided once a run.
+// stereo gives 2; 5.1 gives 6; auto gives 6 when the default playback device has at least six channels (a 5.1 or 7.1
+// speaker setup; SDL places 5.1 on 7.1) and 2 otherwise; any other value gives 2, with a log line. The game asks for it
+// before it opens its AudioOut and then mixes for that many channels (FL FR C LFE RL RR, SDL's 5.1 order). The
+// renderer's IAudioDevice (audio_mixer.c) reports the same count.
+int audio_out_device_channels(void) {
+    static _Atomic int decided;
+    int n = atomic_load(&decided);
+    if (n) return n;
+    plat_mutex_lock(&lock);
+    n = atomic_load(&decided);
+    if (!n) {
+        const char *want = cfg_value("XCX_SPEAKER_SETUP");
+        if (!strcmp(want, "5.1")) n = 6;
+        else if (!strcmp(want, "auto")) {
+            if (sdl_ready < 0) sdl_ready = SDL_InitSubSystem(SDL_INIT_AUDIO) ? 1 : 0;
+            SDL_AudioSpec dev = {0};
+            if (sdl_ready && SDL_GetAudioDeviceFormat(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &dev, NULL)) {
+                n = dev.channels >= 6 ? 6 : 2;
+                rt_log("audout: speaker_setup auto: the default device has %d channels, so %s", dev.channels,
+                       n == 6 ? "5.1" : "stereo");
+            } else {
+                n = 2;
+                rt_log("audout: speaker_setup auto: no default device format (%s), so stereo", SDL_GetError());
+            }
+        } else {
+            n = 2;
+            if (strcmp(want, "stereo")) rt_log("audout: speaker_setup=%s is not stereo, 5.1 or auto: stereo", want);
+        }
+        rt_log("audout: the output device reports %d channels to the game", n);
+        atomic_store(&decided, n);
+    }
+    plat_mutex_unlock(&lock);
+    return n;
+}
+// int GetActiveAudioDeviceChannelCountForOutput()
+static void ov_device_channels(Cpu *c) { ret_x(c, (uint64_t)audio_out_device_channels()); }
 // Result AcquireAudioDeviceNotificationForOutput(os::SystemEvent *): an event that never fires
 static void ov_device_notification(Cpu *c) {
     kern_bind_system_event(c, arg_x(c, 0), 1);

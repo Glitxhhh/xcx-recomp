@@ -408,6 +408,11 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_MENU_TARGET_LINES_ALL] = "All",
 
     [UI_MENU_VOLUME] = "Volume", [UI_MENU_VOLUME_DESC] = "Master volume of the game.",
+    [UI_MENU_SPEAKER_SETUP] = "Speaker setup",
+    [UI_MENU_SPEAKER_SETUP_DESC] = "How many speakers the game mixes for. 5.1 gives it six channels, as a console connected "
+                                   "to a home theater system gets; for headphones and stereo speakers, keep Stereo. "
+                                   "Automatic follows the system's speaker setup: 5.1 when it has six or more channels.",
+    [UI_MENU_SPEAKER_STEREO] = "Stereo", [UI_MENU_SPEAKER_51] = "5.1",
 
     [UI_MENU_MOTION] = "Motion controls", [UI_MENU_MOTION_DESC] = "Aiming with the controller's gyroscope.",
     [UI_MENU_RUMBLE_STRENGTH] = "Vibration strength",
@@ -1037,6 +1042,12 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MENU_TARGET_LINES_ALL] = "Все",
 
     [UI_MENU_VOLUME] = "Громкость", [UI_MENU_VOLUME_DESC] = "Общая громкость игры.",
+    [UI_MENU_SPEAKER_SETUP] = "Акустика",
+    [UI_MENU_SPEAKER_SETUP_DESC] = "Под сколько колонок игра сводит звук. 5.1 даёт ей шесть каналов, как консоли, "
+                                   "подключённой к домашнему кинотеатру; для наушников и стереоколонок оставьте «Стерео». "
+                                   "«Автоматически» следует настройке колонок в системе: 5.1, если в ней шесть каналов "
+                                   "или больше.",
+    [UI_MENU_SPEAKER_STEREO] = "Стерео", [UI_MENU_SPEAKER_51] = "5.1",
 
     [UI_MENU_MOTION] = "Управление движением", [UI_MENU_MOTION_DESC] = "Прицеливание гироскопом контроллера.",
     [UI_MENU_RUMBLE_STRENGTH] = "Сила вибрации",
@@ -1519,6 +1530,10 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_SIM_ACTIVITY_OFF] = "在线模式已关闭。", [UI_MENU_SIM_COOP_NOTE] = "联机模式下只有真实玩家。",
     [UI_MENU_VOLUME] = "音量",
     [UI_MENU_VOLUME_DESC] = "游戏的主音量。",
+    [UI_MENU_SPEAKER_SETUP] = "扬声器配置",
+    // No "5.1" in this text: the pane wraps after an ASCII period, and CJK text has no other break before it.
+    [UI_MENU_SPEAKER_SETUP_DESC] = "游戏按多少个扬声器混音。六声道环绕声相当于主机连接家庭影院；使用耳机或立体声音箱时请保持立体声。自动：跟随系统的扬声器设置，六声道或更多时使用环绕声。",
+    [UI_MENU_SPEAKER_STEREO] = "立体声", [UI_MENU_SPEAKER_51] = "5.1",
     [UI_MENU_MOTION] = "体感控制",
     [UI_MENU_MOTION_DESC] = "用控制器的陀螺仪瞄准。",
     [UI_MENU_RUMBLE_STRENGTH] = "振动强度",
