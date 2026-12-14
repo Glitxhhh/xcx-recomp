@@ -1978,6 +1978,25 @@ static void tab_advanced(float scale) {
 static const UiTextId kTabNames[TAB_COUNT] = {UI_MENU_TAB_DISPLAY, UI_MENU_TAB_GRAPHICS, UI_MENU_TAB_GAME,
                                               UI_MENU_TAB_SOUND, UI_MENU_TAB_CONTROLS, UI_MENU_TAB_ADVANCED,
                                               UI_MENU_TAB_MODS, UI_MENU_TAB_CREDITS, UI_MENU_TAB_CHEATS};
+
+// The tabs in the order the bar shows them: the enum's order, except that Credits is always last, after the Cheats tab,
+// which shows only while cheats are on. Fills order and returns how many tabs show.
+static int tab_order(int order[TAB_COUNT]) {
+    int n = 0;
+    for (int k = 0; k < TAB_COUNT; k++)
+        if (k != TAB_CREDITS && k != TAB_CHEATS) order[n++] = k;
+    if (cfg_bool("XCX_CHEATS")) order[n++] = TAB_CHEATS;
+    order[n++] = TAB_CREDITS;
+    return n;
+}
+
+// The position of tab in the list tab_order filled; -1 when that tab doesn't show.
+static int tab_position(const int *order, int tabs, int tab) {
+    for (int i = 0; i < tabs; i++)
+        if (order[i] == tab) return i;
+    return -1;
+}
+
 static int g_tab;               // the tab shown
 static uint64_t g_registered_epoch;
 static char g_registered_owner[65];
@@ -2326,15 +2345,18 @@ static void layout_menu(uint32_t w, uint32_t h, float scale) {
              : ImGui::IsKeyPressed(ImGuiKey_GamepadR1, false) || ImGui::IsKeyPressed(ImGuiKey_E, false) ? 1
              : ImGui::IsKeyPressed(ImGuiKey_GamepadL1, false) || ImGui::IsKeyPressed(ImGuiKey_Q, false) ? -1
                                                                                                          : 0;
-    int tabs = cfg_bool("XCX_CHEATS") ? TAB_COUNT : TAB_CHEATS;   // the Cheats tab is last and shows while cheats are on
-    if (g_tab >= tabs) g_tab_request = TAB_GAME;   // cheats turned off on their own tab: back to the switch
-    if (step) g_tab_request = (g_tab + step + tabs) % tabs;
+    int order[TAB_COUNT];
+    int tabs = tab_order(order);
+    int pos = tab_position(order, tabs, g_tab);
+    if (pos < 0) g_tab_request = TAB_GAME;   // the open tab went away (cheats turned off on their own tab): back to the switch
+    else if (step) g_tab_request = order[(pos + step + tabs) % tabs];
     if (g_tab_request >= 0) g_focus_page = g_tab_request;   // the new page's first row takes the cursor
 
     const ImGuiStyle &st = ImGui::GetStyle();
     float bottom = ImGui::GetFrameHeight() + st.ItemSpacing.y * 2;
     if (ImGui::BeginTabBar("##tabs", ImGuiTabBarFlags_NoTabListScrollingButtons)) {
-        for (int k = 0; k < tabs; k++) {
+        for (int i = 0; i < tabs; i++) {
+            int k = order[i];
             char label[128];
             snprintf(label, sizeof label, "  %s  ###tab%d", menu_text(kTabNames[k]), k);   // the id stays per language
             if (!ImGui::BeginTabItem(label, nullptr, g_tab_request == k ? ImGuiTabItemFlags_SetSelected : 0)) continue;
@@ -3584,7 +3606,8 @@ static void plan_frame(uint64_t frame) {
         case 'F': {   // focus <XCX_KEY>: the cursor on that row, scrolled into view (its description shows). The open tab
                       // first; a row it doesn't have is looked for on the next tabs in turn, so a plan written before a
                       // row moved to another tab still finds it
-            int tabs = cfg_bool("XCX_CHEATS") ? TAB_COUNT : TAB_CHEATS;
+            int order[TAB_COUNT];
+            int tabs = tab_order(order);
             if (!g_plan.ftries) {
                 g_plan.ftries = 1;
             } else if (!opt_focus_pending()) {   // drawn: the row has the cursor
@@ -3594,7 +3617,7 @@ static void plan_frame(uint64_t frame) {
                 g_plan.ftries = 0;
                 return;
             } else if (g_plan.ftries < tabs) {
-                g_tab_request = (g_tab + 1) % tabs;
+                g_tab_request = order[(tab_position(order, tabs, g_tab) + 1) % tabs];
                 g_plan.ftries++;
             } else {
                 rt_log("menu: test step %d/%d: focus %s: no tab has that row", plan_num(), g_plan.total, c.text);
