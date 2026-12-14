@@ -1467,8 +1467,8 @@ class Ffx(Step):
         m = fsr4up()
         rep, lay = ctx.reporter, ctx.layout
         src = lay.root.joinpath(*m.FSR4UP_DIR.parts)
-        # Its licence files must be there before anything is downloaded or built: the library does not go out without
-        # them
+        # Its licence files must be there before AMD's DLL is downloaded or anything is built: the library does not go
+        # out without them
         for name in m.LICENSE_FILES:
             if not (src / name).is_file():
                 raise OSError(f'the fsr4up-vk source has no {name} ({src})')
