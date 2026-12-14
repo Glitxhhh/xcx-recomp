@@ -32,10 +32,10 @@ the mod's own: two mods may both have a region called `shoal`.
 
 ## What you need
 
-- A recomp build of the game's 2.0.0 update (the region hooks exist only there) newer than release 0.1.23, and an
-  installed game for testing. No release up to 0.1.23 has mod regions or names for numbers (a build from source reports
-  0.1.23 until the next release).
-- The recomp's `tools/` folder and Python 3 (`python` below; `py` on Windows, `python3` on many Linux systems).
+- Release 0.2.0 or newer, with the game's 2.0.0 update (the region hooks exist only there), and an installed game for
+  testing. Releases up to 0.1.23 have no mod regions and no names for numbers.
+- The `tools/` folder of the recomp's source code, from the same release (the one in the Setup package doesn't have
+  these tools), and Python 3 (`python` below; `py` on Windows, `python3` on many Linux systems).
 - For the land (step 5), the game's own copies of the files you compare against, side by side in one folder of your work
   area (`game/` below, no subfolders): the map files `ma9990.wismhd`, `.wismda`, `.winvhe` and `.winvda` (from `map/`)
   and the collision files your map tool changed, `<name>.wihkar` (from `map/mapcoli/`). Unpack them from the game's
@@ -796,7 +796,7 @@ Setup's **Add archive** and the game's Mods tab take an archive's `romfs/` folde
 `minimap/`, `mapscreen/` and `collectopedia/` ([installer.md](installer.md), "Mods"). Setup up to 0.1.23 unpacks only
 `romfs/`: with it, copy the others into `mods/<id>/` by hand.
 
-**Players need a build newer than 0.1.23 too.** An older one uses none of the mod's rows, records or map pieces, and a
+**Players need 0.2.0 or newer too.** An older one uses none of the mod's rows, records or map pieces, and a
 `requires` in `mod.json` can't tell them, since such a build doesn't read it. Say so where you publish the mod.
 
 What to look at after a start:
