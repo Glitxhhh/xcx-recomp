@@ -144,6 +144,10 @@
 # shows the EXP for a second, then the window, then the notices once it is closed. Takes effect at once. Game version
 # 2.0.0 only.
 # battle_results = original
+# The Battle Spoils window (the Game tab's Battle spoils). original (default): as in the game. streamlined takes
+# everything without showing the window and lists what was taken in a short panel; copies over 99 are sold, as in the
+# game. Takes effect at once. Game version 2.0.0 only.
+# battle_spoils = original
 # Target lines (the Game tab's Target lines): off (default), on_you, enemies or all. In a fight, an arc from each
 # fighter to the one it is attacking, colored by side: all shows the party's and the enemies', enemies only the
 # enemies', on_you only the enemies attacking the character you control. Shown while that character fights; hidden in
