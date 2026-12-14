@@ -167,7 +167,8 @@ The rows are put on the table the file names (as for a whole JSON table), in the
   added at the end when the table has no such key (a second row with the same new key changes the added one);
 - a row with `"$key"` is added at the end, with a key made of that name and the mod's id
   ([mod-ids.md](mod-ids.md), "Row keys"). In a table whose first column is a hash, an added row gives one of `"$key"`,
-  `"$name"` or a key written by hand;
+  `"$name"` or a key written by hand (a mod with a `mod.json` gives a name: one that writes such a key isn't loaded, but
+  for the cases in "Row keys");
 - a row with `"$of": "<mod id>/<name>"` changes a row another mod adds, the one it calls by that `"$name"` or `"$key"`
   ([mod-ids.md](mod-ids.md), "Rows of another mod"); it adds nothing;
 - in a table of labels (`FLD_Location`, the NPCs, the item lists and others, "Row keys" there), a row without `"$id"` or
