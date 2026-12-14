@@ -128,14 +128,12 @@ class Files(unittest.TestCase):
         added = [r['$name'] for f in self.files.values() if f.get('patch') for r in f['rows'] if '$name' in r]
         self.assertEqual(set(added), set(rows) | {e['name'] for l in ('regions', 'sites') for e in mod[l]})
 
-    def test_every_key_starts_with_the_mods_id(self):
+    def test_no_row_has_a_key_written_by_hand(self):
         for path, f in self.files.items():
-            if not f.get('patch'):
-                continue
-            for r in f['rows']:
-                key = next((r[c] for c in ('ID', '<8C7DD24D>', '<DBEA0DF4>') if c in r), None)
-                if '$id' not in r and not str(key).startswith('@label:'):
-                    self.assertTrue(str(key).startswith(MOD + '/'), (path, r))
+            for r in f['rows'] if path.startswith(('romfs/bdat/',)) else ():
+                self.assertFalse({'ID', '<8C7DD24D>', '<DBEA0DF4>'} & set(r), (path, r))
+                named = sum(c in r for c in ('$id', '$name', '$key'))
+                self.assertEqual(named, 0 if 'Litemlist' in path else 1, (path, r))
 
     def test_the_links_go_somewhere(self):
         for name, anchor in re.findall(r'\]\(([\w-]*(?:\.md)?)#?([\w-]*)\)', GUIDE):
@@ -346,8 +344,11 @@ class Guide(unittest.TestCase):
                 want = {h(c): v for c, v in r.items() if c[0] != '$'}
                 if '$id' in r:
                     continue   # the links: looked at by check()
-                key = want[t.cols[0][0]]
-                at = keys[mm3((label_of(mod, key[7:]) if key[0] == '@' else key).encode())]
+                if path.endswith('/FLD_Location.json'):   # found by its label, as a set's points are
+                    key = label_of(mod, r['name'][7:])
+                else:
+                    key = r['name'] if kind == 'set' else '%s/%s' % (mod, r.get('$name') or r['$key'])
+                at = keys[mm3(key.encode())]
                 if kind:
                     self.assertEqual(at, i, path)
                 elif '$name' in r:
@@ -382,10 +383,14 @@ class Guide(unittest.TestCase):
              'it names @row:name/shol, which its mod.json does not declare or which got no number'),
             (*cell('FLD_NameCondition', '$name', 'cond/shol'),
              '$name cond/shol is no row of this table its mod.json names'),
-            (lambda f: f['rows'][0].update(ID='@label:loc/crst', name='@label:loc/crst'), 'FLD_Location',
+            (lambda f: f['rows'][0].update(name='@label:loc/crst'), 'FLD_Location',
              'it names @label:loc/crst, which is not a location (a row of FLD_Location) its mod.json declares'),
             (*cell('FnetVeinList', 'offsetY', 150.0), 'row 0 column offsetY: not a value of its type'),
             (*cell('CHR_EnList', 'LvMaxx', 20), 'row 0: the table has no column LvMaxx'),
+            (lambda f: f['rows'].append(f['rows'][0]), 'FLD_WeatherRefer',
+             'row 1: another row has the key made of "weather"; give it another name'),
+            (*cell('CHR_EnList', 'ID', '<00001001>'),   # a game row's, in the made-up table
+             "row 0: a row with $name is a new row, and its key is one of the table's"),
             (lambda f: f.pop('patch'), 'FLD_WeatherRefer', 'no schema or rows'),
             (lambda f: f['rows'][0].pop(f['schema'][3]['name']), 'SEG_TerminalZone-shoal', 'no value for column 3'),
             (lambda f: f.pop('table'), 'SEG_TerminalZone-shoal', '$name is for rows of a new table without $id'),

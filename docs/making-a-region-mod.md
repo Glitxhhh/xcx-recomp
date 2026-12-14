@@ -32,9 +32,9 @@ the mod's own: two mods may both have a region called `shoal`.
 
 ## What you need
 
-- A recomp build of the game's 2.0.0 update (the region hooks exist only there) newer than release 0.1.23, and an
-  installed game for testing. No release up to 0.1.23 has mod regions or names for numbers (a build from source reports
-  0.1.23 until the next release).
+- A recomp build of the game's 2.0.0 update (the region hooks exist only there) newer than release 0.2.0, and an
+  installed game for testing. Release 0.2.0 has mod regions and names for numbers, but doesn't make the rows'
+  keys (a build from source reports the last release until the next one).
 - The recomp's `tools/` folder and Python 3 (`python` below; `py` on Windows, `python3` on many Linux systems).
 - For the land (step 5), the game's own copies of the files you compare against, side by side in one folder of your work
   area (`game/` below, no subfolders): the map files `ma9990.wismhd`, `.wismda`, `.winvhe` and `.winvda` (from `map/`)
@@ -51,18 +51,18 @@ the mod's own: two mods may both have a region called `shoal`.
 The commands below run from the work folder, with the recomp's `tools/` beside it; the mod is `ashen-shoal/` in the same
 folder.
 
-### Names, keys and the numbers that remain
+### Names and the numbers that remain
 
 - **Names** (`shoal`, `name/shoal`, `found/crest`) are declared in `mod.json` and used in the mod's files: `"$name"` on
   a row the mod adds, `"@region:shoal"`, `"@row:name/shoal"`, `"@flag:found/crest"` and so on in a cell that points at
   one. What stands before the colon is the kind: `region`, `flag`, `reward`, `row`, `site`, `set` or `label`. The
   slashes are only a habit that keeps related names together. A name is looked up in the mod's own files alone, so it
   never meets another mod's. [mod-ids.md](mod-ids.md) has the rules.
-- **Keys**: most tables have a text key per row (`ID`, or a hash such as `<8C7DD24D>`), which all mods share. Nothing
-  points at the mod's keys, so they only have to differ from everyone else's: start each with the mod's id and a slash
-  (`ashen-shoal/weather`), and give no two rows of a table the same one. There are two
-  exceptions: a location's key is its `@label:` (step 7), and the keys of a set's own item list (step 6) are the points'
-  labels, in a table that is the mod's alone.
+- **Rows nothing points at** need no entry in `mod.json`: `"$key"` gives such a row a name, and that is all. The game's
+  tables also have a key in each row (the first column, `ID` in many). The mod never writes one: the recomp makes it
+  from the mod's id and the row's `"$name"` or `"$key"`, so no other mod's row has it
+  ([mod-ids.md](mod-ids.md), "Row keys"). No two rows of a table have the same name. A location (step 7) and a point's
+  item list (step 6) have a label, and the key is made from that.
 - **What stays a number** is never an id the mod picked. It is a thing the game has: its field 1501 (Primordia's), its
   region 2 (Primordia too), its FrontierNav site 2, an enemy to copy, an item, a setting. Or it is a place: world
   coordinates (x east, y up, z south, in meters), a cell of a hexagon grid, a map tile's column and row. Two mods may
@@ -82,6 +82,7 @@ the finished file:
 {
   "id": "ashen-shoal",
   "version": "1",
+  "requires": ["row-keys"],
   "regions": [
     {"name": "shoal", "set": "shoal", "after": "primordia"}
   ],
@@ -126,6 +127,8 @@ the finished file:
 - **Flags** (`type` 1 is an on/off flag) **and rewards**: a found place, an opened hexagon, a claimed reward. Their
   state is kept beside the save, not in it, by the mod's id and these names ([mod-state.md](mod-state.md)). So change
   neither the id nor a name once players have the mod: what they found and claimed would be gone.
+- **`requires`** keeps the mod from loading on a build that can't make its rows' keys ("Names and the numbers that
+  remain", above).
 - **The site** is the FrontierNav site of step 7.
 - **Rows** are the rows the mod adds to tables of the game's that something points at: `table` is the table's name, or
   its hash where the name isn't known (`<F05B0D47>` is the place names). A row nothing points at needs no entry, and
@@ -149,7 +152,7 @@ without an explanation here are Primordia's own: every region on its field has t
 {
   "patch": true,
   "rows": [
-    {"$name": "shoal", "ID": "ashen-shoal/region", "name": "@row:name/shoal", "nameCondition": "@row:cond/shoal", "zoneNo": 1501, "<624D37A7>": "1501", "map": "ma9990", "<4254AA95>": 1, "flg": "@flag:found/shoal", "<0183F0E1>": "cf/ma/ma02", "<00DC74F8>": "cf/map/se_zone1501", "<206A03FE>": 2, "<7F563705>": 1, "script": "fld_1501.sb", "<8A3E66B7>": 3, "<8B7D0C04>": 5, "<D877D87F>": 33, "<A34E7F21>": 20, "<2CC4F780>": 10, "<43774B66>": 100, "<875DEEE6>": 20, "<A9CD7C1F>": 10, "<DABBBDEC>": 100}
+    {"$name": "shoal", "name": "@row:name/shoal", "nameCondition": "@row:cond/shoal", "zoneNo": 1501, "<624D37A7>": "1501", "map": "ma9990", "<4254AA95>": 1, "flg": "@flag:found/shoal", "<0183F0E1>": "cf/ma/ma02", "<00DC74F8>": "cf/map/se_zone1501", "<206A03FE>": 2, "<7F563705>": 1, "script": "fld_1501.sb", "<8A3E66B7>": 3, "<8B7D0C04>": 5, "<D877D87F>": 33, "<A34E7F21>": 20, "<2CC4F780>": 10, "<43774B66>": 100, "<875DEEE6>": 20, "<A9CD7C1F>": 10, "<DABBBDEC>": 100}
   ]
 }
 ```
@@ -162,7 +165,7 @@ without an explanation here are Primordia's own: every region on its field has t
 {
   "patch": true,
   "rows": [
-    {"$name": "cond/shoal", "ID": "ashen-shoal/cond", "<B5FBED01>": "@row:name/shoal", "<3D6B02F6>": 1, "<798D018C>": "@row:name/shoal"}
+    {"$name": "cond/shoal", "<B5FBED01>": "@row:name/shoal", "<3D6B02F6>": 1, "<798D018C>": "@row:name/shoal"}
   ]
 }
 ```
@@ -177,9 +180,9 @@ a mod ships the same file, translated, in each language folder of `bdat/` (`jp`,
 {
   "patch": true,
   "rows": [
-    {"$name": "name/shoal", "<8C7DD24D>": "ashen-shoal/name/shoal", "<554EE944>": 18, "name": "Ashen Shoal"},
-    {"$name": "name/crest", "<8C7DD24D>": "ashen-shoal/name/crest", "<554EE944>": 18, "name": "Ashfall Crest"},
-    {"$name": "name/relay", "<8C7DD24D>": "ashen-shoal/name/relay", "<554EE944>": 18, "name": "Shoal Relay"}
+    {"$name": "name/shoal", "<554EE944>": 18, "name": "Ashen Shoal"},
+    {"$name": "name/crest", "<554EE944>": 18, "name": "Ashfall Crest"},
+    {"$name": "name/relay", "<554EE944>": 18, "name": "Shoal Relay"}
   ]
 }
 ```
@@ -192,7 +195,7 @@ a mod ships the same file, translated, in each language folder of `bdat/` (`jp`,
 {
   "patch": true,
   "rows": [
-    {"ID": "ashen-shoal/map-name", "<8C44DF98>": "@region:shoal", "name": "@row:name/shoal", "<AAB795A6>": 2}
+    {"$key": "map-name", "<8C44DF98>": "@region:shoal", "name": "@row:name/shoal", "<AAB795A6>": 2}
   ]
 }
 ```
@@ -205,7 +208,7 @@ The weather, Primordia's (its region, 2):
 {
   "patch": true,
   "rows": [
-    {"ID": "ashen-shoal/weather", "<8C44DF98>": "@region:shoal", "<D4A59A9D>": 2}
+    {"$key": "weather", "<8C44DF98>": "@region:shoal", "<D4A59A9D>": 2}
   ]
 }
 ```
@@ -218,7 +221,7 @@ The ambient sound, a row with no sounds of its own:
 {
   "patch": true,
   "rows": [
-    {"ID": "ashen-shoal/sound", "ZoneID": "@region:shoal"}
+    {"$key": "sound", "ZoneID": "@region:shoal"}
   ]
 }
 ```
@@ -233,7 +236,7 @@ with its). `<0451C2BA>` is the continent (1: Primordia) and `<826F32AB>` is 1 fo
 {
   "patch": true,
   "rows": [
-    {"ID": "ashen-shoal/map", "zone_id": "@region:shoal", "<3ADFAA3B>": -6330.0, "<401C54D5>": 7830.0, "<C5FB37C0>": -5225.0, "<6D72234B>": 3078.0, "<0451C2BA>": 1, "<826F32AB>": 1, "<B4083587>": -6330.0, "<1B0FAB30>": 7740.0}
+    {"$key": "map", "zone_id": "@region:shoal", "<3ADFAA3B>": -6330.0, "<401C54D5>": 7830.0, "<C5FB37C0>": -5225.0, "<6D72234B>": 3078.0, "<0451C2BA>": 1, "<826F32AB>": 1, "<B4083587>": -6330.0, "<1B0FAB30>": 7740.0}
   ]
 }
 ```
@@ -266,7 +269,7 @@ Its `"table"` key names it after the region. The file's name is yours, but not t
     {"name": "active_flag", "type": 2}
   ],
   "rows": [
-    {"$name": "hex/relay", "ID": "ashen-shoal/hex/relay", "<82E1292F>": -3, "<66A25620>": 9, "flg_open": "@flag:hex/relay/open", "seg_type": 1, "seg_id": "@row:probe/relay", "fieldLoc_id": "@row:loc/relay", "<7FB034E7>": 60, "<CE1D0217>": 60, "<174DFD51>": 63, "active_flag": "@flag:hex/relay/active"}
+    {"$name": "hex/relay", "<82E1292F>": -3, "<66A25620>": 9, "flg_open": "@flag:hex/relay/open", "seg_type": 1, "seg_id": "@row:probe/relay", "fieldLoc_id": "@row:loc/relay", "<7FB034E7>": 60, "<CE1D0217>": 60, "<174DFD51>": 63, "active_flag": "@flag:hex/relay/active"}
   ]
 }
 ```
@@ -297,9 +300,9 @@ one of the mod's rewards.
 {
   "patch": true,
   "rows": [
-    {"ID": "ashen-shoal/survey/30", "zone": "@region:shoal", "<9B731D66>": 30, "<C198C386>": 1, "<9E390E27>": 0, "<C863AF0C>": 0, "<A6B38080>": 50000, "<91C93FAD>": "@reward:survey/30"},
-    {"ID": "ashen-shoal/survey/60", "zone": "@region:shoal", "<9B731D66>": 60, "<C198C386>": 1, "<9E390E27>": 0, "<C863AF0C>": 0, "<A6B38080>": 100000, "<91C93FAD>": "@reward:survey/60"},
-    {"ID": "ashen-shoal/survey/100", "zone": "@region:shoal", "<9B731D66>": 100, "<C198C386>": 1, "<9E390E27>": 0, "<C863AF0C>": 0, "<A6B38080>": 200000, "<91C93FAD>": "@reward:survey/100"}
+    {"$key": "survey/30", "zone": "@region:shoal", "<9B731D66>": 30, "<C198C386>": 1, "<9E390E27>": 0, "<C863AF0C>": 0, "<A6B38080>": 50000, "<91C93FAD>": "@reward:survey/30"},
+    {"$key": "survey/60", "zone": "@region:shoal", "<9B731D66>": 60, "<C198C386>": 1, "<9E390E27>": 0, "<C863AF0C>": 0, "<A6B38080>": 100000, "<91C93FAD>": "@reward:survey/60"},
+    {"$key": "survey/100", "zone": "@region:shoal", "<9B731D66>": 100, "<C198C386>": 1, "<9E390E27>": 0, "<C863AF0C>": 0, "<A6B38080>": 200000, "<91C93FAD>": "@reward:survey/100"}
   ]
 }
 ```
@@ -479,17 +482,18 @@ of yours, up to 16 characters. That list is a table of the mod's own, so it is w
     {"name": "<FB535A24>", "type": 1}
   ],
   "rows": [
-    {"ID": "point_1", "name": "point_1", "S_FLG_MIN": 0, "S_FLG_MAX": 65535, "popTime": 0, "wtrType": 0, "popTimeBits": 255, "wtrTypeBits": 268435455, "snap": 1, "popNum": 1, "Yrand": 0, "<44F6C2ED>": 27, "<85B80623>": 11, "<225DAE4E>": 60, "<122CCCA6>": 27, "<4B61AEB3>": 12, "<942DE1F2>": 40, "<EE4A9819>": 0, "<4230286A>": 0, "<0455D940>": 0, "<D1751386>": 0, "<D30B330B>": 0, "<11F9319A>": 0, "<C9DB7500>": 0, "<6FB272EB>": 0, "<E4C6331E>": 0, "<98B670BA>": 0, "<B9A17EE5>": 0, "<FED83998>": 0, "<43A6A4CF>": 0, "<AE7B20EC>": 0, "<DB98985E>": 0, "<A9F8DD91>": 0, "<D9F9D575>": 0, "<FB535A24>": 0},
-    {"ID": "point_2", "name": "point_2", "S_FLG_MIN": 0, "S_FLG_MAX": 65535, "popTime": 0, "wtrType": 0, "popTimeBits": 255, "wtrTypeBits": 268435455, "snap": 1, "popNum": 1, "Yrand": 0, "<44F6C2ED>": 27, "<85B80623>": 13, "<225DAE4E>": 100, "<122CCCA6>": 0, "<4B61AEB3>": 0, "<942DE1F2>": 0, "<EE4A9819>": 0, "<4230286A>": 0, "<0455D940>": 0, "<D1751386>": 0, "<D30B330B>": 0, "<11F9319A>": 0, "<C9DB7500>": 0, "<6FB272EB>": 0, "<E4C6331E>": 0, "<98B670BA>": 0, "<B9A17EE5>": 0, "<FED83998>": 0, "<43A6A4CF>": 0, "<AE7B20EC>": 0, "<DB98985E>": 0, "<A9F8DD91>": 0, "<D9F9D575>": 0, "<FB535A24>": 0}
+    {"name": "point_1", "S_FLG_MIN": 0, "S_FLG_MAX": 65535, "popTime": 0, "wtrType": 0, "popTimeBits": 255, "wtrTypeBits": 268435455, "snap": 1, "popNum": 1, "Yrand": 0, "<44F6C2ED>": 27, "<85B80623>": 11, "<225DAE4E>": 60, "<122CCCA6>": 27, "<4B61AEB3>": 12, "<942DE1F2>": 40, "<EE4A9819>": 0, "<4230286A>": 0, "<0455D940>": 0, "<D1751386>": 0, "<D30B330B>": 0, "<11F9319A>": 0, "<C9DB7500>": 0, "<6FB272EB>": 0, "<E4C6331E>": 0, "<98B670BA>": 0, "<B9A17EE5>": 0, "<FED83998>": 0, "<43A6A4CF>": 0, "<AE7B20EC>": 0, "<DB98985E>": 0, "<A9F8DD91>": 0, "<D9F9D575>": 0, "<FB535A24>": 0},
+    {"name": "point_2", "S_FLG_MIN": 0, "S_FLG_MAX": 65535, "popTime": 0, "wtrType": 0, "popTimeBits": 255, "wtrTypeBits": 268435455, "snap": 1, "popNum": 1, "Yrand": 0, "<44F6C2ED>": 27, "<85B80623>": 13, "<225DAE4E>": 100, "<122CCCA6>": 0, "<4B61AEB3>": 0, "<942DE1F2>": 0, "<EE4A9819>": 0, "<4230286A>": 0, "<0455D940>": 0, "<D1751386>": 0, "<D30B330B>": 0, "<11F9319A>": 0, "<C9DB7500>": 0, "<6FB272EB>": 0, "<E4C6331E>": 0, "<98B670BA>": 0, "<B9A17EE5>": 0, "<FED83998>": 0, "<43A6A4CF>": 0, "<AE7B20EC>": 0, "<DB98985E>": 0, "<A9F8DD91>": 0, "<D9F9D575>": 0, "<FB535A24>": 0}
   ]
 }
 ```
 
-`ID` and `name` both hold the label. From `<44F6C2ED>` on come eight choices of three columns each, in this order: what
-kind of item (27, a collectible, in all but one of the game's lists; 0 for a choice not used), its row in that kind's
-table (for 27, `ITM_CollectList`, where the game's collectibles are rows 1 to 300) and its weight. A pickup gives one
-choice, and the weights of a row add up to 100. `popNum` is how many items the point has (1 to 10 in most of the
-game's). The cells before it say when the point is there (always); copy them.
+`name` holds the label; the list is searched by it, so these rows take no `"$key"`. From `<44F6C2ED>` on come eight
+choices of three columns each, in this order: what kind of item (27, a collectible, in all but one of the game's lists;
+0 for a choice not used), its row in that kind's table (for 27, `ITM_CollectList`, where the game's collectibles are
+rows 1 to 300) and its weight. A pickup gives one choice, and the weights of a row add up to 100. `popNum` is how many
+items the point has (1 to 10 in most of the game's). The cells before it say when the point is there (always); copy
+them.
 
 **The game's own zones** take records the same way, in the folder of the zone's number
 (`romfs/gimmick/1501/arrangement_itempopdata/`): the recomp combines them with the game's copy and every other mod's. A
@@ -510,7 +514,7 @@ Both are **locations**: a box on the ground that the party walks into, and the r
 a landmark, Ashfall Crest, and a FrontierNav site, Shoal Relay. They share the first four files, a row or record each.
 
 **The locations.** The game ties a location's box to its row by a label, which all mods share, so a mod names that too:
-`"@label:loc/crest"`, the name of the location's row behind `@label:`, as both the row's `ID` and its `name`
+`"@label:loc/crest"`, the name of the location's row behind `@label:`, as the row's `name`
 ([mod-ids.md](mod-ids.md), "Labels of new locations"). `Loc_type` is 1 for a landmark and 5 for a FrontierNav site,
 `reward` a row of the game's discovery rewards (copy that of a game location of the same `Loc_type`: 68 is one of
 Primordia's landmarks', 71 its sites'), and `F_spot` the site:
@@ -521,8 +525,8 @@ Primordia's landmarks', 71 its sites'), and `F_spot` the site:
 {
   "patch": true,
   "rows": [
-    {"$name": "loc/crest", "ID": "@label:loc/crest", "name": "@label:loc/crest", "Loc_name": "@row:name/crest", "Loc_type": 1, "flg": "@flag:found/crest", "reward": 68},
-    {"$name": "loc/relay", "ID": "@label:loc/relay", "name": "@label:loc/relay", "Loc_name": "@row:name/relay", "Loc_type": 5, "flg": "@flag:found/relay", "reward": 71, "F_spot": "@site:relay"}
+    {"$name": "loc/crest", "name": "@label:loc/crest", "Loc_name": "@row:name/crest", "Loc_type": 1, "flg": "@flag:found/crest", "reward": 68},
+    {"$name": "loc/relay", "name": "@label:loc/relay", "Loc_name": "@row:name/relay", "Loc_type": 5, "flg": "@flag:found/relay", "reward": 71, "F_spot": "@site:relay"}
   ]
 }
 ```
@@ -551,8 +555,8 @@ name's row, `<DD60C642>` the flag that opens fast travel (here the discovery fla
 {
   "patch": true,
   "rows": [
-    {"$name": "loc/crest", "ID": "ashen-shoal/menu/crest", "type": 1, "zone_id": "@region:shoal", "<63497156>": "@row:name/crest", "<DD60C642>": "@flag:found/crest", "formationId": "@row:land/crest", "Loc_type": 1},
-    {"$name": "loc/relay", "ID": "ashen-shoal/menu/relay", "type": 1, "zone_id": "@region:shoal", "<63497156>": "@row:name/relay", "<DD60C642>": "@flag:found/relay", "formationId": "@row:land/relay", "Loc_type": 5}
+    {"$name": "loc/crest", "type": 1, "zone_id": "@region:shoal", "<63497156>": "@row:name/crest", "<DD60C642>": "@flag:found/crest", "formationId": "@row:land/crest", "Loc_type": 1},
+    {"$name": "loc/relay", "type": 1, "zone_id": "@region:shoal", "<63497156>": "@row:name/relay", "<DD60C642>": "@flag:found/relay", "formationId": "@row:land/relay", "Loc_type": 5}
   ]
 }
 ```
@@ -565,8 +569,8 @@ name's row, `<DD60C642>` the flag that opens fast travel (here the discovery fla
 {
   "patch": true,
   "rows": [
-    {"$name": "land/crest", "ID": "ashen-shoal/land/crest", "inner1_pos_x": -6294, "inner1_pos_y": 53.7, "inner1_pos_z": 7952, "<48EAB2C3>": 90, "<5A181CA9>": -6293, "<A39E4142>": 53.7, "<6688C419>": 7952, "<DF8FC905>": 90, "<5D833295>": -6292, "<EC5FA31D>": 53.7, "<1A23344F>": 7952, "<B98F55D2>": 90, "<C2362028>": -6291, "<BA060BE2>": 53.7, "<70733B93>": 7952, "<B627F8AD>": 90},
-    {"$name": "land/relay", "ID": "ashen-shoal/land/relay", "inner1_pos_x": -6326, "inner1_pos_y": 12.0, "inner1_pos_z": 7832, "<48EAB2C3>": 90, "<5A181CA9>": -6325, "<A39E4142>": 12.0, "<6688C419>": 7832, "<DF8FC905>": 90, "<5D833295>": -6324, "<EC5FA31D>": 12.0, "<1A23344F>": 7832, "<B98F55D2>": 90, "<C2362028>": -6323, "<BA060BE2>": 12.0, "<70733B93>": 7832, "<B627F8AD>": 90}
+    {"$name": "land/crest", "inner1_pos_x": -6294, "inner1_pos_y": 53.7, "inner1_pos_z": 7952, "<48EAB2C3>": 90, "<5A181CA9>": -6293, "<A39E4142>": 53.7, "<6688C419>": 7952, "<DF8FC905>": 90, "<5D833295>": -6292, "<EC5FA31D>": 53.7, "<1A23344F>": 7952, "<B98F55D2>": 90, "<C2362028>": -6291, "<BA060BE2>": 53.7, "<70733B93>": 7952, "<B627F8AD>": 90},
+    {"$name": "land/relay", "inner1_pos_x": -6326, "inner1_pos_y": 12.0, "inner1_pos_z": 7832, "<48EAB2C3>": 90, "<5A181CA9>": -6325, "<A39E4142>": 12.0, "<6688C419>": 7832, "<DF8FC905>": 90, "<5D833295>": -6324, "<EC5FA31D>": 12.0, "<1A23344F>": 7832, "<B98F55D2>": 90, "<C2362028>": -6323, "<BA060BE2>": 12.0, "<70733B93>": 7832, "<B627F8AD>": 90}
   ]
 }
 ```
@@ -579,7 +583,7 @@ name's row, `<DD60C642>` the flag that opens fast travel (here the discovery fla
 {
   "patch": true,
   "rows": [
-    {"<DBEA0DF4>": "ashen-shoal/mark/crest", "<70F37937>": "@row:loc/crest", "<7B2A0557>": -20.0}
+    {"$key": "mark/crest", "<70F37937>": "@row:loc/crest", "<7B2A0557>": -20.0}
   ]
 }
 ```
@@ -592,7 +596,7 @@ and a site's (the table `097D1D32`):
 {
   "patch": true,
   "rows": [
-    {"<DBEA0DF4>": "ashen-shoal/mark/relay", "<70F37937>": "@row:loc/relay"}
+    {"$key": "mark/relay", "<70F37937>": "@row:loc/relay"}
   ]
 }
 ```
@@ -614,7 +618,7 @@ out, with a line ([mod-ids.md](mod-ids.md), "Putting the numbers in").
 {
   "patch": true,
   "rows": [
-    {"$name": "relay", "ID": "ashen-shoal/relay", "name": "@row:loc/relay", "zone": "@region:shoal", "type": 2, "miranium": 250, "value": 400, "battle": 1000, "<3791D641>": 2, "offsetY": 150, "access": 10, "<C6721F98>": 1, "<BE82AACE>": 1},
+    {"$name": "relay", "name": "@row:loc/relay", "zone": "@region:shoal", "type": 2, "miranium": 250, "value": 400, "battle": 1000, "<3791D641>": 2, "offsetY": 150, "access": 10, "<C6721F98>": 1, "<BE82AACE>": 1},
     {"$id": 2, "<F14C0AAC>": "@site:relay"}
   ]
 }
@@ -630,7 +634,7 @@ by the name its row has in step 3's table:
 {
   "patch": true,
   "rows": [
-    {"$name": "probe/relay", "ID": "ashen-shoal/probe/relay", "flg_disp": 2, "zone": "@region:shoal", "vein_id": "@site:relay", "seg_term_id1": "@row:hex/relay"}
+    {"$name": "probe/relay", "flg_disp": 2, "zone": "@region:shoal", "vein_id": "@site:relay", "seg_term_id1": "@row:hex/relay"}
   ]
 }
 ```
@@ -660,7 +664,7 @@ lists the enemies whose enemy row has that `ZoneID`.
 {
   "patch": true,
   "rows": [
-    {"ID": "ashen-shoal/book-zone", "ZoneID": "@region:shoal"}
+    {"$key": "book-zone", "ZoneID": "@region:shoal"}
   ]
 }
 ```
@@ -676,10 +680,11 @@ An added row starts with every cell at 0. So the mod copies every cell of a game
 like, one with an Index entry of its own, and changes the cells that make it the mod's. Ashen Shoal copies `CHR_EnList`
 row 2051 (an evello of Primordia's; the table's first row is 0) and the `BTL_EnBook` row that enemy's `BookID` names
 (that table's first row is 1). **The two files marked "copied cells left out" show only the changed cells: put every
-other column of the game's row beside them, under the names your data table tool gives.** A column has either its plain
-name or its hash, never both, so where the tool prints only hashes, leave out its `<DBEA0DF4>` (`ID`), `<25EFA387>`
-(`Name`), `<4F89BA86>` (`ZoneID`), `<E2C06784>` (`BookID`), `<83CFBB4A>` (`LvMin`) and `<3F5C31B7>` (`LvMax`). A few
-game rows never spawn in a mod's group: copy one seen spawning ([mod-enemies.md](mod-enemies.md), "Limits").
+other column of the game's row beside them, under the names your data table tool gives, but not its key (`ID`, or
+`<DBEA0DF4>`).** A column has either its plain name or its hash, never both, so where the tool prints only hashes, leave
+out its `<25EFA387>` (`Name`), `<4F89BA86>` (`ZoneID`), `<E2C06784>` (`BookID`), `<83CFBB4A>` (`LvMin`) and
+`<3F5C31B7>` (`LvMax`). A few game rows never spawn in a mod's group: copy one seen spawning
+([mod-enemies.md](mod-enemies.md), "Limits").
 
 The enemy, copied cells left out: its name, its region, its Index entry, and the level range the Index shows.
 
@@ -689,7 +694,7 @@ The enemy, copied cells left out: its name, its region, its Index entry, and the
 {
   "patch": true,
   "rows": [
-    {"$name": "enemy/evello", "ID": "ashen-shoal/evello", "Name": "@row:enemy-name/evello", "ZoneID": "@region:shoal", "BookID": "@row:book/evello", "LvMin": 11, "LvMax": 20}
+    {"$name": "enemy/evello", "Name": "@row:enemy-name/evello", "ZoneID": "@region:shoal", "BookID": "@row:book/evello", "LvMin": 11, "LvMax": 20}
   ]
 }
 ```
@@ -702,7 +707,7 @@ The name (in each language folder, like the place names in step 2):
 {
   "patch": true,
   "rows": [
-    {"$name": "enemy-name/evello", "<8C7DD24D>": "ashen-shoal/name/evello", "<554EE944>": 19, "<DBAF43F0>": "Cinder Evello"}
+    {"$name": "enemy-name/evello", "<554EE944>": 19, "<DBAF43F0>": "Cinder Evello"}
   ]
 }
 ```
@@ -715,7 +720,7 @@ The Index entry, copied cells left out, which stands for the mod's enemy row:
 {
   "patch": true,
   "rows": [
-    {"$name": "book/evello", "ID": "ashen-shoal/book/evello", "<6AD989F7>": "@row:enemy/evello", "<BEF6C870>": "@row:enemy/evello"}
+    {"$name": "book/evello", "<6AD989F7>": "@row:enemy/evello", "<BEF6C870>": "@row:enemy/evello"}
   ]
 }
 ```
@@ -796,8 +801,9 @@ Setup's **Add archive** and the game's Mods tab take an archive's `romfs/` folde
 `minimap/`, `mapscreen/` and `collectopedia/` ([installer.md](installer.md), "Mods"). Setup up to 0.1.23 unpacks only
 `romfs/`: with it, copy the others into `mods/<id>/` by hand.
 
-**Players need a build newer than 0.1.23 too.** An older one uses none of the mod's rows, records or map pieces, and a
-`requires` in `mod.json` can't tell them, since such a build doesn't read it. Say so where you publish the mod.
+**Players need a build newer than 0.2.0 too.** 0.2.0 doesn't load the mod and says `needs row-keys` in the Mods tab,
+from the `requires` in `mod.json`. An older one doesn't read that: it uses none of the mod's rows, records or map
+pieces. Say so where you publish the mod.
 
 What to look at after a start:
 
@@ -868,6 +874,8 @@ lines with the mod alone before anything else:
 | `it names @label:loc/crst, which is not a location (a row of FLD_Location) its mod.json declares` | The label is the location row's name (step 7). |
 | `row 0 column offsetY: not a value of its type` | The cell doesn't fit its column: a fraction in a column of whole numbers (`150.0` for `150`), a number where the game has text, or one too large. The file's other rows are left out with it. |
 | `row 0: the table has no column LvMaxx` | A column's name is misspelled, or it is one your data table tool made up for a hash it doesn't know: write the hash, `<8 hex digits>`. |
+| `row 1: another row has the key made of "weather"; give it another name` | Two rows of the table have one name (`"$key"` or `"$name"`). Very rarely, the row's key is one a row of the game's has; another name helps there too. |
+| `row 0: a row with $name is a new row, and its key is one of the table's` | The game row's key was copied with its cells: leave out the first column (`ID`, or its hash; step 8). |
 | `no schema or rows` | A file of rows for one of the game's tables without its `"patch": true` (step 2). |
 | `no value for column 3` | A table of the mod's own gives every column in every row (steps 3 and 6). Columns count from 0, in the order of `schema`. |
 | `the game's file has no such table` | The file is named after a table the game doesn't have: look for a typing mistake in the file's name, letter case included. |
