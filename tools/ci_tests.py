@@ -38,7 +38,8 @@ TESTS = [
     (['tests/installer_nsz_test.py', '-v'], BOTH, [], 'NSZ back to NSP, on synthetic NCAs'),
     (['tests/installer_fsr4up_test.py', '-v'], BOTH, [r'the release toolchain', r'a shell script stands in',
                                                        r'XCX_SETUP_RELEASE names no', r'the fsr4up-vk source archive',
-                                                       r'symbolic links need a privilege'],
+                                                       r'symbolic links need a privilege',
+                                                       r'file names on Windows are always'],
      "installer/fsr4up.py: fsr4up-vk's source against its pin, its copy and the build's failures (the real build "
      'needs the release toolchain)'),
     (['tests/installer_play_test.py', '-v'], BOTH, [r'the Linux location'], 'Play from Setup with a fake game'),

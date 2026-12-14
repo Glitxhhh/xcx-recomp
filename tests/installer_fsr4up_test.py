@@ -181,6 +181,18 @@ class BuildFailureTest(unittest.TestCase):
         self.assertIn('its files differ', str(e.exception))
         self.assertFalse((self.tmp / 'out').exists())
 
+    @unittest.skipIf(sys.platform == 'win32', 'file names on Windows are always Unicode')
+    def test_a_file_name_that_is_not_utf8_is_refused_not_a_crash(self):
+        # Linux keeps such a name as surrogate escapes: the hash takes its bytes, the build refuses the source with an
+        # OSError (the step warns and retries), and no UnicodeEncodeError reaches the runner
+        name = os.fsdecode(b'\xff')
+        before = fsr4up.tree_sha256(self.source)
+        (self.source / name).write_bytes(b'')
+        self.assertNotEqual(fsr4up.tree_sha256(self.source), before)
+        with self.assertRaises(OSError) as e:
+            self.build(self.fake_cxx('exit 0\n'))
+        self.assertIn('its files differ', str(e.exception))
+
 
 @unittest.skipUnless(all(p.exists() for p in (AMD_DLL, CXX, SYSROOT, VK_INCLUDE)),
                      'the release toolchain (toolchain/release-work: tools/make_release_linux.py makes it) or '

@@ -30,7 +30,16 @@ import time
 from pathlib import Path, PurePosixPath
 
 # https://github.com/auz466/fsr4up-vk at this commit, whose source archive (SHA-256
-# 90680d69bcc1da10c876732f5af6c573e7df280cc52a43030de07c2293e4c480) unpacks to the files of FSR4UP_DIR byte for byte
+# 90680d69bcc1da10c876732f5af6c573e7df280cc52a43030de07c2293e4c480) unpacks to the files of FSR4UP_DIR byte for byte.
+# .gitattributes keeps Git from changing those bytes (-text). To move to another fsr4up-vk commit, all three steps:
+# 1. Replace the folder with the files of the new commit's archive (its top folder left out) and add them with
+#    `git add -f`; `git status --ignored third_party/fsr4up-vk` must then list nothing, since the root and the
+#    vendored .gitignore (*.dll, *.so, build/, ...) would otherwise leave a matching upstream file out.
+# 2. Put that archive in toolchain/release-dl as <commit>.tar.gz (the last part of its URL) and run
+#    tests/installer_fsr4up_test.py: test_the_folder_is_the_upstream_archive must run and pass, not skip. It is the
+#    only check that ties the folder to upstream; CI has no archive and skips it.
+# 3. Update FSR4UP_COMMIT, FSR4UP_TREE_SHA256 (tree_sha256 of the folder) and fsr4up-vk's row in
+#    THIRD_PARTY_NOTICES.md.
 FSR4UP_COMMIT = 'bef010431d775de1d07e1145d387798ecf84c47b'
 FSR4UP_DIR = PurePosixPath('third_party/fsr4up-vk')   # under the repository's or the release's root
 FSR4UP_TREE_SHA256 = 'da742758128793c3b6a569c9c762ad874512122637acfbbe89c209563665ec17'   # tree_sha256 of FSR4UP_DIR
@@ -59,10 +68,11 @@ def sha256(path):
 
 def tree_sha256(folder):
     """One hash of a folder's files: SHA-256 over a sorted line per file, its relative name (with /) and its own
-    SHA-256. Folders count only through their files."""
+    SHA-256. Folders count only through their files. A name that is not UTF-8 (Linux keeps its bytes as surrogate
+    escapes) is hashed as those bytes: it then makes the hash differ, an OSError in build(), not a crash here."""
     folder = Path(folder)
     lines = sorted(f'{p.relative_to(folder).as_posix()}\0{sha256(p)}\n' for p in folder.rglob('*') if p.is_file())
-    return hashlib.sha256(''.join(lines).encode('utf-8')).hexdigest()
+    return hashlib.sha256(''.join(lines).encode('utf-8', 'surrogateescape')).hexdigest()
 
 
 def copy_source(src, dest):
@@ -154,7 +164,8 @@ def build(dll, src_dir, work, out_dir, *, cxx, sysroot, vk_include, python, log)
     # The copy is what gets built and checked: a file changed in the source folder, or in the copy, fails here
     copy_source(src_dir, src)
     if tree_sha256(src) != FSR4UP_TREE_SHA256:
-        raise OSError(f'{src_dir} is not fsr4up-vk at {FSR4UP_COMMIT[:12]} (its files differ)')
+        raise OSError(f'{src_dir} is not fsr4up-vk at {FSR4UP_COMMIT[:12]} (its files differ: a file added, '
+                      'removed or changed; ignored files count too, see git status --ignored)')
     gen.mkdir()
     obj.mkdir()
 
