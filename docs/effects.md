@@ -51,6 +51,19 @@ The soft shading where surfaces meet: in corners, under ledges, between grass cl
 
 </details>
 
+<details>
+<summary>Original and Screen-space rays in a second clearing</summary>
+
+Look at the shade under the bushes in the foreground and around the rock beside the party.
+
+![A grassy clearing with the game's own ambient occlusion.](images/effects-ao-ray-original.webp)
+*Ambient occlusion Original (grass distance 3x)*
+
+![The same view with Screen-space rays shading the bushes and the base of the rock.](images/effects-ao-ray.webp)
+*Ambient occlusion Screen-space rays (grass distance 3x)*
+
+</details>
+
 There is no Off: the game lets its occlusion take at most about half of the ambient light, so without it the picture
 looks the same as Original.
 
