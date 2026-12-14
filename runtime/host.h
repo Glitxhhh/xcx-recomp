@@ -284,6 +284,7 @@ uint64_t kern_now_ns(void);
 int oe_suspended(void);              // ov_system.c: the game is out of focus (suspended, as under the console's HOME menu)
 uint64_t oe_clock_ns(void);          // ov_system.c: kern_now_ns less the time spent out of focus
 void audio_out_suspend(int on);      // ov_audio_out.c: pause every started AudioOut stream while out of focus
+int audio_out_device_channels(void);   // ov_audio_out.c: 2 or 6, what the output device reports (speaker_setup)
 extern uint64_t rt_guest_start_ns;   // kern_now_ns when the guest started (boot.c), 0 before
 typedef struct { uint64_t svcs, threads, host_calls; } RtStats;
 RtStats rt_stats(void);                                    // host_calls: hostfn_calls()
