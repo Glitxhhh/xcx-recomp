@@ -32,6 +32,7 @@
 // 32-bit +0x1c, the trim (main+0x9bb1c8) never updates +0x1a, and every 16-bit read of +0x1a in the grass code
 // (main+0x940000..0xa20000) is of another structure. So the larger heap's wrap is harmless and not the 4x crash.
 #include "cfg.h"
+#include "grass_empty.h"
 #include "host.h"
 #include "platform/platform.h"
 #include <stdint.h>
@@ -63,6 +64,7 @@ static void grass_rescan_end(uint8_t *page) {
 }
 
 static void grass_rescan_start(uint8_t *page) {
+    grass_empty_reset();
     if (!rescan_allowed) return;
     __atomic_store_n((uint64_t *)(page + GRASS_OBJECT_PAGE), 0, __ATOMIC_RELEASE);
     rescan_pending = 1;
@@ -116,6 +118,16 @@ static void grass_rescan_poll(uint8_t *page) {
 int rt_grass_available(void) {
     if (grass_set == -2) grass_set = rt_patch_set("grass");
     return grass_set >= 0;
+}
+
+// The scale the patched sites read (page +0x100), so every "above 1" test agrees with what the game does.
+float rt_grass_scale(void) {
+    const uint8_t *page = rt_patch_page();
+    if (!page) return 1.0f;
+    uint32_t word = __atomic_load_n((const uint32_t *)(page + GRASS_SCALE_PAGE), __ATOMIC_ACQUIRE);
+    float scale;
+    memcpy(&scale, &word, sizeof scale);
+    return scale >= 1.0f ? scale : 1.0f;   // 0 before the first update
 }
 
 void rt_grass_update(void) {
