@@ -98,6 +98,8 @@
 # Ambient occlusion, the soft shading where surfaces meet: original (the game's, with soft halos), light (sharper, in
 # creases only), medium (also broad shade under bushes and foliage) or strong (deeper, at the full scene size, at some
 # GPU cost). Changes take effect at once.
+# ray traces short rays against visible scene depth at half resolution. Hidden and off-screen surfaces
+# cannot cast shade. Thin objects can flicker. This uses compute shaders and needs no ray tracing hardware.
 # ao = original
 # Bloom, the glow around bright light, by amount: off, soft (half the game's), original, strong (1.5 times) or
 # intense (twice). Changes take effect at once.
