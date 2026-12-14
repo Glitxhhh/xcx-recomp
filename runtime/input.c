@@ -453,7 +453,7 @@ static void mouse_camera(int32_t out[2]) {
         uint64_t fr = __atomic_load_n(&gfx_counters.frames, __ATOMIC_RELAXED);
         double age = frame == ~0ull ? 0 : (double)(now - t0) / 1e9;
         if (fr != frame) {
-            double dt = age < 0.004 ? 0.004 : age > 0.1 ? 0.1 : age;
+            double dt = age < 0.001 ? 0.001 : age > 0.1 ? 0.1 : age;
             ikb_mouse_take(&dx, &dy);
             input_mouse_stick(dx, dy, dt, mouse_sens_get(), held);
             frame = fr;
