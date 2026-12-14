@@ -33,7 +33,7 @@
 #include "sha256.h"
 #include "platform/platform.h"
 
-#define VERSION "bdat-merge 12"   // part of the cache name: a change to the merge rules makes new files
+#define VERSION "bdat-merge 13"   // part of the cache name: a change to the merge rules makes new files
 #define GIMK_VERSION "gimk-merge 5"   // the same for placement files (bdat_merge_serve_whole) alone
 #define LOG_NOTES 20             // event lines in the log per merge; the report file has all of them
 #define STATUS_CAP 48
@@ -639,7 +639,7 @@ int bdat_merge_settle_rows(const char *mount, const char *key, const BdatModFile
                 break;
             }
             stem_of(mods[k].json[x], stem, 300);
-            json[k][nj++] = (BdatJson){stem, d, (size_t)jn};
+            json[k][nj++] = (BdatJson){stem, d, (size_t)jn, x >= mods[k].njson - mods[k].nfallback};
         }
         in[k].json = json[k];
         in[k].njson = nj;
@@ -900,7 +900,7 @@ static void read_mod(void *ctx, int k) {
             continue;
         }
         sha256(p, (size_t)sz, r->d_json[k][r->njson[k]]);
-        r->json[k][r->njson[k]++] = (BdatJson){r->stems[k][x], p, (size_t)sz};
+        r->json[k][r->njson[k]++] = (BdatJson){r->stems[k][x], p, (size_t)sz, 0};
     }
 }
 
@@ -1056,6 +1056,7 @@ static int serve(const char *mount, const char *key, const BdatModFiles *mods, i
                     free((void *)e.data);
                     continue;
                 }
+                e.english = 1;
                 english[k]++;
             }
             memcpy(reads->d_json[k][w], d_e, 32);
