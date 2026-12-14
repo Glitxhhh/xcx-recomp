@@ -842,7 +842,7 @@ with the file's path. Only the first such file is named, with how many more ther
 | `a region set by number (FLD_RegionSet); write "set": "<name>" on its region in mod.json and put the set's files in romfs/gimmick/@<name>/` or `a region set by number (gimmick/20240/)` | Name the set in `mod.json` and rename its folder; the table goes (step 6). |
 | `a whole file in a region set; write its records as JSON in arrangement_itempopdata/` | A set's objects are JSON records (step 6). |
 | `its table is named by a region set's number; write "table": "Litemlist@set:<name>"` | Name the item list after the set (step 6). |
-| `row 0: a new location with its label written by hand ("my_crest"); give the row "$name": "<name>" and "@label:<name>" as its ID and name, and declare that name in mod.json's "rows"` | A location's label is made from its name (step 7). |
+| `row 0: a new location with its label written by hand ("my_crest"); give the row "$name": "<name>" and "@label:<name>" as its name, leave its key out, and declare that name in mod.json's "rows"` | A location's label is made from its name (step 7). |
 | `record 1: a new location with its label written by hand ("my_crest"); write "@label:<name>" and declare the row of that name in mod.json's "rows"` | The same, in the location's box (step 7). Records count from 1. |
 | `adds table 1A2B3C4D in a whole copy; ship the table as JSON` or `adds row 24 of table 1A2B3C4D by number; add rows as JSON, with "patch": true and "$name"` | Ship JSON tables, not a whole `.bdat` file. |
 

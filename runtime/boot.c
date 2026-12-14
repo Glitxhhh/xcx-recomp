@@ -559,6 +559,7 @@ void rt_boot(void) {
     romfs_mods_claim_also(collect_sheets_claims);   // the Collectopedia's picture sheets (runtime/collect_sheets.c)
     cheats_start();
     achievements_start();
+    mod_capability_set("row-keys", 1);   // the keys of added rows made of names (docs/mod-ids.md, "Row keys")
     // the capabilities registered so far (mod_capability_set), for XCX Setup's Mods window (mods/capabilities.txt)
     mod_capabilities_publish();
     dev_state_start();

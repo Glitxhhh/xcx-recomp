@@ -45,8 +45,8 @@ def game():
 
 GAME_LABELS = [b'FLD_ZONE01_%02d' % r for r in range(1, 6)]
 LOC_FIX = 'write "@label:<name>" and declare the row of that name in mod.json\'s "rows"'
-ROW_FIX = ('give the row "$name": "<name>" and "@label:<name>" as its ID and name, and declare that name in mod.json\'s '
-           '"rows"')
+ROW_FIX = ('give the row "$name": "<name>" and "@label:<name>" as its name, leave its key out, and '
+           'declare that name in mod.json\'s "rows"')
 
 
 def text():
@@ -359,7 +359,8 @@ class ModStrict(unittest.TestCase):
         # a row added by "$name", or by a key the game's table doesn't have
         for row in ({'$name': 'loc/shore', 'ID': 'my_place', 'name': 'my_place'},
                     {'$name': 'loc/shore', 'ID': '@label:loc/shore', 'name': 'my_place'},
-                    {'ID': 'my_place', 'name': 'my_place'}, {'ID': 'my_place'}):
+                    {'ID': 'my_place', 'name': 'my_place'}, {'ID': 'my_place'},
+                    {'$name': 'loc/shore', 'name': 'my_place'}, {'name': 'my_place'}):   # (its key is its label)
             self.refused_with({'bdat/common/FLD_Location.json': patch(row)}, table + '("my_place"); ' + ROW_FIX, rows)
         self.refused_with({'bdat/common/FLD_Location.json': patch({'$id': 2}, {'ID': 'FLD_ZONE01_03'},
                                                                   {'ID': '<12345678>', 'name': 'x'})},
@@ -406,6 +407,9 @@ class ModStrict(unittest.TestCase):
                  'gimmick/1501/arrangement_locationdata/a.json': {'records': [dict(box, label='@label:loc/shore')]},
                  'gimmick/@ashen/arrangement_locationdata/a.json': {'records': [dict(box, label='@label:loc/shore')]}}
         self.assertEqual(self.loads(named, rows), 0)
+        named['bdat/common/FLD_Location.json'] = patch({'$name': 'loc/shore', 'name': '@label:loc/shore'})
+        self.assertEqual(self.loads(named, rows), 0)
+        self.loads({'bdat/common/FLD_Location.json': patch({'name': 'FLD_ZONE01_03'})}, rows)   # the game's
         # rows past the game's in a whole copy are rows by number
         g = game()
         g[-1].rows.append((mm3(b'my_place'), b'my_place', 6))

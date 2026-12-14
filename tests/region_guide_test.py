@@ -218,7 +218,7 @@ class Guide(unittest.TestCase):
              'its table is named by a region set\'s number; write "table": "Litemlist@set:<name>"'),
             ({'bdat/common/FLD_Location.json': patch({'ID': 'my_crest', 'name': 'my_crest'})}, {},
              'row 0: a new location with its label written by hand ("my_crest"); give the row "$name": "<name>" and '
-             '"@label:<name>" as its ID and name, and declare that name in mod.json\'s "rows"'),
+             '"@label:<name>" as its name, leave its key out, and declare that name in mod.json\'s "rows"'),
             ({'gimmick/@shoal/arrangement_locationdata/places.json':
               {'records': [dict(label='my_crest', x=1, y=2, z=3, size=[5, 5, 0], kind=2, type=5)]}}, {},
              'record 1: a new location with its label written by hand ("my_crest"); write "@label:<name>" and declare '
