@@ -429,5 +429,153 @@ class Pictures(unittest.TestCase):
         self.assertEqual(rs.picture_detail(self.dir / 'missing.png'), 0)
 
 
+def filtered_png(width, height, pixels, ch=3):
+    """A PNG whose rows use filters 0 to 4 in turn (other encoders filter rows; the game writes filter 0)."""
+    def chunk(kind, data):
+        return struct.pack('>I', len(data)) + kind + data + struct.pack('>I', zlib.crc32(kind + data) & 0xFFFFFFFF)
+    out, prev = b'', bytes(width * ch)
+    for y, row in enumerate(pixels):
+        f = y % 5
+        enc = bytearray()
+        for i, v in enumerate(row):
+            a = row[i - ch] if i >= ch else 0
+            up = prev[i]
+            c = prev[i - ch] if i >= ch else 0
+            if f == 0:
+                pred = 0
+            elif f == 1:
+                pred = a
+            elif f == 2:
+                pred = up
+            elif f == 3:
+                pred = (a + up) >> 1
+            else:
+                pa, pb, pc = abs(up - c), abs(a - c), abs(a + up - 2 * c)
+                pred = a if pa <= pb and pa <= pc else up if pb <= pc else c
+            enc.append((v - pred) & 255)
+        out += bytes([f]) + bytes(enc)
+        prev = row
+    kind = {1: 0, 3: 2, 4: 6}[ch]
+    return (b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', width, height, 8, kind, 0, 0, 0)) +
+            chunk(b'IDAT', zlib.compress(out)) + chunk(b'IEND', b''))
+
+
+class PicturePixels(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.dir = Path(self.tmp.name)
+
+    def test_every_filter_decodes_to_the_pixels(self):
+        for ch in (1, 3, 4):
+            with self.subTest(channels=ch):
+                rows = [bytes((x * 31 + y * 17 + (x * y) % 7) % 256 for x in range(20 * ch)) for y in range(12)]
+                f = self.dir / f'f{ch}.png'
+                f.write_bytes(filtered_png(20, 12, rows, ch))
+                self.assertEqual(rs.png_pixels(f), (20, 12, ch, rows))
+
+    def test_change_of_a_moved_view_and_of_the_same_view(self):
+        def scene(shift):
+            return [bytes(((x + shift) * 9 + y * 5) % 256 for x in range(320) for _ in range(3)) for y in range(180)]
+        a, b, c = self.dir / 'a.png', self.dir / 'b.png', self.dir / 'c.png'
+        a.write_bytes(filtered_png(320, 180, scene(0)))
+        b.write_bytes(filtered_png(320, 180, scene(0)))
+        c.write_bytes(filtered_png(320, 180, scene(40)))
+        self.assertEqual(rs.picture_change(a, b), 0)
+        self.assertGreater(rs.picture_change(a, c), 8)
+        self.assertIsNone(rs.picture_change(a, self.dir / 'missing.png'))
+
+    def test_step_lines(self):
+        log = ['before', 'menu: test step 1/2 one: the first', 'x', 'menu: test step 1/2 one: done: stick_center_l=none '
+               'stick_center_r=none', 'menu: test step 2/2 two: the second', 'y']
+        st = rs.step_lines(log)
+        self.assertEqual(list(st), ['one', 'two'])
+        self.assertEqual(len(st['one']), 3)
+        self.assertEqual(st['two'][-1], 'y')
+
+
+class OurSuites(unittest.TestCase):
+    """The suites in tools/suites: their plans load, and their judges read logs as the game writes them."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.dir = Path(self.tmp.name)
+        sys.path.insert(0, str(ROOT / 'tools' / 'suites'))
+
+    def test_stick_cal_reads_a_calibration_and_a_probe(self):
+        import stick_cal
+        s = stick_cal.read_step([
+            'menu: test step 2/10 drift-walk: x', 'menu: test hook: frame 9: Calibrate',
+            'menu: stick centers calibrated over 30 samples: left 8000,0, right none (inside the deadzone)',
+            'menu: test hook: calibration ended: calibrated', 'menu: test hook: Clear stick calibration shown',
+            'menu: test probe back: pad 1 raw 3000,0,-20,15 shaped 2900,0,0,0',
+            'menu: test step 2/10 drift-walk: done: stick_center_l=8000,0 stick_center_r=none'])
+        self.assertEqual(s['cals'], [dict(end='calibrated', left='8000,0', right='none', n=30, clear='shown')])
+        self.assertEqual(s['probes']['back']['lx'], 2900)
+        self.assertEqual(s['done'], ('8000,0', 'none'))
+        c = dict(cal=[stick_cal.cal('calibrated', '8000,0', 'none', 'shown')], probe={'back': ['lx>0', 'pad=1']},
+                 final=('8000,0', 'none'))
+        self.assertEqual(stick_cal.check_case('drift-walk', c, s, self.dir), [])
+        c['probe'] = {'back': ['lx=0']}
+        self.assertEqual(stick_cal.check_case('drift-walk', c, s, self.dir),
+                         ['drift-walk: probe back: lx is 2900, not =0'])
+
+    def test_stick_cal_clear_row_carries_over_steps(self):
+        import stick_cal
+        run = self.dir / 'edges'
+        run.mkdir()
+        log = ['input: gamepad "XCX fake pad"', 'menu: test hook: Clear stick calibration hidden']
+        for n in stick_cal.UNIT_CASES['edges']:
+            log.append(f'menu: test step 1/1 {n}: x')
+            if n == 'edge-nopad':   # no Clear line in this step: it stays hidden from before
+                log += ['menu: test hook: frame 1: Calibrate', 'menu: test hook: calibration ended: no pad',
+                        'menu: test probe back: pad 1 raw 0,0,0,0 shaped 0,0,0,0']
+        (run / 'xcx.log').write_text('\n'.join(log) + '\n', encoding='utf-8')
+        fails = stick_cal.judge({'edges': run})
+        self.assertEqual([f for f in fails if 'edge-nopad' in f], [])
+        self.assertTrue([f for f in fails if 'edge-2500' in f])   # the other steps logged nothing
+
+    def test_stick_cal_pictures_belong_to_their_step(self):
+        import stick_cal
+        def scene(shift):
+            return [bytes(((x + shift) * 9 + y * 5) % 256 for x in range(160) for _ in range(3)) for y in range(90)]
+        still, moved = filtered_png(160, 90, scene(0)), filtered_png(160, 90, scene(30))
+        # drift-walk's own pair moved; drift-camera's pair with the same label (shot later) stayed still
+        (self.dir / 'menu-shot-2-drift-walk-drift-a.png').write_bytes(still)
+        (self.dir / 'menu-shot-2-drift-walk-drift-b.png').write_bytes(moved)
+        (self.dir / 'menu-shot-3-drift-camera-drift-a.png').write_bytes(still)
+        (self.dir / 'menu-shot-3-drift-camera-drift-b.png').write_bytes(still)
+        s = dict(cals=[], probes={}, rows=[], done=None)
+        self.assertEqual(stick_cal.check_case('drift-walk', dict(moves=['drift']), s, self.dir), [])
+        self.assertTrue(stick_cal.check_case('drift-camera', dict(moves=['drift']), s, self.dir))
+
+    def test_value_column_geometry_line(self):
+        import menu_value_column as mv
+        g = mv.geom("menu: row geom XCX_ANISO: arrows yes 100.0 300.0 column 120.0 280.0 size 100 width 40.5 cut 0 "
+                    "sel 1 desc 0 sub 0 label 100 80.0 90.0 0 0 value '16x'")
+        self.assertEqual((g['key'], g['l'], g['r'], g['value'], g['sel']), ('XCX_ANISO', 100.0, 300.0, '16x', True))
+        lines = ['menu: row geom page display'] + [
+            f"menu: row geom {k}: arrows yes 100.0 300.0 column 120.0 280.0 size 100 width 40.0 cut 0 sel 0 desc 0 "
+            f"sub 0 label 100 80.0 90.0 0 0 value 'v'" for k in ('A', 'B')]
+        self.assertEqual([x for x in mv.check_tabs(lines) if 'display' in x], [])
+        lines[2] = lines[2].replace('arrows yes 100.0', 'arrows yes 104.0')
+        self.assertTrue(any('B arrows at 104.0' in x for x in mv.check_tabs(lines)))
+
+    def test_crash_report_judge(self):
+        import crash_report
+        run = self.dir / 'freeze'
+        run.mkdir()
+        lines = ['Kind: freeze', 'FREEZE: no frame presented for 16 s', '  thread 0x1 (main)', '    pc a', '    lr b',
+                 '  thread 0x2 (render)'] + [f' host {i} (thread {i})' for i in range(3)] + \
+                [f'  host frame  {i}: x' for i in range(3)] + ['The last lines of the log before the report:'] + \
+                ['[host] line'] * 40 + ['Recovered after 26 s']
+        (run / 'crash.txt').write_text('\n'.join(lines) + '\n', encoding='utf-8')
+        self.assertEqual(crash_report.judge({'freeze': run}), [])
+        (run / 'crash.txt').write_text('\n'.join(lines[:-1]) + '\nRecovered after 5 s\n', encoding='utf-8')
+        self.assertEqual(crash_report.judge({'freeze': run}),
+                         ['freeze: recovered after 5 s, expected 24 to 30 (a 25 s freeze)'])
+
+
 if __name__ == '__main__':
     unittest.main()

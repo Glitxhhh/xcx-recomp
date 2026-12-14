@@ -241,9 +241,23 @@ A unit is a dict in the suite's `UNITS` list:
 A suite may also define `judge(runs)`, for checks the log patterns can't make: it gets `{unit name: run folder}` for
 the units that passed and returns a list of failures, each starting `<unit name>: ` to fail that unit (one that names
 no unit, or a judge that raises, fails one of the units it was given: name the unit).
-`run_suite.log_lines(run)` and `run_suite.picture_detail(png)` (a black or flat picture scores a handful, a scene well
-over 100) help. CI checks that every suite file loads (`run_suite.py --list`) and tests the runner itself
-(`tests/run_suite_test.py`); the units themselves need the game, so they run on your machine.
+These help: `run_suite.log_lines(run)`, `run_suite.step_lines(lines)` (the log cut by the plan's `step` lines),
+`run_suite.picture_detail(png)` (a black or flat picture scores a handful, a scene well over 100),
+`run_suite.picture_change(a, b)` (the mean change of brightness between two pictures shrunk to 160x90, 0 to 255,
+leaving out the screen's top and bottom strips: a moving view gives about 10 and more, a still one a few) and the
+readers under it, `run_suite.png_pixels(png)` and `run_suite.picture_luma(png)`. CI checks that every suite file
+loads (`run_suite.py --list`) and tests the runner and the judges (`tests/run_suite_test.py`); the units themselves
+need the game, so they run on your machine.
+
+| Suite | Units | Checks |
+|---|---|---|
+| `smoke` | new-game, load (smoke); menu, warp | A new game to the first field, kept as `fresh-prologue`; it loads; the menu's tabs; a warp |
+| `stick_cal` | drift (smoke), edges | A drifting stick moves the view and calibration or a deadzone stops it; the sticks as the game reads them; calibration's limits (smallest offset, wobble, unplugged pad, both sticks) |
+| `menu_layout` | layout (smoke) | The rows each settings tab always draws (Display, Graphics, Game, Sound, Controls, Advanced) are on it, and `focus` finds a row from another tab |
+| `menu_value_column` | column (smoke), r1080, r720, deck | At 1440p, 1080p, 720p and 1280x800: values in one column, arrows that line up and stay put under clicks, long values shrunk then cut at 75 % |
+| `crash_report` | freeze (smoke) | A 25 s freeze writes `crash.txt` with the threads and the log tail, and the game recovers |
+
+Every unit here starts from `fresh-prologue`, so the first run makes it (about four minutes) and later runs reuse it.
 
 ## Game state
 
