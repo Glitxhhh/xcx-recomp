@@ -58,7 +58,7 @@ Sound settings explained: [Battle music](docs/battle-music.md) (the field's musi
 
 Bug reports and crash reports carry the game state as ids and numbers, so it can be rebuilt: [Game state in the log](docs/state-log.md).
 
-How the game's file reads work, and the wrong cancel the recomp corrects: [File reads](docs/file-reads.md).
+How the game's file reads work, and the two bugs around them the recomp corrects: [File reads](docs/file-reads.md).
 
 ## People
 
