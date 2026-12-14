@@ -339,7 +339,7 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_MENU_HDR_GAMMA_SRGB] = "sRGB",
 
     [UI_MENU_FRAME_QUEUE] = "Frame queue",
-    [UI_MENU_FRAME_QUEUE_DESC] = "Let the game start the next frame sooner. This can smooth frame pacing at the limit but may add one frame of input lag. Takes effect immediately.",
+    [UI_MENU_FRAME_QUEUE_DESC] = "Let the game start the next frame sooner. This can smooth frame pacing at the limit but may add up to one frame of input lag. Takes effect immediately.",
     [UI_MENU_FPS_LIMIT] = "Frame rate limit",
     [UI_MENU_FPS_LIMIT_DESC] = "The most frames per second the game draws; the game's clock follows it. Above 60 is "
                                "experimental.",
@@ -974,7 +974,7 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MENU_HDR_GAMMA_SRGB] = "sRGB",
 
     [UI_MENU_FRAME_QUEUE] = "Очередь кадров",
-    [UI_MENU_FRAME_QUEUE_DESC] = "Начинать следующий кадр раньше. При ограничении частоты вывод может стать плавнее, но задержка ввода может вырасти на один кадр. Действует сразу.",
+    [UI_MENU_FRAME_QUEUE_DESC] = "Начинать следующий кадр раньше. При ограничении частоты вывод может стать плавнее, но дополнительная задержка ввода может составить до одного кадра. Действует сразу.",
     [UI_MENU_FPS_LIMIT] = "Ограничение частоты кадров",
     [UI_MENU_FPS_LIMIT_DESC] = "Наибольшее число кадров в секунду; часы игры идут по нему. Выше 60 — экспериментальный "
                                "режим.",
@@ -1450,7 +1450,7 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_HDR_GAMMA_22] = "2.2 伽马",
     [UI_MENU_HDR_GAMMA_SRGB] = "sRGB",
     [UI_MENU_FRAME_QUEUE] = "帧队列",
-    [UI_MENU_FRAME_QUEUE_DESC] = "提前开始下一帧。限制帧率时画面可能更流畅，但输入延迟可能增加一帧。立即生效。",
+    [UI_MENU_FRAME_QUEUE_DESC] = "提前开始下一帧。限制帧率时画面可能更流畅，但输入延迟最多可能增加一帧。立即生效。",
     [UI_MENU_FPS_LIMIT] = "帧率上限",
     [UI_MENU_FPS_LIMIT_DESC] = "游戏每秒最多绘制的帧数，游戏时钟也随它变化。高于 60 为实验性。",
     [UI_MENU_FPS_30] = "30 FPS",
