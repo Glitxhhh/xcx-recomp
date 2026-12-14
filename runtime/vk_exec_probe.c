@@ -127,6 +127,16 @@ static int test_present(const GfxBackend *b, uint8_t *guest, int *w_out, int *h_
         CHECK(large.L.size <= cache.size, "cache test layout");
         uint64_t before, after;
         vk_texture_stats(&before, NULL, NULL);
+        // An oversized release must leave the previously cached image reusable.
+        tex_t small = large;
+        small.off = 0x300000, small.mem = cache.mem + small.off;
+        small.d.width = small.d.height = 128;
+        nvn_tex_layout(&small.d, &small.L);
+        CHECK(small.off + small.L.size <= cache.size, "small cache test layout");
+        CHECK(vk_texture_get(&small), "small cache image");
+        vk_upload_flush(1);
+        vk_texture_release(&small);
+        before++;
         for (int i = 0; i < 2; i++) {
             const VkTexImage *image = vk_texture_get(&large);
             CHECK(image && image->mirrored, "cache test image");
@@ -137,6 +147,9 @@ static int test_present(const GfxBackend *b, uint8_t *guest, int *w_out, int *h_
             vk_texture_stats(&after, NULL, NULL);
             CHECK(after == before, "oversized released image evicted");
         }
+        CHECK(vk_texture_get(&small), "reuse the small image");
+        vk_texture_stats(&after, NULL, NULL);
+        CHECK(after == before, "small image survived oversized releases");
         b->pool_fini(&cache);
         printf("probe-vkexec: released cache eviction and reuse passed\n");
     }

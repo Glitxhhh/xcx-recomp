@@ -624,11 +624,24 @@ static uint64_t trim_released(int all) {
 
 static void sweep_released(void) {
     while (nreleased > RELEASED_MAX && rel_head) destroy_tex(rel_head);
-    // Drop only images that return memory. destroy_tex defers the free until GPU work retires.
+    // Before this release the cache fit. If admitting the newest image would
+    // evict a long run of small images under the texture lock, skip it instead.
     VkCtx *ctx = vk_ctx();
-    for (Tex *e = rel_head, *next; e && ctx && ctx->released_limit && released_bytes > ctx->released_limit; e = next) {
-        next = e->rel_next;
-        if (e->cached_bytes) destroy_tex(e);
+    if (ctx && ctx->released_limit && released_bytes > ctx->released_limit) {
+        uint64_t excess = released_bytes - ctx->released_limit;
+        enum { MAX_VICTIMS = 4 };
+        Tex *victims[MAX_VICTIMS];
+        unsigned n = 0;
+        for (Tex *e = rel_head; e && e != rel_tail && n < MAX_VICTIMS && excess; e = e->rel_next) {
+            if (!e->cached_bytes) continue;
+            victims[n++] = e;
+            excess = e->cached_bytes >= excess ? 0 : excess - e->cached_bytes;
+        }
+        if (excess) {
+            destroy_tex(rel_tail);
+        } else {
+            for (unsigned i = 0; i < n; i++) destroy_tex(victims[i]);
+        }
     }
     trim_released(0);
 }
