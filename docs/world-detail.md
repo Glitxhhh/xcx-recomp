@@ -43,9 +43,12 @@ site and the registers it writes):
 - **The minimum range:** the shortest layer (10 m, the low grass right around the character) would still end 30 m out
   at 3x. The range loads raise every scaled range to at least page +0x108.
 - The window and the minimum are both 30 m times the setting (45, 60 or 90 m), so 1 keeps the game's 30 m.
-- **Memory:** above 2x the cells no longer fit the grass system's cell heap. Set `grasspool` makes that heap 4 MiB larger
-  (from 0x1c0000 to 0x5c0000 bytes). It is always on, because the heap is made once when the grass system starts and
-  must already be large when the setting is raised later. At 3x about 4 of the 6 MB are used.
+- **Memory:** above 2x the cells no longer fit the grass system's cell heap. Set `grasspool` makes that heap 12 MiB larger
+  (from 0x1c0000 to 0xdc0000 bytes). It is always on, because the heap is made once when the grass system starts and
+  must already be large when the setting is raised later, so it costs 12 MiB of game memory also at 1x (the game keeps
+  far more than that spare). At 3x the cells take about 6.5 MiB in dense grass, and the heap fragments as the player
+  moves on, so it needs room well beyond the cells in use: a heap a third this size fills along a dense route, and
+  frames then take about three times as long until the next load.
 
 `xcx.ini` takes any value from 1 to 3; under 1, text that isn't a number, and NaN count as 1, more than 3 as 3. The
 setting stops at 3 because at 4x grass stops loading and the game then crashes in its cell list code
