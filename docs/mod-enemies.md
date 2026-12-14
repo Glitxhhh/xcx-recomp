@@ -18,9 +18,9 @@ mod's own.
 | `23786F1B` (`bdat/<language>/common_ms.bdat`), the enemy name table, by hash | name | from 1; the game's are 1 to 3084 |
 | `BTL_EnBook` (`bdat/common.bdat`) | Enemy Index entry | from 1; the game's are 1 to 1451 |
 
-Ids are those of the 2.0.0 update's data. Each added row has a key of its own (a name, hashed); start it with the mod's
-id (`ashen_shoal_` for `ashen-shoal`), so two mods never add rows with the same key (of two such rows the higher mod's
-is kept, [bdat-merge.md](bdat-merge.md)).
+Ids are those of the 2.0.0 update's data. A mod never writes the ids of the rows it adds. Each added row has a key of
+its own (a name, hashed); start it with the mod's id and a slash (`ashen-shoal/evello`), so two mods never add rows with
+the same key (of two such rows the higher mod's is kept, [bdat-merge.md](bdat-merge.md)).
 
 **`CHR_EnList`**: an added row's cells start at 0, so a mod gives it every cell. The simple way is to copy the cells
 of a game enemy it should look, move and fight like (from the player's own data, with a tool such as bdat-toolset),
@@ -42,9 +42,9 @@ other tables; a copied row keeps the game enemy's.
 
 **The enemy name table**: three columns, all by hash: `8C7DD24D` the row's key, `554EE944` (19 in every row of the
 game's), `DBAF43F0` the name. The game has one copy per language, in nine folders: `us` (English), `jp`, `fr`, `ge`,
-`it`, `sp`, `kr`, `cn` and `tw`. A mod adds the row to every one of them, with the name translated, and at the same
-row id in each. A language folder the mod leaves out gets the English row ([bdat-merge.md](bdat-merge.md), "Text in
-every language"), so the name is never missing, but it reads in English there.
+`it`, `sp`, `kr`, `cn` and `tw`. A mod adds the row to every one of them, with the name translated and the
+same `"$name"` in each. A language folder the mod leaves out gets the English row ([bdat-merge.md](bdat-merge.md),
+"Text in every language"), so the name is never missing, but it reads in English there.
 
 **`BTL_EnBook`**: copy the entry of the game enemy the row was copied from (its `BookID`) and change:
 
@@ -71,9 +71,9 @@ point at it say `@row:<name>`:
 
 ```json
 "rows": [
-  { "table": "CHR_EnList", "name": "enemy/cinder_evello" },
-  { "table": "<23786F1B>", "name": "enemy-name/cinder_evello" },
-  { "table": "BTL_EnBook", "name": "book/cinder_evello" }
+  { "table": "CHR_EnList", "name": "enemy/evello" },
+  { "table": "<23786F1B>", "name": "enemy-name/evello" },
+  { "table": "BTL_EnBook", "name": "book/evello" }
 ]
 ```
 
@@ -83,8 +83,8 @@ point at it say `@row:<name>`:
 {
   "patch": true,
   "rows": [
-    { "$name": "enemy/cinder_evello", "ID": "ashen_shoal_cinder_evello", "Name": "@row:enemy-name/cinder_evello", "ZoneID": "@region:ashen-shoal",
-      "BookID": "@row:book/cinder_evello", "LvMin": 11, "LvMax": 20 }
+    { "$name": "enemy/evello", "ID": "ashen-shoal/evello", "Name": "@row:enemy-name/evello",
+      "ZoneID": "@region:shoal", "BookID": "@row:book/evello", "LvMin": 11, "LvMax": 20 }
   ]
 }
 ```
@@ -96,7 +96,7 @@ point at it say `@row:<name>`:
 {
   "patch": true,
   "rows": [
-    { "$name": "enemy-name/cinder_evello", "<8C7DD24D>": "ashen_shoal_cinder_evello_name", "<554EE944>": 19,
+    { "$name": "enemy-name/evello", "<8C7DD24D>": "ashen-shoal/name/evello", "<554EE944>": 19,
       "<DBAF43F0>": "Cinder Evello" }
   ]
 }
@@ -108,8 +108,8 @@ point at it say `@row:<name>`:
 {
   "patch": true,
   "rows": [
-    { "$name": "book/cinder_evello", "ID": "ashen_shoal_cinder_evello_book", "<6AD989F7>": "@row:enemy/cinder_evello",
-      "<BEF6C870>": "@row:enemy/cinder_evello" }
+    { "$name": "book/evello", "ID": "ashen-shoal/book/evello", "<6AD989F7>": "@row:enemy/evello",
+      "<BEF6C870>": "@row:enemy/evello" }
   ]
 }
 ```
@@ -120,7 +120,7 @@ Primordia's), copies a group of that file that spawns on its own (word 30 at 0) 
 ```json
 {
   "groups": [
-    { "name": "cinder_evello", "like": 650, "enemies": [["@row:enemy/cinder_evello", 100]],
+    { "name": "evello", "like": 650, "enemies": [["@row:enemy/evello", 100]],
       "count": 1, "level": [12, 12],
       "points": [ { "x": -3610.0, "y": 14.0, "z": 5815.0 } ] }
   ]

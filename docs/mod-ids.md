@@ -9,7 +9,7 @@ from the free ones, and two authors who never heard of each other pick the same 
 loses its name, its rewards or its flags, or both mods share them.
 
 So each mod names those things in its `mod.json`, and the recomp gives every name a number no other enabled mod has.
-The mod's files use the names (`"@region:ashen-reef"` in a cell, `"$name"` on a row it adds); the game only ever sees
+The mod's files use the names (`"@region:reef"` in a cell, `"$name"` on a row it adds); the game only ever sees
 the given numbers. A name can't clash: it is the mod's own. A mod with a `mod.json` that numbers something it adds is
 not loaded ("Only names for what a mod adds", below).
 
@@ -20,14 +20,14 @@ not loaded ("Only names for what a mod adds", below).
 ```json
 {
   "id": "ashen-shoal",
-  "regions": [ { "name": "ashen-shoal", "set": "ashen" }, { "name": "ashen-reef", "set": "ashen" } ],
-  "flags":   [ { "name": "discovered/ashen-reef", "type": 1 } ],
-  "rewards": [ { "name": "ashen-reef/5" } ],
-  "rows":    [ { "table": "FLD_NameCondition", "name": "cond/ashen-reef" },
-               { "table": "<F05B0D47>", "name": "name/ashen-reef" },
-               { "table": "<D12FB959>", "name": "loc/ashen-site" },
-               { "table": "SEG_ProbeList", "name": "probe/ashen-site" } ],
-  "sites":   [ { "name": "fn/ashen-site" } ]
+  "regions": [ { "name": "shoal", "set": "shoal" }, { "name": "reef", "set": "shoal" } ],
+  "flags":   [ { "name": "discovered/reef", "type": 1 } ],
+  "rewards": [ { "name": "reef/5" } ],
+  "rows":    [ { "table": "FLD_NameCondition", "name": "cond/reef" },
+               { "table": "<F05B0D47>", "name": "name/reef" },
+               { "table": "<D12FB959>", "name": "loc/relay" },
+               { "table": "SEG_ProbeList", "name": "probe/relay" } ],
+  "sites":   [ { "name": "relay" } ]
 }
 ```
 
@@ -65,10 +65,10 @@ of numbers", below), and its cells say `"@kind:name"`.
   space at either end. A name is the mod's own: two mods may both have a region called `isle`.
 
 In a JSON table ([bdat-merge.md](bdat-merge.md), "Tables as JSON", a table of only some rows included), an integer
-cell may hold **`"@kind:name"`** instead of a number (`"@region:ashen-reef"`, `"@flag:discovered/ashen-reef"`,
-`"@reward:ashen-reef/5"`, `"@row:name/ashen-reef"`, `"@site:fn/ashen-site"`, `"@set:ashen"`): the number that name was
+cell may hold **`"@kind:name"`** instead of a number (`"@region:reef"`, `"@flag:discovered/reef"`,
+`"@reward:reef/5"`, `"@row:name/reef"`, `"@site:relay"`, `"@set:shoal"`): the number that name was
 given. A JSON table may also say which table it is with a **`"table"`** key, the name in which may end in a name of
-the same kind: `"table": "SEG_TerminalZone@region:ashen-reef"` is the table `SEG_TerminalZone26` when Ashen Reef was
+the same kind: `"table": "SEG_TerminalZone@region:reef"` is the table `SEG_TerminalZone26` when `reef` was
 given 26. A table named that way that the game doesn't have is a new table of the mod ([bdat-merge.md](bdat-merge.md),
 "New tables"). A name neither the mod's `mod.json` nor a row of its own tables (below) has leaves that table out,
 with a line.
@@ -86,7 +86,7 @@ none of them by the name an entry gives, gets a line for that entry.
 
 ```json
 { "patch": true, "rows": [
-  { "$name": "cond/ashen-reef", "ID": "ashen_reef_cond", "<B5FBED01>": "@row:name/ashen-reef", "<3D6B02F6>": 1 } ] }
+  { "$name": "cond/reef", "ID": "ashen-shoal/cond/reef", "<B5FBED01>": "@row:name/reef", "<3D6B02F6>": 1 } ] }
 ```
 
 ### Rows of the mod's own tables
@@ -97,10 +97,10 @@ at says `"$name"`, and any integer cell of the mod's JSON tables for the same ga
 then say `"@row:<name>"`, whichever of those tables is read first:
 
 ```json
-{ "table": "SEG_TerminalZone@region:ashen-reef",
+{ "table": "SEG_TerminalZone@region:reef",
   "schema": [ ... ],
-  "rows": [ { "ID": "ashen_hex_1", ... },
-            { "$name": "hex/reveal", "ID": "ashen_hex_2", ... } ] }
+  "rows": [ { "ID": "ashen-shoal/hex/1", ... },
+            { "$name": "hex/reveal", "ID": "ashen-shoal/hex/2", ... } ] }
 ```
 
 A name is one name in the whole mod: one that `mod.json` gives a row, or that a table earlier by file name has already,
@@ -127,8 +127,7 @@ the other cells, as a game location's row has them, left out here):
 
 ```json
 { "patch": true, "rows": [
-  { "$name": "loc/shore", "ID": "@label:loc/shore", "name": "@label:loc/shore", "SkipTravel_id": "@row:loc/shore",
-    "flg": "@flag:found/shore" }
+  { "$name": "loc/shore", "ID": "@label:loc/shore", "name": "@label:loc/shore", "flg": "@flag:found/shore" }
 ] }
 ```
 
@@ -159,9 +158,9 @@ the other cells, as a game location's row has them, left out here):
   game's holds a location's label: the map, fast travel, hexagons and FrontierNav find a location by its row id
   (`@row:`). Labels of other things (NPCs, collection points, treasure boxes, sounds and the rest) are
   written as they are: an NPC's begins with the look it has, and the others' belong to other tables.
-- A landmark also needs its row of the map's location menu (`FLD_SkipTravel`, at the same row id) and, for fast travel, a
-  landing spot (`FLD_FormationList`) that row names; its icon and name on the map screen are a row of `<1035774A>`
-  with the location's id.
+- A landmark also needs its row of the map's location menu (`FLD_SkipTravel`, with the same `"$name"`) and, for fast
+  travel, a landing spot (`FLD_FormationList`) that row names; its icon and name on the map screen are a row of
+  `<1035774A>` with the location's id.
 - A game location's label stays as the game has it: its row edited by `"$id"` or by its key, boxes added under it.
   A new location's label written by hand leaves a mod with a `mod.json` out ("Only names for what a mod adds"); in a
   mod without one it still works, and two such mods can pick the same one.
@@ -235,7 +234,7 @@ another such mod may add its own under the same numbers.
   first data table open, and is not made when no row waits. From then on the number is recorded like any other:
   a mod turned on later that adds more rows there doesn't move it (its own rows move instead, as the merge's caveat
   says). The text tables of every language share the number.
-- A set never gets a number that an enabled mod uses for a set it numbered itself (a `gimmick/<number>/` folder in its
+- A set never gets a number that an enabled older mod uses for a set it numbered (a `gimmick/<number>/` folder in its
   files), and one given such a number before that mod was turned on gets another, with a line.
 - A name a mod that is on no longer declares (renamed, or taken out) gives its number back.
 - The numbers are kept in `<profile>/mod-ids.txt`, one line per name: kind, table (rows), number, mod, name. When a
