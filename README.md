@@ -53,7 +53,7 @@ To update, run a newer `XCX-Setup.exe` on the same folder; saves and settings ar
 
 The [documentation](docs/README.md#settings) explains the settings in more detail.
 
-How the game's file reads work, and the wrong cancel the recomp corrects: [File reads](docs/file-reads.md).
+How the game's file reads work, and the two bugs around them the recomp corrects: [File reads](docs/file-reads.md).
 
 ## People
 
