@@ -28,6 +28,7 @@ typedef struct { uint64_t buf, end; } Queued;   // end: total bytes appended onc
 typedef struct {
     uint64_t guest, event;   // event: the SystemEvent of the overloads that take one, signalled on release; 0 if none
     uint32_t channels, state, gen;   // gen: the device generation it was opened in (settle_channels)
+    uint32_t retired;   // its stream was closed by retire_streams; reopened if the count stays the same (revive_streams)
     float volume;
     SDL_AudioStream *stream;
     uint64_t appended, consumed_at_stop, start_ns;   // byte counts; start_ns: the device-less clock
@@ -427,6 +428,7 @@ static void retire_streams(void) {
         SDL_SetAudioStreamGetCallback(x->stream, NULL, NULL);
         stale[nstale++] = x->stream;
         x->stream = NULL;
+        x->retired = 1;
         x->consumed_at_stop = x->appended, x->start_ns = now_ns();
         // Its device pull no longer runs, so a game thread waiting on its buffer event is woken here: every queued
         // buffer is released now.
@@ -435,6 +437,31 @@ static void retire_streams(void) {
     plat_mutex_unlock(&lock);
     for (int i = 0; i < nstale; i++) SDL_DestroyAudioStream(stale[i]);
     for (int i = 0; i < nwake; i++) kern_signal_system_event(wake[i]);
+}
+
+// When a change leaves the count as it was (5.1 to auto on a 5.1 device, say), the game keeps the AudioOut it has and
+// opens none: each stream retire_streams closed is opened again for its AudioOut, with the same channel count, and the
+// AudioOut joins the current generation. Without this the game's sound stops until a change of count. Under `lock`.
+static void revive_streams(void) {
+    for (int i = 0; i < OUT_MAX; i++) {
+        Out *x = &outs[i];
+        if (!x->guest || !x->retired || x->stream) continue;
+        x->retired = 0;
+        x->gen = decided_gen;
+        if (!sdl_ready) continue;
+        SDL_AudioSpec spec = {SDL_AUDIO_S16LE, (int)x->channels, RATE};
+        x->stream = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, NULL, NULL);
+        if (!x->stream) continue;
+        // The retired buffers already count as consumed (retire_streams), so the stream starts empty at `appended`: the
+        // sound appended between the retire and here (the time it takes to close the device and decide) is not played.
+        SDL_SetAudioStreamGetCallback(x->stream, device_pull, x);
+        SDL_SetAudioStreamGain(x->stream, x->volume * player_volume());
+        if (x->state == STATE_STARTED && !suspended) SDL_ResumeAudioStreamDevice(x->stream);
+        SDL_AudioSpec dev = {0};
+        if (!SDL_GetAudioDeviceFormat(SDL_GetAudioStreamDevice(x->stream), &dev, NULL)) dev.channels = 0;
+        rt_log("audout: opened %#llx again, %u channels: the speaker setup changed but the count did not (the device "
+               "runs %d channels)", (unsigned long long)x->guest, x->channels, dev.channels);
+    }
 }
 
 int audio_out_device_channels(void) {
@@ -446,10 +473,18 @@ int audio_out_device_channels(void) {
     if (decide) {
         retire_streams();
         plat_mutex_lock(&lock);
+        // Another caller (audio_mixer.c's device count) may have decided meanwhile: deciding again would see its count
+        // as the old one and reopen a stream it retired at the old channel count.
+        if (!count_stale) {
+            int n = reported;
+            plat_mutex_unlock(&lock);
+            return n;
+        }
         int n = decide_channels();
         decided_gen = device_gen;
         count_stale = 0;
         if (n != reported) rt_log("audout: the output device reports %d channels to the game", n);
+        else revive_streams();
         reported = n;
         plat_mutex_unlock(&lock);
     }
