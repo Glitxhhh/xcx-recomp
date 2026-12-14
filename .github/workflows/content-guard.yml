@@ -66,6 +66,12 @@ jobs:
       # saves and its log watch, with a fake exe and temporary folders. No game files.
       - name: run_game.py test
         run: python tests/run_game_test.py -v
+      # tools/run_suite.py: suite files, picking units for a change, start-state makers, run order and judges, with a
+      # fake launcher; and every suite in tools/suites loads. No game files.
+      - name: run_suite.py test
+        run: |
+          python tests/run_suite_test.py -v
+          python tools/run_suite.py --list
       # The game side of Day length, Dawn and dusk / Night darkness and Battle results, which only the whole game build links.
       # -Wno-bitwise-instead-of-logical: Ubuntu's clang warns on runtime/simd_fp.h (macro FOK, through host.h).
       - name: Compile the Game tab settings' runtime files
