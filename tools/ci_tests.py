@@ -93,10 +93,14 @@ TESTS = [
      'the co-op transport on loopback: four games join, send, split, leave; the budget; the hub on its own thread'),
     (['tests/coop_session_test.py', '-v'], BOTH, [],
      'the co-op session and roster on a fake transport, then on loopback: join late, drop, a second generation'),
+    (['tests/coop_addon_test.py', '-v'], BOTH, [],
+     'the built-in co-op add-on: a room from the Create and Join cards and from the settings, on loopback'),
     (['tests/sim_online_hooks_test.py'], BOTH, [], "simulated online's patch sites and text rows clear of the "
      "native screen hooks (#419-#422)"),
     (['tests/sim_online_session_test.py', '-v'], BOTH, [], "the squad session, simulated and an add-on's at once"),
     (['tests/sim_online_saves_test.py', '-v'], BOTH, [], 'simulated online writes its own files only, none in saves'),
+    (['tests/mem_readable_test.py', '-v'], BOTH, [], "plat_mem_readable on the real platform file: owned memory, the null "
+     "page, ranges that wrap past the top"),
     (['tests/collectopedia_pictures_test.py', '-v'], BOTH, [],
      "tools/collectopedia_pictures.py's BC7 encoder, DDS files and banner grading, on pictures made in the test"),
 ]
@@ -112,7 +116,8 @@ LEFT_OUT = [
     ('tests/achievements_fake_launcher.py', BOTH, 'starts xcx.exe'),
     ('tests/cfg_rows_identity.py', BOTH, 'a check run by hand against a revision given on its command line'),
     ('tests/bdat_merge_test.py, region_paint_test.py, mods_priority_test.py, romfs_mods_test.py, mod_ids_test.py, '
-     'mod_strict_test.py, region_guide_test.py, gimk_merge_test.py, file_patch_test.py', BOTH,
+     'row_keys_test.py, row_of_test.py, mod_strict_test.py, region_guide_test.py, gimk_merge_test.py, '
+     'file_patch_test.py', BOTH,
      'run by Data table merge tests'),
     ('tests/far_zone_test.py', BOTH, 'run by Data table merge tests'),
     ('tests/mods_archive_test.py, mods_library_test.py, mods_manager_test.py', BOTH, 'run by Mod manager tests'),
