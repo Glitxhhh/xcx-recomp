@@ -99,6 +99,8 @@ TESTS = [
      "native screen hooks (#419-#422)"),
     (['tests/sim_online_session_test.py', '-v'], BOTH, [], "the squad session, simulated and an add-on's at once"),
     (['tests/sim_online_saves_test.py', '-v'], BOTH, [], 'simulated online writes its own files only, none in saves'),
+    (['tests/mem_readable_test.py', '-v'], BOTH, [], "plat_mem_readable on the real platform file: owned memory, the null "
+     "page, ranges that wrap past the top"),
     (['tests/collectopedia_pictures_test.py', '-v'], BOTH, [],
      "tools/collectopedia_pictures.py's BC7 encoder, DDS files and banner grading, on pictures made in the test"),
 ]
