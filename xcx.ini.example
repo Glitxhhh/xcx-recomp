@@ -84,6 +84,9 @@
 # How far from the camera grass loads and is drawn: 1 (the game's ranges, 10 to 90 m per grass layer), 1.5, 2 or 3.
 # Changes take effect at once.
 # grass_distance = 1
+# 1: grass leans away from the party, Skells and enemies as they move through it and rises again behind them over a few
+# seconds. 0: the game's grass, which nothing bends. Takes effect after a restart.
+# grass_bend = 0
 # How many metres further from the camera trees, bushes, rocks and other map objects switch to their detailed models:
 # 0 (the game's distances, under 5 to about 50 m depending on the object), 10, 20, 30, 50, 75, 100, 150, 200, 300,
 # 500, 750 or 1000. Those are the menu's steps; here any value from 0 to 1000 works, and the menu then shows it in

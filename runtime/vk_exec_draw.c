@@ -23,6 +23,7 @@
 #include <string.h>
 
 #include "cfg.h"
+#include "grass_bend.h"
 #include "host.h"
 #include "nvn_api.h"
 #include "nvn_hmap.h"
@@ -38,8 +39,9 @@
 #define MAX_DESC 1024
 #define CHUNK_BYTES (4u << 20)
 #define ZERO_BYTES 65536u
-#define SUPPORT_BYTES 1424u   // Ryujinx SupportBuffer (std140): alpha_test, is_bgra[8], viewport_inverse, viewport_size, ...;
+#define SUPPORT_BASE 1424u    // Ryujinx SupportBuffer (std140): alpha_test, is_bgra[8], viewport_inverse, viewport_size, ...;
                               // 1408: HDR parameters (support_fill)
+#define SUPPORT_MAX (SUPPORT_BASE + 4u * GRASS_BEND_FLOATS)   // then the bending grass's inputs, while it is on
 #define NVN_STAGE_VS 0
 #define NVN_STAGE_FS 1
 #define NVN_STAGE_CS 5
@@ -118,9 +120,8 @@ static struct {
     NVNbufferRange vin[16];              // the ranges they were resolved from, under vk_mem_gen vgen
     uint64_t vgen;
     int vb_valid;
-    uint8_t support[SUPPORT_BYTES];      // last support buffer and where it lives
-    float sup_in[3];                     // the support_fill arguments it was filled from
-    VkBuffer sup_buf;
+    float sup_in[3];                     // the support_fill arguments the last support buffer was filled from, and where
+    VkBuffer sup_buf;                    // it lives (its contents: sup_last)
     VkDeviceSize sup_off;
     int sup_valid;
     uint8_t c0[3][VK_C0_BYTES];          // last c0 bank per stage (vertex, fragment, compute) and where it lives
@@ -1406,6 +1407,9 @@ static VkDescriptorSet alloc_set(VkExec *ex, VkDescriptorSetLayout layout) {
     return VK_NULL_HANDLE;
 }
 
+static uint8_t sup_last[SUPPORT_MAX];   // the last support buffer's contents, while B.sup_valid
+static uint32_t support_bytes(void) { return grass_bend_on() ? SUPPORT_MAX : SUPPORT_BASE; }   // the same all run
+
 static void support_in(const VkExec *ex, float in[3]) {   // what support_fill reads: viewport size, point size
     in[0] = ex->in_pass && ex->has_vp ? ex->vp[0][2] : (float)ex->pass_w;
     in[1] = ex->in_pass && ex->has_vp ? ex->vp[0][3] : (float)ex->pass_h;
@@ -1413,7 +1417,7 @@ static void support_in(const VkExec *ex, float in[3]) {   // what support_fill r
 }
 
 static void support_fill(uint8_t *b, float w, float h, float point_size) {
-    memset(b, 0, SUPPORT_BYTES);
+    memset(b, 0, support_bytes());
     float inv[4] = {w > 0 ? 2.0f / w : 0, h > 0 ? 2.0f / h : 0, 0, 0}, size[4] = {w, h, 0, 0};
     memcpy(b + 144, inv, 16);
     memcpy(b + 160, size, 16);
@@ -1425,6 +1429,9 @@ static void support_fill(uint8_t *b, float w, float h, float point_size) {
         vk_hdr_support(hdr);
         memcpy(b + 1408, hdr, 16);
     }
+    // Read by shaders/grass_bend.glsl only. It changes at presents, which no command buffer spans: a new one starts
+    // without a support buffer (cb_res), so the draws need not compare it.
+    if (grass_bend_on()) grass_bend_support(b + SUPPORT_BASE);
 }
 
 // XCX_BIND_STATS=1: bindings and descriptors per draw of each stage (Task 2.2's choice of the pushed stage), and how
@@ -1694,18 +1701,19 @@ static void bind_resources(VkExec *ex, const VkPipeInfo *info) {
             float in[3];
             support_in(ex, in);
             if (!B.sup_valid || memcmp(in, B.sup_in, sizeof in)) {   // support_fill reads only these
-                uint8_t tmp[SUPPORT_BYTES];
+                uint8_t tmp[SUPPORT_MAX];
+                const uint32_t sn = support_bytes();
                 support_fill(tmp, in[0], in[1], in[2]);
                 memcpy(B.sup_in, in, sizeof in);
-                if (!B.sup_valid || memcmp(tmp, B.support, SUPPORT_BYTES)) {   // a new buffer only when the contents changed
+                if (!B.sup_valid || memcmp(tmp, sup_last, sn)) {   // a new buffer only when the contents changed
                     VkBuffer sb;
                     VkDeviceSize so;
-                    memcpy(scratch(ex, SUPPORT_BYTES, &sb, &so), tmp, SUPPORT_BYTES);
-                    memcpy(B.support, tmp, SUPPORT_BYTES);
+                    memcpy(scratch(ex, sn, &sb, &so), tmp, sn);
+                    memcpy(sup_last, tmp, sn);
                     B.sup_buf = sb, B.sup_off = so, B.sup_valid = 1;
                 }
             }
-            o->buffer = (VkDescriptorBufferInfo){B.sup_buf, B.sup_off, SUPPORT_BYTES};
+            o->buffer = (VkDescriptorBufferInfo){B.sup_buf, B.sup_off, support_bytes()};
         } else if (b->kind == GFX_RES_UBO) {
             for (uint32_t k = 0; k < cnt; k++) o[k].buffer = ubo_info(ex, st, r->slot + (int)k);
         } else if (b->kind == GFX_RES_SSBO) {
@@ -2748,8 +2756,8 @@ static int mo_desc(VkExec *ex, const VkPipeInfo *info, MoDraw *q) {
             if (!MQ.sup.buffer || memcmp(in, MQ.sup_in, sizeof in)) {
                 VkBuffer sb;
                 VkDeviceSize so;
-                support_fill(scratch(ex, SUPPORT_BYTES, &sb, &so), in[0], in[1], in[2]);
-                MQ.sup = (VkDescriptorBufferInfo){sb, so, SUPPORT_BYTES};
+                support_fill(scratch(ex, support_bytes(), &sb, &so), in[0], in[1], in[2]);
+                MQ.sup = (VkDescriptorBufferInfo){sb, so, support_bytes()};
                 memcpy(MQ.sup_in, in, sizeof in);
             }
             o->buffer = MQ.sup;

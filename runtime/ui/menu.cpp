@@ -918,6 +918,9 @@ static void tab_graphics(float scale) {
     static const UiTextId grass[] = {UI_MENU_GRASS_ORIGINAL, UI_MENU_GRASS_15, UI_MENU_GRASS_2, UI_MENU_GRASS_3};
     if (!grass_ok) opt_disable_next(UI_MENU_NEEDS_GAME_200);
     opt_choice("XCX_GRASS_DISTANCE", UI_MENU_GRASS, grass, 4, UI_MENU_GRASS_DESC);
+    static const UiTextId bend[] = {UI_MENU_OFF, UI_MENU_ON};
+    if (!rt_grass_bend_available()) opt_disable_next(UI_MENU_NEEDS_GAME_200);
+    opt_choice("XCX_GRASS_BEND", UI_MENU_GRASS_BEND, bend, 2, UI_MENU_GRASS_BEND_DESC);
     if (!objlod_ok) opt_disable_next(UI_MENU_NEEDS_GAME_200);
     row_object_lod();
     if (!crowd_ok) opt_disable_next(UI_MENU_NEEDS_GAME_200);
