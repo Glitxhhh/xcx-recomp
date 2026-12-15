@@ -253,6 +253,7 @@ static void init_paths(void *param) {
     else if (exe_dir[0] && file_exists(beside)) strcpy(xlate_exe, beside);
     else if (root[0]) snprintf(xlate_exe, sizeof xlate_exe, "%s/build/xlate/xcx_xlate" PLAT_EXE_SUFFIX, root);
     cache_folder(exe_dir, cache_dir);
+    if (cache_dir[0]) mkdir_p(cache_dir);   // once: the inline translation writes into it without a check per shader
     xlate_identity();
     use_preload_start();
     return;
@@ -304,8 +305,34 @@ static int child_start(Svc *v) {
     return 1;
 }
 
-// One line out, one line in (no newline in the reply). 0 when the pipe broke.
-static int child_exchange_raw(Svc *v, const char *line, char *reply, size_t reply_size) {
+// One line out, one line in (no newline in the reply). With payload: a reply "ok <key> <a> <b>" is followed by a + b
+// bytes (an inline translation: SPIR-V, then res.json), returned in *payload (free it; a NUL after them); a reply
+// line without them is passed on as it is. 0 when the pipe broke, or the payload's sizes are out of bounds or it ends
+// short (the caller stops the child: what follows would be out of step).
+static int child_payload(Svc *v, const char *reply, uint8_t **payload, size_t *payload_n) {
+    unsigned long long a = 0, b = 0;
+    char key[65];
+    if (strncmp(reply, "ok ", 3) || sscanf(reply + 3, "%64s %llu %llu", key, &a, &b) != 3) return 1;
+    if (a % 4 || a > (16u << 20) || b > (4u << 20)) return 0;
+    size_t n = (size_t)(a + b);
+    uint8_t *buf = malloc(n + 1);
+    if (!buf) return 0;
+    size_t have = v->in_len < n ? v->in_len : n;
+    memcpy(buf, v->inbuf, have);
+    memmove(v->inbuf, v->inbuf + have, v->in_len - have);
+    v->in_len -= have;
+    while (have < n) {
+        long got = plat_child_read(v->child, buf + have, n - have);
+        if (got <= 0) return free(buf), 0;
+        have += (size_t)got;
+    }
+    buf[n] = 0;
+    *payload = buf, *payload_n = n;
+    return 1;
+}
+
+static int child_exchange_raw(Svc *v, const char *line, char *reply, size_t reply_size, uint8_t **payload,
+                              size_t *payload_n) {
     if (!v->child && !child_start(v)) return 0;
     plat_inc64(&n_requests);
     size_t n = strlen(line);
@@ -320,7 +347,7 @@ static int child_exchange_raw(Svc *v, const char *line, char *reply, size_t repl
             reply[keep] = 0;
             memmove(v->inbuf, nl + 1, v->in_len - len - 1);
             v->in_len -= len + 1;
-            return 1;
+            return payload ? child_payload(v, reply, payload, payload_n) : 1;
         }
         if (v->in_len == sizeof v->inbuf) v->in_len = 0;  // an overlong line: drop it, wait for its end
         long got = plat_child_read(v->child, v->inbuf + v->in_len, sizeof v->inbuf - v->in_len);
@@ -329,9 +356,10 @@ static int child_exchange_raw(Svc *v, const char *line, char *reply, size_t repl
     }
 }
 
-static int child_exchange(Svc *v, const char *line, char *reply, size_t reply_size) {
+static int child_exchange(Svc *v, const char *line, char *reply, size_t reply_size, uint8_t **payload,
+                          size_t *payload_n) {
     uint64_t p0 = perf_begin();   // XCX_TRACE=perf: render-thread time spent translating
-    int ok = child_exchange_raw(v, line, reply, reply_size);
+    int ok = child_exchange_raw(v, line, reply, reply_size, payload, payload_n);
     perf_end(PERF_XLATE, p0);
     return ok;
 }
@@ -417,11 +445,11 @@ static void svc_set_limit(int n) {
 
 // One request on a child; a dead child is restarted once. 0 when the translator is unavailable. The caller has given
 // up its virtual core (kern_core_away): the wait for a child and the translation are host time.
-static int svc_request(const char *line, char *reply, size_t reply_size) {
+static int svc_request(const char *line, char *reply, size_t reply_size, uint8_t **payload, size_t *payload_n) {
     Svc *v = svc_get(tl_private);
     int ok = 0;
     for (int attempt = 0; attempt < 2 && !ok; attempt++)
-        if (!(ok = child_exchange(v, line, reply, reply_size))) child_stop(v);
+        if (!(ok = child_exchange(v, line, reply, reply_size, payload, payload_n))) child_stop(v);
     svc_put(v);
     return ok;
 }
@@ -507,14 +535,14 @@ static int reflection_valid(const char *res, uint64_t size) {
 
 // Every instruction after the header has a word count and the last one ends at the module's end: a module with
 // zero-filled clusters fails.
-static int spirv_complete(const uint32_t *w, uint64_t n) {
-    uint64_t i = 5;
+static int spirv_complete(const uint32_t *w, uint64_t n) {   // whole instructions, the last one OpFunctionEnd (56):
+    uint64_t i = 5, last = 0;                                   // a file cut on an instruction boundary fails too
     while (i < n) {
         uint32_t len = w[i] >> 16;
         if (!len) return 0;
-        i += len;
+        last = i, i += len;
     }
-    return i == n;
+    return i == n && last && (w[last] & 0xffff) == 56;
 }
 
 // Maxwell's FMNMX returns the operand that is not a NaN when the other one is, and the games' shaders lean on it: the
@@ -547,22 +575,17 @@ static void spirv_nan_minmax(uint32_t *w, uint64_t n) {
 
 // Reads <key>.spv and <key>.res.json; NULL if either is missing or malformed (the caller translates again and
 // overwrites both). iid: the input id, NULL when the caller sets it.
-static GfxShader *disk_load(const uint8_t key[32], const uint8_t *iid) {
+// A shader from its SPIR-V and res.json text (both taken: kept, or freed when malformed; res NUL-terminated), its
+// reflection parsed; NULL when either is malformed. what names them in the log.
+static GfxShader *shader_make(const uint8_t key[32], const uint8_t *iid, uint8_t *spv, uint64_t spv_size, uint8_t *res,
+                              uint64_t res_size, const char *what) {
     static volatile int32_t n_bad;
-    char hex[65], p[PATH_CAP + 80];
-    key_hex(key, hex);
-    uint64_t spv_size = 0, res_size = 0;
-    snprintf(p, PATH_CAP + 80, "%s/%s.res.json", cache_dir, hex);
-    uint8_t *res = read_file(p, &res_size);
-    if (!res) return NULL;
     if (!reflection_valid((const char *)res, res_size)) {
         int32_t n = plat_inc32(&n_bad);
-        if (n <= 3 || !(n & (n - 1))) rt_log("gfx_shader: %s.res.json is malformed, translating again (%d so far)", hex, n);
-        free(res);
+        if (n <= 3 || !(n & (n - 1))) rt_log("gfx_shader: %s: res.json is malformed, translating again (%d so far)", what, n);
+        free(res), free(spv);
         return NULL;
     }
-    snprintf(p, PATH_CAP + 80, "%s/%s.spv", cache_dir, hex);
-    uint8_t *spv = read_file(p, &spv_size);
     uint32_t magic = 0;
     if (spv && spv_size >= 20) memcpy(&magic, spv, 4);
     if (!spv || spv_size % 4 || magic != 0x07230203 || !spirv_complete((const uint32_t *)spv, spv_size / 4)) {
@@ -570,6 +593,7 @@ static GfxShader *disk_load(const uint8_t key[32], const uint8_t *iid) {
         return NULL;
     }
     GfxShader *s = calloc(1, sizeof *s);
+    if (!s) return free(res), free(spv), NULL;
     memcpy(s->key, key, 32);
     if (iid) memcpy(s->iid, iid, 32);
     s->spirv = (uint32_t *)spv;
@@ -577,10 +601,27 @@ static GfxShader *disk_load(const uint8_t key[32], const uint8_t *iid) {
     s->reflection = (char *)res;
     s->reflection_size = res_size;
     reflect(s);
-    if (s->stage == GFX_STAGE_FS) {   // the in-memory copy; the cache keeps its own
+    return s;
+}
+
+static void shader_finish(GfxShader *s) {   // the in-memory copy's edits; the cache keeps the translator's SPIR-V
+    if (s->stage == GFX_STAGE_FS) {
         spirv_nan_minmax(s->spirv, s->words);
         vk_hdr_shader_swap(&s->spirv, &s->words);
     }
+}
+
+static GfxShader *disk_load(const uint8_t key[32], const uint8_t *iid) {
+    char hex[65], p[PATH_CAP + 80];
+    key_hex(key, hex);
+    uint64_t spv_size = 0, res_size = 0;
+    snprintf(p, PATH_CAP + 80, "%s/%s.res.json", cache_dir, hex);
+    uint8_t *res = read_file(p, &res_size);
+    if (!res) return NULL;
+    snprintf(p, PATH_CAP + 80, "%s/%s.spv", cache_dir, hex);
+    uint8_t *spv = read_file(p, &spv_size);
+    GfxShader *s = shader_make(key, iid, spv, spv_size, res, res_size, hex);
+    if (s) shader_finish(s);
     return s;
 }
 
@@ -1148,13 +1189,34 @@ static void build_key(const uint8_t code_hash[32], const GfxShaderAnswers *a, co
     rt_sha256(buf, (size_t)(p - buf), key);
 }
 
-static size_t build_request(char *o0, const char *hex, const char *stage, const char *code_path, const uint8_t *c1,
-                            uint32_t c1_len, const GfxShaderAnswers *a, const uint8_t *control) {
+static void base64(char **o, const uint8_t *p, size_t n) {
+    static const char t[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    char *w = *o;
+    for (size_t i = 0; i < n; i += 3) {
+        uint32_t v = (uint32_t)p[i] << 16 | (i + 1 < n ? (uint32_t)p[i + 1] << 8 : 0) | (i + 2 < n ? p[i + 2] : 0);
+        *w++ = t[v >> 18], *w++ = t[v >> 12 & 63];
+        *w++ = i + 1 < n ? t[v >> 6 & 63] : '=';
+        *w++ = i + 2 < n ? t[v & 63] : '=';
+    }
+    *o = w;
+}
+
+// The request line: code_path names the code file, or (NULL) the code goes inline (code[0..code_len), base64) and the
+// translator answers with the output in its reply instead of files (tools/xlate/Program.cs, child_payload).
+static size_t build_request(char *o0, const char *hex, const char *stage, const char *code_path, const uint8_t *code,
+                            size_t code_len, const uint8_t *c1, uint32_t c1_len, const GfxShaderAnswers *a,
+                            const uint8_t *control) {
     char *o = o0;
     o += sprintf(o, "{\"job\":{\"key\":\"");
     json_esc(&o, hex);
-    o += sprintf(o, "\",\"stage\":\"%s\",\"debug\":false,\"code\":\"", stage);
-    json_esc(&o, code_path);
+    o += sprintf(o, "\",\"stage\":\"%s\",\"debug\":false,", stage);
+    if (code_path) {
+        o += sprintf(o, "\"code\":\"");
+        json_esc(&o, code_path);
+    } else {
+        o += sprintf(o, "\"code_b64\":\"");
+        base64(&o, code, code_len);
+    }
     o += sprintf(o, "\",\"c1\":\"");
     for (uint32_t i = 0; i < c1_len; i++) o += sprintf(o, "%02x", c1[i]);
     o += sprintf(o, "\"");
@@ -1196,6 +1258,10 @@ static size_t build_request(char *o0, const char *hex, const char *stage, const 
     if (host_sbuf) o += sprintf(o, ",\"sbuf_align\":%u", host_sbuf);
     if (host_sg[si] != 32) o += sprintf(o, ",\"subgroup\":%u", host_sg[si]);
     if (host_gather) o += sprintf(o, ",\"gather_bias\":%u", host_gather);
+    if (!code_path) {
+        o += sprintf(o, "},\"reply\":\"inline\"}");
+        return (size_t)(o - o0);
+    }
     o += sprintf(o, "},\"out\":\"");
     json_esc(&o, cache_dir);
     o += sprintf(o, "\"}");
@@ -1208,7 +1274,7 @@ static size_t build_request(char *o0, const char *hex, const char *stage, const 
 int gfx_shader_raw_request(const char *line, char *reply, size_t reply_size) {
     int away = kern_core_away();
     Svc *v = svc_get(0);
-    int ok = child_exchange(v, line, reply, reply_size);
+    int ok = child_exchange(v, line, reply, reply_size, NULL, NULL);
     if (!ok) child_stop(v);
     svc_put(v);
     kern_core_back(&away);
@@ -1569,6 +1635,84 @@ static GfxShader *hand_back(GfxShader *s) {
     return s;
 }
 
+// The translator's inline mode: the code goes in the request line, the SPIR-V and res.json come back in the reply, and
+// the files are written once, under the cache key. The file mode (translate_one below) wrote the code to a file, had
+// the translator write both outputs under a provisional key, flushed and read them back and renamed them: six to
+// eight file creates, renames and deletes per shader, which the volume serves about one at a time. The .spv and
+// .res.json are written plainly (no temp file, no flush): a torn or zero-filled file after a crash fails shader_make's
+// checks on load and is translated again. *unsupported: the translator predates the inline mode (the file mode then
+// runs for the rest of the run; XCX_XLATE_INLINE=0 picks it from the start).
+static volatile int32_t inline_off = -1;
+
+static const GfxShader *translate_inline(const Req *r, int stage, const uint8_t *control, const uint8_t *code,
+                                         const GfxShaderAnswers *a, const char *hex, int *unsupported) {
+    if (inline_off < 0) plat_xchg32(&inline_off, !rt_knob("XLATE_INLINE", "1"));
+    if (inline_off) return *unsupported = 1, NULL;
+    uint64_t skip = stage == GFX_STAGE_CS ? 0 : CODE_SKIP;
+    size_t code_len = (size_t)(r->length - skip);
+    size_t cap = 2 * PATH_CAP * 6 + 2 * r->c1_len + code_len / 3 * 4 + 16 + 8192;
+    char *req = malloc(cap), reply[LINE_MAX_LEN];
+    if (!req) return fail("out of memory", hex);
+    build_request(req, hex, r->stage_name, NULL, code + skip, code_len, r->c1, r->c1_len, a, control);
+    uint8_t *pl = NULL;
+    size_t pn = 0;
+    int ok = svc_request(req, reply, sizeof reply, &pl, &pn);
+    static int keep = -1;   // XCX_XLATE_KEEP=1: a last-frame variant's request line as <key>.job (it holds the code)
+    if (keep < 0) keep = rt_knob("XLATE_KEEP", "0");
+    if (keep && a && a->mvprev) {
+        char job_path[PATH_CAP + 80];
+        snprintf(job_path, sizeof job_path, "%s/%s.job", cache_dir, hex);
+        write_file(job_path, req, strlen(req));
+    }
+    free(req);
+    if (!ok) return free(pl), fail("translator unavailable", hex);
+    if (strncmp(reply, "ok ", 3)) {
+        // A translator without the inline mode reads "out" (absent) as its output folder and fails on the null path.
+        if (strstr(reply, "ArgumentNullException") && strstr(reply, "path")) {
+            if (!plat_xchg32(&inline_off, 1))
+                rt_log("gfx_shader: the translator has no inline mode (an older xcx_xlate); shaders go through files");
+            return *unsupported = 1, NULL;
+        }
+        return free(pl), fail(reply, hex);
+    }
+    unsigned long long na = 0, nb = 0;
+    char rkey[65];
+    if (!pl || sscanf(reply + 3, "%64s %llu %llu", rkey, &na, &nb) != 3 || strcmp(rkey, hex) || na + nb != pn)
+        return free(pl), fail("translator reply out of step", hex);
+    uint8_t *spv = malloc(na ? (size_t)na : 1), *res = malloc((size_t)nb + 1);
+    if (!spv || !res) return free(spv), free(res), free(pl), fail("out of memory", hex);
+    memcpy(spv, pl, (size_t)na), memcpy(res, pl + na, (size_t)nb), res[nb] = 0;
+    free(pl);
+    GfxShader *s = shader_make(r->key, r->iid, spv, na, res, nb, hex);
+    if (!s) return fail("translator output malformed", hex);
+    UseMask m;
+    if (!r->final) {                                       // the cache key from the use mask the reflection names
+        uint8_t mk[32], miid[32];
+        m = use_of(s);
+        build_key(r->code_hash, a, &m, mk, miid);
+        memcpy(s->key, mk, 32), memcpy(s->iid, miid, 32);
+    }
+    char khex[65], p[PATH_CAP + 80];
+    key_hex(s->key, khex);
+    snprintf(p, sizeof p, "%s/%s.spv", cache_dir, khex);   // the .spv first: without its .res.json it is no hit
+    int wrote = write_file(p, s->spirv, (size_t)s->words * 4);
+    snprintf(p, sizeof p, "%s/%s.res.json", cache_dir, khex);
+    wrote = wrote && write_file(p, s->reflection, (size_t)s->reflection_size);
+    if (!wrote) {   // kept for this run; the next one translates it again
+        static volatile int32_t n_unwritten;
+        int32_t n = plat_inc32(&n_unwritten);
+        if (n <= 3 || !(n & (n - 1))) rt_log("gfx_shader: cannot write %s to the shader cache (%d so far)", khex, n);
+        mkdir_p(cache_dir);   // a cache folder deleted while the game runs: there again for the next one
+    }
+    if (!r->final) {
+        use_store(r->code_hash, &m);
+    }
+    shader_finish(s);
+    in_store(s->iid, stage, control, code, r, a);
+    plat_inc64(&n_xlated);
+    return hand_back(s);
+}
+
 static const GfxShader *translate_one(const Req *r, int stage, const uint8_t *control, const uint8_t *code,
                                       const GfxShaderAnswers *a) {
     const uint8_t *key = r->key;
@@ -1590,6 +1734,9 @@ static const GfxShader *translate_one(const Req *r, int stage, const uint8_t *co
     uint64_t skip = stage == GFX_STAGE_CS ? 0 : CODE_SKIP;
     char hex[65], code_path[PATH_CAP + 80], spv_path[PATH_CAP + 80], res_path[PATH_CAP + 80];
     key_hex(key, hex);
+    int unsupported = 0;
+    const GfxShader *in = translate_inline(r, stage, control, code, a, hex, &unsupported);
+    if (!unsupported) return in;
     mkdir_p(cache_dir);
     snprintf(code_path, PATH_CAP + 80, "%s/%s.code", cache_dir, hex);
     snprintf(spv_path, PATH_CAP + 80, "%s/%s.spv", cache_dir, hex);
@@ -1598,8 +1745,8 @@ static const GfxShader *translate_one(const Req *r, int stage, const uint8_t *co
     size_t cap = 2 * PATH_CAP * 6 + 2 * r->c1_len + 8192;
     char *req = malloc(cap), reply[LINE_MAX_LEN];
     if (!req) return plat_file_delete(code_path), fail("out of memory", hex);
-    build_request(req, hex, r->stage_name, code_path, r->c1, r->c1_len, a, control);
-    int ok = svc_request(req, reply, sizeof reply);
+    build_request(req, hex, r->stage_name, code_path, NULL, 0, r->c1, r->c1_len, a, control);
+    int ok = svc_request(req, reply, sizeof reply, NULL, NULL);
     // XCX_XLATE_KEEP=1: a last-frame variant's job stays as <key>.job (one request line) with its code, to run the
     // translator on by hand (totk_xlate --serve < <key>.job)
     static int keep = -1;
