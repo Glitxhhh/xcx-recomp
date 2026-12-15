@@ -1289,11 +1289,13 @@ static void draw_barrier_prepare(VkExec *ex, const GfxShader *vs, const GfxShade
     static uint32_t last_pass;                // pass_serial of the last draw
     static const GfxShader *last_vs, *last_fs;
     static int last_grass;
+    int grass = (draw_flags_now & DRAW_GRASS) != 0;
+    vk_exec_frame.grass_draws += (uint64_t)grass;   // counted with the barrier off too (XCX_TRACE=gfx)
     int mode = draw_barrier_on();
     if (!mode || !ex->in_pass) return;
-    int grass = (draw_flags_now & DRAW_GRASS) != 0;
     if (last_pass == ex->pass_serial && ex->pass_ncolor >= DRAW_BARRIER_TARGETS && (vs != last_vs || fs != last_fs) &&
         (mode == 2 || grass || last_grass)) {
+        vk_exec_frame.draw_splits++;
         vk_exec_pass_end(ex);
         vk_exec_pass_begin(ex);
     }
