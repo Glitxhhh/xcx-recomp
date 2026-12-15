@@ -18,6 +18,9 @@ A Tyrant's or a boss's entry is complete after one defeat. A field that is still
 
 The game has counted defeats for every entry all along, so an existing save starts from what it has earned.
 
+![An Enemy Index entry after one defeat: EXP and max HP are shown, time, weather, materials and the other stats are ???.](images/enemy-index-stages.webp)
+*An ordinary enemy's entry after one defeat, both pages*
+
 ## The mod
 
 A mod switches it on in its `mod.json`:
