@@ -209,6 +209,13 @@ int main(void) {
     // so is putting it back
     put("romfs-enabled.txt", "b\na\n");
     game_reads();
+    {   // the mods the game started with stay those of the first table read; the loaded ones follow the list
+        char ids[ROMFS_MODS_MAX][65];
+        verify(romfs_mods_started(ids, ROMFS_MODS_MAX) == 2 && !strcmp(ids[0], "a") && !strcmp(ids[1], "b"),
+               "the started mods are the start-up's, in its order");
+        verify(romfs_mods_enabled(ids, ROMFS_MODS_MAX) == 2 && !strcmp(ids[0], "b"), "while the loaded ones moved");
+        verify(romfs_mods_started(ids, 1) == 1 && !strcmp(ids[0], "a"), "and a cap of one gives the top one");
+    }
     verify(romfs_mods_tables_changed() == 1, "another order is a change, seen without the Mods tab");
     put("romfs-enabled.txt", "a\nb\n");
     game_reads();
@@ -603,6 +610,11 @@ int main(void) {
     game_reads();
     verify(romfs_mods_generation() == before_mount, "with the list unchanged, nothing is looked at again");
 
+    {
+        char ids[ROMFS_MODS_MAX][65];
+        verify(romfs_mods_started(ids, ROMFS_MODS_MAX) == 2 && !strcmp(ids[0], "a") && !strcmp(ids[1], "b"),
+               "after every change since, the started mods are still the start-up's");
+    }
     if (!failures) printf("ok %d\n", checks);
     return failures;
 }

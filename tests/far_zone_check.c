@@ -1,7 +1,8 @@
 // Command-line driver for runtime/far_zone.c, for tests/far_zone_test.py: the real file with the rest of the runtime
 // stubbed out.
-//   far_zone_check X,Z...   asks the world raster's lookup (main+0x18108c, a 2000 x 2000 raster) about each point and
-//                           prints "X,Z region N" (the chart answered) or "X,Z game" (left to the game), then "built 0|1"
+//   far_zone_check X,Z...   asks the world raster's lookup (main+0x18108c, a 2000 x 2000 raster) about each point
+//                           and prints "X,Z region N" (the chart answered) or "X,Z game" (left to the game), then
+//                           "built 0|1"
 // The environment says what the stubs answer:
 //   XCX_MOD_DIR      the mods folder (romfs_mods_dir)
 //   XCX_TEST_MODS    the mods the game loaded, highest priority first, joined by ',' (romfs_mods_started)

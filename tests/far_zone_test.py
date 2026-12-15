@@ -173,8 +173,9 @@ class FarZone(unittest.TestCase):
             subprocess.run(['cmd', '/c', 'mklink', '/J', str(link), str(elsewhere)], check=True, capture_output=True)
         else:
             os.symlink(elsewhere, link, target_is_directory=True)
-        a, _, _ = self.ask(['m'], '30005,-95')
+        a, log, _ = self.ask(['m'], '30005,-95')
         self.assertIsNone(a['30005,-95'])
+        self.has(log, 'chart ready, 0 of 5000 cell(s) painted')   # the chart was read; only the link was passed over
 
     def test_romfs_folder_in_another_case(self):
         # <mod>/romfs is opened by that name, as the romfs walk and strict mode open it: on a file system that tells

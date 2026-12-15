@@ -100,6 +100,7 @@ static char order[MOD_CAP][65];            // the enabled mods with a romfs fold
 static int norder;
 static char start_order[MOD_CAP][65];      // order as it was when the game read its first data table (start_list)
 static int nstart_order = -1;              // -1 until then
+_Static_assert(MOD_CAP <= ROMFS_MODS_MAX, "romfs_mods_started gives every loaded mod");
 static uint8_t order_head[MOD_CAP];        // per mod of order: a facial hair head mod on a build without its hooks
 static int any_head;                       // one of them is
 static size_t npatches;                    // file patches (<path>.xpatch) in the map: none, no patch lookup per open
@@ -1344,7 +1345,7 @@ static int read_enabled(char (*ids)[65], int cap, int loaded) {
 int romfs_mods_started(char (*ids)[65], int cap) {
     if (!mods_root()) return 0;
     plat_mutex_lock_shared(&lock);
-    const char (*from)[65] = nstart_order >= 0 ? start_order : order;
+    char (*from)[65] = nstart_order >= 0 ? start_order : order;
     int n = nstart_order >= 0 ? nstart_order : norder;
     if (n > cap) n = cap;
     memcpy(ids, from, (size_t)n * sizeof *ids);
