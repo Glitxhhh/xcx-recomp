@@ -878,16 +878,18 @@ static float ui_shift(uint64_t node, float lo, float hi, float k) {
 }
 
 // Elements of a menu's own list have no node, so ui_shift leaves them at their narrowed 16:9 place. A pane among them
-// that the game lays against a canvas edge is framed by a wide unturned shade ending exactly on that edge: the light
-// border of the pause menu's character pane (lower right, #166), the gradient behind the map's survey rates. Such a
-// shade (side -1 or 1 from ui_fit) and the list's elements that lie inside it move to that screen edge together, as a
-// node's would; the pane's boxes are drawn before its border, so they go by the shade's rect from the frame before, or
-// are moved once the shade comes later in their recording (ui_edge_pane). A shade over a layer that scrolls past the
-// canvas (the map's tiles, the Affinity Chart's portraits: an element of the list lay wholly off the canvas in this
-// frame or the last) instead keeps its inner end and reaches out to the screen edge (UI_PANE_STRETCH), as moving it
-// would also move the tiles under it. There only a shade in a corner of the canvas counts (the survey-rate gradient
-// ends on the top edge too): zoomed in, the map's tiles are over half the clip width wide, and a column of them landing
-// on a side edge while the map scrolls was smeared out to the screen edge for that frame (#90).
+// that the game lays against a canvas edge is framed by a wide unturned shade in a corner of the canvas, ending exactly
+// on that edge and on the top or bottom one: the light border of the pause menu's character pane (lower right, #166),
+// the gradient behind the map's survey rates. A wide piece that only reaches a side edge is no such shade: the cursor
+// box and the info panel of the Soul Voices page run 0.02 past the canvas, and the rows beside the cursor went to the
+// left screen edge with the box, the chart and the panel to the right one (#522). A corner shade (side -1 or 1 from
+// ui_fit) and the list's elements that lie inside it move to that screen edge together, as a node's would; the pane's
+// boxes are drawn before its border, so they go by the shade's rect from the frame before, or are moved once the shade
+// comes later in their recording (ui_edge_pane). A shade over a layer that scrolls past the canvas (the map's tiles,
+// the Affinity Chart's portraits: an element of the list lay wholly off the canvas in this frame or the last) instead
+// keeps its inner end and reaches out to the screen edge (UI_PANE_STRETCH), as moving it would also move the tiles
+// under it. There too only a corner shade counts: zoomed in, the map's tiles are over half the clip width wide, and a
+// column of them landing on a side edge while the map scrolls was smeared out to the screen edge for that frame (#90).
 // Returns the side to move an element to.
 #define UI_PANE_STRETCH 2
 #define UI_PANE_MAX 4
@@ -936,9 +938,9 @@ static int ui_edge_pane(const Cpu *c, float lo, float hi, float ylo, float yhi, 
         memset(&rec.panes, 0, sizeof rec.panes);
     }
     if (hi < -1 || lo > 1) cur.off = 1;
+    if (shade && fabsf(yhi - 1) >= UI_EDGE_EXACT && fabsf(ylo + 1) >= UI_EDGE_EXACT) shade = 0;   // not in a corner
     if (shade) {
-        int corner = fabsf(yhi - 1) < UI_EDGE_EXACT || fabsf(ylo + 1) < UI_EDGE_EXACT;
-        if (cur.off || last.off) return exact && corner ? UI_PANE_STRETCH : 0;
+        if (cur.off || last.off) return exact ? UI_PANE_STRETCH : 0;
         if (cur.n < UI_PANE_MAX) {
             int i = cur.n++;
             cur.lo[i] = lo, cur.hi[i] = hi, cur.ylo[i] = ylo, cur.yhi[i] = yhi, cur.side[i] = shade;
@@ -1133,11 +1135,12 @@ static void ui_fit(const Cpu *c, int st, uint64_t addr, uint64_t size) {
         if (corner == UI_CORNER_SHADE) return;
         if (corner) shift = corner < 0 ? k - 1 : 1 - k;
     }
-    // An unturned element of a menu's own list (no node, so no shift) that ends on a canvas edge without reaching past the
-    // centre is a pane's shade (ui_edge_pane): it and its pane move to that screen edge, or over a scrolling layer such as
-    // the map the shade keeps its inner end and reaches out to the screen edge. Only a wide one counts: the map's tiles
-    // (0.27 of the canvas width in clip space), segment outlines, icons and world markers sit on such lists and end on a
-    // canvas edge whenever they are scrolled there, and stretching one smeared it over its neighbours (#90, #91).
+    // An unturned element of a menu's own list (no node, so no shift) that ends on a canvas edge without reaching past
+    // the centre, and on the top or bottom edge, is a pane's shade (ui_edge_pane): it and its pane move to that screen
+    // edge, or over a scrolling layer such as the map the shade keeps its inner end and reaches out to the screen edge.
+    // Only a wide one counts: the map's tiles (0.27 of the canvas width in clip space), segment outlines, icons and
+    // world markers sit on such lists and end on a canvas edge whenever they are scrolled there, and stretching one
+    // smeared it over its neighbours (#90, #91).
     int right = fabsf(hi - 1) < UI_EDGE_EXACT && lo >= -UI_EDGE_EXACT, left = fabsf(lo + 1) < UI_EDGE_EXACT && hi <= UI_EDGE_EXACT;
     if (!nd || (ui_list_item && shift == 0)) {
         float y0 = f[7], y1 = f[7] + f[5];
