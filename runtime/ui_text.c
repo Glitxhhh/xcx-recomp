@@ -338,6 +338,8 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_MENU_HDR_GAMMA_22] = "2.2 gamma",
     [UI_MENU_HDR_GAMMA_SRGB] = "sRGB",
 
+    [UI_MENU_FRAME_QUEUE] = "Frame queue",
+    [UI_MENU_FRAME_QUEUE_DESC] = "Let the game start the next frame sooner. This can smooth frame pacing at the limit but may add up to one frame of input lag. Takes effect immediately.",
     [UI_MENU_FPS_LIMIT] = "Frame rate limit",
     [UI_MENU_FPS_LIMIT_DESC] = "The most frames per second the game draws; the game's clock follows it. Above 60 is "
                                "experimental.",
@@ -521,6 +523,8 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_MENU_ASYNC_PREEMPT] = "Virtual core preemption",
     [UI_MENU_ASYNC_PREEMPT_DESC] = "Lets a game thread interrupt another one on the same virtual core.",
     [UI_MENU_PREEMPT_OFF] = "Off", [UI_MENU_PREEMPT_ON] = "On", [UI_MENU_PREEMPT_INHERIT] = "Inheritance only",
+    [UI_MENU_LOW_MEMORY] = "Low memory",
+    [UI_MENU_LOW_MEMORY_DESC] = "Use less memory with smaller graphics buffers and fewer shader workers. This may cause more stutter and longer load times.",
     [UI_MENU_REPLAY_ASYNC] = "GPU frame prep on its own thread",
     [UI_MENU_REPLAY_ASYNC_DESC] = "Prepares frames for the GPU on a separate thread instead of the game thread. Adds up to one frame of latency.",
     [UI_MENU_VK_RECORDER] = "Recorder thread",
@@ -976,6 +980,8 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MENU_HDR_GAMMA_22] = "Гамма 2.2",
     [UI_MENU_HDR_GAMMA_SRGB] = "sRGB",
 
+    [UI_MENU_FRAME_QUEUE] = "Очередь кадров",
+    [UI_MENU_FRAME_QUEUE_DESC] = "Начинать следующий кадр раньше. При ограничении частоты вывод может стать плавнее, но дополнительная задержка ввода может составить до одного кадра. Действует сразу.",
     [UI_MENU_FPS_LIMIT] = "Ограничение частоты кадров",
     [UI_MENU_FPS_LIMIT_DESC] = "Наибольшее число кадров в секунду; часы игры идут по нему. Выше 60 — экспериментальный "
                                "режим.",
@@ -1157,6 +1163,8 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MENU_ASYNC_PREEMPT] = "Вытеснение на виртуальных ядрах",
     [UI_MENU_ASYNC_PREEMPT_DESC] = "Позволяет потоку игры прервать другой поток на том же виртуальном ядре.",
     [UI_MENU_PREEMPT_OFF] = "Выкл.", [UI_MENU_PREEMPT_ON] = "Вкл.", [UI_MENU_PREEMPT_INHERIT] = "Только наследование",
+    [UI_MENU_LOW_MEMORY] = "Экономия памяти",
+    [UI_MENU_LOW_MEMORY_DESC] = "Снижает расход памяти за счёт меньших графических буферов и числа потоков шейдеров. Возможны более частые рывки и долгая загрузка.",
     [UI_MENU_REPLAY_ASYNC] = "Подготовка кадра для GPU в отдельном потоке",
     [UI_MENU_REPLAY_ASYNC_DESC] = "Кадр для GPU готовится в отдельном потоке, а не в потоке игры. Добавляет до одного кадра задержки.",
     [UI_MENU_VK_RECORDER] = "Поток записи команд",
@@ -1456,6 +1464,8 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_HDR_GAMMA_DESC] = "游戏的 SDR 颜色转换为亮度的方式。2.2 伽马与 SDR 显示器的显示一致；sRGB 会提亮暗部，画面显得发灰。",
     [UI_MENU_HDR_GAMMA_22] = "2.2 伽马",
     [UI_MENU_HDR_GAMMA_SRGB] = "sRGB",
+    [UI_MENU_FRAME_QUEUE] = "帧队列",
+    [UI_MENU_FRAME_QUEUE_DESC] = "提前开始下一帧。限制帧率时画面可能更流畅，但输入延迟最多可能增加一帧。立即生效。",
     [UI_MENU_FPS_LIMIT] = "帧率上限",
     [UI_MENU_FPS_LIMIT_DESC] = "游戏每秒最多绘制的帧数，游戏时钟也随它变化。高于 60 为实验性。",
     [UI_MENU_FPS_30] = "30 FPS",
@@ -1693,6 +1703,8 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_PREEMPT_OFF] = "关",
     [UI_MENU_PREEMPT_ON] = "开",
     [UI_MENU_PREEMPT_INHERIT] = "仅继承",
+    [UI_MENU_LOW_MEMORY] = "低内存模式",
+    [UI_MENU_LOW_MEMORY_DESC] = "缩小图形缓冲区并减少着色器线程以节省内存。可能会增加卡顿并延长加载时间。",
     [UI_MENU_REPLAY_ASYNC] = "GPU 帧准备独立线程",
     [UI_MENU_REPLAY_ASYNC_DESC] = "由独立线程而非游戏线程为 GPU 准备帧。最多增加一帧延迟。",
     [UI_MENU_VK_RECORDER] = "命令录制线程",
