@@ -621,7 +621,7 @@ int main(void) {
         verify(n == 2 && m[0].manifest && ends(m[0].manifest, "/Chart.JSON") && !m[1].manifest,
                "the manifest in any letter case, and none for a mod without one");
         verify(n == 2 && m[0].npaint == 2 && ends(m[0].paint[0], "/a.json") && ends(m[0].paint[1], "/B.json") &&
-                   m[1].npaint == 1 && ends(m[1].paint[0], "/a.json"),
+                   m[1].npaint == 1 && strstr(m[1].paint[0], "/b/romfs/") && ends(m[1].paint[0], "/a.json"),
                "the paint files directly in the folder, in key order, each mod's own copy");
         romfs_mods_chart_free(m, n > 0 ? n : 0);
         n = romfs_mods_chart(m, 1);

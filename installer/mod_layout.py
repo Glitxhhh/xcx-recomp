@@ -123,8 +123,8 @@ class Plan:
 
     @property
     def new_files(self):
-        """The added files that are not JSON tables, placement records, map pieces, region paint files or a chart,
-        and the patches of placement files the package also has records for (a file patch among them is one the game never
+        """The added files that are not JSON tables, placement records, map pieces, region paint files or a chart, and
+        the patches of placement files the package also has records for (a file patch among them is one the game never
         uses)."""
         added = [g for g in self.added if not is_table_json(g) and not is_placement_json(g) and not is_map_piece(g)
                  and not is_paint_file(g) and not is_chart_file(g)]

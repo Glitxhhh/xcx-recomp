@@ -196,6 +196,18 @@ class FarZone(unittest.TestCase):
         self.assertEqual(a, {'30005,-95': 30, '30015,-95': None})
         self.has(log, 'left out: m: paint files past its first 256')
 
+    def test_unreadable_files_do_not_count_toward_256(self):
+        # as on the world raster: files that can't be read are left out first, then the first 256 read are used, so
+        # the 257th file paints when one before it is empty (read_paint reads it, or it would not be named here)
+        runs = {'p%03d' % k: [run(0, 0, 1, 30)] for k in range(256)}
+        runs['p256'] = [run(0, 1, 1, 31)]
+        self.mod('m', CHART, runs)
+        (self.mods / 'm/romfs/zone/chart/p000.json').write_bytes(b'')
+        a, log, _ = self.ask(['m'], '30005,-95', '30015,-95')
+        self.assertEqual(a, {'30005,-95': 30, '30015,-95': 31})
+        self.has(log, 'left out: m: paint file p000.json: it can\'t be read')
+        self.assertFalse(any('past its first 256' in x for x in log))
+
     def test_lower_mod_with_another_chart(self):
         self.mod('top', CHART, {'a': [run(0, 0, 1, 30)]})
         self.mod('other', dict(CHART, origin=[-31000, -100]), {'a': [run(0, 1, 1, 50)]})

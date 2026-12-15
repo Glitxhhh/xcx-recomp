@@ -1514,6 +1514,7 @@ int romfs_mods_list_changed(void) {
     return changed;
 }
 
+_Static_assert(MOD_CAP <= ROMFS_MODS_MAX, "romfs_mods_chart gives every loaded mod");
 int romfs_mods_chart(RomfsChartMod *out, int cap) {
     if (!mods_root()) return 0;
     maybe_reload();

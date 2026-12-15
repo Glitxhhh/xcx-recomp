@@ -146,9 +146,10 @@ places farther out gets its regions from a chart: a second map of its own placem
 - A cell no paint file sets (region 0) answers as before: the world map's edge cell. So does a cell painted with a
   region this boot did not set up (a far region needs its `SEG_TerminalZone<id>` at start-up, [regions.md](regions.md)).
   Inside the world map the chart is never asked.
-- The chart is built once a boot, while the world loads, from the mods the game started with (their files as they are
-  then). Its regions are those the game started with, so with the mods list changed since start-up there is no chart
-  until the next start, with a line. A 2080 x 2080 chart with 1.4 M cells painted from one file took 4 to 12 ms.
+- The chart is built once a boot, while the world loads, from the mods loaded then and their files as they are then,
+  while the mods list is the one the game started with. Its regions are those the game started with, so with the list
+  changed since start-up there is no chart until the next start, with a line. A 2080 x 2080 chart with 1.4 M cells
+  painted from one file took 4 to 12 ms.
 - Lines start `far zone:` in `xcx.log` (the chart's lines are not in the Mods tab): the chart in use, what each mod
   painted and what was left out, the build's time, and each region a lookup finds (once as answered, and once more
   if a lookup before the world load found it not set up yet).

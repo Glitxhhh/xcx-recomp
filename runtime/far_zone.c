@@ -75,35 +75,41 @@ static int manifest(const RomfsChartMod *m, double o[2], uint32_t *cell, uint32_
     return ok ? 1 : -1;
 }
 
-// A mod's paint files, as bdat_raster_layers takes them: the first BDAT_RASTER_PAINT_MAX in key order are read (the
-// rest are left out with the world raster's line); one that can't be read is left out alone, with a line. 0 out of
-// memory.
+// A mod's paint files, as bdat_raster_layers takes them and as the world raster's are read: in key order, one that
+// can't be read left out alone with a line, until BDAT_RASTER_PAINT_MAX are read (the rest left out with the world
+// raster's line). 0 out of memory.
 static int read_paint(const RomfsChartMod *m, BdatJson **out, int *n) {
-    int want = m->npaint < BDAT_RASTER_PAINT_MAX ? m->npaint : BDAT_RASTER_PAINT_MAX;
     char line[600];
     *out = NULL, *n = 0;
-    if (m->npaint > want) {
-        snprintf(line, sizeof line, "left out: %s: paint files past its first %d", m->id, BDAT_RASTER_PAINT_MAX);
-        say(line);
-    }
-    if (!want) return 1;
-    BdatJson *v = calloc((size_t)want, sizeof *v);
+    if (!m->npaint) return 1;
+    BdatJson *v = calloc(BDAT_RASTER_PAINT_MAX, sizeof *v);
     if (!v) return 0;
-    for (int k = 0; k < want; k++) {
+    for (int k = 0; k < m->npaint; k++) {
+        if (*n == BDAT_RASTER_PAINT_MAX) {
+            snprintf(line, sizeof line, "left out: %s: paint files past its first %d", m->id, BDAT_RASTER_PAINT_MAX);
+            say(line);
+            break;
+        }
         const char *path = m->paint[k], *slash = strrchr(path, '/'), *name = slash ? slash + 1 : path;
         size_t len = strlen(name);
         int64_t fs = plat_file_size(path);
         uint64_t got = 0;
-        uint8_t *data = fs >= 0 && (uint64_t)fs <= BDAT_PAINT_MAX ? plat_file_read(path, &got) : NULL;
-        char *stem = data && len > 5 ? malloc(len - 4) : NULL;
-        if (!stem) {
-            if (fs > (int64_t)BDAT_PAINT_MAX)
-                snprintf(line, sizeof line, "left out: %s: paint file %s: it is bigger than %u MiB", m->id, name,
-                         (unsigned)(BDAT_PAINT_MAX >> 20));
-            else snprintf(line, sizeof line, "left out: %s: paint file %s: it can't be read", m->id, name);
+        uint8_t *data = len > 5 && fs >= 0 && (uint64_t)fs <= BDAT_PAINT_MAX ? plat_file_read(path, &got) : NULL;
+        if (!data) {
+            char why[40];
+            if (len <= 5) snprintf(why, sizeof why, "it has no name");
+            else if (fs > (int64_t)BDAT_PAINT_MAX)
+                snprintf(why, sizeof why, "it is bigger than %u MiB", BDAT_PAINT_MAX >> 20);
+            else snprintf(why, sizeof why, "it can't be read");
+            snprintf(line, sizeof line, "left out: %s: paint file %s: %s", m->id, name, why);
             say(line);
-            free(data);
             continue;
+        }
+        char *stem = malloc(len - 4);
+        if (!stem) {
+            free(data);
+            *out = v;
+            return 0;
         }
         memcpy(stem, name, len - 5);
         stem[len - 5] = 0;
@@ -174,8 +180,9 @@ static Chart *build(void) {
         }
         BdatJson *v;
         int nv;
-        if (!read_paint(&mods[i], &v, &nv)) oom = 1;
-        else in[i].json = v, in[i].njson = nv, in[i].ids = mod_ids_of(mods[i].id, &in[i].nids);
+        if (!read_paint(&mods[i], &v, &nv)) oom = 1;   // in[i] takes what was read, freed below
+        in[i].json = v, in[i].njson = nv;
+        if (!oom) in[i].ids = mod_ids_of(mods[i].id, &in[i].nids);
     }
     int used = oom ? -1 : bdat_raster_layers(c->cells, c->w, c->h, NULL, in, n, bdat_raster_names_from_ids, in,
                                              "chart", note, NULL);
