@@ -149,7 +149,7 @@ places farther out gets its regions from a chart: a second map of its own placem
 - The chart is built once a boot, while the world loads, from the mods loaded then and their files as they are then,
   while the mods list is the one the game started with. Its regions are those the game started with, so with the list
   changed since start-up there is no chart until the next start, with a line. A 2080 x 2080 chart with 1.4 M cells
-  painted from one file took 4 to 12 ms.
+  painted from one file took about 8 ms.
 - Lines start `far zone:` in `xcx.log` (the chart's lines are not in the Mods tab): the chart in use, what each mod
   painted and what was left out, the build's time, and each region a lookup finds (once as answered, and once more
   if a lookup before the world load found it not set up yet).
