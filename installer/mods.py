@@ -536,11 +536,28 @@ def installed(dest, notes=None):
             continue
         rec = dict(record.get(folder.name, {}), **read_info(folder))   # library.ini is the newer word
         row = {'id': folder.name, 'kind': kind, 'version': rec.get('version', ''),
-               'name': rec.get('name') or folder.name, 'enabled': folder.name in on.get(kind, ())}
+               'name': rec.get('name') or folder.name, 'enabled': folder.name in on.get(kind, ()),
+               'builtin': rec.get('builtin') == '1', 'descriptions': local_descriptions(rec)}
         if kind == 'romfs':
             row['needs'] = needs_of(folder, caps)
         out.append(row)
     return out
+
+
+def local_descriptions(info):
+    """A mod's own description from its library.ini, by language ({'en': .., 'ru': ..}; only the ones it has):
+    description, description.ru, description.zh-Hans. Built-in mods carry them; the library's text wins otherwise."""
+    out = {}
+    for lang, key in (('en', 'description'), ('ru', 'description.ru'), ('zh-Hans', 'description.zh-Hans')):
+        if info.get(key):
+            out[lang] = info[key]
+    return out
+
+
+def is_builtin(dest, mid):
+    """A mod that comes with the build (library.ini builtin = 1, runtime/builtin_mods.c): it can't be downloaded again,
+    so it can be turned off but not removed."""
+    return bool(valid_id(mid) and read_info(mods_dir(dest) / mid).get('builtin') == '1')
 
 
 def needs_of(folder, caps):
@@ -977,6 +994,8 @@ def remove(dest, mid):
     root = mods_dir(dest)
     if not valid_id(mid) or not (root / mid).is_dir():
         raise ModError('mods.not_installed', id=mid)
+    if is_builtin(dest, mid):
+        raise ModError('mods.builtin', mod=mid)
     kind = kind_of(root, mid)
     if kind:
         set_enabled(dest, mid, False)
@@ -1008,7 +1027,9 @@ def status(dest, index, notes=None):
             row['needs'] = rows[0]['needs'] if rows else None
         out.append(row)
     for m in have.values():
-        out.append(dict(m, installed=True, update=False, description='', author='', homepage='', notes=''))
+        own = m.get('descriptions', {})   # a built-in's (or a hand-installed mod's) own text
+        out.append(dict(m, installed=True, update=False, description=own.get('en', ''), author='', homepage='',
+                        notes=''))
     return out
 
 

@@ -248,6 +248,8 @@
  "mods.pick": "Выберите мод, чтобы увидеть описание.",
  "mods.by": "Автор: {author}",
  "mods.lua_restart": "Lua-моды действуют после следующего запуска игры.",
+"mods.builtin_note": "Входит в XCX Recomp: его можно выключить, но не удалить (скачать его заново нельзя).",
+"mods.builtin": "{mod} входит в XCX Recomp: его можно выключить, но не удалить.",
  "mods.loading": "Чтение библиотеки модов...",
  "mods.installing": "Установка {name}...",
  "mods.downloading": "Загрузка: {done} из {total} МБ",
