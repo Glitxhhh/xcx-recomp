@@ -18,6 +18,7 @@ typedef struct {
     char name[96];
     uint32_t count, sold, credits;          // copies taken, of them sold, credits for those
     int rarity, key;                        // 1-5; a key item
+    int icon;                               // its cell in the game's item icon sheet
     uint32_t ms;                            // its time in focus (more for a key item or an Intergalactic)
 } RtSpoilsLine;
 int rt_spoils_list_live(void);

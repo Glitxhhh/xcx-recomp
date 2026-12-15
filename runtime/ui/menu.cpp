@@ -281,8 +281,11 @@ static void make_context(void) {
     g_ctx_ok = 1;
 }
 
+static VkDevice g_vk_dev;
+
 static void vk_down(void) {
     if (!g_vk_ok) return;
+    spoils_panel_down(g_vk_dev);
     ImGui_ImplVulkan_Shutdown();
     g_vk_ok = 0;
     g_font_scale = 0;
@@ -314,6 +317,8 @@ static int vk_up(const MenuTarget *t) {
     ii.PipelineRenderingCreateInfo.pColorAttachmentFormats = &g_vk_fmt;
     if (!ImGui_ImplVulkan_Init(&ii)) return 0;
     g_vk_ok = 1;
+    g_vk_dev = t->device;
+    spoils_panel_up(t->phys, t->device, t->queue, t->queue_family);   // the Battle spoils panel's item icons
     return 1;
 }
 
@@ -392,7 +397,7 @@ static int fonts_up(float scale) {
             fa->AddFontFromMemoryTTF(zdata, (int)zsize, 26.0f * scale, &zc, zr.Data);
         }
     }
-    spoils_panel_font(fa, 26.0f * scale, roboto_ttf, (int)sizeof roboto_ttf);
+    spoils_panel_font(fa, 26.0f * scale, roboto_ttf, (int)sizeof roboto_ttf, kRanges);
     vk_queue_lock();   // the upload submits on the queue and waits for it
     int ok = ImGui_ImplVulkan_CreateFontsTexture();
     vk_queue_unlock();
