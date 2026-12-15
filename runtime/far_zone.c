@@ -107,7 +107,7 @@ static int read_paint(const RomfsChartMod *m, BdatJson **out, int *n) {
         }
         memcpy(stem, name, len - 5);
         stem[len - 5] = 0;
-        v[(*n)++] = (BdatJson){stem, data, (size_t)got};
+        v[(*n)++] = (BdatJson){.stem = stem, .data = data, .size = (size_t)got};
     }
     *out = v;
     return 1;
