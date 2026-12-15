@@ -573,6 +573,20 @@ static void test_exit(void) {
     plat_mutex_unlock(&g.lock);
     CHECK(until(not_live) && other0_told(), "and the leave it asked for still comes when the lock is free");
     others_free();
+
+    // the exit interrupts the waiting thread while that holds its own lock (SIGHUP on Linux): asking takes no lock,
+    // so it is bounded here too
+    room_with_member();
+    plat_mutex_lock(&exit_lock);
+    t0 = plat_now_ms();
+    coop_addon_exit();
+    took = plat_now_ms() - t0;
+    CHECK(took >= EXIT_WAIT_MS && took < EXIT_WAIT_MS + 2000 && !not_live(), "asking takes no lock (%u ms)",
+          (unsigned)took);
+    plat_mutex_unlock(&exit_lock);
+    coop_addon_exit();
+    CHECK(not_live() && other0_told(), "and with the lock free the room is left and the member told");
+    others_free();
 }
 
 // `coop_addon_check exit <code>`: the game ends through plat_exit with a room up. The hook is main.c's, without the

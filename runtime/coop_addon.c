@@ -42,7 +42,9 @@ static struct {
 
 // The leave at the game's end (coop_addon_exit). Not in `g`: the thread serves every room of the process.
 enum { EXIT_WAIT_MS = 500 };    // a leave takes the transport's two threads one receive wait each, about 20 ms
-static PlatEvent exit_asked;    // auto-reset
+static atomic_int exit_asked;   // set with no lock held: the asker can be a signal handler on the waiting thread
+static PlatMutex exit_lock;     // the waiting thread's own, for exit_wake; nobody else takes it
+static PlatCond exit_wake;
 static int exit_ready;          // the thread runs; written under the lock, before `live` goes up
 
 // The transport's periods. Zero means the transport's own defaults; the test shortens them.
@@ -139,7 +141,9 @@ static void on_peer(void *context, const CoopPeer *peer, int joined, unsigned re
 static void exit_main(void *unused) {
     (void)unused;
     for (;;) {
-        plat_event_wait(&exit_asked);
+        plat_mutex_lock(&exit_lock);
+        while (!atomic_exchange(&exit_asked, 0)) plat_cond_wait(&exit_wake, &exit_lock);
+        plat_mutex_unlock(&exit_lock);
         coop_addon_close();
     }
 }
@@ -162,7 +166,6 @@ static int begin(int create, unsigned port, unsigned wait) {
     g.leaving = 0;
     g.port = coop_session_port(g.session);
     if (!exit_ready) {
-        plat_event_init(&exit_asked, 0, 0);
         exit_ready = plat_thread_spawn(exit_main, NULL, "coop exit", PLAT_STACK_MIN);
         if (!exit_ready) rt_log("coop: no thread for the leave at the game's end: the others would see a lost game");
     }
@@ -313,8 +316,13 @@ void coop_addon_close(void) {
 // the lock or from one of the transport's threads, which a leave waits for, and on Linux SIGHUP interrupts a thread
 // anywhere, the allocator included. So nothing is locked, allocated or logged here: the waiting thread leaves the
 // room, and this one only watches `live`, which falls after the others were told. Bounded, whatever that thread meets.
+// A PlatEvent would not do: setting one takes its lock, which the interrupted thread may hold. Without that lock a
+// signal can fall between the waiting thread's look at `exit_asked` and its sleep, and be lost; so it is repeated.
 void coop_addon_exit(void) {
     if (!atomic_load(&g.live) || !exit_ready) return;
-    plat_event_set(&exit_asked);
-    for (uint64_t t0 = plat_now_ms(); atomic_load(&g.live) && plat_now_ms() - t0 < EXIT_WAIT_MS;) plat_sleep_ms(2);
+    atomic_store(&exit_asked, 1);
+    for (uint64_t t0 = plat_now_ms(); atomic_load(&g.live) && plat_now_ms() - t0 < EXIT_WAIT_MS;) {
+        plat_cond_signal(&exit_wake);
+        plat_sleep_ms(2);
+    }
 }

@@ -119,8 +119,10 @@ or on purpose by the OS (Ctrl+C, the console closed, log-off), and both run the 
 `coop_addon_exit`, then removes the run marker. The hook also runs at the end of a crash report, where the thread may
 hold the add-on's lock or be one of the transport's own, and on Linux in a signal handler. So it does not leave by
 itself: it wakes the sleeping thread, which does, and waits until the room is left, for half a second at most (a leave
-takes about 20 ms). `coop_addon_close`, after `rt_boot`, is for a guest that returns. A process that is killed tells
-nobody; its members see it lost by the keep-alive.
+takes about 20 ms). The wake takes no lock either, since the signal can interrupt the sleeping thread itself; then no
+thread is left to do the leave, the wait runs out, and the members see the game lost by the keep-alive.
+`coop_addon_close`, after `rt_boot`, is for a guest that returns. A process that is killed tells nobody; its members
+see it lost by the keep-alive too.
 
 ## What is tested
 
