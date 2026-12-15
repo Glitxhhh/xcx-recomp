@@ -1054,6 +1054,30 @@ class RecentTest(unittest.TestCase):
         (cache_in / 'shader-inputs.idx').write_bytes(b'XCXSIDX\0' + (2).to_bytes(4, 'little') + bytes(idx[12:]))
         self.assertEqual(prepared_missing(dest), (4, 3))   # another index version: none of it
 
+    def test_prepared_missing_with_tiny_inputs_packs(self):   # a pack just created, one record, a header cut short
+        from installer.shaders import prepared_missing, _fnv32
+        from installer.steps import PREPARED
+        dest = self.tmp / 'tiny'
+        dest.mkdir()
+        ids = [bytes([i]) * 32 for i in (1, 2)]
+        recs = b''.join(bytes([1, 1, 0, 0]) + i for i in ids)
+        (dest / PREPARED[0]).write_bytes(b'XCXSPRP\0' + (1).to_bytes(4, 'little') + (36).to_bytes(4, 'little') + recs)
+        cache_in = dest / 'shader-cache' / 'in'
+        cache_in.mkdir(parents=True)
+        head = lambda magic, size: magic + (1).to_bytes(4, 'little') + size.to_bytes(4, 'little')
+        data, idx = head(b'XCXSINP\0', 0), head(b'XCXSIDX\0', 48)
+        (cache_in / 'shader-inputs.bin').write_bytes(data)
+        (cache_in / 'shader-inputs.idx').write_bytes(idx)
+        self.assertEqual(prepared_missing(dest), (2, 2))   # headers only: nothing stored yet
+        payload = b'p' * 10
+        r = ids[0] + len(data).to_bytes(8, 'little') + len(payload).to_bytes(4, 'little')
+        (cache_in / 'shader-inputs.bin').write_bytes(data + b'TKSR' + len(payload).to_bytes(4, 'little') + ids[0]
+                                                     + bytes(4) + payload)
+        (cache_in / 'shader-inputs.idx').write_bytes(idx + r + _fnv32(r).to_bytes(4, 'little'))
+        self.assertEqual(prepared_missing(dest), (2, 1))   # one record
+        (cache_in / 'shader-inputs.idx').write_bytes(idx[:10])
+        self.assertEqual(prepared_missing(dest), (2, 2))   # an index cut inside its header: none of it
+
     def test_clear_cache_keeps_what_is_not_the_cache(self):   # Rebuild / a new translator (installer/shaders.py)
         from installer import shaders
         h = 'ab' * 32
