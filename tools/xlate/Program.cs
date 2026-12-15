@@ -5,9 +5,11 @@
 // Protocol (stdout carries replies only; diagnostics go to stderr):
 //   xcx_xlate --serve              one request per stdin line: {"job": {...}, "out": "<dir>"}; one reply line per request:
 //                                   "ok <key>" or "fail <key> <message>"; a malformed line gets "fail ? <message>" and the loop continues.
-//                                   {"job": {...}, "reply": "inline"} (no "out"): nothing is written to disk; the reply is
+//                                   {"job": {...}, "reply": "inline1"} (no "out"): nothing is written to disk; the reply is
 //                                   "ok <key> <spv bytes> <res bytes>\n" followed by exactly that many bytes, the SPIR-V
 //                                   then the res.json text (UTF-8), or a "fail" line as above (runtime/gfx_shader.c).
+//                                   Another "reply" value gets "fail <key> unsupported reply <value>": the client then
+//                                   uses "out" (a later inline version bumps the number).
 //                                   Replies end in "\n"; stdout carries nothing else (Console.Out goes to stderr).
 //   xcx_xlate <jobs.json> <outdir> batch mode: a JSON array of jobs, prints a summary, exit 1 if any failed.
 //   job: { "key", "stage": "vs|ps|cs", "code": path (graphics = 0x50-byte SPH + instructions, compute = instructions)
@@ -183,7 +185,7 @@ static class SwshXlate
         if (args.Length == 1 && args[0] == "--serve")
         {
             // One request per line: {"job": {...}, "out": "<dir>"}; one reply line "ok <key>" / "fail <key> <message>".
-            // Inline ({"reply": "inline"}): the reply line, then the SPIR-V and res.json bytes it counts. Replies go to the
+            // Inline ({"reply": "inline1"}): the reply line, then the SPIR-V and res.json bytes it counts. Replies go to the
             // raw stdout stream; anything else that prints to Console.Out lands on stderr, so it cannot break the framing.
             var reply = new BufferedStream(Console.OpenStandardOutput(), 1 << 16);
             Console.SetOut(Console.Error);
@@ -198,10 +200,14 @@ static class SwshXlate
                 {
                     var req = JsonNode.Parse(line).AsObject(); var job = req["job"].AsObject();
                     key = (string)job["key"];
-                    if (req["reply"] is JsonNode r && (string)r == "inline")
+                    if (req["reply"] is JsonNode r)
                     {
-                        err = Translate(job, out spv, out string resJson);
-                        if (err == null) res = utf8.GetBytes(resJson);
+                        if ((string)r != "inline1") err = $"unsupported reply {(string)r}";
+                        else
+                        {
+                            err = Translate(job, out spv, out string resJson);
+                            if (err == null) res = utf8.GetBytes(resJson);
+                        }
                     }
                     else
                     {

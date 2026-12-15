@@ -52,6 +52,9 @@
                                                            // or the program hash changes (drops every stored input)
 #define IN_MAGIC 0x49534b54u                               // "TKSI", .in files
 #define MAX_SVC 32                                         // translator processes
+#define XLATE_REPLY "inline1"                              // the inline reply's version (tools/xlate/Program.cs)
+#define REPLY_SPV_MAX (16u << 20)                          // an inline reply's SPIR-V and res.json at most: past them
+#define REPLY_RES_MAX (4u << 20)                           // the child is out of step
 
 typedef struct {                                           // which answers a shader's translation depends on
     uint32_t slots;                                        // tex_type, img_type, img_format of these c2 slots
@@ -325,13 +328,16 @@ static int child_start(Svc *v) {
 
 // One line out, one line in (no newline in the reply). With payload: a reply "ok <key> <a> <b>" is followed by a + b
 // bytes (an inline translation: SPIR-V, then res.json), returned in *payload (free it; a NUL after them); a reply
-// line without them is passed on as it is. 0 when the pipe broke, or the payload's sizes are out of bounds or it ends
-// short (the caller stops the child: what follows would be out of step).
+// line without them is passed on as it is. 0 when the pipe broke, an "ok" line lacks its sizes, or the payload's sizes
+// are out of bounds or it ends short (the caller stops the child: what follows would be out of step).
 static int child_payload(Svc *v, const char *reply, uint8_t **payload, size_t *payload_n) {
     unsigned long long a = 0, b = 0;
     char key[65];
-    if (strncmp(reply, "ok ", 3) || sscanf(reply + 3, "%64s %llu %llu", key, &a, &b) != 3) return 1;
-    if (a % 4 || a > (16u << 20) || b > (4u << 20)) return 0;
+    int end = 0;
+    if (strncmp(reply, "ok ", 3)) return 1;   // "fail <key> <message>": passed on
+    // an "ok" line names its key and both sizes and nothing else; any other means the child is out of step
+    if (sscanf(reply + 3, "%64s %llu %llu%n", key, &a, &b, &end) != 3 || reply[3 + end]) return 0;
+    if (a % 4 || a > REPLY_SPV_MAX || b > REPLY_RES_MAX) return 0;
     size_t n = (size_t)(a + b);
     uint8_t *buf = malloc(n + 1);
     if (!buf) return 0;
@@ -873,13 +879,14 @@ static void use_name(const uint8_t h[32], uint8_t name[32]) {
 typedef struct UseFile { struct UseFile *next; uint8_t name[32]; UseMask m; } UseFile;
 
 // ---- packs: shader-masks.bin and in/shader-inputs.bin with its index in/shader-inputs.idx
-// One file each instead of a file per program and per variant (in/<input id>.in, still read). The volume serves file
-// creates and renames about one at a time (~5,500 creates a second on a 7800X3D whatever the thread count, Defender's
-// real-time scan included), and those two kinds were a third of a shader preparation's time. A pack opens once and
-// takes positional writes at its end under its owner's lock; nothing is flushed per record (gfx_shader_packs_sync at
-// the end of a preparation and at exit). Each record carries a check (FNV-1a), so a torn or zero-filled tail after a
-// crash or power loss is skipped: those masks and inputs are stored again when next met. Header: 8-byte magic,
-// version, record size (0: records of their own length), as shader-answers.bin.
+// One file each, not a file per program and per variant (older caches' in/<input id>.in files are still read): the
+// volume serves file creates and renames about one at a time (~5,500 creates a second on a 7800X3D whatever the thread
+// count, Defender's real-time scan included), and a file per record cost a third of a shader preparation. A pack opens
+// once and takes positional writes at its end under its owner's lock; nothing is flushed per record
+// (gfx_shader_packs_sync at the end of a preparation and at exit). Each record carries a check (FNV-1a), so a torn or
+// zero-filled tail after a crash or power loss is skipped: those masks and inputs are stored again when next met.
+// Header: 8-byte magic, version, record size (0: records of their own length), as shader-answers.bin.
+// installer/shaders.py packed_inputs reads the inputs index too: change both together.
 typedef struct {
     PlatFile *f;            // read and write; NULL until first needed
     char path[PLAT_PATH_MAX + 80];
@@ -1336,7 +1343,7 @@ static size_t build_request(char *o0, const char *hex, const char *stage, const 
     if (host_sg[si] != 32) o += sprintf(o, ",\"subgroup\":%u", host_sg[si]);
     if (host_gather) o += sprintf(o, ",\"gather_bias\":%u", host_gather);
     if (!code_path) {
-        o += sprintf(o, "},\"reply\":\"inline\"}");
+        o += sprintf(o, "},\"reply\":\"" XLATE_REPLY "\"}");
         return (size_t)(o - o0);
     }
     o += sprintf(o, "},\"out\":\"");
@@ -1427,8 +1434,7 @@ static const GfxShader *get_one(const Req *r, int stage, const uint8_t *control,
     if (s) return plat_inc64(&n_hits), s;
     paths();
     if (!cache_dir[0]) return fail("no cache directory", NULL);
-    if (r->final) s = disk_load(r->key, r->iid);
-    if (s) return plat_inc64(&n_hits), mem_insert(s);
+    if (r->final && (s = disk_load(r->key, r->iid))) return plat_inc64(&n_hits), mem_insert(s);
     return translate(r, stage, control, code, a);
 }
 
@@ -1750,10 +1756,7 @@ static void gfx_shader_packs_sync(void) {
 
 // translate_one's result: into the memory cache, or to the caller of prepare_private (tl_private), who frees it.
 static GfxShader *hand_back(GfxShader *s) {
-    if (!tl_private) {
-        s = mem_insert(s);
-        return s;
-    }
+    if (!tl_private) return mem_insert(s);
     tl_owned = 1;
     return s;
 }
@@ -1766,6 +1769,14 @@ static GfxShader *hand_back(GfxShader *s) {
 // checks on load and is translated again. *unsupported: the translator predates the inline mode (the file mode then
 // runs for the rest of the run; XCX_XLATE_INLINE=0 picks it from the start).
 static volatile int32_t inline_off = -1;
+
+// XCX_XLATE_KEEP=1: a last-frame variant's job stays as <key>.job (one request line), to run the translator on by hand
+// (xcx_xlate --serve < <key>.job)
+static int xlate_keep(void) {
+    static int keep = -1;
+    if (keep < 0) keep = rt_knob("XLATE_KEEP", "0");
+    return keep;
+}
 
 static const GfxShader *translate_inline(const Req *r, int stage, const uint8_t *control, const uint8_t *code,
                                          const GfxShaderAnswers *a, const char *hex, int *unsupported) {
@@ -1780,9 +1791,7 @@ static const GfxShader *translate_inline(const Req *r, int stage, const uint8_t 
     uint8_t *pl = NULL;
     size_t pn = 0;
     int ok = svc_request(req, reply, sizeof reply, &pl, &pn);
-    static int keep = -1;   // XCX_XLATE_KEEP=1: a last-frame variant's request line as <key>.job (it holds the code)
-    if (keep < 0) keep = rt_knob("XLATE_KEEP", "0");
-    if (keep && a && a->mvprev) {
+    if (xlate_keep() && a && a->mvprev) {   // the request line as <key>.job: it holds the code
         char job_path[PATH_CAP + 80];
         snprintf(job_path, sizeof job_path, "%s/%s.job", cache_dir, hex);
         write_file(job_path, req, strlen(req));
@@ -1790,10 +1799,12 @@ static const GfxShader *translate_inline(const Req *r, int stage, const uint8_t 
     free(req);
     if (!ok) return free(pl), fail("translator unavailable", hex);
     if (strncmp(reply, "ok ", 3)) {
-        // A translator without the inline mode reads "out" (absent) as its output folder and fails on the null path.
-        if (strstr(reply, "ArgumentNullException") && strstr(reply, "path")) {
+        // A translator with another inline version answers "unsupported reply"; one from before the inline mode reads
+        // "out" (absent) as its output folder and fails on the null path.
+        if (strstr(reply, "unsupported reply") || (strstr(reply, "ArgumentNullException") && strstr(reply, "path"))) {
             if (!plat_xchg32(&inline_off, 1))
-                rt_log("gfx_shader: the translator has no inline mode (an older xcx_xlate); shaders go through files");
+                rt_log("gfx_shader: the translator has no inline mode " XLATE_REPLY " (another xcx_xlate); shaders go "
+                       "through files");
             return *unsupported = 1, NULL;
         }
         return free(pl), fail(reply, hex);
@@ -1846,8 +1857,7 @@ static const GfxShader *translate_one(const Req *r, int stage, const uint8_t *co
     const uint8_t *look = r->final ? key : NULL, *look_iid = r->iid;
     if (!r->final && use_find(r->code_hash, &m)) build_key(r->code_hash, a, &m, mk, miid), look = mk, look_iid = miid;
     if (look && (s = mem_find(look))) return plat_inc64(&n_hits), s;
-    s = look ? disk_load(look, look_iid) : NULL;
-    if (s) {
+    if (look && (s = disk_load(look, look_iid))) {
         // translated before (a pass stopped halfway): the preparation's checks look for the stored inputs too
         // (prepared_current, installer/shaders.py prepared_intact); play keeps its old path
         if (tl_private) in_store(s->iid, stage, control, code, r, a);
@@ -1872,9 +1882,7 @@ static const GfxShader *translate_one(const Req *r, int stage, const uint8_t *co
     int ok = svc_request(req, reply, sizeof reply, NULL, NULL);
     // XCX_XLATE_KEEP=1: a last-frame variant's job stays as <key>.job (one request line) with its code, to run the
     // translator on by hand (totk_xlate --serve < <key>.job)
-    static int keep = -1;
-    if (keep < 0) keep = rt_knob("XLATE_KEEP", "0");
-    int kept = keep && a && a->mvprev;
+    int kept = xlate_keep() && a && a->mvprev;
     if (kept) {
         char job_path[PATH_CAP + 80];
         snprintf(job_path, sizeof job_path, "%s/%s.job", cache_dir, hex);
@@ -1888,8 +1896,7 @@ static const GfxShader *translate_one(const Req *r, int stage, const uint8_t *co
         return fail(reply, hex);
     }
     plat_file_flush(spv_path), plat_file_flush(res_path);   // the translator wrote them; on disk before use or rename
-    s = disk_load(key, r->iid);
-    if (!s) return fail("translator output missing or malformed", hex);
+    if (!(s = disk_load(key, r->iid))) return fail("translator output missing or malformed", hex);
     if (!r->final) {                                       // name the files after the cache key, remember the mask
         m = use_of(s);
         build_key(r->code_hash, a, &m, mk, miid);
@@ -2835,13 +2842,14 @@ int gfx_shader_prepare_now(void) { return prepare_begin(1); }
 // ---- a translator change: the old translator's shaders go
 // Every cache key holds the translator identity with the host answers (gfx_shader_set_host), so after a translator
 // update or a graphics card change the old .spv, .res.json and .use files and the use masks are never read again, and
-// nothing else deletes them: each update used to leave a full set behind. shader-cache.id names the identity the
-// folder's shaders were made under. When it names another (or is missing: a folder from before it existed), this
-// start lists the folder's own files (own_name), before it writes any, into shader-cache.sweep, writes the new identity
+// nothing else deletes them: each update would leave a full set behind. shader-cache.id holds a hash of the identity
+// and KEY_VERSION the folder's shaders were made under. When it names another (or is missing), this start lists the folder's own files (own_name), before it writes any, into shader-cache.sweep, writes the new identity
 // and deletes the prepared list (so the seed is prepared again, not left to be translated in play), all under the
 // stamp's file lock; a thread then deletes the listed files below the game's priority (tens of thousands of deletes take
-// seconds on Windows) and the list last. A start that finds the list with the identity unchanged finishes it (a run
-// that ended first, --prepare-shaders above all). The stored inputs (in/) stay: they hold no translator output, and
+// seconds on Windows) and the list last; names it cannot delete stay listed. A start that finds the list with the
+// identity unchanged finishes it (a run that quit before its thread was done: --prepare-shaders and --warm-shaders wait
+// for it, gfx_shader_sweep_finish). Without a translator, or with an identity from the exe's hash, nothing is swept.
+// The stored inputs (in/) stay: they hold no translator output, and
 // preparing again from them needs neither the game's files nor play. Going back to an older translator translates
 // everything again.
 #define SWEEP_STAMP "shader-cache.id"
