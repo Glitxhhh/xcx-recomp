@@ -425,9 +425,12 @@ PlatFile *plat_fs_create(const char *path, int *err);     // a new file for writ
 int64_t plat_file_pwrite(PlatFile *f, const void *buf, uint32_t n, uint64_t off);   // bytes written, -1 on error
 int plat_file_set_size(PlatFile *f, uint64_t size);       // PLAT_FS_*
 int plat_file_fsync(PlatFile *f);                         // the file's data to the disk; 1 on success
-// An advisory lock across processes on a file opened with plat_fs_open (waits; 1 on success). Threads of one process
-// share it, so they need a lock of their own as well. It covers no bytes of the file: other handles still read them.
-int plat_file_lock(PlatFile *f);
+// An advisory lock across processes on a file opened with plat_fs_open. Threads of one process share it, so they need
+// a lock of their own as well. It covers no bytes of the file: other handles still read them. Waits up to timeout_ms:
+// PLAT_LOCK_OK, PLAT_LOCK_TIMEOUT (another process holds it, or an error), PLAT_LOCK_NONE (the file system has no
+// locks: nothing is held, and plat_file_unlock must not be called).
+enum { PLAT_LOCK_NONE = -1, PLAT_LOCK_TIMEOUT = 0, PLAT_LOCK_OK = 1 };
+int plat_file_lock(PlatFile *f, uint32_t timeout_ms);
 void plat_file_unlock(PlatFile *f);
 int plat_temp_dir(char *out, size_t cap);                 // the user's temporary directory, no trailing separator
 int plat_exe_path(char *out, size_t cap);                 // path of the running executable; 0 on failure

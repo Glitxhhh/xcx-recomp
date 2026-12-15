@@ -1440,11 +1440,18 @@ int plat_file_set_size(PlatFile *f, uint64_t size) { return ftruncate(fd_of(f), 
 
 int plat_file_fsync(PlatFile *f) { return fsync(fd_of(f)) == 0; }
 
-int plat_file_lock(PlatFile *f) {   // flock: held by the open file, released when it closes or the process dies
-    int r;
-    do r = flock(fd_of(f), LOCK_EX);
-    while (r && errno == EINTR);
-    return r == 0;
+// flock: held by the open file, released when it closes or the process dies. Tried without waiting, then again after
+// a yield or a 1 ms sleep, until timeout_ms.
+int plat_file_lock(PlatFile *f, uint32_t timeout_ms) {
+    uint64_t until = plat_now_ms() + timeout_ms;
+    for (int tries = 0;; tries++) {
+        if (!flock(fd_of(f), LOCK_EX | LOCK_NB)) return PLAT_LOCK_OK;
+        if (errno == EINTR) continue;
+        if (errno == ENOLCK || errno == EOPNOTSUPP || errno == ENOSYS || errno == EINVAL) return PLAT_LOCK_NONE;
+        if (errno != EWOULDBLOCK || plat_now_ms() >= until) return PLAT_LOCK_TIMEOUT;
+        if (tries < 16) sched_yield();
+        else plat_sleep_ms(1);
+    }
 }
 
 void plat_file_unlock(PlatFile *f) { flock(fd_of(f), LOCK_UN); }

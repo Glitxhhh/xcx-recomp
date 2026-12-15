@@ -1747,13 +1747,19 @@ int plat_file_fsync(PlatFile *f) { return FlushFileBuffers((HANDLE)f) != 0; }
 // A byte far past any real end of file: Windows byte-range locks are mandatory, so the lock must not cover data.
 #define FILE_LOCK_HIGH 0x7fffffffu
 
-int plat_file_lock(PlatFile *f) {
-    static __thread HANDLE ev;
-    if (!ev && !(ev = CreateEventW(NULL, TRUE, FALSE, NULL))) return 0;
-    OVERLAPPED ov = {.Offset = 0, .OffsetHigh = FILE_LOCK_HIGH, .hEvent = ev};
-    DWORD n;
-    if (LockFileEx((HANDLE)f, LOCKFILE_EXCLUSIVE_LOCK, 0, 1, 0, &ov)) return 1;
-    return GetLastError() == ERROR_IO_PENDING && GetOverlappedResult((HANDLE)f, &ov, &n, TRUE);
+// Tried without waiting, then again after a yield or a 1 ms sleep: the handle is synchronous, where a waiting
+// LockFileEx cannot be given up, and the holders keep it for one append.
+int plat_file_lock(PlatFile *f, uint32_t timeout_ms) {
+    uint64_t until = plat_now_ms() + timeout_ms;
+    for (int tries = 0;; tries++) {
+        OVERLAPPED ov = {.Offset = 0, .OffsetHigh = FILE_LOCK_HIGH};
+        if (LockFileEx((HANDLE)f, LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0, &ov)) return PLAT_LOCK_OK;
+        DWORD e = GetLastError();
+        if (e == ERROR_NOT_SUPPORTED || e == ERROR_INVALID_FUNCTION) return PLAT_LOCK_NONE;
+        if (e != ERROR_LOCK_VIOLATION || plat_now_ms() >= until) return PLAT_LOCK_TIMEOUT;
+        if (tries < 16) SwitchToThread();
+        else Sleep(1);
+    }
 }
 
 void plat_file_unlock(PlatFile *f) {

@@ -134,6 +134,15 @@ static PlatOnce paths_once = PLAT_ONCE_INIT;
 #define mkdir_p plat_file_mkdir_p
 #define read_file plat_file_read
 #define write_file plat_file_write
+// A translation's files. Two processes may write the same key at once (two games, or the game and --prepare-shaders,
+// on one folder). On Windows a file being written is opened by no one else (plat_file_write shares nothing), so a
+// reader never sees half of it. On Linux the second writer's truncation would, so the file is written beside and
+// renamed over (a rename costs little there).
+#ifdef _WIN32
+#define cache_write plat_file_write
+#else
+#define cache_write plat_file_write_atomic
+#endif
 
 // Appends a UTF-8 string as a JSON string body: ASCII as is, quotes and backslashes escaped, the rest as \uXXXX
 // (UTF-16 units), so the service's stdin encoding does not matter.
@@ -877,9 +886,20 @@ typedef struct {
     const char *magic;
     uint32_t rec_size;
     uint64_t seen;          // fixed-size records: the part of the file this process has read (its own and others')
-    int failed, dirty;
+    uint64_t retry_at;      // plat_now_ms: after a failed open or a lock held too long, nothing is tried before then
+    int failed;             // another format: left as it is, nothing stored this run
+    int dirty, nolock;      // nolock: the file system has no file locks; appends go unlocked
 } Pack;
 #define PACK_HEAD 16
+#define PACK_VERSION 1
+#define PACK_LOCK_MS 2000   // a holder keeps the lock for one append; longer means it is stopped (a debugger, a hang)
+#define PACK_RETRY_MS 10000
+#define MASK_PACK "shader-masks.bin"
+#define MASK_MAGIC "XCXSUSE"
+#define IN_PACK_DATA "in/shader-inputs.bin"
+#define IN_PACK_IDX "in/shader-inputs.idx"
+#define IN_DATA_MAGIC "XCXSINP"
+#define IN_IDX_MAGIC "XCXSIDX"
 
 static uint32_t fnv32(const uint8_t *p, size_t n) {   // odd for all-zero input, so a zero-filled record never passes
     uint32_t h = 2166136261u;
@@ -896,46 +916,76 @@ static uint32_t rd32(const uint8_t *p) {
 // Another process (the setup preparing while the game runs, two games on one folder) may append to the same pack, so
 // every append takes the file's lock and starts at the file's end as it is then, not where this process left it.
 
-// The file's size, its header checked and, when missing or of another format or version, written afresh (caller holds
-// the file lock). -1 when the file cannot be read or written.
+// The file's size, its header checked (caller holds the file lock). A file with no header yet (new, or cut short or
+// zero-filled by a crash at its creation) gets one. -2 for a header of another format or version: the file is left as
+// it is, for the build that wrote it (an older build run after a newer one must not empty the newer one's pack). -1
+// when the file cannot be read or written.
 static int64_t pack_head(PlatFile *f, const char *path, const char *magic, uint32_t rec_size) {
     PlatFileId id;
     if (!plat_file_id(f, &id)) return -1;
     int64_t size = (int64_t)id.size;
-    uint8_t h[PACK_HEAD];
-    if (size >= PACK_HEAD && plat_file_pread(f, h, PACK_HEAD, 0) == PACK_HEAD && !memcmp(h, magic, 8) &&
-        rd32(h + 8) == 1 && rd32(h + 12) == rec_size)
+    uint8_t h[PACK_HEAD] = {0};
+    if (size >= PACK_HEAD && plat_file_pread(f, h, PACK_HEAD, 0) != PACK_HEAD) return -1;
+    if (size >= PACK_HEAD && !memcmp(h, magic, 8) && rd32(h + 8) == PACK_VERSION && rd32(h + 12) == rec_size)
         return size;
-    if (size > 0) rt_log("gfx_shader: %s has another format or version; it starts again", path);
-    uint32_t v[2] = {1, rec_size};
+    static const uint8_t none[PACK_HEAD];
+    if (size >= PACK_HEAD && memcmp(h, none, PACK_HEAD)) return -2;
+    (void)path;
+    uint32_t v[2] = {PACK_VERSION, rec_size};
     memcpy(h, magic, 8), memcpy(h + 8, v, 8);
     if (plat_file_set_size(f, 0) != PLAT_FS_OK || plat_file_pwrite(f, h, PACK_HEAD, 0) != PACK_HEAD) return -1;
     return PACK_HEAD;
 }
 
-// Opens the pack at path (caller holds its in-process lock): a missing file, or one with another header, starts empty.
+static void pack_note(const char *what, const char *path, int err) {   // the first few, then each power of two
+    static volatile int32_t n_notes;
+    int32_t n = plat_inc32(&n_notes);
+    if (n <= 4 || !(n & (n - 1))) rt_log("gfx_shader: %s %s (%d; %d so far)", what, path, err, n);
+}
+
+// Opens the pack at path (caller holds its in-process lock): a missing file starts empty. One that cannot be opened
+// is tried again after PACK_RETRY_MS (records met meanwhile are stored when next met); one of another format is left
+// alone for the run.
 static int pack_open(Pack *k, const char *path, const char *magic, uint32_t rec_size) {
     if (k->f) return 1;
-    if (k->failed) return 0;
+    if (k->failed || plat_now_ms() < k->retry_at) return 0;
     int err = 0;
-    PlatFile *f = plat_fs_open(path, 1, &err);
-    if (!f) {   // created, then opened as any other process opens it: shared, and readable for in_load
-        PlatFile *c = plat_fs_create(path, &err);
-        if (c) plat_file_close(c);
-        if (c || err == PLAT_FS_EXISTS) f = plat_fs_open(path, 1, &err);
+    PlatFile *f = NULL;
+    // created, then opened as any other process opens it: shared, and readable for in_load. Another process holds a
+    // file it has just created alone until it opens it again (plat_fs_create shares nothing): busy for a moment.
+    for (int i = 0; i < 20 && !f; i++) {
+        f = plat_fs_open(path, 1, &err);
+        if (!f && err == PLAT_FS_NOT_FOUND) {
+            PlatFile *c = plat_fs_create(path, &err);
+            if (c) plat_file_close(c);
+            if (c || err == PLAT_FS_EXISTS) f = plat_fs_open(path, 1, &err);
+        }
+        if (!f && err != PLAT_FS_BUSY) break;
+        if (!f) plat_sleep_ms(5);
     }
     if (!f) {
-        k->failed = 1;
-        rt_log("gfx_shader: cannot open %s (%d); its records are not stored this run", path, err);
+        k->retry_at = plat_now_ms() + PACK_RETRY_MS;
+        pack_note("cannot open", path, err);
         return 0;
     }
-    int locked = plat_file_lock(f);
-    int64_t size = locked ? pack_head(f, path, magic, rec_size) : -1;
-    if (locked) plat_file_unlock(f);
+    int lr = plat_file_lock(f, PACK_LOCK_MS);
+    if (lr == PLAT_LOCK_NONE) {
+        k->nolock = 1;
+        rt_log("gfx_shader: %s: the file system has no file locks; records are stored without them (one process at a "
+               "time on this folder)", path);
+    }
+    int64_t size = lr != PLAT_LOCK_TIMEOUT ? pack_head(f, path, magic, rec_size) : -1;
+    if (lr == PLAT_LOCK_OK) plat_file_unlock(f);
     if (size < 0) {
         plat_file_close(f);
-        k->failed = 1;
-        rt_log("gfx_shader: cannot write %s; its records are not stored this run", path);
+        if (size == -2) {
+            k->failed = 1;
+            rt_log("gfx_shader: %s is of another format or version (another build); left as it is, nothing is stored in "
+                   "it this run", path);
+        } else {
+            k->retry_at = plat_now_ms() + PACK_RETRY_MS;
+            pack_note(lr == PLAT_LOCK_TIMEOUT ? "another process holds the lock of" : "cannot write", path, 0);
+        }
         return 0;
     }
     snprintf(k->path, sizeof k->path, "%s", path);
@@ -948,15 +998,28 @@ static int pack_open(Pack *k, const char *path, const char *magic, uint32_t rec_
 // stays as junk that no index record points at. 0 (lock released) when the file can't be read. Caller holds the
 // in-process lock; k is open. Packs locked together are locked in one order (the index, then the data).
 static int pack_lock(Pack *k, uint64_t *end) {
-    if (!plat_file_lock(k->f)) return 0;
+    if (plat_now_ms() < k->retry_at) return 0;
+    int lr = k->nolock ? PLAT_LOCK_NONE : plat_file_lock(k->f, PACK_LOCK_MS);
+    if (lr == PLAT_LOCK_TIMEOUT) {   // a stopped process holds it: stores skip this pack for a while, the game goes on
+        k->retry_at = plat_now_ms() + PACK_RETRY_MS;
+        pack_note("another process holds the lock of", k->path, 0);
+        return 0;
+    }
+    if (lr == PLAT_LOCK_NONE) k->nolock = 1;
     int64_t size = pack_head(k->f, k->path, k->magic, k->rec_size);
-    if (size < 0) return plat_file_unlock(k->f), 0;
+    if (size < 0) {   // unreadable, or another process's build wrote another format: tried again later
+        if (!k->nolock) plat_file_unlock(k->f);
+        k->retry_at = plat_now_ms() + PACK_RETRY_MS;
+        return 0;
+    }
     *end = k->rec_size ? PACK_HEAD + ((uint64_t)size - PACK_HEAD) / k->rec_size * k->rec_size : (uint64_t)size;
     if (k->seen > *end) k->seen = PACK_HEAD;   // the file started again (another process found another format)
     return 1;
 }
 
-static void pack_unlock(Pack *k) { plat_file_unlock(k->f); }
+static void pack_unlock(Pack *k) {
+    if (!k->nolock) plat_file_unlock(k->f);
+}
 
 static int pack_write(Pack *k, const void *rec, size_t n, uint64_t at) {   // under pack_lock
     if (plat_file_pwrite(k->f, rec, (uint32_t)n, at) != (int64_t)n) return 0;
@@ -967,11 +1030,10 @@ static int pack_write(Pack *k, const void *rec, size_t n, uint64_t at) {   // un
 // The fixed-size records other processes appended since this one last looked, [k->seen, end), to cb; then seen = end.
 // Under pack_lock. Records stored meanwhile by another process are then not stored a second time.
 static void pack_catch_up(Pack *k, uint64_t end, void (*cb)(const uint8_t *rec, void *ctx), void *ctx) {
+    uint8_t buf[4096];
+    uint32_t chunk = sizeof buf / k->rec_size * k->rec_size;   // whole records (48 bytes each for both kinds)
     while (k->seen < end) {
-        uint8_t buf[64 * 48];
-        uint32_t n = (uint32_t)(end - k->seen < sizeof buf / k->rec_size * k->rec_size
-                                    ? end - k->seen
-                                    : sizeof buf / k->rec_size * k->rec_size);
+        uint32_t n = (uint32_t)(end - k->seen < chunk ? end - k->seen : chunk);
         if (plat_file_pread(k->f, buf, n, k->seen) != (int64_t)n) break;
         for (uint32_t o = 0; o + k->rec_size <= n; o += k->rec_size)
             if (rd32(buf + o + k->rec_size - 4) == fnv32(buf + o, k->rec_size - 4)) cb(buf + o, ctx);
@@ -980,8 +1042,10 @@ static void pack_catch_up(Pack *k, uint64_t end, void (*cb)(const uint8_t *rec, 
     k->seen = end;
 }
 
-static void pack_sync(Pack *k) {   // caller holds the lock
-    if (k->f && k->dirty && plat_file_fsync(k->f)) k->dirty = 0;
+static PlatFile *pack_take_dirty(Pack *k) {   // caller holds the lock; the handle to flush (packs stay open), or NULL
+    if (!k->f || !k->dirty) return NULL;
+    k->dirty = 0;
+    return k->f;
 }
 
 // Use masks: records of name (32), slots, attrs, fouts, check over the first 44 bytes. Read once when the paths are set
@@ -997,7 +1061,7 @@ static struct {                                            // names stored since
     size_t cap, n;
 } mask_more;
 
-static void mask_path(char *p) { snprintf(p, PATH_CAP + 80, "%s/shader-masks.bin", cache_dir); }
+static void mask_path(char *p) { snprintf(p, PATH_CAP + 80, "%s/" MASK_PACK, cache_dir); }
 
 static UseFile **mask_slot(const uint8_t name[32]) {
     UseFile **e = &mask_table[(name[0] | name[1] << 8) % MASK_BUCKETS];
@@ -1011,17 +1075,19 @@ static void mask_load(void) {
     uint64_t n = 0;
     uint8_t *f = read_file(p, &n);
     size_t good = 0, bad = 0;
-    if (f && n >= PACK_HEAD && !memcmp(f, "XCXSUSE", 8) && rd32(f + 8) == 1 && rd32(f + 12) == MASK_REC)
+    uint64_t first_bad = 0;   // seen stops there: a record still being written by another process is read again
+    if (f && n >= PACK_HEAD && !memcmp(f, MASK_MAGIC, 8) && rd32(f + 8) == PACK_VERSION && rd32(f + 12) == MASK_REC)
         for (uint64_t o = PACK_HEAD; o + MASK_REC <= n; o += MASK_REC) {
             const uint8_t *r = f + o;
             UseFile **slot = mask_slot(r), *x;
-            if (rd32(r + 44) != fnv32(r, 44)) bad++;
-            else if (!*slot && (x = calloc(1, sizeof *x))) {
+            if (rd32(r + 44) != fnv32(r, 44)) {
+                if (!bad++) first_bad = o;
+            } else if (!*slot && (x = calloc(1, sizeof *x))) {
                 memcpy(x->name, r, 32), x->m.slots = rd32(r + 32), x->m.attrs = rd32(r + 36), x->m.fouts = rd32(r + 40);
                 *slot = x, good++;
             }
         }
-    mask_pack.seen = f && n >= PACK_HEAD ? PACK_HEAD + (n - PACK_HEAD) / MASK_REC * MASK_REC : PACK_HEAD;
+    mask_pack.seen = bad ? first_bad : f && n >= PACK_HEAD ? PACK_HEAD + (n - PACK_HEAD) / MASK_REC * MASK_REC : PACK_HEAD;
     free(f);
     if (good || bad) rt_log("gfx_shader: %zu use masks in shader-masks.bin (%zu damaged records skipped)", good, bad);
 }
@@ -1065,7 +1131,7 @@ static void mask_append(const uint8_t name[32], const UseMask *m) {
     mask_path(p);
     uint64_t end;
     plat_mutex_lock(&mask_lock);
-    if (!mask_known(name, 0) && pack_open(&mask_pack, p, "XCXSUSE", MASK_REC) && pack_lock(&mask_pack, &end)) {
+    if (!mask_known(name, 0) && pack_open(&mask_pack, p, MASK_MAGIC, MASK_REC) && pack_lock(&mask_pack, &end)) {
         pack_catch_up(&mask_pack, end, mask_seen, NULL);
         if (!mask_known(name, 0) && pack_write(&mask_pack, r, sizeof r, end)) {
             mask_pack.seen = end + sizeof r;
@@ -1435,7 +1501,8 @@ static void in_path(const uint8_t iid[32], char *p) {
 // caches' in/*.in files are still looked up when the folder holds any (IP.legacy); new inputs go to the pack only.
 #define INR_HEAD 44
 #define IDX_REC 48
-typedef struct { uint8_t iid[32]; uint64_t off; uint32_t len; } InIdx;   // len 0: an empty slot
+typedef struct { uint8_t iid[32]; uint64_t off; uint32_t len, bad; } InIdx;   // len 0: an empty slot; bad: its data
+                                                                              // record failed its check (stored again)
 static struct {
     PlatMutex lock;                                        // the table and both packs
     PlatOnce once;
@@ -1443,9 +1510,16 @@ static struct {
     size_t cap, n;
     int legacy;                                            // in/ holds .in files
     Pack data, idx;
+    PlatFile *ro;                                          // the data pack read-only, when it cannot be opened to write
+    int ro_tried;
 } IP = {PLAT_MUTEX_INIT, PLAT_ONCE_INIT};
 
-static void in_pack_path(char *p, const char *ext) { snprintf(p, PATH_CAP + 80, "%s/in/shader-inputs.%s", cache_dir, ext); }
+// A data record [off, off + INR_HEAD + len) lies within a data pack of `size` bytes (no overflow for any off, len).
+static int in_fits(uint64_t off, uint32_t len, uint64_t size) {
+    return len && off >= PACK_HEAD && off <= size && size - off >= INR_HEAD && len <= size - off - INR_HEAD;
+}
+
+static void in_pack_path(char *p, const char *name) { snprintf(p, PATH_CAP + 80, "%s/%s", cache_dir, name); }
 
 static InIdx *in_find(const uint8_t iid[32]) {   // caller holds IP.lock; the entry or NULL
     if (!IP.cap) return NULL;
@@ -1470,7 +1544,7 @@ static void in_put(const uint8_t iid[32], uint64_t off, uint32_t len) {   // cal
     }
     InIdx *e = in_find(iid);
     if (e) {
-        e->off = off, e->len = len;   // stored twice (a lost index write before): the later one
+        e->off = off, e->len = len, e->bad = 0;   // stored twice (a lost index write, a damaged record): the later one
         return;
     }
     uint64_t h;
@@ -1489,27 +1563,30 @@ static int in_any_file(const char *name, void *ctx) {
 static void in_index_load(void *arg) {
     (void)arg;
     char p[PATH_CAP + 80];
-    in_pack_path(p, "bin");
-    int64_t data_size = plat_file_size(p);
-    in_pack_path(p, "idx");
+    // the index first, the data's size second: another process writes a data record before its index record, so
+    // every index record read here points inside the data as measured after it
+    in_pack_path(p, IN_PACK_IDX);
     uint64_t n = 0;
     uint8_t *f = read_file(p, &n);
+    in_pack_path(p, IN_PACK_DATA);
+    int64_t data_size = plat_file_size(p);
     size_t bad = 0, recs = 0;
+    uint64_t first_bad = 0;   // seen stops there: pack_catch_up reads the rest again when it next looks
     plat_mutex_lock(&IP.lock);
-    if (f && n >= PACK_HEAD && !memcmp(f, "XCXSIDX", 8) && rd32(f + 8) == 1 && rd32(f + 12) == IDX_REC)
+    if (f && n >= PACK_HEAD && !memcmp(f, IN_IDX_MAGIC, 8) && rd32(f + 8) == PACK_VERSION && rd32(f + 12) == IDX_REC)
         for (uint64_t o = PACK_HEAD; o + IDX_REC <= n; o += IDX_REC, recs++) {
             const uint8_t *r = f + o;
             uint64_t off;
             memcpy(&off, r + 32, 8);
             uint32_t len = rd32(r + 40);
-            if (rd32(r + 44) != fnv32(r, 44) || !len || data_size < 0 || off < PACK_HEAD ||
-                off + INR_HEAD + len > (uint64_t)data_size)
-                bad++;
-            else
+            if (rd32(r + 44) != fnv32(r, 44) || data_size < 0 || !in_fits(off, len, (uint64_t)data_size)) {
+                if (!bad++) first_bad = o;
+            } else {
                 in_put(r, off, len);
+            }
         }
     size_t have = IP.n;
-    IP.idx.seen = PACK_HEAD + (recs * IDX_REC);
+    IP.idx.seen = bad ? first_bad : PACK_HEAD + (recs * IDX_REC);
     plat_mutex_unlock(&IP.lock);
     free(f);
     char dir[PATH_CAP + 80];
@@ -1528,7 +1605,8 @@ static void in_ready(void) { plat_once(&IP.once, in_index_load, NULL); }
 static int in_has(const uint8_t iid[32]) {
     in_ready();
     plat_mutex_lock(&IP.lock);
-    int found = in_find(iid) != NULL;
+    InIdx *e = in_find(iid);
+    int found = e && !e->bad;
     plat_mutex_unlock(&IP.lock);
     if (found || !IP.legacy) return found;
     char p[PATH_CAP + 80];
@@ -1542,21 +1620,36 @@ static int in_packs_open(void) {
     char p[PATH_CAP + 80];
     snprintf(p, sizeof p, "%s/in", cache_dir);
     if (!IP.data.f) mkdir_p(p);
-    in_pack_path(p, "bin");
-    if (!pack_open(&IP.data, p, "XCXSINP", 0)) return 0;
-    in_pack_path(p, "idx");
-    return pack_open(&IP.idx, p, "XCXSIDX", IDX_REC);
+    in_pack_path(p, IN_PACK_DATA);
+    if (!pack_open(&IP.data, p, IN_DATA_MAGIC, 0)) return 0;
+    in_pack_path(p, IN_PACK_IDX);
+    return pack_open(&IP.idx, p, IN_IDX_MAGIC, IDX_REC);
 }
 
-typedef struct {
-    uint64_t data_end;
-} InCatch;
+// The data pack to read from (caller holds IP.lock): the read-write handle, else one read-only handle (a folder this
+// process may not write to), opened once.
+static PlatFile *in_data_reader(void) {
+    if (in_packs_open() || IP.data.f) return IP.data.f;
+    if (!IP.ro && !IP.ro_tried) {
+        char p[PATH_CAP + 80];
+        int err = 0;
+        in_pack_path(p, IN_PACK_DATA);
+        IP.ro_tried = 1, IP.ro = plat_fs_open(p, 0, &err);
+    }
+    return IP.ro;
+}
 
-static void in_seen(const uint8_t *r, void *ctx) {   // an index record another process wrote (IP.lock, both packs locked)
+// An index record another process wrote (IP.lock, both packs locked); ctx: the data pack's end (uint64_t).
+static void in_seen(const uint8_t *r, void *ctx) {
     uint64_t off;
     memcpy(&off, r + 32, 8);
     uint32_t len = rd32(r + 40);
-    if (len && off >= PACK_HEAD && off + INR_HEAD + len <= ((InCatch *)ctx)->data_end) in_put(r, off, len);
+    if (in_fits(off, len, *(const uint64_t *)ctx)) in_put(r, off, len);
+}
+
+static int in_live(const uint8_t iid[32]) {   // caller holds IP.lock: stored, and not found damaged
+    InIdx *e = in_find(iid);
+    return e && !e->bad;
 }
 
 // Stores the inputs of a translation unless they are stored already: a data record, then its index record.
@@ -1578,11 +1671,10 @@ static void in_store(const uint8_t iid[32], int stage, const uint8_t *control, c
     uint8_t x[IDX_REC];
     plat_mutex_lock(&IP.lock);
     uint64_t iend, at;
-    if (!in_find(iid) && in_packs_open() && pack_lock(&IP.idx, &iend)) {
+    if (!in_live(iid) && in_packs_open() && pack_lock(&IP.idx, &iend)) {
         if (pack_lock(&IP.data, &at)) {
-            InCatch cc = {at};
-            pack_catch_up(&IP.idx, iend, in_seen, &cc);   // another process's inputs: not stored twice
-            if (!in_find(iid) && pack_write(&IP.data, buf, INR_HEAD + n, at)) {
+            pack_catch_up(&IP.idx, iend, in_seen, &at);   // another process's inputs: not stored twice
+            if (!in_live(iid) && pack_write(&IP.data, buf, INR_HEAD + n, at)) {
                 uint32_t len = (uint32_t)n;
                 memcpy(x, iid, 32), memcpy(x + 32, &at, 8), memcpy(x + 40, &len, 4);
                 uint32_t c = fnv32(x, 44);
@@ -1618,8 +1710,8 @@ static int in_parse(uint8_t *f, uint64_t n, uint8_t *keep, Inputs *in) {
 static int in_load(const uint8_t iid[32], Inputs *in) {
     in_ready();
     plat_mutex_lock(&IP.lock);
-    InIdx *e = in_find(iid), hit = e ? *e : (InIdx){0};
-    PlatFile *df = e && in_packs_open() ? IP.data.f : NULL;
+    InIdx *e = in_find(iid), hit = e && !e->bad ? *e : (InIdx){0};
+    PlatFile *df = hit.len ? in_data_reader() : NULL;
     plat_mutex_unlock(&IP.lock);
     if (df) {   // positional reads need no lock; the handle stays open for the run
         uint8_t *b = malloc(INR_HEAD + (size_t)hit.len);
@@ -1627,7 +1719,10 @@ static int in_load(const uint8_t iid[32], Inputs *in) {
                  rd32(b) == 0x52534b54u && rd32(b + 4) == hit.len && !memcmp(b + 8, iid, 32) &&
                  rd32(b + 40) == fnv32(b + INR_HEAD, hit.len);
         if (ok) return in_parse(b + INR_HEAD, hit.len, b, in);
-        free(b);   // damaged: a miss, as a missing file
+        free(b);   // damaged: a miss, as a missing file, and stored again when next translated (in_store)
+        plat_mutex_lock(&IP.lock);
+        if ((e = in_find(iid)) && e->off == hit.off) e->bad = 1;
+        plat_mutex_unlock(&IP.lock);
     }
     if (!IP.legacy) return 0;
     char p[PATH_CAP + 80];
@@ -1637,14 +1732,18 @@ static int in_load(const uint8_t iid[32], Inputs *in) {
     return in_parse(f, n, f, in);
 }
 
-// The packs' records onto the disk: at the end of a preparation and at exit (nothing is flushed per record).
+// The packs' records onto the disk: at the end of a preparation and at exit (nothing is flushed per record). The flush
+// runs outside the locks, which translations take to store records. A failed flush leaves the records to the OS.
 static void gfx_shader_packs_sync(void) {
+    PlatFile *f[3];
     plat_mutex_lock(&mask_lock);
-    pack_sync(&mask_pack);
+    f[0] = pack_take_dirty(&mask_pack);
     plat_mutex_unlock(&mask_lock);
     plat_mutex_lock(&IP.lock);
-    pack_sync(&IP.data), pack_sync(&IP.idx);
+    f[1] = pack_take_dirty(&IP.data), f[2] = pack_take_dirty(&IP.idx);
     plat_mutex_unlock(&IP.lock);
+    for (int i = 0; i < 3; i++)
+        if (f[i]) plat_file_fsync(f[i]);
 }
 
 // ---- translation
@@ -1719,9 +1818,9 @@ static const GfxShader *translate_inline(const Req *r, int stage, const uint8_t 
     char khex[65], p[PATH_CAP + 80];
     key_hex(s->key, khex);
     snprintf(p, sizeof p, "%s/%s.spv", cache_dir, khex);   // the .spv first: without its .res.json it is no hit
-    int wrote = write_file(p, s->spirv, (size_t)s->words * 4);
+    int wrote = cache_write(p, s->spirv, (size_t)s->words * 4);
     snprintf(p, sizeof p, "%s/%s.res.json", cache_dir, khex);
-    wrote = wrote && write_file(p, s->reflection, (size_t)s->reflection_size);
+    wrote = wrote && cache_write(p, s->reflection, (size_t)s->reflection_size);
     if (!wrote) {   // kept for this run; the next one translates it again
         static volatile int32_t n_unwritten;
         int32_t n = plat_inc32(&n_unwritten);
@@ -2827,9 +2926,10 @@ static void cache_sweep(void) {
         if (c) plat_file_close(c);
         if (c || err == PLAT_FS_EXISTS) f = plat_fs_open(stamp, 1, &err);
     }
-    if (!f || !plat_file_lock(f)) {
+    int lr = f ? plat_file_lock(f, 10000) : PLAT_LOCK_TIMEOUT;   // NONE: a file system without locks, go on
+    if (lr == PLAT_LOCK_TIMEOUT) {
         if (f) plat_file_close(f);
-        rt_log("gfx_shader: cannot open %s (%d); another translator's shaders are not deleted", stamp, err);
+        rt_log("gfx_shader: cannot open or lock %s (%d); another translator's shaders are not deleted", stamp, err);
         return;
     }
     char *todo = NULL;
@@ -2859,7 +2959,7 @@ static void cache_sweep(void) {
             if (!ok) rt_log("gfx_shader: cannot write %s; another translator's shaders are not deleted", stamp);
         }
     }
-    plat_file_unlock(f);
+    if (lr == PLAT_LOCK_OK) plat_file_unlock(f);
     plat_file_close(f);
     if (todo) {
         plat_xchg64(&sweep_busy, 1);
@@ -2910,10 +3010,21 @@ typedef struct {   // clear_listed's walk
     int failed;
 } ClearWalk;
 
+// ".<digits>.<digits>.tmp" and nothing after: the tail plat_file_write_atomic gives its temporary file
+static int tmp_tail(const char *t) {
+    for (int part = 0; part < 2; part++) {
+        if (*t++ != '.') return 0;
+        size_t d = strspn(t, "0123456789");
+        if (!d) return 0;
+        t += d;
+    }
+    return !strcmp(t, ".tmp");
+}
+
 // Only the names the cache writes, so a XCX_SHADER_CACHE that names a shared folder loses nothing else: <64 hex><kind>
-// (.spv .res.json .use .code .job; in/: .in), the packs (shader-masks.bin; in/: shader-inputs.bin and .idx), or that
-// name's <name>.<pid>.<tid>.tmp of an interrupted
-// plat_file_write_atomic (installer/shaders.py OWN_FILE / OWN_INPUT, the setup's same rule)
+// (.spv .res.json .code .job, .use of older caches; in/: .in), or that name's <name>.<pid>.<tid>.tmp of an interrupted
+// plat_file_write_atomic. The packs and the sweep's files are matched by name in clear_listed. installer/shaders.py
+// OWN_FILE / OWN_INPUT is the setup's copy of this rule: change both together.
 static int own_name(const char *name, int in) {
     static const char *const cache[] = {".spv", ".res.json", ".use", ".code", ".job"};
     static const char *const inputs[] = {".in"};
@@ -2925,22 +3036,17 @@ static int own_name(const char *name, int in) {
         size_t k = strlen(kinds[i]);
         if (strncmp(rest, kinds[i], k)) continue;
         const char *t = rest + k;
-        if (!*t) return 1;
-        for (int part = 0; part < 2; part++) {   // .<digits>.<digits>, then exactly .tmp
-            if (*t++ != '.') return 0;
-            size_t d = strspn(t, "0123456789");
-            if (!d) return 0;
-            t += d;
-        }
-        return !strcmp(t, ".tmp");
+        return !*t || tmp_tail(t);
     }
     return 0;
 }
 
 static int clear_listed(const char *name, void *ctx) {
     ClearWalk *w = ctx;
-    int pack = w->in ? !strcmp(name, "shader-inputs.bin") || !strcmp(name, "shader-inputs.idx")
-                     : !strcmp(name, "shader-masks.bin") || !strcmp(name, SWEEP_STAMP) || !strcmp(name, SWEEP_LIST);
+    size_t sl = strlen(SWEEP_LIST);
+    int pack = w->in ? !strcmp(name, &IN_PACK_DATA[3]) || !strcmp(name, &IN_PACK_IDX[3])   // past "in/"
+                     : !strcmp(name, MASK_PACK) || !strcmp(name, SWEEP_STAMP) || !strcmp(name, SWEEP_LIST) ||
+                           (!strncmp(name, SWEEP_LIST, sl) && tmp_tail(name + sl));
     if (!pack && (strlen(name) < 64 || !own_name(name, w->in))) return 1;
     char p[PATH_CAP * 2 + 8];
     snprintf(p, sizeof p, "%s/%s", w->dir, name);
