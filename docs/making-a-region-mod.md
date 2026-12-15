@@ -340,12 +340,13 @@ of this step.
 
 Walkable ground from a heightfield, its collision and navmesh tiles, comes from `tools/ground_builder.py` ([Ground from
 a heightfield](map-mods.md#ground-from-a-heightfield)), which makes the pieces itself, and with `--draw` the ground the
-player sees (a mod that adds anything below gives the builder's `nav` and `mapcoli` files to one `make` with the rest,
-as [Land far from the middle](map-mods.md#land-far-from-the-middle) does; land past about 10.5 km needs what that
-section says). The terrain and props, and anything else, are made with your own tools, as an edited copy of the map
-header and of its data file with the new chunks appended past the game's data (or a folder of just those chunks), and
-edited collision files. `tools/map_pieces.py make` turns that into pieces, and `verify` builds the map the way the game
-will and checks it against your edit. Each collision file your land touches is one `--coli`:
+player sees (a mod that adds anything below gives the builder's `nav` and `mapcoli` files, and the line and file in its
+`draw` folder through `--place`, to one `make` with the rest, as [Land far from the
+middle](map-mods.md#land-far-from-the-middle) does; land past about 10.5 km needs what that section says). The terrain
+and props, and anything else, are made with your own tools, as an edited copy of the map header and of its data file
+with the new chunks appended past the game's data (or a folder of just those chunks), and edited collision files.
+`tools/map_pieces.py make` turns that into pieces, and `verify` builds the map the way the game will and checks it
+against your edit. Each collision file your land touches is one `--coli`:
 
 ```
 $ python tools/map_pieces.py make ashen-shoal/romfs/map/ma9990.pieces --game game --map edits/ma9990.wismhd edits/map-chunks --nav edits/ma9990.winvhe edits/nav-chunks --coli edits/ma00a_grd.wihkar --coli edits/ma02a_grd.wihkar

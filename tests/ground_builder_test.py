@@ -165,6 +165,7 @@ class GroundBuilderTest(unittest.TestCase):
     def test_draw_option_checks(self):
         base = ['build', 'out', '--field', 'f', '--game', 'g', '--chart', '0,0,0']
         for more, why in ((['--shelf', '400,40'], 'only with --draw'), (['--draw', 'x:1'], 'a prop group'),
+                          (['--draw='], '--draw'),
                           (['--draw', '38:1,100,50'], 'a prop group'), (['--draw', '38:nan'], 'finite'),
                           (['--draw', '38:inf'], 'finite'), (['--draw', '38:70000'], 'a prop group'),
                           (['--draw', '\u00b2:1'], 'a prop group'), (['--draw', '38:1', '--shelf', '0,40'], 'WIDTH'),

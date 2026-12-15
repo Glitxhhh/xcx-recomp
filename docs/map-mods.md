@@ -341,11 +341,11 @@ file.
 
 ### Ground from a heightfield
 
-`tools/ground_builder.py` makes walkable land from one heightfield of the mod's own: the collision the party stands
-on, the navmesh tiles enemies walk and, with `--draw`, the ground the player sees. A heightfield is a `.npz` file with `h` (float32, square, meters
-over the sea, rows along the field's y), `cell` (meters), `x0` and `y0` (the first texel's corner) and optionally
-`anchors` (`[n, 4]`: x, y, radius, 0, named `a0`, `a1`, ...). Ground is where the height is above 0; heights are
-sampled bilinearly between texel centers.
+`tools/ground_builder.py` makes walkable land from one heightfield of the mod's own: the collision the party stands on,
+the navmesh tiles enemies walk and, with `--draw`, the ground the player sees. A heightfield is a `.npz` file with `h`
+(float32, square, meters over the sea, rows along the field's y), `cell` (meters), `x0` and `y0` (the first texel's
+corner) and optionally `anchors` (`[n, 4]`: x, y, radius, 0, named `a0`, `a1`, ...). Ground is where the height is above
+0; heights are sampled bilinearly between texel centers.
 
 ```
 python tools/ground_builder.py build OUT --field land.npz --game GAME --chart CX,CZ,C [options]
@@ -408,7 +408,7 @@ walkable ground (slopes up to 1 in the collision) or the navmesh away from the f
 four times the build's tolerance and 0.25 m, both from the field's height there and from the range of its heights at the
 corners of the lattice cell), or a `--path` with no way between its ends. It prints each path's length beside the
 straight line, for you to judge. It reads OUT's files, the field and the game's collision file the build named;
-`map_pieces.py verify` checks the pieces themselves.
+`map_pieces.py verify` checks the pieces themselves. `check` doesn't read the drawn ground.
 
 The cost: the bodies go into `ma00a_grd` by default, the sea-wide collision file the game keeps loaded all over Mira, so
 their shapes (about 80 bytes a triangle) are memory wherever the player is. Measured with a 20 km landmass of 196
@@ -443,7 +443,8 @@ and `ma9990.wismda` too. Do it again after each build, which writes the pieces w
 python tools/map_pieces.py make <mod>/romfs/map/ma9990.pieces --game GAME --map edits/ma9990.wismhd edits/no-chunks --nav OUT/nav/ma9990.winvhe OUT/nav/chunks --coli OUT/mapcoli/ma00a_grd.wihkar
 ```
 
-A build with `--draw` also needs `--place OUT/draw/lines.txt` there, its ground's line.
+A build with `--draw` also needs `--place OUT/draw/lines.txt` there, its ground's line. `--place` takes one file: a mod
+with place lines of its own puts that line in with them and `ground.xgm` beside the file.
 
 ## Combining
 
@@ -489,10 +490,10 @@ At the first read of any of the four map files or a collision file, `runtime/map
 builds each collision file in memory (see [Collision](#collision)), and builds both headers in memory: tables that grow
 are copied whole to the end of the header with their count and offset repointed. The data files are served as the game's
 own bytes (read in place from its archive) up to the game's end, then each mod chunk the kept lines name, 4 KB aligned,
-read from the mod's file or from memory when it was patched. Each mod's pieces folder is listed once to find its
-pieces, and each piece's size and date are read without opening it. Map chunks, chunks with fix lines, bodies files
-and ground files are opened and checked at start, as their bytes are looked at then; a navmesh tile is checked against its line by its
-size and opened after the build, by a thread of its own in the background, or at the game's first read of it if that
+read from the mod's file or from memory when it was patched. Each mod's pieces folder is listed once to find its pieces,
+and each piece's size and date are read without opening it. Map chunks, chunks with fix lines, bodies files and ground
+files are opened and checked at start, as their bytes are looked at then; a navmesh tile is checked against its line by
+its size and opened after the build, by a thread of its own in the background, or at the game's first read of it if that
 comes first (on the game's loader thread). An opened file stays open for the run, in a way that still lets the mod be
 updated or removed meanwhile (the run goes on reading the files it opened). Without any enabled mod that has map pieces
 the game reads its own files (log line `map pieces: off`).

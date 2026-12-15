@@ -1235,8 +1235,9 @@ def land_reach(F, P, window):
 
 def clear_build(out, coli):
     """Removes an earlier build's results from OUT, so a build that stops never leaves them to ship: the pieces folder's
-    pieces.txt first (without it the game reads none of the folder), then the pieces it names, then the navmesh,
-    drawn ground and collision files (also the last build's, when it went into another collision file than `coli`). Other files stay."""
+    pieces.txt first (without it the game reads none of the folder), then the pieces it names, then the navmesh, drawn
+    ground and collision files (also the last build's, when it went into another collision file than `coli`). Other
+    files stay."""
     pieces, nav, colis = os.path.join(out, 'ma9990.pieces'), os.path.join(out, 'nav'), {coli}
     try:
         with open(os.path.join(out, 'report.json')) as f:
@@ -1290,9 +1291,9 @@ def cmd_build(a):
                              '1024' % spec)
         a.detail_t.append((nm, k, vals[1], sq))
     a.draw_t, a.shelf_t = None, (0.0, 40.0)     # no shelf; the land's edge goes at most 40 m under the sea
-    if a.shelf and not a.draw:
+    if a.shelf is not None and a.draw is None:
         raise SystemExit('--shelf %s: only with --draw' % a.shelf)
-    if a.draw:
+    if a.draw is not None:
         group, v = spec_values('--draw', a.draw, 'GROUP:MATERIAL[,UV,DISTANCE]', 1, 3)
         v += [None, 100.0, 8000.0][len(v):]
         lo, hi = map_pieces.GROUND_DRAW
@@ -1301,11 +1302,11 @@ def cmd_build(a):
             raise SystemExit('--draw %s: a prop group and a material number, UV 0.1 to 100000 m, DISTANCE %g to %g m' % (
                 a.draw, lo, hi))
         a.draw_t = (int(group), int(v[0]), v[1], v[2])
-    if a.shelf:
+    if a.shelf is not None:
         a.shelf_t = tuple(numbers('--shelf', a.shelf, 'WIDTH,DEPTH', 2))
         within('--shelf %s: WIDTH' % a.shelf, a.shelf_t[0], 0.1, 5000)
         within('--shelf %s: DEPTH' % a.shelf, a.shelf_t[1], 1, 1000)
-    if a.draw:
+    if a.draw is not None:
         n = map_pieces.table_at(map_pieces.readb(find_game(a.game, 'ma9990.wismhd')), 'group')[0]    # (make needs it too)
         if a.draw_t[0] >= n:
             raise SystemExit('--draw %s: the map has prop groups 0 to %d' % (a.draw, n - 1))
