@@ -306,7 +306,7 @@ static int vk_up(const MenuTarget *t) {
     ii.Device = t->device;
     ii.QueueFamily = t->queue_family;
     ii.Queue = t->queue;
-    ii.DescriptorPoolSize = 16;
+    ii.DescriptorPoolSize = 16 + spoils_panel_pool_need();   // the panel's frame pieces take a set each
     ii.MinImageCount = 2;
     ii.ImageCount = 4;   // vertex buffers rotate per recorded frame: more than gfx_present.c's 2 frames in flight
     ii.MSAASamples = VK_SAMPLE_COUNT_1_BIT;
@@ -318,7 +318,7 @@ static int vk_up(const MenuTarget *t) {
     if (!ImGui_ImplVulkan_Init(&ii)) return 0;
     g_vk_ok = 1;
     g_vk_dev = t->device;
-    spoils_panel_up(t->phys, t->device, t->queue, t->queue_family);   // the Battle spoils panel's item icons
+    spoils_panel_up(t->phys, t->device, t->queue, t->queue_family, g_vk_fmt);   // the Battle spoils panel's icons, frame
     return 1;
 }
 

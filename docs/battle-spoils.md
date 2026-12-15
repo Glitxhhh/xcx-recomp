@@ -42,6 +42,10 @@ The numbers are in the game's own numeral font and the icons are the game's own:
 files when Battle spoils is set to Streamlined, and nothing of them ships with the port. If they can't be read, the
 panel uses the overlay's font and leaves the icons out.
 
+The panel's frame and its tags are pictures painted for the port in the game's style, built into it
+(`tools/ui_paint`). For trying new ones without a rebuild, the environment variable `XCX_UI_PIECES` names a folder
+whose PNG files are read instead of the built-in pieces of the same name.
+
 The panel is in the game's language: its words are the game's own, read from its text, but for "Sold", which is ours
 in the game's nine languages.
 
