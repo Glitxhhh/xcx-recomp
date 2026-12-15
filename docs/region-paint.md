@@ -123,9 +123,9 @@ places farther out gets its regions from a chart: a second map of its own placem
   ```json
   {"origin": [29600, -10400], "cell": 10, "size": [2080, 2080]}
   ```
-  `origin`: the world x and z of cell (0, 0)'s corner, in metres. `cell`: the cell's size in whole metres (1 to 1000).
-  `size`: columns (x) and rows (z), each 1 to 16384, at most 16,777,216 cells in all. Each key once, no other key. A cell covers
-  `[origin + col * cell, origin + (col + 1) * cell)`; there is no centre rule as on the world map.
+  `origin`: the world x and z of cell (0, 0)'s corner, in meters. `cell`: the cell's size in whole meters (1 to 1000).
+  `size`: columns (x) and rows (z), each 1 to 16384, at most 16,777,216 cells in all. `origin` within 1e9 m.
+  Each key once, no other key, and the file at most 4096 bytes. A cell covers `[origin + col * cell, origin + (col + 1) * cell)`; there is no center rule as on the world map.
 - `zone/chart/<any>.json` are paint files in the format above (`size` checked against the chart's), painting the chart.
   Row = z, column = x, as on the world map, but by this floor rule from the manifest, not the world map's rounding
   toward zero. `tools/region_paint.py ... --chart zone/chart.json` writes them by this rule:
@@ -133,9 +133,15 @@ places farther out gets its regions from a chart: a second map of its own placem
   python tools/region_paint.py polygon ice.json --region "@region:glacier" --chart chart.json --points "38000,-2000 42000,-2000 42000,2000 38000,2000"
   ```
 - The chart of the highest enabled mod that has a `zone/chart.json` is used. The paint files of every enabled mod are
-  put on it lowest priority first, each mod's in name order, so a higher mod's cell wins.
+  put on it lowest priority first, each mod's in the order of their names without `.json` (as for the world map), so
+  a higher mod's cell wins. A lower mod whose own `zone/chart.json` differs from the one in use is left out of the
+  chart, with a line: its runs are for another place. A mod with no `zone/chart.json` paints on the one in use.
+- `"@region:<name>"`, and a number of the mod's own that mod ids gave another number, paint the number the region
+  was given, as on the world map. Strict mode checks a chart's paint files as it checks the world map's: a mod with a
+  `mod.json` that paints a new region by number is left out.
 - A cell no paint file sets holds 0 and answers as before (the world map's edge cell). Inside the world map the chart
   is never asked.
-- Built at the first lookup past the world map and again when the enabled mods change; lines start `far zone:`.
-  `XCX_FAR_ZONE=0` turns charts off.
+- Built at the first lookup past the world map and again when the enabled mods change (a rebuild with the same result
+  keeps the chart in use); lines start `far zone:`, with each region a lookup finds logged once. `XCX_FAR_ZONE=0` (or
+  `far_zone = 0` in `xcx.ini`) turns charts off.
 - Memory: one byte per cell (2080 x 2080 = 4.3 MB; 16 MiB at most).

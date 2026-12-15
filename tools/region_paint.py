@@ -36,15 +36,24 @@ class Grid:
         if chart:
             if spec:
                 raise SystemExit('give --grid or --chart, not both')
-            with open(chart, encoding='utf-8') as f:
-                m = json.load(f)
+            with open(chart, 'rb') as f:
+                raw = f.read()
+            if len(raw) > 4096:
+                raise SystemExit('%s: a chart manifest is a short file (4096 bytes at most)' % chart)
+
+            def pairs(kv):
+                keys = [k for k, _ in kv]
+                if len(set(keys)) != len(keys):
+                    raise SystemExit('%s: a key comes twice' % chart)
+                return dict(kv)
+            m = json.loads(raw.decode('utf-8'), object_pairs_hook=pairs)
             if not (isinstance(m, dict) and set(m) == {'origin', 'cell', 'size'}):
                 raise SystemExit('%s: a chart manifest has exactly "origin", "cell" and "size"' % chart)
             # The same rules as the runtime's reader (runtime/bdat_merge.c bdat_chart_manifest).
             whole = lambda v: isinstance(v, int) and not isinstance(v, bool)
             o, c, s = m['origin'], m['cell'], m['size']
             if not (isinstance(o, list) and len(o) == 2 and all(isinstance(v, (int, float)) and not isinstance(v, bool)
-                                                                 and math.isfinite(v) for v in o)
+                                                                 and -1e9 <= v <= 1e9 for v in o)
                     and whole(c) and 0 < c <= 1000 and isinstance(s, list) and len(s) == 2 and all(map(whole, s))
                     and 0 < s[0] <= 16384 and 0 < s[1] <= 16384 and s[0] * s[1] <= 16 << 20):
                 raise SystemExit('%s: origin is [x0, z0], cell a whole 1..1000, size 1..16384 each and at most '

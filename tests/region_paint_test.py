@@ -297,6 +297,9 @@ class RegionPaint(unittest.TestCase):
                     json.dumps(dict(ok, cell=2.5)), json.dumps(dict(ok, size=[0, 5])),
                     json.dumps(dict(ok, size=[16385, 1])), json.dumps(dict(ok, size=[5, -1])), ' ' * 5000):
             self.assertTrue(self.chart(bad).startswith('unmergeable '), bad[:80])
+        for bad in ('{"origin": [1e400, 0], "cell": 10, "size": [5, 5]}', json.dumps(dict(ok, origin=[0, 2e9])),
+                    json.dumps(dict(ok, origin=[99999999999999999999999, 0]))):
+            self.assertIn('origin is not a finite', self.chart(bad), bad)
         self.assertIn('more than 16777216', self.chart(json.dumps(dict(ok, size=[16384, 1025]))))
         self.assertEqual(self.chart(json.dumps(dict(ok, size=[16384, 1024]))), 'chart 29600 -10400.5 10 16384 1024')
 
@@ -369,6 +372,13 @@ class AuthorTool(unittest.TestCase):
             man.write_text('{"origin": [30000, -100], "cell": 20, %s}' % bad)
             with self.assertRaises(SystemExit, msg=bad):
                 self.rp.Grid(None, str(man))
+        for bad in ('20, "cell": 20', '20, "pad": "%s"' % ('x' * 5000)):   # a key twice; a long file
+            man.write_text('{"origin": [30000, -100], "size": [50, 10], "cell": %s}' % bad)
+            with self.assertRaises(SystemExit, msg=bad[:40]):
+                self.rp.Grid(None, str(man))
+        man.write_text('{"origin": [2e9, -100], "cell": 20, "size": [50, 10]}')
+        with self.assertRaises(SystemExit):
+            self.rp.Grid(None, str(man))
         for bad in ('2.5', '0', '1001', 'true'):
             man.write_text('{"origin": [30000, -100], "cell": %s, "size": [50, 10]}' % bad)
             with self.assertRaises(SystemExit, msg=bad):
@@ -377,10 +387,6 @@ class AuthorTool(unittest.TestCase):
     def test_chart_mask_glacier_form(self):
         # the glacier's path: mask pixel -> bake (7 m pixels from -7168) -> chart (turned 28.8 deg, mirrored, moved to
         # (40000, 0)), composed into one affine and painted on a chart by its floor rule
-        try:
-            import numpy  # noqa: F401
-        except ImportError:
-            self.skipTest('needs numpy')
         man = self.dir / 'glacier.json'
         man.write_text('{"origin": [29600, -10400], "cell": 10, "size": [2080, 2080]}')
         c, s = math.cos(math.radians(28.8)), math.sin(math.radians(28.8))
@@ -397,7 +403,7 @@ class AuthorTool(unittest.TestCase):
         paint, _ = self.run_tool('mask', '--region', '9', '--chart', str(man), '--image', str(pgm),
                                  '--affine', ','.join(repr(v) for v in (A, B, C, D, E, F)))
         got = {(r, col) for r, col0, n, v in paint['runs'] for col in range(col0, col0 + n)}
-        # expected: the cells whose centre maps back (the affine's inverse) onto a land pixel
+        # expected: the cells whose center maps back (the affine's inverse) onto a land pixel
         det = A * E - B * D
         want = set()
         for r in range(2080):

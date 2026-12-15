@@ -4454,8 +4454,8 @@ done:
 }
 
 // A far raster's manifest (zone/chart.json; runtime/far_zone.c, docs/region-paint.md "Past the world raster"):
-// {"origin": [x0, z0], "cell": c, "size": [w, h]}, each key once and no other: origin in metres (cell (0, 0)'s corner),
-// c a whole number of metres 1..1000, w and h 1..16384 and at most 16 M cells in all (one byte each).
+// {"origin": [x0, z0], "cell": c, "size": [w, h]}, each key once and no other: origin in meters (cell (0, 0)'s corner),
+// c a whole number of meters 1..1000, w and h 1..16384 and at most 16 M cells in all (one byte each).
 int bdat_chart_manifest(const uint8_t *json, size_t size, double origin[2], uint32_t *cell, uint32_t *width,
                         uint32_t *height, char *why, size_t cap) {
     Arena arena = {0};
@@ -4483,7 +4483,14 @@ int bdat_chart_manifest(const uint8_t *json, size_t size, double origin[2], uint
         snprintf(why, cap, "its %ux%u cells are more than %u", w, h, CHART_CELLS_MAX);
         goto done;
     }
-    for (int k = 0; k < 2; k++) origin[k] = o->items[k]->isint ? (double)o->items[k]->i : o->items[k]->d;
+    for (int k = 0; k < 2; k++) {
+        const JNode *v = o->items[k];
+        origin[k] = v->d;   // set for every number; past 1e9 m (or inf) is no place in the world
+        if (!(origin[k] >= -1e9 && origin[k] <= 1e9)) {
+            snprintf(why, cap, "its origin is not a finite number of meters (up to 1e9)");
+            goto done;
+        }
+    }
     *cell = cl, *width = w, *height = h;
     ok = 1;
 done:

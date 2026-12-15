@@ -353,6 +353,6 @@ int main(int argc, char **argv) {
         printf("chart %g %g %u %u %u\n", o[0], o[1], cell, w, h);
         return 0;
     }
-    fprintf(stderr, "usage: bdat_merge_check rewrite FILE... | merge BASE OUT MOD... | paint BASE OUT MOD...\n");
+    fprintf(stderr, "usage: bdat_merge_check rewrite FILE... | merge BASE OUT MOD... | paint BASE OUT MOD... | chart FILE\n");
     return 1;
 }
