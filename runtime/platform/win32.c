@@ -1744,6 +1744,23 @@ int plat_file_set_size(PlatFile *f, uint64_t size) {
 
 int plat_file_fsync(PlatFile *f) { return FlushFileBuffers((HANDLE)f) != 0; }
 
+// A byte far past any real end of file: Windows byte-range locks are mandatory, so the lock must not cover data.
+#define FILE_LOCK_HIGH 0x7fffffffu
+
+int plat_file_lock(PlatFile *f) {
+    static __thread HANDLE ev;
+    if (!ev && !(ev = CreateEventW(NULL, TRUE, FALSE, NULL))) return 0;
+    OVERLAPPED ov = {.Offset = 0, .OffsetHigh = FILE_LOCK_HIGH, .hEvent = ev};
+    DWORD n;
+    if (LockFileEx((HANDLE)f, LOCKFILE_EXCLUSIVE_LOCK, 0, 1, 0, &ov)) return 1;
+    return GetLastError() == ERROR_IO_PENDING && GetOverlappedResult((HANDLE)f, &ov, &n, TRUE);
+}
+
+void plat_file_unlock(PlatFile *f) {
+    OVERLAPPED ov = {.Offset = 0, .OffsetHigh = FILE_LOCK_HIGH};
+    UnlockFileEx((HANDLE)f, 0, 1, 0, &ov);
+}
+
 int plat_temp_dir(char *out, size_t cap) {
     wchar_t w[MAX_PATH + 1];
     DWORD n = GetTempPathW(MAX_PATH + 1, w);

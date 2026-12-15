@@ -20,6 +20,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/file.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/prctl.h>
@@ -1438,6 +1439,15 @@ int64_t plat_file_pwrite(PlatFile *f, const void *buf, uint32_t n, uint64_t off)
 int plat_file_set_size(PlatFile *f, uint64_t size) { return ftruncate(fd_of(f), (off_t)size) ? fs_err(errno) : 0; }
 
 int plat_file_fsync(PlatFile *f) { return fsync(fd_of(f)) == 0; }
+
+int plat_file_lock(PlatFile *f) {   // flock: held by the open file, released when it closes or the process dies
+    int r;
+    do r = flock(fd_of(f), LOCK_EX);
+    while (r && errno == EINTR);
+    return r == 0;
+}
+
+void plat_file_unlock(PlatFile *f) { flock(fd_of(f), LOCK_UN); }
 
 int plat_temp_dir(char *out, size_t cap) {
     const char *t = getenv("TMPDIR");

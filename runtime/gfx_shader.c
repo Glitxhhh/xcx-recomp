@@ -883,7 +883,9 @@ static UseFile **use_file_slot(const uint8_t name[32]) {
 // version, record size (0: records of their own length), as shader-answers.bin.
 typedef struct {
     PlatFile *f;            // read and write; NULL until first needed
-    uint64_t end;           // where the next record goes
+    char path[PLAT_PATH_MAX + 80];
+    const char *magic;
+    uint32_t rec_size;
     int failed, dirty;
 } Pack;
 #define PACK_HEAD 16
@@ -900,43 +902,70 @@ static uint32_t rd32(const uint8_t *p) {
     return v;
 }
 
-// Opens the pack at path (caller holds its lock): a missing file, or one with another header, starts empty.
+// Another process (the setup preparing while the game runs, two games on one folder) may append to the same pack, so
+// every append takes the file's lock and starts at the file's end as it is then, not where this process left it.
+
+// The file's size, its header checked and, when missing or of another format or version, written afresh (caller holds
+// the file lock). -1 when the file cannot be read or written.
+static int64_t pack_head(PlatFile *f, const char *path, const char *magic, uint32_t rec_size) {
+    PlatFileId id;
+    if (!plat_file_id(f, &id)) return -1;
+    int64_t size = (int64_t)id.size;
+    uint8_t h[PACK_HEAD];
+    if (size >= PACK_HEAD && plat_file_pread(f, h, PACK_HEAD, 0) == PACK_HEAD && !memcmp(h, magic, 8) &&
+        rd32(h + 8) == 1 && rd32(h + 12) == rec_size)
+        return size;
+    if (size > 0) rt_log("gfx_shader: %s has another format or version; it starts again", path);
+    uint32_t v[2] = {1, rec_size};
+    memcpy(h, magic, 8), memcpy(h + 8, v, 8);
+    if (plat_file_set_size(f, 0) != PLAT_FS_OK || plat_file_pwrite(f, h, PACK_HEAD, 0) != PACK_HEAD) return -1;
+    return PACK_HEAD;
+}
+
+// Opens the pack at path (caller holds its in-process lock): a missing file, or one with another header, starts empty.
 static int pack_open(Pack *k, const char *path, const char *magic, uint32_t rec_size) {
     if (k->f) return 1;
     if (k->failed) return 0;
     int err = 0;
     PlatFile *f = plat_fs_open(path, 1, &err);
-    if (!f) f = plat_fs_create(path, &err);
+    if (!f) {   // created, then opened as any other process opens it: shared, and readable for in_load
+        PlatFile *c = plat_fs_create(path, &err);
+        if (c) plat_file_close(c);
+        if (c || err == PLAT_FS_EXISTS) f = plat_fs_open(path, 1, &err);
+    }
     if (!f) {
         k->failed = 1;
         rt_log("gfx_shader: cannot open %s (%d); its records are not stored this run", path, err);
         return 0;
     }
-    int64_t size = plat_file_size(path);
-    uint8_t h[PACK_HEAD];
-    int ok = size >= PACK_HEAD && plat_file_pread(f, h, PACK_HEAD, 0) == PACK_HEAD && !memcmp(h, magic, 8) &&
-             rd32(h + 8) == 1 && rd32(h + 12) == rec_size;
-    if (!ok) {
-        if (size > 0) rt_log("gfx_shader: %s has another format or version; it starts again", path);
-        uint32_t v[2] = {1, rec_size};
-        memcpy(h, magic, 8), memcpy(h + 8, v, 8);
-        if (plat_file_set_size(f, 0) != PLAT_FS_OK || plat_file_pwrite(f, h, PACK_HEAD, 0) != PACK_HEAD) {
-            plat_file_close(f);
-            k->failed = 1;
-            rt_log("gfx_shader: cannot write %s; its records are not stored this run", path);
-            return 0;
-        }
-        size = PACK_HEAD;
+    int locked = plat_file_lock(f);
+    int64_t size = locked ? pack_head(f, path, magic, rec_size) : -1;
+    if (locked) plat_file_unlock(f);
+    if (size < 0) {
+        plat_file_close(f);
+        k->failed = 1;
+        rt_log("gfx_shader: cannot write %s; its records are not stored this run", path);
+        return 0;
     }
-    k->end = rec_size ? PACK_HEAD + ((uint64_t)size - PACK_HEAD) / rec_size * rec_size : (uint64_t)size;
-    k->f = f;
+    snprintf(k->path, sizeof k->path, "%s", path);
+    k->f = f, k->magic = magic, k->rec_size = rec_size;
     return 1;
 }
 
-static int pack_put(Pack *k, const void *rec, size_t n, uint64_t *at) {   // caller holds the lock; k is open
-    if (plat_file_pwrite(k->f, rec, (uint32_t)n, k->end) != (int64_t)n) return 0;
-    if (at) *at = k->end;
-    k->end += n, k->dirty = 1;
+// Appends n bytes at the file's end under its lock; *at gets where they landed. A record cut short by a crash (a size
+// that is no whole number of fixed-size records) is written over; in a pack of own-length records it stays as junk
+// that no index record points at. Caller holds the in-process lock; k is open.
+static int pack_put(Pack *k, const void *rec, size_t n, uint64_t *at) {
+    if (!plat_file_lock(k->f)) return 0;
+    int64_t size = pack_head(k->f, k->path, k->magic, k->rec_size);
+    uint64_t end = size < 0                  ? 0
+                   : k->rec_size ? PACK_HEAD + ((uint64_t)size - PACK_HEAD) / k->rec_size * k->rec_size
+                                 : (uint64_t)size;
+    int ok = size >= 0 && plat_file_pwrite(k->f, rec, (uint32_t)n, end) == (int64_t)n;
+    plat_file_unlock(k->f);
+    if (!ok) return 0;
+    if (at) *at = end;
+    k->dirty = 1;
     return 1;
 }
 
