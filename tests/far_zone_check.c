@@ -44,7 +44,13 @@ static int entry(const char *name, int kind, uint64_t size, void *ctx) {
         return 1;
     }
     size_t n = strlen(name);
-    if (n > 5 && same_ci(name + n - 5, ".json") && e->n < 400) snprintf(e->names[e->n++], 400, "%s", name);
+    if (n > 5 && same_ci(name + n - 5, ".json")) {
+        if (e->n == 400) {   // the stub's own limit: a test past it fails here rather than losing files
+            fprintf(stderr, "far_zone_check: more than 400 paint files in one mod\n");
+            exit(2);
+        }
+        snprintf(e->names[e->n++], 400, "%s", name);
+    }
     return 1;
 }
 
@@ -61,8 +67,9 @@ static char *child(const char *dir, const char *want, int kind) {
     Entry e = {want, kind, "", NULL, 0};
     plat_fs_list(dir, entry, &e);
     if (!e.found[0]) return NULL;
-    char *p = malloc(strlen(dir) + strlen(e.found) + 2);
-    sprintf(p, "%s/%s", dir, e.found);
+    size_t cap = strlen(dir) + strlen(e.found) + 2;
+    char *p = malloc(cap);
+    snprintf(p, cap, "%s/%s", dir, e.found);
     return p;
 }
 
@@ -90,8 +97,9 @@ int romfs_mods_chart(RomfsChartMod *out, int cap) {
             qsort(names, (size_t)en.n, sizeof names[0], by_folded);
             m->paint = calloc((size_t)en.n + 1, sizeof *m->paint);
             for (int k = 0; k < en.n; k++) {
-                m->paint[k] = malloc(strlen(folder) + strlen(names[k]) + 2);
-                sprintf(m->paint[k], "%s/%s", folder, names[k]);
+                size_t pcap = strlen(folder) + strlen(names[k]) + 2;
+                m->paint[k] = malloc(pcap);
+                snprintf(m->paint[k], pcap, "%s/%s", folder, names[k]);
             }
             m->npaint = en.n;
             free(folder);
