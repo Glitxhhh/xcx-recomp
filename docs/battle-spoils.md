@@ -21,7 +21,7 @@ stays in the menu, grayed out with "Needs game version 2.0.0.". It works with ei
 With the window gone the game has no screen of its own that lists what a fight gave, so the list is drawn by the
 port as an overlay.
 
-![The panel low on the screen after a fight at Streamlined, the play going on behind it.](images/battle-spoils-panel.webp)
+![The panel low on the screen after a fight at Streamlined, with the items' icons and the game's numerals.](images/battle-spoils-panel.webp)
 
 A panel low in the middle of the picture, over play: it takes no input and the game goes on under it. Its header says
 how many items were taken and, when it applies, how many copies were sold and for how much, and how many key items there
