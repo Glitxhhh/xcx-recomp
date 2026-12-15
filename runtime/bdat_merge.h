@@ -63,11 +63,17 @@ typedef struct {
     const BdatId *ids;    // the numbers it was given; none: nothing is moved (its JSON names are then undeclared)
     int nids;
     int loose;            // 1: the mod has no mod.json (a caveat says which rows it adds by number)
+    const char *id;       // its mod.json's "id", which the keys of the rows it adds by name are made of (bdat_row_key);
+                          // NULL or "": none
 } BdatInput;
 
 // A name as the game's tables and bdat-toolset write it: "<8 hex digits>" is the hash itself, anything else its
 // murmur3 (seed 0).
 uint32_t bdat_merge_name_hash(const char *s, size_t n);
+
+// The key of a row the mod of that mod.json id adds under name (n bytes): the hash of "<mod>/<name>", as a key written
+// that way by hand. Never changed: files that give such a key by hand and by name mean one row.
+uint32_t bdat_row_key(const char *mod, const char *name, size_t n);
 
 // Where tables' rows end, for the rows a mod.json names without a number (runtime/mod_ids.c, docs/mod-ids.md): for
 // each tables[t], the row id past the last row of the game's copy (base) and of every mods[k] copy that

@@ -67,7 +67,8 @@ Per table:
   values, the higher mod's value is kept.
 - **Added rows.** Rows mods add are kept, after the layout's rows. Two mods adding a row with the same key: the
   higher mod's row is kept. Keys stay unique: a renamed or added key that another row already has gives way to the
-  higher mod's row, and the lower change is left out.
+  higher mod's row, and the lower change is left out. Where the keys the merge makes of two mods' names meet
+  ([mod-ids.md](mod-ids.md), "Row keys"), the lower mod's row gets another one, and both rows stay.
 - **Row numbers.** Rows that end up at another number than in a mod's own copy are reported for that mod: its other
   tables may point at them by number (text ids, for one). Not for the tables the game searches by a column of
   theirs, their region (`FLD_WeatherRefer`, `FLD_ZoneEnvSe`, `MNU_MapZoneInfo`, `MNU_ZoneNameConvert`,
@@ -154,7 +155,7 @@ A mod that ships none of the game's data writes only the rows it adds or changes
   "patch": true,
   "rows": [
     { "$id": 12, "Price": 500 },
-    { "<8C7DD24D>": "my-mod/line1", "<554EE944>": 1, "<DBAF43F0>": "A line of our own." }
+    { "$key": "line1", "<554EE944>": 1, "<DBAF43F0>": "A line of our own." }
   ]
 }
 ```
@@ -163,13 +164,18 @@ The rows are put on the table the file names (as for a whole JSON table), in the
 
 - a row with `"$id"` changes that row; it keeps its key (a key cell, if it gives one, must be the row's own);
 - a row without one, in a table whose first column is a unique hash key, changes the row with the key it gives, or is
-  added at the end when the table has no such key (a second row with the same new key changes the added one); in a
-  table whose first column is a hash, an added row must give its key;
+  added at the end when the table has no such key (a second row with the same new key changes the added one);
+- a row with `"$key"` is added at the end, with a key made of that name and the mod's id
+  ([mod-ids.md](mod-ids.md), "Row keys"). In a table whose first column is a hash, an added row gives one of `"$key"`,
+  `"$name"` or a key written by hand;
+- in a table of labels (`FLD_Location`, the NPCs, the item lists and others, "Row keys" there), a row without `"$id"` or
+  a key changes the row with the label it gives, or is added with a key made of it;
 - in any other table, a row without `"$id"` is added at the end;
 - a row with `"$name"` is added at the end as the region, site or row of that name its `mod.json` declares, and the
   merge puts it at the number that name was given ([mod-ids.md](mod-ids.md), "Names in place of numbers"); it has no
-  `"$id"`, and its key, if the table has one, is no other row's; a site's row (`FnetVeinList`) and a location's row
-  (`<D12FB959>`) get that number in the column that holds their own number, whatever the row says there;
+  `"$id"`, and its key is made as for `"$key"` (one written by hand is no other row's); a site's row (`FnetVeinList`)
+  and a location's row (`<D12FB959>`) get that number in the column that holds their own number, whatever the row says
+  there;
 - a row changes only the cells it names, by column name (plain or `<8 hex digits>`), with values as in a whole JSON
   table; the cells it doesn't name keep the table's values, and an added row's are 0 or the empty string.
 
@@ -190,9 +196,10 @@ rows"); more than 16,777,215 rows, before or after the added ones ("too many row
 is not an object"); an `"$id"` that isn't one of the table's rows ("$id is not one of the table's rows"); a row with
 `"$id"` and a key cell other than the row's own ("a row with $id keeps its key"); a key that is not a hash ("its key is
 not a hash"); an added row without its key in a table whose first column is a hash ("an added row gives the table's
-key"); a column the table doesn't have ("the table has no column ..."); a value that doesn't fit its column ("not a
-value of its type"); a table over 4 GB ("the table would be too big"); rows no table can be made of ("no table can be
-made of it").
+key"); a `"$key"` that can't be one, or whose key another row has, and a row without a label
+in a table of labels (the line says why); a column the table doesn't have
+("the table has no column ..."); a value that doesn't fit its column ("not a value of its type"); a table over 4 GB
+("the table would be too big"); rows no table can be made of ("no table can be made of it").
 
 ## The report
 
