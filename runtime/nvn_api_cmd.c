@@ -817,6 +817,12 @@ static int ui_placed(void) {
 // and info boxes, the button prompts) ends on the canvas edge, while pieces the game places from the centre or the world
 // do not, and they moved to an edge when the median of their centres passed the side line: the right half of the battle
 // arts palette, the weapon change prompt and the Morale gauge (#121). A node the game places itself stays (ui_placed).
+//
+// Every node drawn has to be remembered from frame to frame: a new node goes by what it has drawn so far. Each damage
+// number is one, so a fight draws about 50, and with less room than that every node is new in every frame. The arts
+// palette shows it: it draws its right half first, and a recharge ring there reaches the edge line, so the pieces after
+// the ring would move to the right until the left half pulls the median back (#121). A new node takes the place of the
+// one longest gone. One that finds every place taken in this frame stays where the fit puts it.
 #define UI_EDGE_REACH 0.85f
 #define UI_EDGE_STAY 0.25f
 #define UI_EDGE_BAND 0.2f
@@ -849,21 +855,26 @@ static int ui_side_for(int side, float mid, float lo, float hi) {
 // centre: the pause menu's lower panel has its median right of the side line although its Skell box sits in the middle.
 static int ui_list_side(int want, float lo, float hi) { return (want > 0 && lo >= 0) || (want < 0 && hi <= 0) ? want : 0; }
 
+#define UI_NODES 128
 static float ui_shift(uint64_t node, float lo, float hi, float k) {
+    // Allocated by a thread that records the interface: 39 KB that every other thread would otherwise hold too.
     static _Thread_local struct {
         uint64_t node;
         uint32_t frame, centred;   // the frame drawn last, the first frame of its current run at the centre
         float c[UI_NODE_CENTRES], lw, rw, lo, hi;   // lo, hi: the leftmost and rightmost element ends
         int n, have, side, hold, placed;
-    } seen[32];
+    } *seen;
+    static _Thread_local int i;   // the last node's place: most elements follow another of their node
     int list = ui_list_item;
-    static _Thread_local unsigned next;
-    if (!node) return 0;
+    if (!node || (!seen && !(seen = calloc(UI_NODES, sizeof *seen)))) return 0;
     uint32_t frame = __atomic_load_n(&ui_frames, __ATOMIC_RELAXED);
-    int i = 0;
-    while (i < 32 && seen[i].node != node) i++;
-    if (i == 32) {
-        i = next++ % 32;
+    if (seen[i].node != node)
+        for (i = 0; i < UI_NODES - 1 && seen[i].node != node; i++) {}
+    if (seen[i].node != node) {
+        i = 0;
+        for (int j = 1; j < UI_NODES; j++)
+            if (frame - seen[j].frame > frame - seen[i].frame) i = j;
+        if (seen[i].node && seen[i].frame == frame) return 0;
         memset(&seen[i], 0, sizeof seen[i]);
         seen[i].node = node, seen[i].frame = seen[i].centred = frame, seen[i].lo = 1, seen[i].hi = -1;
         seen[i].placed = ui_placed();
