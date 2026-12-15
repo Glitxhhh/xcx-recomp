@@ -1308,12 +1308,9 @@ int romfs_mods_unmet(const char *id, char *why, size_t cap) {
     return unmet >= 0 ? unmet : judge(id, why, cap, NULL);
 }
 
-// The ids romfs-enabled.txt lists, in its order; with loaded, without those left out (romfs_mods_unmet).
-static int read_enabled(char (*ids)[65], int cap, int loaded) {
-    char path[4200];
-    snprintf(path, sizeof path, "%s/romfs-enabled.txt", root);
-    uint64_t size = 0;
-    char *text = (char *)plat_file_read(path, &size);
+// The ids a list text (romfs-enabled.txt's) names, in its order; with loaded, without those left out
+// (romfs_mods_unmet). Frees text.
+static int parse_enabled(char *text, char (*ids)[65], int cap, int loaded) {
     int n = 0;
     for (char *p = text; p && *p && n < cap;) {
         char *e = strchr(p, '\n');
@@ -1333,6 +1330,23 @@ static int read_enabled(char (*ids)[65], int cap, int loaded) {
     }
     free(text);
     return n;
+}
+
+// The ids romfs-enabled.txt lists now, as parse_enabled.
+static int read_enabled(char (*ids)[65], int cap, int loaded) {
+    char path[4200];
+    snprintf(path, sizeof path, "%s/romfs-enabled.txt", root);
+    uint64_t size = 0;
+    return parse_enabled((char *)plat_file_read(path, &size), ids, cap, loaded);
+}
+
+int romfs_mods_started(char (*ids)[65], int cap) {
+    if (!mods_root()) return 0;
+    plat_mutex_lock_shared(&lock);
+    char *text = start_list ? strdup(start_list) : NULL;
+    int had = start_list != NULL;
+    plat_mutex_unlock_shared(&lock);
+    return had ? parse_enabled(text, ids, cap, 1) : read_enabled(ids, cap, 1);
 }
 
 const char *romfs_mods_dir(void) { return mods_root() ? root : NULL; }

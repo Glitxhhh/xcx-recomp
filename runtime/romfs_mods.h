@@ -41,6 +41,9 @@ void romfs_mods_load_started(void);
 // A generation bumped whenever the list changed or a mod was updated in place.
 #define ROMFS_MODS_MAX 32
 int romfs_mods_enabled(char (*ids)[65], int cap);
+// As romfs_mods_enabled, for the list the game started with (when it read its first data table; the list now before
+// that): what the data merged at start-up was made from, for files read once a boot (runtime/far_zone.c).
+int romfs_mods_started(char (*ids)[65], int cap);
 // Whether the enabled mod id is left out, as the last rebuild of the file map decided: for its mod.json's requires
 // (mod_requires_unmet's answer: 1 with the missing names in why, 2 for a requires that is not a list of names), or
 // ROMFS_MOD_NUMBERED for a number it gives something it adds (mod_strict_refused; the file and the fix in why); 0

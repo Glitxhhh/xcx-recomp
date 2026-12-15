@@ -15,8 +15,10 @@
 // At the entry of main+0x18108c (recomp/regions.py FAR_ZONE) region_far_zone answers for a point outside the world
 // raster that falls on a painted chart cell whose region this boot set up (region_known), and leaves every other
 // point to the game: inside the world raster the game's answer never changes. The chart is built once a boot, at the
-// first lookup past the world raster, from the mods enabled then: like the world raster and the regions, a mods
-// change applies at the next start. XCX_FAR_ZONE=0 (far_zone in xcx.ini) turns it off.
+// first lookup past the world raster, from the mods the game started with (romfs_mods_started): like the world raster
+// and the regions, a mods change applies at the next start. Files are found as the romfs walk and strict mode find
+// them: in <mod>/romfs, no links followed, and below it in any letter case. XCX_FAR_ZONE=0 (far_zone in xcx.ini)
+// turns it off.
 #include "regions.h"
 #include "bdat_merge.h"
 #include "host.h"
@@ -38,24 +40,25 @@ static PlatMutex lock = PLAT_MUTEX_INIT;
 static Chart *chart;     // the chart; NULL when no mod has one
 static int built;        // 1 once it was built (or found to be none)
 static int off = -1;     // XCX_FAR_ZONE=0, read once
-static uint32_t seen[8]; // regions logged: each once a boot (256 bits)
+static uint32_t seen[2][8]; // regions logged, [0] answered or not painted, [1] not set up: each once a boot
 
 // A line for the log with no control characters: a file name or a reason quoting a paint file can't start a line of
 // its own (a fake "far zone:" or "regions:" line).
-static void say(const char *what, const char *line) {
+static void say(const char *line) {
     char buf[700];
     snprintf(buf, sizeof buf, "%s", line);
     for (char *c = buf; *c; c++)
         if ((unsigned char)*c < 0x20) *c = ' ';
-    rt_log("far zone: %s%s", what, buf);
+    rt_log("far zone: %s", buf);
 }
 
 static void note(void *ctx, const char *line) {
     (void)ctx;
-    say("", line);
+    say(line);
 }
 
-// A folder's entry by name, letter case aside (the folders mods ship differ between systems), into out.
+// A folder's entry by name, letter case aside (the folders mods ship differ between systems), into out. A link is no
+// entry: the romfs walk and strict mode don't follow one, so a file behind one is no file of the mod's.
 typedef struct {
     const char *want;
     int kind;
@@ -67,7 +70,7 @@ typedef struct {
 static int find_entry(const char *name, int kind, uint64_t size, void *ctx) {
     (void)size;
     Find *f = ctx;
-    if (kind != f->kind && kind != PLAT_FS_LINK) return 1;   // a link (a junction) is followed by the opens after
+    if (kind != f->kind) return 1;
     const char *a = name, *b = f->want;
     for (; *a && *b; a++, b++)
         if ((*a >= 'A' && *a <= 'Z' ? *a + 32 : *a) != *b) break;
@@ -88,14 +91,13 @@ static int find(const char *dir, const char *want, int kind, char *out, size_t c
 // The chart folder's path goes to folder ("" when there is none).
 static int manifest(const char *dir, const char *id, double o[2], uint32_t *cell, uint32_t *w, uint32_t *h,
                     char *folder, size_t cap) {
-    char mod[1200], romfs[1300], zone[1400], path[1500], why[300];
+    char romfs[1300], zone[1400], path[1500], why[300];
     folder[0] = 0;
-    if (snprintf(mod, sizeof mod, "%s/%s", dir, id) >= (int)sizeof mod) {
+    if (snprintf(romfs, sizeof romfs, "%s/%s/romfs", dir, id) >= (int)sizeof romfs) {
         rt_log("far zone: mod %s: left out: its folder's path is too long", id);
         return 0;
     }
-    if (!find(mod, "romfs", PLAT_FS_DIR, romfs, sizeof romfs) || !find(romfs, "zone", PLAT_FS_DIR, zone, sizeof zone))
-        return 0;
+    if (plat_fs_kind(romfs) != PLAT_FS_DIR || !find(romfs, "zone", PLAT_FS_DIR, zone, sizeof zone)) return 0;
     if (!find(zone, "chart", PLAT_FS_DIR, folder, cap)) folder[0] = 0;
     if (!find(zone, "chart.json", PLAT_FS_FILE, path, sizeof path)) return 0;
     int64_t fs = plat_file_size(path);
@@ -106,7 +108,7 @@ static int manifest(const char *dir, const char *id, double o[2], uint32_t *cell
     if (!ok) {
         snprintf(path, sizeof path, "mod %s: left out of the chart: its zone/chart.json %s", id,
                  !data ? "can't be read or is not a short JSON file" : why);
-        say("", path);
+        say(path);
     }
     return ok ? 1 : -1;
 }
@@ -114,27 +116,32 @@ static int manifest(const char *dir, const char *id, double o[2], uint32_t *cell
 // A mod's paint files (*.json in its chart folder, letter case aside) for bdat_raster_layers.
 typedef struct {
     BdatJson *v;
-    int n, cap, failed;
-    const char *folder;
+    int n, cap, oom;
+    const char *folder, *id;
 } Paint;
 
 static int add_paint(const char *name, int kind, uint64_t size, void *ctx) {
     Paint *p = ctx;
     size_t len = strlen(name);
-    if ((kind != PLAT_FS_FILE && kind != PLAT_FS_LINK) || len < 6 || name[0] == '.') return 1;
+    if (kind != PLAT_FS_FILE || len < 6) return 1;
     const char *e = name + len - 5;
     if (!(e[0] == '.' && (e[1] | 32) == 'j' && (e[2] | 32) == 's' && (e[3] | 32) == 'o' && (e[4] | 32) == 'n')) return 1;
-    char path[1800];
-    if (snprintf(path, sizeof path, "%s/%s", p->folder, name) >= (int)sizeof path || size > BDAT_PAINT_MAX) {
-        p->failed++;
+    char path[1800], line[600];
+    // One file that can't be used is left out alone, with a line, as on the world raster
+    // (runtime/bdat_merge_serve.c and bdat_raster_paint's "bigger than" reason).
+    const char *bad = snprintf(path, sizeof path, "%s/%s", p->folder, name) >= (int)sizeof path ? "its path is too long"
+                      : size > BDAT_PAINT_MAX ? "bigger than 64 MiB" : NULL;
+    if (bad) {
+        snprintf(line, sizeof line, "left out: %s: paint file %s: %s", p->id, name, bad);
+        say(line);
         return 1;
     }
     if (p->n == p->cap) {
         int cap = p->cap ? p->cap * 2 : 16;
         BdatJson *v = realloc(p->v, (size_t)cap * sizeof *v);
         if (!v) {
-            p->failed++;
-            return 1;
+            p->oom = 1;
+            return 0;
         }
         p->v = v, p->cap = cap;
     }
@@ -144,7 +151,8 @@ static int add_paint(const char *name, int kind, uint64_t size, void *ctx) {
     if (!data || !stem) {
         free(data);
         free(stem);
-        p->failed++;
+        snprintf(line, sizeof line, "left out: %s: its paint file %s can't be read", p->id, name);
+        say(line);
         return 1;
     }
     memcpy(stem, name, len - 5);
@@ -156,7 +164,7 @@ static int add_paint(const char *name, int kind, uint64_t size, void *ctx) {
 static Chart *build(void) {
     const char *dir = romfs_mods_dir();
     char ids[ROMFS_MODS_MAX][65], folders[ROMFS_MODS_MAX][1400], line[400];
-    int n = dir ? romfs_mods_enabled(ids, ROMFS_MODS_MAX) : 0;
+    int n = dir ? romfs_mods_started(ids, ROMFS_MODS_MAX) : 0;
     int has[ROMFS_MODS_MAX];   // per mod: 1 a manifest, 0 none, -1 a bad one
     double o[ROMFS_MODS_MAX][2];
     uint32_t cell[ROMFS_MODS_MAX], w[ROMFS_MODS_MAX], h[ROMFS_MODS_MAX];
@@ -175,7 +183,7 @@ static Chart *build(void) {
     c->x0 = o[top][0], c->z0 = o[top][1], c->cell = cell[top], c->w = w[top], c->h = h[top];
     snprintf(line, sizeof line, "chart of mod %s: %ux%u cells of %u m from (%.1f, %.1f)", ids[top], c->w, c->h, c->cell,
              c->x0, c->z0);
-    say("", line);
+    say(line);
     uint64_t t0 = plat_now_ms();
     BdatInput in[ROMFS_MODS_MAX];
     Paint p[ROMFS_MODS_MAX];
@@ -187,16 +195,16 @@ static Chart *build(void) {
                                                          w[i] == c->w && h[i] == c->h)))) {
             snprintf(line, sizeof line, "mod %s: left out of the chart: its own zone/chart.json is %s", ids[i],
                      has[i] < 0 ? "not a manifest" : "not the one in use");
-            say("", line);
+            say(line);
             continue;
         }
         if (!folders[i][0]) continue;
-        p[i].folder = folders[i];
+        p[i].folder = folders[i], p[i].id = ids[i];
         int err = plat_fs_list(folders[i], add_paint, &p[i]);
-        if (err || p[i].failed) {
-            snprintf(line, sizeof line, "mod %s: left out of the chart: %d of its paint files could not be read%s",
-                     ids[i], p[i].failed, err ? ", and its folder could not be listed" : "");
-            say("", line);
+        if (err || p[i].oom) {   // a list it can't see whole: none of it, as a mod's paint must not be half used
+            snprintf(line, sizeof line, "mod %s: left out of the chart: its chart folder %s", ids[i],
+                     p[i].oom ? "has more files than memory allows" : "can't be listed");
+            say(line);
             for (int k = 0; k < p[i].n; k++) {
                 free((void *)p[i].v[k].stem);
                 free((void *)p[i].v[k].data);
@@ -264,11 +272,11 @@ int region_far_zone(Cpu *c) {
     if (!(fc >= 0 && fc < ch->w && fr >= 0 && fr < ch->h)) return 0;
     uint8_t v = ch->cells[(size_t)fr * ch->w + (size_t)fc];
     int known = v && region_known(v);
-    // Each region once a boot, for tests and bug reports: the lookup has many callers (missions, the minimap, the
-    // region writer), so logging every change could log several lines a frame.
-    uint32_t bit = 1u << (v & 31);
-    if (!(__atomic_load_n(&seen[v >> 5], __ATOMIC_RELAXED) & bit) &&
-        !(__atomic_fetch_or(&seen[v >> 5], bit, __ATOMIC_RELAXED) & bit))
+    // Each region once a boot as answered and once as not set up (a lookup before the world load set the far regions
+    // up, then one after), for tests and bug reports: the lookup has many callers (missions, the minimap, the region
+    // writer), so logging every change could log several lines a frame.
+    uint32_t bit = 1u << (v & 31), *s = &seen[v && !known][v >> 5];
+    if (!(__atomic_load_n(s, __ATOMIC_RELAXED) & bit) && !(__atomic_fetch_or(s, bit, __ATOMIC_RELAXED) & bit))
         rt_log("far zone: (%.0f, %.0f) is chart cell %.0f, %.0f: region %u%s", x, z, fc, fr, v,
                !v ? " (not painted: the game's edge cell)"
                   : known ? "" : " (not set up this boot: the game's edge cell)");

@@ -70,6 +70,10 @@ class FarZone(unittest.TestCase):
         r = subprocess.run([str(self.exe), *points], capture_output=True, text=True, env=env)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         lines = r.stdout.splitlines()
+        # every line is a log line, an answer to a point asked, or the last one: a log line with a newline in it
+        # would show here as a line of its own
+        for line in lines:
+            self.assertTrue(line.startswith(('log ', 'built ')) or line.split(' ', 1)[0] in points, line)
         answers = {}
         for line in lines:
             if not line.startswith(('log ', 'built ')):
@@ -122,7 +126,8 @@ class FarZone(unittest.TestCase):
 
     def test_paint_order_by_stem_in_one_mod(self):
         # "ice" before "ice-2" (names without .json), as on the world raster: ice-2 paints last
-        self.mod('m', CHART, {'ice-2': [run(0, 0, 1, 31)], 'Ice': [run(0, 0, 2, 30)], 'b': [run(0, 0, 1, 32)]})
+        # and letter case aside: "b" before "Ice" (a case-sensitive order would put it after and let it win col 1)
+        self.mod('m', CHART, {'ice-2': [run(0, 0, 1, 31)], 'Ice': [run(0, 0, 2, 30)], 'b': [run(0, 0, 2, 32)]})
         a, _, _ = self.ask(['m'], '30005,-95', '30015,-95')
         self.assertEqual(a, {'30005,-95': 31, '30015,-95': 30})
 
@@ -140,6 +145,20 @@ class FarZone(unittest.TestCase):
         self.has(log, 'chart: mid: 1 cell(s) painted')
         self.has(log, 'chart: low: 2 cell(s) painted')
         self.has(log, 'left out: low: 1 of its chart cells: a mod higher in priority paints them')
+
+    def test_broken_manifest_below_the_one_in_use(self):
+        self.mod('top', CHART, {'a': [run(0, 0, 1, 30)]})
+        self.mod('low', '{"origin": [0, 0]}', {'a': [run(0, 1, 1, 50)]})
+        a, log, _ = self.ask(['top', 'low'], '30005,-95', '30015,-95')
+        self.assertEqual(a, {'30005,-95': 30, '30015,-95': None})
+        self.has(log, 'mod low: left out of the chart: its own zone/chart.json is not a manifest')
+
+    def test_a_file_that_cannot_be_read_is_left_out_alone(self):
+        self.mod('m', CHART, {'a': [run(0, 0, 1, 30)]})
+        (self.mods / 'm/romfs/zone/chart/empty.json').write_bytes(b'')
+        a, log, _ = self.ask(['m'], '30005,-95')
+        self.assertEqual(a['30005,-95'], 30)
+        self.has(log, 'left out: m: its paint file empty.json can\'t be read')
 
     def test_lower_mod_with_another_chart(self):
         self.mod('top', CHART, {'a': [run(0, 0, 1, 30)]})
@@ -168,8 +187,7 @@ class FarZone(unittest.TestCase):
         (self.mods / 'm/romfs/zone/chart/b.json').write_text('{"runs": [], "x\\nregions: fake": 1}')
         a, log, _ = self.ask(['m'], '30005,-95')
         self.assertEqual(a['30005,-95'], 30)
-        self.has(log, 'left out: m: paint file b.json')
-        self.assertFalse(any(x.startswith('regions:') for x in log), log)
+        self.has(log, 'left out: m: paint file b.json', 'x regions: fake')   # on the same line
 
 
 if __name__ == '__main__':

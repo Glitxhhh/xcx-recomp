@@ -133,7 +133,8 @@ places farther out gets its regions from a chart: a second map of its own placem
   ```
   python tools/region_paint.py polygon ice.json --region "@region:glacier" --chart chart.json --points "38000,-2000 42000,-2000 42000,2000 38000,2000"
   ```
-  Folder and file names are matched in any letter case.
+  Folder and file names below the mod's `romfs` are matched in any letter case. Links (symbolic links, junctions) are
+  not followed, as for every other mod file.
 - The chart of the highest enabled mod that has a `zone/chart.json` is used. The paint files of every other enabled
   mod are put on it by the world map's rules: lowest priority first, each mod's in the order of their names without
   `.json`, so a higher mod's cell wins; `"@region:<name>"`, and a number of the mod's own that mod ids gave another
@@ -145,9 +146,10 @@ places farther out gets its regions from a chart: a second map of its own placem
 - A cell no paint file sets (region 0) answers as before: the world map's edge cell. So does a cell painted with a
   region this boot did not set up (a far region needs its `SEG_TerminalZone<id>` at start-up, [regions.md](regions.md)).
   Inside the world map the chart is never asked.
-- The chart is built once a boot, at the first lookup past the world map, from the mods enabled then. Like the world
-  map and the regions, a change applies at the next start. The build runs on the thread that asks first: a
-  2080 x 2080 chart with 1.4 M cells painted from one file took 4 ms.
+- The chart is built once a boot, at the first lookup past the world map, from the mods the game started with. Like
+  the world map and the regions, a change applies at the next start. The build runs on the thread that asks first: a
+  2080 x 2080 chart with 1.4 M cells painted from one file took 4 to 5 ms. A paint file that can't be read is left
+  out alone, with a line.
 - Lines start `far zone:` in `xcx.log` (the chart's lines are not in the Mods tab): the chart in use, what each mod
   painted and what was left out, the build's time, and each region a lookup finds, once.
 - `far_zone` in `xcx.ini`, or `XCX_FAR_ZONE`: `1` (default) on, `0` off. Read once a boot.

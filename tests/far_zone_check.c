@@ -4,7 +4,7 @@
 //                           prints "X,Z region N" (the chart answered) or "X,Z game" (left to the game), then "built 0|1"
 // The environment says what the stubs answer:
 //   XCX_MOD_DIR      the mods folder (romfs_mods_dir)
-//   XCX_TEST_MODS    the enabled mods, highest priority first, joined by ','
+//   XCX_TEST_MODS    the mods the game started with, highest priority first, joined by ',' (romfs_mods_started)
 //   XCX_TEST_IDS     region numbers handed out: mod:name=number, joined by ',' (mod_ids_of)
 //   XCX_TEST_UNKNOWN regions this boot did not set up, joined by ',' (region_known: every other one is)
 // The runtime's log lines are printed as "log <line>".
@@ -14,7 +14,7 @@
 
 const char *romfs_mods_dir(void) { return getenv("XCX_MOD_DIR"); }
 
-int romfs_mods_enabled(char (*ids)[65], int cap) {
+int romfs_mods_started(char (*ids)[65], int cap) {
     const char *s = getenv("XCX_TEST_MODS");
     int n = 0;
     while (s && *s && n < cap) {
@@ -29,7 +29,9 @@ int romfs_mods_enabled(char (*ids)[65], int cap) {
 BdatId *mod_ids_of(const char *mod, int *n) {
     const char *s = getenv("XCX_TEST_IDS");
     BdatId *v = calloc(16, sizeof *v);
-    static char names[16][64];
+    static char names[ROMFS_MODS_MAX][16][64];   // per mod (its index in the started list), so a later call keeps them
+    static int calls;
+    char (*mine)[64] = names[calls++ % ROMFS_MODS_MAX];
     *n = 0;
     while (v && s && *s && *n < 16) {
         char item[200];
@@ -39,8 +41,8 @@ BdatId *mod_ids_of(const char *mod, int *n) {
         char *colon = strchr(item, ':'), *eq = strchr(item, '=');
         if (!colon || !eq || strncmp(item, mod, (size_t)(colon - item)) || strlen(mod) != (size_t)(colon - item))
             continue;
-        snprintf(names[*n], sizeof names[0], "%.*s", (int)(eq - colon - 1), colon + 1);
-        v[*n] = (BdatId){.kind = BDAT_ID_REGION, .name = names[*n], .number = (uint32_t)atoi(eq + 1)};
+        snprintf(mine[*n], sizeof mine[0], "%.*s", (int)(eq - colon - 1), colon + 1);
+        v[*n] = (BdatId){.kind = BDAT_ID_REGION, .name = mine[*n], .number = (uint32_t)atoi(eq + 1)};
         (*n)++;
     }
     if (!*n) {
