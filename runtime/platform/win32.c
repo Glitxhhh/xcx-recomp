@@ -614,6 +614,10 @@ int plat_full_path(const char *path, char *out, size_t cap) {
 void plat_file_mkdir_p(const char *path) {
     wchar_t tmp[WPATH];
     if (!widen(path, tmp, WPATH)) return;
+    // The folder itself first: it is usually there already. Every call is a metadata operation that the volume serves
+    // one at a time across all threads (~13,000 a second on a 7800X3D), so walking the whole path on each call took
+    // half of the shader preparation's file system time (gfx_shader: two calls per translated shader).
+    if (CreateDirectoryW(tmp, NULL) || GetLastError() == ERROR_ALREADY_EXISTS) return;
     for (wchar_t *p = tmp + 1; *p; p++) {
         if (*p == L'\\' || *p == L'/') {
             wchar_t c = *p;

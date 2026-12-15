@@ -693,6 +693,7 @@ int plat_full_path(const char *path, char *out, size_t cap) {
 void plat_file_mkdir_p(const char *path) {
     char tmp[PATH_MAX];
     if (snprintf(tmp, sizeof tmp, "%s", path) >= (int)sizeof tmp) return;
+    if (!mkdir(tmp, 0755) || errno == EEXIST) return;   // the folder itself first: usually there (see win32.c)
     for (char *p = tmp + 1; *p; p++) {
         if (*p == '/' || *p == '\\') {
             char c = *p;
