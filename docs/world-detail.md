@@ -41,8 +41,8 @@ site and the registers it writes):
   (from 0x1c0000 to 0xdc0000 bytes). It is always on, because the heap is made once when the grass system starts and
   must already be large when the setting is raised later, so it costs 12 MiB of game memory also at 1x (the game keeps
   far more than that spare). At 3x the cells take about 6.5 MiB in dense grass, and the heap fragments as the player
-  moves on, so it needs room well beyond the cells in use: a heap a third this size fills along a dense route, and
-  frames then take about three times as long until the next load.
+  moves on, so it needs room well beyond the cells in use: a heap less than half this size fills along a dense route.
+  Wherever the cells then no longer fit, frames take about three times as long, until the next load clears the heap.
 
 `xcx.ini` takes any value from 1 to 3; under 1, text that isn't a number, and NaN count as 1, more than 3 as 3. The
 setting stops at 3 because at 4x grass stops loading and the game then crashes in its cell list code
