@@ -960,7 +960,7 @@ static int pack_open(Pack *k, const char *path, const char *magic, uint32_t rec_
     PlatFile *f = NULL;
     // created, then opened as any other process opens it: shared, and readable for in_load. Another process holds a
     // file it has just created alone until it opens it again (plat_fs_create shares nothing): busy for a moment.
-    for (int i = 0; i < 20 && !f; i++) {
+    for (int i = 0; i < 4 && !f; i++) {   // BUSY is also a folder this process may not write to: a short wait only
         f = plat_fs_open(path, 1, &err);
         if (!f && err == PLAT_FS_NOT_FOUND) {
             PlatFile *c = plat_fs_create(path, &err);
@@ -1625,7 +1625,7 @@ static int in_packs_open(void) {
     if (IP.data.f && IP.idx.f) return 1;
     char p[PATH_CAP + 80];
     snprintf(p, sizeof p, "%s/in", cache_dir);
-    if (!IP.data.f) mkdir_p(p);
+    if (!IP.data.f && plat_now_ms() >= IP.data.retry_at) mkdir_p(p);
     in_pack_path(p, IN_PACK_DATA);
     if (!pack_open(&IP.data, p, IN_DATA_MAGIC, 0)) return 0;
     in_pack_path(p, IN_PACK_IDX);
@@ -1635,7 +1635,10 @@ static int in_packs_open(void) {
 // The data pack to read from (caller holds IP.lock): the read-write handle, else one read-only handle (a folder this
 // process may not write to), opened once.
 static PlatFile *in_data_reader(void) {
-    if (in_packs_open() || IP.data.f) return IP.data.f;
+    if (in_packs_open() || IP.data.f) {
+        if (IP.ro) plat_file_close(IP.ro), IP.ro = NULL;   // the read-write handle took over
+        return IP.data.f;
+    }
     if (!IP.ro && !IP.ro_tried) {
         char p[PATH_CAP + 80];
         int err = 0;
@@ -1739,17 +1742,26 @@ static int in_load(const uint8_t iid[32], Inputs *in) {
 }
 
 // The packs' records onto the disk: at the end of a preparation and at exit (nothing is flushed per record). The flush
-// runs outside the locks, which translations take to store records. A failed flush leaves the records to the OS.
+// runs outside the locks, which translations take to store records.
+// Callers are serialized (sync_lock), so one that returns has its records on the disk even when another took them.
 static void gfx_shader_packs_sync(void) {
+    static PlatMutex sync_lock = PLAT_MUTEX_INIT;
+    Pack *k[3] = {&mask_pack, &IP.data, &IP.idx};
+    PlatMutex *lk[3] = {&mask_lock, &IP.lock, &IP.lock};
     PlatFile *f[3];
-    plat_mutex_lock(&mask_lock);
-    f[0] = pack_take_dirty(&mask_pack);
-    plat_mutex_unlock(&mask_lock);
-    plat_mutex_lock(&IP.lock);
-    f[1] = pack_take_dirty(&IP.data), f[2] = pack_take_dirty(&IP.idx);
-    plat_mutex_unlock(&IP.lock);
+    plat_mutex_lock(&sync_lock);
+    for (int i = 0; i < 3; i++) {
+        plat_mutex_lock(lk[i]);
+        f[i] = pack_take_dirty(k[i]);
+        plat_mutex_unlock(lk[i]);
+    }
     for (int i = 0; i < 3; i++)
-        if (f[i]) plat_file_fsync(f[i]);
+        if (f[i] && !plat_file_fsync(f[i])) {   // tried again at the next sync
+            plat_mutex_lock(lk[i]);
+            k[i]->dirty = 1;
+            plat_mutex_unlock(lk[i]);
+        }
+    plat_mutex_unlock(&sync_lock);
 }
 
 // ---- translation

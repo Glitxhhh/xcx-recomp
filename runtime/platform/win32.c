@@ -1747,14 +1747,22 @@ int plat_file_fsync(PlatFile *f) { return FlushFileBuffers((HANDLE)f) != 0; }
 // A byte far past any real end of file: Windows byte-range locks are mandatory, so the lock must not cover data.
 #define FILE_LOCK_HIGH 0x7fffffffu
 
-// Tried without waiting, then again after a yield or a 1 ms sleep: the handle is synchronous, where a waiting
-// LockFileEx cannot be given up, and the holders keep it for one append.
+// Tried without waiting, then again after a yield or a 1 ms sleep until timeout_ms: a waiting request cannot be given
+// up cleanly, and the holders keep the lock for one append. The handle is overlapped (fs_open), so a request a network
+// redirector answers later (ERROR_IO_PENDING) is waited for here, with FAIL_IMMEDIATELY at once, before ov goes away.
 int plat_file_lock(PlatFile *f, uint32_t timeout_ms) {
+    static __thread HANDLE ev;
+    if (!ev && !(ev = CreateEventW(NULL, TRUE, FALSE, NULL))) return PLAT_LOCK_TIMEOUT;
     uint64_t until = plat_now_ms() + timeout_ms;
     for (int tries = 0;; tries++) {
-        OVERLAPPED ov = {.Offset = 0, .OffsetHigh = FILE_LOCK_HIGH};
+        OVERLAPPED ov = {.Offset = 0, .OffsetHigh = FILE_LOCK_HIGH, .hEvent = ev};
+        DWORD n, e = 0;
         if (LockFileEx((HANDLE)f, LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0, &ov)) return PLAT_LOCK_OK;
-        DWORD e = GetLastError();
+        e = GetLastError();
+        if (e == ERROR_IO_PENDING) {
+            if (GetOverlappedResult((HANDLE)f, &ov, &n, TRUE)) return PLAT_LOCK_OK;
+            e = GetLastError();
+        }
         if (e == ERROR_NOT_SUPPORTED || e == ERROR_INVALID_FUNCTION) return PLAT_LOCK_NONE;
         if (e != ERROR_LOCK_VIOLATION || plat_now_ms() >= until) return PLAT_LOCK_TIMEOUT;
         if (tries < 16) SwitchToThread();
