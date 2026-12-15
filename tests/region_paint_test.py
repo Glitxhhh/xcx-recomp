@@ -376,6 +376,10 @@ class AuthorTool(unittest.TestCase):
             man.write_text('{"origin": [30000, -100], "size": [50, 10], "cell": %s}' % bad)
             with self.assertRaises(SystemExit, msg=bad[:40]):
                 self.rp.Grid(None, str(man))
+        for raw in (b'{"origin": [0, 0], "cell": 20, "size": [50, 10]', b'{"origin": [0, 0], "cell": 20, "size": [50, \xff]}'):
+            man.write_bytes(raw)
+            with self.assertRaises(SystemExit, msg=raw):
+                self.rp.Grid(None, str(man))
         man.write_text('{"origin": [2e9, -100], "cell": 20, "size": [50, 10]}')
         with self.assertRaises(SystemExit):
             self.rp.Grid(None, str(man))

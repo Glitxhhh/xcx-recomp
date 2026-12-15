@@ -326,6 +326,14 @@ int bdat_raster_paint(uint8_t *cells, uint32_t width, uint32_t height, const uin
                       BdatRegionName names, void *nctx, int mod, uint8_t *owner, uint8_t mark, uint32_t *lost,
                       BdatPaintCount *count, char *why, size_t cap);
 
+// The layers of mods (highest priority first) on a raster's cells (w x h region bytes, row by row), lowest priority
+// first so a higher mod's cell wins: per mod its whole copy's changed cells against base (a world raster's file; NULL:
+// a chart, which has no whole copies), then its paint files (its json) in the order of their names without ".json".
+// Notes (what: "raster" or "chart") say what each mod painted and what was left out, one line each. Returns how many
+// mods' layers were used, or -1 (out of memory, or n past the mods it takes). bdat_raster_combine uses it.
+int bdat_raster_layers(uint8_t *cells, uint32_t w, uint32_t h, const BdatInput *base, const BdatInput *mods, int n,
+                       BdatRegionName names, void *nctx, const char *what, BdatNote note, void *ctx);
+
 // A far raster's manifest (zone/chart.json, runtime/far_zone.c): {"origin": [x0, z0], "cell": c, "size": [w, h]},
 // at most CHART_CELLS_MAX cells (one byte each, so the chart stays under 16 MiB). 1 read, 0 not (the reason in why).
 #define CHART_CELLS_MAX (16u << 20)

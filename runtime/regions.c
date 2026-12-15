@@ -350,6 +350,8 @@ uint64_t region_loop_value(uint64_t slot) { return slot < VSLOTS ? region_id((ui
 
 int region_loop_skip(uint64_t counter) { return counter == REGION_SLOTS && ext_room; }
 
+int region_known(uint32_t id) { return id < REGION_SLOTS || (id <= 255 && live(far_vslot[id])); }
+
 uint64_t region_slot_end(void) { return ext_room ? EXT_FIRST + ext_room : REGION_SLOTS; }
 
 uint64_t region_slot(uint64_t id, uint64_t site) {

@@ -4516,42 +4516,26 @@ static const char *one_line(char *line) {
     return line;
 }
 
-uint8_t *bdat_raster_combine(const BdatInput *base, const BdatInput *mods, int n, BdatRegionName names, void *nctx,
-                             size_t *out_n, BdatNote note, void *ctx, char *why, size_t cap) {
+int bdat_raster_layers(uint8_t *cells, uint32_t w, uint32_t h, const BdatInput *base, const BdatInput *mods, int n,
+                       BdatRegionName names, void *nctx, const char *what, BdatNote note, void *ctx) {
     const size_t head = BDAT_RASTER_HEAD;
-    uint32_t w = 0, h = 0;
-    if (base->size > head && !memcmp(base->data, "zatr", 4)) {
-        w = (uint32_t)base->data[20] | (uint32_t)base->data[21] << 8;
-        h = (uint32_t)base->data[22] | (uint32_t)base->data[23] << 8;
-    }
-    if (!w || !h || head + (size_t)w * h > base->size) {
-        snprintf(why, cap, "the game's raster is not one this reads");
-        return NULL;
-    }
-    if (n < 1 || n > MAX_MODS) {
-        snprintf(why, cap, "no mods, or more than %d", MAX_MODS);
-        return NULL;
-    }
-    uint8_t *out = malloc(base->size), *owner = calloc((size_t)w * h, 1);
-    if (!out || !owner) {
-        free(out);
-        free(owner);
-        snprintf(why, cap, "out of memory");
-        return NULL;
-    }
-    memcpy(out, base->data, base->size);
-    uint8_t *cells = out + head, *owned = owner;
-    const uint8_t *game = base->data + head;
+    if (n < 0 || n > MAX_MODS) return -1;
+    uint8_t *owned = calloc((size_t)w * h, 1);
+    if (!owned) return -1;
+    const uint8_t *game = base ? base->data + head : NULL;
     uint32_t lost[MAX_MODS] = {0}, outside[MAX_MODS] = {0};
     int used[MAX_MODS] = {0}, nused = 0;
     char line[600];
     for (int k = n - 1; k >= 0; k--) {   // lowest priority first: a higher mod's cell wins
         const BdatInput *m = &mods[k];
         uint8_t mark = (uint8_t)(k + 1);
-        if (m->data) {   // a whole copy: the cells it changes
+        if (m->data && !base) {   // a chart has no whole copies
+            snprintf(line, sizeof line, "left out: %s: a whole copy of a %s; not combined", m->name, what);
+            if (note) note(ctx, one_line(line));
+        } else if (m->data) {   // a whole copy: the cells it changes
             if (m->size != base->size || memcmp(m->data, base->data, head)) {
-                snprintf(line, sizeof line, "left out: %s: its raster is not the game's size or layout; not combined",
-                         m->name);
+                snprintf(line, sizeof line, "left out: %s: its %s is not the game's size or layout; not combined",
+                         m->name, what);
                 if (note) note(ctx, one_line(line));
             } else {
                 used[k] = 1;
@@ -4598,20 +4582,51 @@ uint8_t *bdat_raster_combine(const BdatInput *base, const BdatInput *mods, int n
         if (owned[i]) won[owned[i] - 1]++;
     for (int k = 0; k < n; k++) {
         if (!used[k]) continue;
-        snprintf(line, sizeof line, "raster: %s: %u cell(s) painted", mods[k].name, won[k]);
+        snprintf(line, sizeof line, "%s: %s: %u cell(s) painted", what, mods[k].name, won[k]);
         if (note) note(ctx, one_line(line));
         if (outside[k]) {
-            snprintf(line, sizeof line, "left out: %s: %u run(s) or parts of runs past the raster's edge", mods[k].name,
-                     outside[k]);
+            snprintf(line, sizeof line, "left out: %s: %u run(s) or parts of runs past the %s's edge", mods[k].name,
+                     outside[k], what);
             if (note) note(ctx, one_line(line));
         }
         if (lost[k]) {
-            snprintf(line, sizeof line, "left out: %s: %u of its raster cells: a mod higher in priority paints them",
-                     mods[k].name, lost[k]);
+            snprintf(line, sizeof line, "left out: %s: %u of its %s cells: a mod higher in priority paints them",
+                     mods[k].name, lost[k], what);
             if (note) note(ctx, one_line(line));
         }
     }
-    free(owner);
+    free(owned);
+    return nused;
+}
+
+uint8_t *bdat_raster_combine(const BdatInput *base, const BdatInput *mods, int n, BdatRegionName names, void *nctx,
+                             size_t *out_n, BdatNote note, void *ctx, char *why, size_t cap) {
+    const size_t head = BDAT_RASTER_HEAD;
+    uint32_t w = 0, h = 0;
+    if (base->size > head && !memcmp(base->data, "zatr", 4)) {
+        w = (uint32_t)base->data[20] | (uint32_t)base->data[21] << 8;
+        h = (uint32_t)base->data[22] | (uint32_t)base->data[23] << 8;
+    }
+    if (!w || !h || head + (size_t)w * h > base->size) {
+        snprintf(why, cap, "the game's raster is not one this reads");
+        return NULL;
+    }
+    if (n < 1 || n > MAX_MODS) {
+        snprintf(why, cap, "no mods, or more than %d", MAX_MODS);
+        return NULL;
+    }
+    uint8_t *out = malloc(base->size);
+    if (!out) {
+        snprintf(why, cap, "out of memory");
+        return NULL;
+    }
+    memcpy(out, base->data, base->size);
+    int nused = bdat_raster_layers(out + head, w, h, base, mods, n, names, nctx, "raster", note, ctx);
+    if (nused < 0) {
+        free(out);
+        snprintf(why, cap, "out of memory");
+        return NULL;
+    }
     if (!nused) {
         free(out);
         snprintf(why, cap, "no mod's raster or paint can be used");

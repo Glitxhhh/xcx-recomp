@@ -46,7 +46,10 @@ class Grid:
                 if len(set(keys)) != len(keys):
                     raise SystemExit('%s: a key comes twice' % chart)
                 return dict(kv)
-            m = json.loads(raw.decode('utf-8'), object_pairs_hook=pairs)
+            try:
+                m = json.loads(raw.decode('utf-8'), object_pairs_hook=pairs)
+            except ValueError as e:   # bad UTF-8 or not JSON (UnicodeDecodeError is a ValueError)
+                raise SystemExit('%s: not a JSON file: %s' % (chart, e))
             if not (isinstance(m, dict) and set(m) == {'origin', 'cell', 'size'}):
                 raise SystemExit('%s: a chart manifest has exactly "origin", "cell" and "size"' % chart)
             # The same rules as the runtime's reader (runtime/bdat_merge.c bdat_chart_manifest).

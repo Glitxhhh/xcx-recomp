@@ -1,27 +1,24 @@
 // Map regions past the world raster (docs/region-paint.md, "Past the world raster"). The game finds which map region
 // a point is in with main+0x18108c (x0 = the world raster object: cells at +8, width and height at +16 and +20; x1 = the
 // point, x at +0 and z at +8): one byte per 10 m cell, centered on the world's origin, and a point outside the raster
-// reads its edge cell. Land a mod places far from Mira (the globe's pole chart around x 40 km) therefore had no region
-// of its own: it took whatever region the nearest edge cell holds.
+// reads its edge cell. Without a chart, land a mod places far from Mira (the globe's pole chart around x 40 km) takes
+// whatever region the nearest edge cell holds.
 //
 // A mod gives such land its regions with a second raster of its own placement, a "chart": zone/chart.json in the mod
 // says where it lies ({"origin": [x0, z0], "cell": c, "size": [w, h]}: cell (0, 0)'s corner in meters, the cell in
 // meters, the size in cells), and paint files in the world raster's own format (zone/chart/<any>.json, runs of
 // [row, col, len, region], region a number or "@region:<name>") paint it. A cell no mod paints holds 0. The manifest
-// of the highest mod that has one is used; the paint files of every enabled mod are put on it lowest priority first
-// (each mod's in the order of their names without ".json"), so a higher mod's cell wins, as on the world raster. A
-// region name, or a number the mod's own files use for a region it was given another for, is painted with the number
-// mod ids handed out (bdat_raster_names_from_ids, as for the world raster). A lower mod with a chart.json of its own
-// that differs from the one in use is left out of the chart: its runs are for another place.
+// of the highest mod that has one is used. Every other enabled mod's paint files are put on it with the world
+// raster's rules (bdat_raster_layers: lowest priority first, each mod's files by name, numbers from mod ids), unless
+// that mod has a zone/chart.json of its own that is not the one in use: its runs are for another place.
 //
 // At the entry of main+0x18108c (recomp/regions.py FAR_ZONE) region_far_zone answers for a point outside the world
-// raster that falls on a painted chart cell, and leaves every other point to the game: inside the world raster the
-// game's answer never changes. The chart is built at the first lookup past the world raster and again after the
-// enabled mods change; a rebuild with the same result keeps the chart in use.
-// XCX_FAR_ZONE=0 turns it off.
+// raster that falls on a painted chart cell whose region this boot set up (region_known), and leaves every other
+// point to the game: inside the world raster the game's answer never changes. The chart is built once a boot, at the
+// first lookup past the world raster, from the mods enabled then: like the world raster and the regions, a mods
+// change applies at the next start. XCX_FAR_ZONE=0 (far_zone in xcx.ini) turns it off.
 #include "regions.h"
 #include "bdat_merge.h"
-#include "cfg.h"
 #include "host.h"
 #include "mod_ids.h"
 #include "platform/platform.h"
@@ -38,157 +35,204 @@ typedef struct {
 } Chart;
 
 static PlatMutex lock = PLAT_MUTEX_INIT;
-static Chart *chart;               // the chart in use; NULL when no mod has one. A rebuild that differs replaces it
-                                   // and keeps the old one: a lookup on another thread may still read it (a mods
-                                   // change is rare, and an unchanged rebuild is freed at once)
-static uint32_t built_for;         // the romfs_mods generation it was built for
-static int built;                  // 1 once any chart (or none) was built
-static int off = -1;               // XCX_FAR_ZONE=0, read once
-static uint32_t seen[8];           // regions logged since the last build: each once (256 bits)
+static Chart *chart;     // the chart; NULL when no mod has one
+static int built;        // 1 once it was built (or found to be none)
+static int off = -1;     // XCX_FAR_ZONE=0, read once
+static uint32_t seen[8]; // regions logged: each once a boot (256 bits)
 
-typedef struct {
-    char name[260];
-} Name;
-
-typedef struct {
-    Name *v;
-    int n, cap;
-} Names;
-
-static int add_name(const char *name, void *ctx) {
-    Names *l = ctx;
-    if (l->n == l->cap) {
-        int cap = l->cap ? l->cap * 2 : 16;
-        Name *v = realloc(l->v, (size_t)cap * sizeof *v);
-        if (!v) return 0;
-        l->v = v, l->cap = cap;
-    }
-    snprintf(l->v[l->n++].name, sizeof l->v[0].name, "%s", name);
-    return 1;
+// A line for the log with no control characters: a file name or a reason quoting a paint file can't start a line of
+// its own (a fake "far zone:" or "regions:" line).
+static void say(const char *what, const char *line) {
+    char buf[700];
+    snprintf(buf, sizeof buf, "%s", line);
+    for (char *c = buf; *c; c++)
+        if ((unsigned char)*c < 0x20) *c = ' ';
+    rt_log("far zone: %s%s", what, buf);
 }
 
-// Paint files in the order of their names without ".json", letter case aside: the world raster's order
-// (runtime/bdat_merge.c paint_by_stem), so "ice" comes before "ice-2" there and here.
-static int by_stem(const void *a, const void *b) {
-    const char *x = ((const Name *)a)->name, *y = ((const Name *)b)->name;
-    size_t nx = strlen(x) - 5, ny = strlen(y) - 5;   // plat_file_list gave only names ending ".json"
-    for (size_t i = 0;; i++) {
-        int cx = i < nx ? (unsigned char)x[i] : 0, cy = i < ny ? (unsigned char)y[i] : 0;
-        cx = cx >= 'A' && cx <= 'Z' ? cx + 32 : cx, cy = cy >= 'A' && cy <= 'Z' ? cy + 32 : cy;
-        if (cx != cy || !cx) return cx - cy;
-    }
+static void note(void *ctx, const char *line) {
+    (void)ctx;
+    say("", line);
 }
 
-// Mod i's zone/chart.json, read: 1 read, 0 none, -1 there but not a manifest (the reason logged).
-static int manifest(const char *dir, const char *id, double o[2], uint32_t *cell, uint32_t *w, uint32_t *h) {
-    char path[1400], why[300];
-    snprintf(path, sizeof path, "%s/%s/romfs/zone/chart.json", dir, id);
+// A folder's entry by name, letter case aside (the folders mods ship differ between systems), into out.
+typedef struct {
+    const char *want;
+    int kind;
+    char *out;
+    size_t cap;
+    int found;
+} Find;
+
+static int find_entry(const char *name, int kind, uint64_t size, void *ctx) {
+    (void)size;
+    Find *f = ctx;
+    if (kind != f->kind && kind != PLAT_FS_LINK) return 1;   // a link (a junction) is followed by the opens after
+    const char *a = name, *b = f->want;
+    for (; *a && *b; a++, b++)
+        if ((*a >= 'A' && *a <= 'Z' ? *a + 32 : *a) != *b) break;
+    if (*a || *b) return 1;
+    f->found = snprintf(f->out, f->cap, "%s", name) < (int)f->cap;
+    return 0;
+}
+
+// dir/<want> (want in lower case) in any letter case: 1 found (the path in out), 0 not.
+static int find(const char *dir, const char *want, int kind, char *out, size_t cap) {
+    char name[400];
+    Find f = {want, kind, name, sizeof name, 0};
+    plat_fs_list(dir, find_entry, &f);
+    return f.found && snprintf(out, cap, "%s/%s", dir, name) < (int)cap;
+}
+
+// Mod id's zone/chart.json: 1 read (into o, cell, w, h), 0 none, -1 there but not a manifest (the reason logged).
+// The chart folder's path goes to folder ("" when there is none).
+static int manifest(const char *dir, const char *id, double o[2], uint32_t *cell, uint32_t *w, uint32_t *h,
+                    char *folder, size_t cap) {
+    char mod[1200], romfs[1300], zone[1400], path[1500], why[300];
+    folder[0] = 0;
+    if (snprintf(mod, sizeof mod, "%s/%s", dir, id) >= (int)sizeof mod) {
+        rt_log("far zone: mod %s: left out: its folder's path is too long", id);
+        return 0;
+    }
+    if (!find(mod, "romfs", PLAT_FS_DIR, romfs, sizeof romfs) || !find(romfs, "zone", PLAT_FS_DIR, zone, sizeof zone))
+        return 0;
+    if (!find(zone, "chart", PLAT_FS_DIR, folder, cap)) folder[0] = 0;
+    if (!find(zone, "chart.json", PLAT_FS_FILE, path, sizeof path)) return 0;
+    int64_t fs = plat_file_size(path);
     uint64_t size = 0;
-    uint8_t *data = plat_file_read(path, &size);
-    if (!data) return 0;
-    int ok = bdat_chart_manifest(data, (size_t)size, o, cell, w, h, why, sizeof why);
-    if (!ok) rt_log("far zone: %s: left out: %s", path, why);
+    uint8_t *data = fs >= 0 && fs <= 4096 ? plat_file_read(path, &size) : NULL;
+    int ok = data && bdat_chart_manifest(data, (size_t)size, o, cell, w, h, why, sizeof why);
     free(data);
+    if (!ok) {
+        snprintf(path, sizeof path, "mod %s: left out of the chart: its zone/chart.json %s", id,
+                 !data ? "can't be read or is not a short JSON file" : why);
+        say("", path);
+    }
     return ok ? 1 : -1;
+}
+
+// A mod's paint files (*.json in its chart folder, letter case aside) for bdat_raster_layers.
+typedef struct {
+    BdatJson *v;
+    int n, cap, failed;
+    const char *folder;
+} Paint;
+
+static int add_paint(const char *name, int kind, uint64_t size, void *ctx) {
+    Paint *p = ctx;
+    size_t len = strlen(name);
+    if ((kind != PLAT_FS_FILE && kind != PLAT_FS_LINK) || len < 6 || name[0] == '.') return 1;
+    const char *e = name + len - 5;
+    if (!(e[0] == '.' && (e[1] | 32) == 'j' && (e[2] | 32) == 's' && (e[3] | 32) == 'o' && (e[4] | 32) == 'n')) return 1;
+    char path[1800];
+    if (snprintf(path, sizeof path, "%s/%s", p->folder, name) >= (int)sizeof path || size > BDAT_PAINT_MAX) {
+        p->failed++;
+        return 1;
+    }
+    if (p->n == p->cap) {
+        int cap = p->cap ? p->cap * 2 : 16;
+        BdatJson *v = realloc(p->v, (size_t)cap * sizeof *v);
+        if (!v) {
+            p->failed++;
+            return 1;
+        }
+        p->v = v, p->cap = cap;
+    }
+    uint64_t got = 0;
+    uint8_t *data = plat_file_read(path, &got);
+    char *stem = malloc(len - 4);
+    if (!data || !stem) {
+        free(data);
+        free(stem);
+        p->failed++;
+        return 1;
+    }
+    memcpy(stem, name, len - 5);
+    stem[len - 5] = 0;
+    p->v[p->n++] = (BdatJson){stem, data, (size_t)got};
+    return 1;
 }
 
 static Chart *build(void) {
     const char *dir = romfs_mods_dir();
-    char ids[ROMFS_MODS_MAX][65], path[1400], why[300];
+    char ids[ROMFS_MODS_MAX][65], folders[ROMFS_MODS_MAX][1400], line[400];
     int n = dir ? romfs_mods_enabled(ids, ROMFS_MODS_MAX) : 0;
-    Chart *c = NULL;
+    int has[ROMFS_MODS_MAX];   // per mod: 1 a manifest, 0 none, -1 a bad one
+    double o[ROMFS_MODS_MAX][2];
+    uint32_t cell[ROMFS_MODS_MAX], w[ROMFS_MODS_MAX], h[ROMFS_MODS_MAX];
     int top = -1;
-    for (int i = 0; i < n && top < 0; i++) {   // the highest mod with a manifest
-        double o[2];
-        uint32_t cell, w, h;
-        if (manifest(dir, ids[i], o, &cell, &w, &h) != 1) continue;
-        if (!(c = calloc(1, sizeof *c)) || !(c->cells = calloc((size_t)w * h, 1))) {
-            free(c);
-            rt_log("far zone: no memory for a %ux%u chart", w, h);
-            return NULL;
-        }
-        c->x0 = o[0], c->z0 = o[1], c->cell = cell, c->w = w, c->h = h;
-        top = i;
-        rt_log("far zone: chart of mod %s: %ux%u cells of %u m from (%.1f, %.1f)", ids[i], w, h, cell, o[0], o[1]);
+    for (int i = 0; i < n; i++) {
+        has[i] = manifest(dir, ids[i], o[i], &cell[i], &w[i], &h[i], folders[i], sizeof folders[i]);
+        if (has[i] == 1 && top < 0) top = i;   // the highest mod with a manifest
     }
-    if (!c) return NULL;
+    if (top < 0) return NULL;
+    Chart *c = calloc(1, sizeof *c);
+    if (!c || !(c->cells = calloc((size_t)w[top] * h[top], 1))) {
+        free(c);
+        rt_log("far zone: no memory for a %ux%u chart", w[top], h[top]);
+        return NULL;
+    }
+    c->x0 = o[top][0], c->z0 = o[top][1], c->cell = cell[top], c->w = w[top], c->h = h[top];
+    snprintf(line, sizeof line, "chart of mod %s: %ux%u cells of %u m from (%.1f, %.1f)", ids[top], c->w, c->h, c->cell,
+             c->x0, c->z0);
+    say("", line);
     uint64_t t0 = plat_now_ms();
-    BdatInput in[ROMFS_MODS_MAX];   // only ids and nids: the numbers each mod was given, for its paint files
+    BdatInput in[ROMFS_MODS_MAX];
+    Paint p[ROMFS_MODS_MAX];
     memset(in, 0, sizeof in);
-    for (int i = n - 1; i >= 0; i--) {   // lowest priority first: a higher mod's cell wins
-        double o[2];
-        uint32_t cell, w, h;
-        int m = i > top ? manifest(dir, ids[i], o, &cell, &w, &h) : 0;
-        if (m < 0 || (m && !(o[0] == c->x0 && o[1] == c->z0 && cell == c->cell && w == c->w && h == c->h))) {
-            rt_log("far zone: mod %s: left out: its zone/chart.json is not the one in use (mod %s's)", ids[i], ids[top]);
+    memset(p, 0, sizeof p);
+    for (int i = 0; i < n; i++) {
+        in[i].name = ids[i];
+        if (i != top && (has[i] < 0 || (has[i] > 0 && !(o[i][0] == c->x0 && o[i][1] == c->z0 && cell[i] == c->cell &&
+                                                         w[i] == c->w && h[i] == c->h)))) {
+            snprintf(line, sizeof line, "mod %s: left out of the chart: its own zone/chart.json is %s", ids[i],
+                     has[i] < 0 ? "not a manifest" : "not the one in use");
+            say("", line);
             continue;
         }
-        Names l = {0};
-        snprintf(path, sizeof path, "%s/%s/romfs/zone/chart", dir, ids[i]);
-        if (!plat_dir_exists(path)) continue;
-        if (!plat_file_list(path, ".json", add_name, &l)) {
-            rt_log("far zone: %s: left out: its files could not be listed", path);
-            free(l.v);
-            continue;
-        }
-        qsort(l.v, (size_t)l.n, sizeof *l.v, by_stem);
-        in[i].ids = mod_ids_of(ids[i], &in[i].nids);
-        for (int k = 0; k < l.n; k++) {
-            char file[1700];
-            snprintf(file, sizeof file, "%s/%s", path, l.v[k].name);
-            uint64_t size = 0;
-            uint8_t *data = plat_file_read(file, &size);
-            BdatPaintCount count;
-            if (!data) {
-                rt_log("far zone: %s: left out: it could not be read", file);
-                continue;
+        if (!folders[i][0]) continue;
+        p[i].folder = folders[i];
+        int err = plat_fs_list(folders[i], add_paint, &p[i]);
+        if (err || p[i].failed) {
+            snprintf(line, sizeof line, "mod %s: left out of the chart: %d of its paint files could not be read%s",
+                     ids[i], p[i].failed, err ? ", and its folder could not be listed" : "");
+            say("", line);
+            for (int k = 0; k < p[i].n; k++) {
+                free((void *)p[i].v[k].stem);
+                free((void *)p[i].v[k].data);
             }
-            if (bdat_raster_paint(c->cells, c->w, c->h, data, (size_t)size, bdat_raster_names_from_ids, in, i, NULL,
-                                  0, NULL, &count, why, sizeof why))
-                rt_log("far zone: %s: %u cell(s) painted%s", file, count.cells,
-                       count.outside ? " (some runs past the chart's edge, cut)" : "");
-            else
-                rt_log("far zone: %s: left out: %s", file, why);
-            free(data);
+            p[i].n = 0;
+            continue;
         }
+        in[i].json = p[i].v, in[i].njson = p[i].n;
+        in[i].ids = mod_ids_of(ids[i], &in[i].nids);
+    }
+    int used = bdat_raster_layers(c->cells, c->w, c->h, NULL, in, n, bdat_raster_names_from_ids, in, "chart", note,
+                                  NULL);
+    for (int i = 0; i < n; i++) {
+        for (int k = 0; k < p[i].n; k++) {
+            free((void *)p[i].v[k].stem);
+            free((void *)p[i].v[k].data);
+        }
+        free(p[i].v);
         free((void *)in[i].ids);
-        free(l.v);
     }
     size_t painted = 0, all = (size_t)c->w * c->h;
     for (size_t k = 0; k < all; k++) painted += c->cells[k] != 0;
-    rt_log("far zone: chart ready, %zu of %zu cell(s) painted, in %llu ms", painted, all,
-           (unsigned long long)(plat_now_ms() - t0));
+    rt_log("far zone: chart ready, %zu of %zu cell(s) painted by %d mod(s), in %llu ms", painted, all,
+           used < 0 ? 0 : used, (unsigned long long)(plat_now_ms() - t0));
     return c;
-}
-
-static int same(const Chart *a, const Chart *b) {
-    if (!a || !b) return a == b;
-    return a->x0 == b->x0 && a->z0 == b->z0 && a->cell == b->cell && a->w == b->w && a->h == b->h &&
-           !memcmp(a->cells, b->cells, (size_t)a->w * a->h);
 }
 
 static Chart *current(void) {
-    uint32_t gen = romfs_mods_generation();
-    if (__atomic_load_n(&built, __ATOMIC_ACQUIRE) && __atomic_load_n(&built_for, __ATOMIC_RELAXED) == gen)
-        return __atomic_load_n(&chart, __ATOMIC_ACQUIRE);
+    if (__atomic_load_n(&built, __ATOMIC_ACQUIRE)) return chart;
     plat_mutex_lock(&lock);
-    // A caller that read an older generation before another built a newer one keeps the newer chart: only a newer
-    // generation builds again (the mods' list only moves forward), as runtime/minimap_tiles.c does.
-    if (!built || (int32_t)(gen - built_for) > 0) {
-        Chart *c = build();
-        if (same(c, chart)) {
-            if (c) free(c->cells);
-            free(c);
-        } else {
-            __atomic_store_n(&chart, c, __ATOMIC_RELEASE);
-        }
-        memset(seen, 0, sizeof seen);
-        __atomic_store_n(&built_for, gen, __ATOMIC_RELAXED);
+    if (!built) {
+        chart = build();
         __atomic_store_n(&built, 1, __ATOMIC_RELEASE);
     }
-    Chart *c = chart;
     plat_mutex_unlock(&lock);
-    return c;
+    return chart;
 }
 
 // The world raster's cell for v as main+0x18108c finds it, unclamped: the coordinate truncated to whole meters, then
@@ -219,14 +263,16 @@ int region_far_zone(Cpu *c) {
     double fc = floor(((double)x - ch->x0) / ch->cell), fr = floor(((double)z - ch->z0) / ch->cell);
     if (!(fc >= 0 && fc < ch->w && fr >= 0 && fr < ch->h)) return 0;
     uint8_t v = ch->cells[(size_t)fr * ch->w + (size_t)fc];
-    // Each region once per build, for tests and bug reports: the lookup has many callers (missions, the minimap, the
+    int known = v && region_known(v);
+    // Each region once a boot, for tests and bug reports: the lookup has many callers (missions, the minimap, the
     // region writer), so logging every change could log several lines a frame.
     uint32_t bit = 1u << (v & 31);
     if (!(__atomic_load_n(&seen[v >> 5], __ATOMIC_RELAXED) & bit) &&
         !(__atomic_fetch_or(&seen[v >> 5], bit, __ATOMIC_RELAXED) & bit))
         rt_log("far zone: (%.0f, %.0f) is chart cell %.0f, %.0f: region %u%s", x, z, fc, fr, v,
-               v ? "" : " (not painted: the game's edge cell)");
-    if (!v) return 0;   // not painted: the game's edge cell, as before
+               !v ? " (not painted: the game's edge cell)"
+                  : known ? "" : " (not set up this boot: the game's edge cell)");
+    if (!known) return 0;   // not painted, or a region the game has no slot for: the edge cell, as before
     c->x[0] = v;
     return 1;
 }
