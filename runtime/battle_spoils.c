@@ -67,8 +67,9 @@ void rt_battle_spoils_update(void) {
     __atomic_store_n(&on, want, __ATOMIC_RELEASE);
 }
 
-// What one fight gave, equal lines as one with a count: one line per item name and rarity.
-typedef struct { char name[96]; uint32_t n, word, price, sold, credits, ms; int rarity, key, icon; } Line;
+// What one fight gave, equal lines as one with a count: one line per item name and rarity, and per set of
+// battle traits.
+typedef struct { char name[96]; uint32_t n, word, price, sold, credits, ms; int rarity, key, icon; RtSpoilsGear gear; } Line;
 static Line list[LINES];
 static int n_list, n_more;
 
@@ -115,7 +116,12 @@ static int field_hidden(void) {
            *(volatile uint32_t *)(base + EVENT_STATE) >= EVENT_CUTSCENE || movie_playing();
 }
 
-static float line_weight(const Line *l) { return l->key || l->rarity >= LEGENDARY ? 2.0f : 1.0f; }
+// gear stays long enough to read its card: longer with each trait
+static float line_weight(const Line *l) {
+    float w = l->key || l->rarity >= LEGENDARY ? 2.0f : 1.0f;
+    float card = l->gear.known ? 1.5f + 0.5f * (float)l->gear.traits : 0;
+    return card > w ? card : w;
+}
 
 static uint32_t run_ms(void) {
     uint32_t t = 0;
@@ -155,7 +161,7 @@ static void coming_read(uint64_t m) {
 static int shown_live(uint64_t now) { return shown_at && now < shown_at + IN_MS + HOLD_MS + run_ms() + OUT_MS; }
 
 static int same_line(const Line *a, const Line *b) {
-    return a->rarity == b->rarity && !strcmp(a->name, b->name);
+    return a->rarity == b->rarity && !strcmp(a->name, b->name) && !memcmp(&a->gear, &b->gear, sizeof a->gear);
 }
 
 // This fight's lines (list) onto the panel.
@@ -219,6 +225,7 @@ int rt_spoils_list_view(RtSpoilsView *v, RtSpoilsLine *l, int max) {
             memcpy(l[i].name, f->name, sizeof l[i].name);
             l[i].count = f->n, l[i].sold = f->sold, l[i].credits = f->credits;
             l[i].rarity = f->rarity, l[i].key = f->key, l[i].icon = f->icon, l[i].ms = f->ms;
+            l[i].gear = f->gear;
         }
     }
     unlock();
@@ -229,9 +236,13 @@ int rt_spoils_list_view(RtSpoilsView *v, RtSpoilsLine *l, int max) {
 // line for one of the first two.
 static int list_rank(int key, int rarity) { return key ? 0 : rarity >= LEGENDARY ? 1 : 2; }
 
-static void list_add(const char *name, int rarity, uint32_t word, uint32_t price, int key, int icon) {
+static void list_add(const char *name, int rarity, uint32_t word, uint32_t price, int key, int icon,
+                     const RtSpoilsGear *gear) {
+    static const RtSpoilsGear none;
+    if (!gear) gear = &none;
     for (int i = 0; i < n_list; i++)
-        if (list[i].rarity == rarity && !strncmp(list[i].name, name, sizeof list[i].name - 1)) {
+        if (list[i].rarity == rarity && !strncmp(list[i].name, name, sizeof list[i].name - 1) &&
+            !memcmp(&list[i].gear, gear, sizeof *gear)) {
             list[i].n++;
             return;
         }
@@ -249,6 +260,7 @@ static void list_add(const char *name, int rarity, uint32_t word, uint32_t price
     list[at].price = price;
     list[at].key = key;
     list[at].icon = icon;
+    list[at].gear = *gear;
     list[at].n = 1;
     n_list++;
 }
@@ -276,6 +288,9 @@ static uint32_t rd32(uint64_t a) { return *(volatile uint32_t *)a; }
 static const struct { uint32_t table, row; } words_at[SPOILS_WORDS] = {
     [SPOILS_TITLE] = {0xd4ee20d2, 2774}, [SPOILS_ITEMS] = {0xd4ee20d2, 5392},
     [SPOILS_KEYS] = {0xd4ee20d2, 867}, [SPOILS_KEY] = {0xd4ee20d2, 1194}, [SPOILS_LEGENDARY] = {0xd4ee20d2, 1181},
+    [SPOILS_PRIME] = {0xd4ee20d2, 1182}, [SPOILS_UNIQUE] = {0xd4ee20d2, 1183}, [SPOILS_RARE] = {0xd4ee20d2, 1184},
+    [SPOILS_COMMON] = {0xd4ee20d2, 1185}, [SPOILS_ATTACK] = {0xd4ee20d2, 2529}, [SPOILS_DEFENSE] = {0xd4ee20d2, 2535},
+    [SPOILS_LV] = {0xd4ee20d2, 2533},
 };
 static char words[SPOILS_WORDS][64];   // filled before the list is shown
 
@@ -345,10 +360,11 @@ static void glyphs_table(uint64_t t) {
 
 static void glyphs_read(void) {
     // The name tables of what a chest can hold (WPN_PcList_ms, AMR_PcList_ms, AMR_DlList_ms, WPN_DlList_ms,
-    // ITM_MaterialList_ms, ITM_PreciousList_ms, ITM_BattleItem_ms, ITM_RareRscList_ms) and the menus' words
-    // (menu_program_ms), so the font is made once, behind the load, not as the panel opens after a fight.
-    static const uint32_t names[] = {0x1d7d9d73, 0xf6c72a5b, 0xdded5056, 0x9351ce85, 0x8d588d4b,
-                                     0x4452c8d7, 0xa157a54a, 0xc2f5bb08, 0xd4ee20d2};
+    // ITM_MaterialList_ms, ITM_PreciousList_ms, ITM_BattleItem_ms, ITM_RareRscList_ms), gear's battle traits
+    // (BattleSkill_ms, BattleSkill_DL_ms) and the menus' words (menu_program_ms), so the font is made once, behind
+    // the load, not as the panel opens after a fight.
+    static const uint32_t names[] = {0x1d7d9d73, 0xf6c72a5b, 0xdded5056, 0x9351ce85, 0x8d588d4b, 0x4452c8d7,
+                                     0xa157a54a, 0xc2f5bb08, 0xe052d48f, 0xd0dbccab, 0xd4ee20d2};
     for (size_t i = 0; i < sizeof names / sizeof *names; i++) glyphs_table(table_of(names[i]));
     glyphs_text(word_sold(ov_language()), strlen(word_sold(ov_language())));
 }
@@ -388,6 +404,84 @@ static void words_read(Cpu *c) {
     rt_log("battle spoils: the panel's words read (%s)", now ? now : "?");
 }
 
+// A number from a loaded table (BDAT version 4): the row with id row, the column with the name hash col. 0 when the
+// table isn't laid out as this expects or has no such row or column.
+static int table_cell(uint64_t t, uint32_t row, uint32_t col) {
+    static const uint8_t size[] = {0, 1, 2, 4, 1, 2, 4};   // by type: u8 u16 u32 i8 i16 i32; other types are only skipped
+    static const uint8_t skip[] = {0, 1, 2, 4, 1, 2, 4, 4, 4, 4, 1, 4, 1, 2};
+    if (!t || rd32(t) != 0x54414442) return 0;   // "BDAT"
+    uint32_t cols = rd32(t + 8), rows = rd32(t + 12), first = rd32(t + 16), defs = rd32(t + 24), at = rd32(t + 32),
+             len = rd32(t + 36), names = rd32(t + 40), off = 0;
+    if (row < first || row - first >= rows || cols > 300) return 0;
+    for (uint32_t i = 0; i < cols; i++) {
+        const uint8_t *d = (const uint8_t *)(uintptr_t)(t + defs + 3ull * i);
+        if (d[0] >= sizeof skip) return 0;
+        if (rd32(t + names + (d[1] | (uint32_t)d[2] << 8)) == col) {
+            uint32_t v = 0;
+            if (d[0] >= sizeof size || off + size[d[0]] > len) return 0;
+            memcpy(&v, (const void *)(uintptr_t)(t + at + (uint64_t)(row - first) * len + off), size[d[0]]);
+            return d[0] == 4 ? (int8_t)v : d[0] == 5 ? (int16_t)v : (int)v;
+        }
+        off += skip[d[0]];
+    }
+    return 0;
+}
+
+static void text_row(Cpu *c, uint32_t table, uint32_t row, char *out, size_t cap) {
+    uint64_t t = row ? table_of(table) : 0, s = t ? rt_call(c, base + TEXT, 2, t, (uint64_t)row) : 0;
+    snprintf(out, cap, "%s", s ? (const char *)s : "");
+}
+
+// A battle trait's amount, from its BTL_Enhance row: the effect's kind, its chance and its two parameters. Which of
+// them the game's own description of the trait names, and as what, goes by the kind. "" for an effect without a number.
+static void trait_amount(int kind, int chance, int p1, int p2, char *out, size_t cap) {
+    static const struct { uint8_t kinds[16]; const char *sign; int from; const char *unit; } how[] = {
+        {{1, 43}, "+", 2, ""}, {{2, 4, 46, 89}, "+", 2, "%"}, {{9, 10, 12, 35, 47, 49, 55, 62, 70, 72, 108, 141, 142}, "+", 1, ""},
+        {{6, 7, 19, 28, 34, 36, 52, 61, 66, 67, 71, 106, 107, 111}, "+", 1, "%"},
+        {{8, 11, 15, 18, 41, 42, 45, 64, 65, 76, 83}, "-", 1, "%"}, {{91}, "-", 2, "%"},
+        {{32, 33, 74}, "", 0, "%"}, {{68, 95}, "", 1, "%"},   // a chance
+        {{14}, "+", 1, " m"}, {{50, 80}, "+", 1, " s"}, {{79}, "+", 2, " s"}};
+    *out = 0;
+    for (size_t i = 0; kind > 0 && i < sizeof how / sizeof *how; i++)
+        for (int j = 0; j < 16 && how[i].kinds[j]; j++)
+            if (how[i].kinds[j] == kind)
+                snprintf(out, cap, "%s%d%s", how[i].sign, how[i].from == 0 ? chance : how[i].from == 1 ? p1 : p2, how[i].unit);
+}
+
+// A piece of gear's card: its item type (1-5 ground armor, 6-7 ground weapons, 10-14 Skell armor, 15-19 Skell weapons),
+// its row in that kind's table and its battle traits (rows of the ground or the Skell trait table, 0 none).
+static void gear_read(Cpu *c, uint32_t type, uint32_t id, const uint16_t traits[SPOILS_TRAITS], RtSpoilsGear *g) {
+    enum { UI_TEXT = 0xd4ee20d2, C_NAME = 0x25efa387, C_LEVEL = 0x96909221, C_DAMAGE = 0x1e689e67, C_DEFENSE = 0xf5797de2,
+           C_WEIGHT = 0x64d99e5c, C_KIND = 0x56553282, C_EFFECT = 0x8ad512bf,
+           E_KIND = 0x79f23513, E_CHANCE = 0x641e85bb, E_P1 = 0xc77651a3, E_P2 = 0xb5da0338 };
+    memset(g, 0, sizeof *g);
+    int skell = type >= 10, armor = skell ? type <= 14 : type <= 5;
+    if (!type || type > 19 || type == 8 || type == 9) return;
+    uint64_t t = table_of(skell ? armor ? 0xfa62ea66 : 0x36797290 : armor ? 0x69a6c37f : 0x6820913c);
+    g->level = table_cell(t, id, C_LEVEL);
+    if (g->level <= 0) return;
+    g->known = 1;
+    g->armor = armor;
+    g->value = table_cell(t, id, armor ? C_DEFENSE : C_DAMAGE);
+    // the game's names of the kinds lie in a row: Light, Medium, Heavy, BLADE, Skell ... Wear; Light to Heavy Armor;
+    // the ground weapons; the five places a Skell weapon goes (the game's own pick: main+0x402244)
+    uint32_t kind = (uint32_t)table_cell(t, id, armor ? C_WEIGHT : C_KIND), kinds = armor ? skell ? 3 : 6 : skell ? 5 : 13;
+    if (kind >= 1 && kind <= kinds)
+        text_row(c, UI_TEXT, (armor ? skell ? 3972 : 4300 : skell ? 3930 : 3917) + kind, g->type, sizeof g->type);
+    uint64_t tt = table_of(skell ? 0xad2731cf : 0xb6c0c2f8), te = table_of(0x183c80ae);   // the traits, their effects
+    for (int i = 0; i < SPOILS_TRAITS; i++) {
+        uint32_t tr = traits[i] & 0xfff;
+        if (!tr) continue;
+        char *out = g->trait[g->traits];
+        text_row(c, skell ? 0xd0dbccab : 0xe052d48f, (uint32_t)table_cell(tt, tr, C_NAME), out, sizeof g->trait[0]);
+        if (!*out) continue;
+        uint32_t e = (uint32_t)table_cell(tt, tr, C_EFFECT);
+        trait_amount(table_cell(te, e, E_KIND), table_cell(te, e, E_CHANCE), table_cell(te, e, E_P1), table_cell(te, e, E_P2),
+                     g->amount[g->traits], sizeof g->amount[0]);
+        g->traits++;
+    }
+}
+
 static void take(Cpu *c, uint64_t win) {
     uint64_t piece = win + PIECE;
     int chests = 0;
@@ -409,8 +503,12 @@ static void take(Cpu *c, uint64_t win) {
         // "lay01".."lay05" by it
         uint32_t rare = rd32(r + 0x60);
         int key = (w >> 13 & 63) == PRECIOUS;   // type 29: precious (key) items
+        // +0x8c: for gear, its three battle traits, u16 each
+        RtSpoilsGear gear;
+        gear_read(c, w >> 13 & 63, w & 0x1fff, (const uint16_t *)(uintptr_t)(r + 0x8c), &gear);
         if (s) glyphs_table(rd64(r));
-        if (s) list_add((const char *)s, rare >= 1 && rare <= 5 ? (int)rare : 1, w, rd32(r + 0x68), key, (int)(rd32(r + 0x64) & 0xffff));
+        if (s) list_add((const char *)s, rare >= 1 && rare <= 5 ? (int)rare : 1, w, rd32(r + 0x68), key, (int)(rd32(r + 0x64) & 0xffff),
+                          &gear);
     }
     // what the box holds before the hand-over: past 99 the game sells the copies
     uint64_t gd = rd64(base + G_DATA);
