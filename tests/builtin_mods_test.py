@@ -277,7 +277,7 @@ class Setup(unittest.TestCase):
         self.dest = Path(self.tmp.name)
         part = self.dest / 'mods' / 'classic.test'
         (part / 'romfs').mkdir(parents=True)
-        (part / 'library.ini').write_text('name = Classic: Test\nbuiltin = 1\ndescription = What it does.\n'
+        (part / 'library.ini').write_text('name = Classic: Test\nauthor = Someone\nbuiltin = 1\ndescription = What it does.\n'
                                           'description.ru = Что он делает.\n', encoding='utf-8')
         hand = self.dest / 'mods' / 'by.hand'   # a copy of a built-in: its library.ini still says builtin = 1
         (hand / 'romfs').mkdir(parents=True)
@@ -292,6 +292,8 @@ class Setup(unittest.TestCase):
         rows = {r['id']: r for r in mods.installed(self.dest)}
         self.assertTrue(rows['classic.test']['builtin'])
         self.assertEqual(rows['classic.test']['descriptions'], {'en': 'What it does.', 'ru': 'Что он делает.'})
+        self.assertEqual(rows['classic.test']['author'], 'Someone')
+        self.assertEqual({r['id']: r['author'] for r in mods.status(self.dest, [])}['classic.test'], 'Someone')
         self.assertFalse(rows['by.hand']['builtin'])
         self.assertTrue(mods.is_builtin(self.dest, 'classic.test'))
         self.assertFalse(mods.is_builtin(self.dest, 'by.hand'))

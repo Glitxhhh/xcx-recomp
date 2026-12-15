@@ -538,7 +538,8 @@ def installed(dest, notes=None):
         rec = dict(record.get(folder.name, {}), **read_info(folder))   # library.ini is the newer word
         row = {'id': folder.name, 'kind': kind, 'version': rec.get('version', ''),
                'name': rec.get('name') or folder.name, 'enabled': folder.name in on.get(kind, ()),
-               'builtin': folder.name in shipped, 'descriptions': local_descriptions(rec)}
+               'builtin': folder.name in shipped, 'descriptions': local_descriptions(rec),
+               'author': rec.get('author', '')}
         if kind == 'romfs':
             row['needs'] = needs_of(folder, caps)
         out.append(row)
@@ -1043,7 +1044,7 @@ def status(dest, index, notes=None):
         out.append(row)
     for m in have.values():
         own = m.get('descriptions', {})   # a built-in's (or a hand-installed mod's) own text
-        out.append(dict(m, installed=True, update=False, description=own.get('en', ''), author='', homepage='',
+        out.append(dict(m, installed=True, update=False, description=own.get('en', ''), homepage='',
                         notes=''))
     return out
 
