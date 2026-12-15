@@ -34,8 +34,8 @@ typedef struct {
     int builtin;
     // The mod's own description from its library.ini, in the other menu languages (description.ru,
     // description.zh-Hans); description above holds the library's text, else library.ini's description.
-    char description_ru[400];
-    char description_zh_hans[400];
+    char description_ru[800];     // wider: Cyrillic and CJK take two and three bytes a letter
+    char description_zh_hans[800];
 } ModLibRow;
 
 enum { MODLIB_IDLE, MODLIB_LOADING, MODLIB_WORKING };

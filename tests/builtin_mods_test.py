@@ -170,6 +170,9 @@ class Sources(unittest.TestCase):
                 self.assertIn(m.get('default'), ('on', 'off'))
                 for key in ('name', 'description', 'description.ru', 'description.zh-Hans'):
                     self.assertTrue(m.get(key, '').strip(), f'library.ini has no {key}')
+                # The Mods tab's fields (runtime/mod_library.h ModLibRow): a longer text is not shown at all.
+                for key, cap in (('description', 400), ('description.ru', 800), ('description.zh-Hans', 800)):
+                    self.assertLess(len(m[key].encode('utf-8')), cap, f'{key} is too long for the Mods tab')
                 self.assertEqual(json.loads((d / 'mod.json').read_text(encoding='utf-8')).get('id'), d.name)
 
 

@@ -23,7 +23,8 @@ The game has counted defeats for every entry all along, so an existing save star
 
 ## The mod
 
-A mod switches it on in its `mod.json`:
+It comes with the game as the built-in mod **Classic: Enemy Index** ([builtin-mods.md](builtin-mods.md)), off at
+first: the F1 menu's Mods tab lists it under Classic, where it is turned on and off. Its `mod.json` is all it needs:
 
 ```json
 {
@@ -33,8 +34,9 @@ A mod switches it on in its `mod.json`:
 }
 ```
 
-The mod also needs a `romfs/` folder, which may hold only a note: the F1 menu's Mods tab lists a mod by that folder.
-Switching the mod while the game runs applies to the next entry picked. It changes none of the game's files.
+Switching it while the game runs applies to the next entry picked. It changes none of the game's files. Any other
+mod may name the feature too; such a mod also needs a `romfs/` folder, which may hold only a note, since the Mods tab
+lists a game-file mod by that folder.
 
 ## Other numbers
 
@@ -55,8 +57,9 @@ entries. Each cell is the number of defeats a field asks for:
 | `oResist` | the six resistances |
 
 Materials have no column: they come with the last of these fields. A mod changes the numbers with a table of only some
-rows ([bdat-merge.md](bdat-merge.md)), `romfs/bdat/common/BTL_EnBookOpen.json`. This one asks for 3 and 10 defeats in
-place of 2 and 3:
+rows ([bdat-merge.md](bdat-merge.md)), `romfs/bdat/common/BTL_EnBookOpen.json`, in a mod of its own: a file added to
+the built-in mod's folder is deleted at the next start, when the game puts the built-in mods back as they were built.
+This one asks for 3 and 10 defeats in place of 2 and 3:
 
 ```json
 {
