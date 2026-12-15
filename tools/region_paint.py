@@ -40,11 +40,17 @@ class Grid:
                 m = json.load(f)
             if not (isinstance(m, dict) and set(m) == {'origin', 'cell', 'size'}):
                 raise SystemExit('%s: a chart manifest has exactly "origin", "cell" and "size"' % chart)
-            self.origin = tuple(float(v) for v in m['origin'])
-            self.cell = int(m['cell'])
-            self.w, self.h = (int(v) for v in m['size'])
-            if len(self.origin) != 2 or not all(math.isfinite(v) for v in self.origin) or not 0 < self.cell <= 1000                     or not (0 < self.w <= 16384 and 0 < self.h <= 16384):
-                raise SystemExit('%s: origin is [x0, z0], cell 1..1000, size 1..16384 each' % chart)
+            # The same rules as the runtime's reader (runtime/bdat_merge.c bdat_chart_manifest).
+            whole = lambda v: isinstance(v, int) and not isinstance(v, bool)
+            o, c, s = m['origin'], m['cell'], m['size']
+            if not (isinstance(o, list) and len(o) == 2 and all(isinstance(v, (int, float)) and not isinstance(v, bool)
+                                                                 and math.isfinite(v) for v in o)
+                    and whole(c) and 0 < c <= 1000 and isinstance(s, list) and len(s) == 2 and all(map(whole, s))
+                    and 0 < s[0] <= 16384 and 0 < s[1] <= 16384 and s[0] * s[1] <= 16 << 20):
+                raise SystemExit('%s: origin is [x0, z0], cell a whole 1..1000, size 1..16384 each and at most '
+                                 '16777216 cells' % chart)
+            self.origin = (float(o[0]), float(o[1]))
+            self.cell, (self.w, self.h) = c, s
         elif spec in (None, 'world'):
             self.w = self.h = 2000
         else:

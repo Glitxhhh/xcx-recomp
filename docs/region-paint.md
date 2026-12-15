@@ -124,7 +124,7 @@ places farther out gets its regions from a chart: a second map of its own placem
   {"origin": [29600, -10400], "cell": 10, "size": [2080, 2080]}
   ```
   `origin`: the world x and z of cell (0, 0)'s corner, in metres. `cell`: the cell's size in whole metres (1 to 1000).
-  `size`: columns (x) and rows (z), each 1 to 16384. Each key once, no other key. A cell covers
+  `size`: columns (x) and rows (z), each 1 to 16384, at most 16,777,216 cells in all. Each key once, no other key. A cell covers
   `[origin + col * cell, origin + (col + 1) * cell)`; there is no centre rule as on the world map.
 - `zone/chart/<any>.json` are paint files in the format above (`size` checked against the chart's), painting the chart.
   Row = z, column = x, as on the world map, but by this floor rule from the manifest, not the world map's rounding
@@ -138,4 +138,4 @@ places farther out gets its regions from a chart: a second map of its own placem
   is never asked.
 - Built at the first lookup past the world map and again when the enabled mods change; lines start `far zone:`.
   `XCX_FAR_ZONE=0` turns charts off.
-- Memory: one byte per cell (2080 x 2080 = 4.3 MB).
+- Memory: one byte per cell (2080 x 2080 = 4.3 MB; 16 MiB at most).

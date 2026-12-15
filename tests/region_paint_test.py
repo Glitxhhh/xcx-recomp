@@ -282,6 +282,24 @@ class RegionPaint(unittest.TestCase):
         self.bad('{"runs": [], "runs": [[0, 0, 1, 1]]}', 'it has "runs" twice')
         self.bad({'runs': [], 'pad': 'x' * (64 << 20)}, 'bigger than 64 MiB')
 
+    def chart(self, text):
+        r = subprocess.run(self.cmd + ['chart', self.put('chart.json', text)], capture_output=True, text=True)
+        self.assertIn(r.returncode, (0, 2), r.stdout + r.stderr)
+        return r.stdout.strip()
+
+    def test_chart_manifest(self):
+        ok = {'origin': [29600, -10400.5], 'cell': 10, 'size': [2080, 2080]}
+        self.assertEqual(self.chart(json.dumps(ok)), 'chart 29600 -10400.5 10 2080 2080')
+        self.assertEqual(self.chart(json.dumps(dict(ok, cell=1, size=[4096, 4096]))), 'chart 29600 -10400.5 1 4096 4096')
+        for bad in ('not json', '[]', json.dumps(dict(ok, extra=1)), json.dumps({'origin': [0, 0], 'cell': 10}),
+                    '{"origin": [0, 0], "origin": [1, 1], "size": [2, 2]}', json.dumps(dict(ok, origin=[0])),
+                    json.dumps(dict(ok, origin=['0', 0])), json.dumps(dict(ok, cell=0)), json.dumps(dict(ok, cell=1001)),
+                    json.dumps(dict(ok, cell=2.5)), json.dumps(dict(ok, size=[0, 5])),
+                    json.dumps(dict(ok, size=[16385, 1])), json.dumps(dict(ok, size=[5, -1])), ' ' * 5000):
+            self.assertTrue(self.chart(bad).startswith('unmergeable '), bad[:80])
+        self.assertIn('more than 16777216', self.chart(json.dumps(dict(ok, size=[16384, 1025]))))
+        self.assertEqual(self.chart(json.dumps(dict(ok, size=[16384, 1024]))), 'chart 29600 -10400.5 10 16384 1024')
+
     def test_a_bad_file_paints_nothing_at_all(self):
         cells, _, _ = self.combine(('m', [('bad', {'runs': [[0, 0, 4, 66], [0, 0, 0, 1]]})]), expect=2)
 
@@ -345,9 +363,16 @@ class AuthorTool(unittest.TestCase):
                                  '30040,-100 30100,-100 30100,-60 30040,-60')
         self.assertEqual(paint['size'], [50, 10])
         self.assertEqual(paint['runs'], [[0, 2, 3, 7], [1, 2, 3, 7]])
-        man.write_text('{"origin": [30000, -100], "cell": 20, "size": [50, 10], "extra": 1}')
-        with self.assertRaises(SystemExit):
-            self.rp.Grid(None, str(man))
+        # the runtime's rules (bdat_merge_check chart in RegionPaint.test_chart_manifest): each of these is refused
+        for bad in ('"size": [50, 10], "extra": 1', '"size": [50, 10.0]', '"size": [16384, 1025]', '"size": [0, 10]',
+                    '"size": [true, 10]', '"size": [50]'):
+            man.write_text('{"origin": [30000, -100], "cell": 20, %s}' % bad)
+            with self.assertRaises(SystemExit, msg=bad):
+                self.rp.Grid(None, str(man))
+        for bad in ('2.5', '0', '1001', 'true'):
+            man.write_text('{"origin": [30000, -100], "cell": %s, "size": [50, 10]}' % bad)
+            with self.assertRaises(SystemExit, msg=bad):
+                self.rp.Grid(None, str(man))
 
     def test_chart_mask_glacier_form(self):
         # the glacier's path: mask pixel -> bake (7 m pixels from -7168) -> chart (turned 28.8 deg, mirrored, moved to

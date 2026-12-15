@@ -326,8 +326,9 @@ int bdat_raster_paint(uint8_t *cells, uint32_t width, uint32_t height, const uin
                       BdatRegionName names, void *nctx, int mod, uint8_t *owner, uint8_t mark, uint32_t *lost,
                       BdatPaintCount *count, char *why, size_t cap);
 
-// A far raster's manifest (zone/chart.json, runtime/far_zone.c): {"origin": [x0, z0], "cell": c, "size": [w, h]}.
-// 1 read, 0 not (the reason in why).
+// A far raster's manifest (zone/chart.json, runtime/far_zone.c): {"origin": [x0, z0], "cell": c, "size": [w, h]},
+// at most CHART_CELLS_MAX cells (one byte each, so the chart stays under 16 MiB). 1 read, 0 not (the reason in why).
+#define CHART_CELLS_MAX (16u << 20)
 int bdat_chart_manifest(const uint8_t *json, size_t size, double origin[2], uint32_t *cell, uint32_t *width,
                         uint32_t *height, char *why, size_t cap);
 
