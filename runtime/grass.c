@@ -10,8 +10,9 @@
 //
 // The scale alone leaves two pop-ins close to the camera. The fine-cell loader (main+0x996150) keeps a 30 m window of
 // its finest cells around the camera and rebuilds them as it moves; its sites read the window from page +0x104 (30 m x
-// scale). And the shortest layer (10 m in Primordia, the low fill-in grass) still ends 30 m out at 3x, so the range
-// sites raise every scaled range to at least page +0x108 (30 m x scale).
+// scale; XCX_GRASS_FAR=lighter, the Far grass row, keeps the game's 30 m, so past it the loader's own distance bands
+// thin the grass out as they do at 1x). And the shortest layer (10 m in Primordia, the low fill-in grass) still ends
+// 30 m out at 3x, so the range sites raise every scaled range to at least page +0x108 (30 m x scale).
 //
 // Above 2x the cells no longer fit the grass memory, so set "grasspool" gives the grass system's cell heap 12 MiB more.
 // It is always on (the heap is made once, when the grass system starts, so it must already be large when the setting
@@ -45,8 +46,7 @@ _Static_assert(GRASS_OBJECT_PAGE + sizeof(uint64_t) <= 0x1000, "the grass values
 static int grass_set = -2;
 static unsigned grass_cfg_seen;
 static int grass_cfg_seen_valid;
-static float grass_logged = -1;
-static float grass_applied = -1;   // the scale of the last update; -1 before the first (nothing is loaded yet then)
+static float grass_applied = -1, window_applied = -1;   // the last update's scale and window; -1 before the first
 
 // Set "grassrescan" is switched on only while a rescan waits: rt_grass_init switches it off, a change of the distance
 // clears the page slot and switches it on, and the first grass update after that stores the grass object it works on.
@@ -147,20 +147,23 @@ void rt_grass_update(void) {
     if (scale > 3.0f) scale = 3.0f;
     uint32_t word;
     memcpy(&word, &scale, sizeof word);
+    const char *far = cfg_get("XCX_GRASS_FAR");
+    int lighter = far && !strcmp(far, "lighter");
+    float metres = 30.0f * scale, window = lighter ? 30.0f : metres;
     // The window and the minimum range are written before the scale, so a site never sees a new scale with old ones.
-    float metres = 30.0f * scale;
-    uint32_t mword;
+    uint32_t mword, wword;
     memcpy(&mword, &metres, sizeof mword);
-    __atomic_store_n((uint32_t *)(page + GRASS_WINDOW_PAGE), mword, __ATOMIC_RELEASE);
+    memcpy(&wword, &window, sizeof wword);
+    __atomic_store_n((uint32_t *)(page + GRASS_WINDOW_PAGE), wword, __ATOMIC_RELEASE);
     __atomic_store_n((uint32_t *)(page + GRASS_MIN_RANGE_PAGE), mword, __ATOMIC_RELEASE);
     __atomic_store_n((uint32_t *)(page + GRASS_SCALE_PAGE), word, __ATOMIC_RELEASE);
     rt_patch_switch(grass_set, scale != 1.0f);
-    if (grass_applied >= 0 && scale != grass_applied) grass_rescan_start(page);
-    grass_applied = scale;
-    if (scale != grass_logged) {
-        grass_logged = scale;
-        rt_log("grass: distance x%.2f (patch page +0x%x holds %#010x), fine window and minimum range %.0f m", scale,
-               (unsigned)GRASS_SCALE_PAGE, word, metres);
+    int changed = scale != grass_applied || window != window_applied;
+    if (changed && grass_applied >= 0) grass_rescan_start(page);
+    grass_applied = scale, window_applied = window;
+    if (changed) {
+        rt_log("grass: distance x%.2f (patch page +0x%x holds %#010x), fine window %.0f m%s, minimum range %.0f m", scale,
+               (unsigned)GRASS_SCALE_PAGE, word, window, lighter && scale > 1.0f ? " (far grass lighter)" : "", metres);
     }
 }
 
