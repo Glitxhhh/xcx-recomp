@@ -132,6 +132,7 @@ LEFT_OUT = [
     ('tests/map_place_test.py', BOTH, 'run by Map pieces tests'),
     ('tests/map_place_coli_test.py', BOTH, 'run by Map pieces tests'),
     ('tests/havok_writer_test.py', BOTH, 'run by Map pieces tests'),
+    ('tests/ground_builder_test.py', BOTH, 'run by Map pieces tests'),
     ('tests/appendage_glyph_test.py', WINDOWS, 'its fixtures are POSIX only'),
     # Fail on the runners with master as it is; each goes back in with its fix.
     ('tests/excl_mt.py', BOTH, "fails on master: its ABA cases expect stx to fail after another thread wrote X->Y->X; "
