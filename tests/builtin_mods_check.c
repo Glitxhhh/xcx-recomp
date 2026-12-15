@@ -35,18 +35,15 @@ int romfs_mods_set(const char *id, int on) {
     char *text = (char *)plat_file_read(path, &n);
     char out[8192];
     size_t m = 0;
-    int had = 0;
     for (char *p = text; p && p < text + n;) {
         char *nl = memchr(p, '\n', (size_t)(text + n - p));
         size_t len = nl ? (size_t)(nl - p) : (size_t)(text + n - p);
         int same = len == strlen(id) && !strncmp(p, id, len);
-        had |= same;
         if (!same && len && m + len + 1 < sizeof out) memcpy(out + m, p, len), m += len, out[m++] = '\n';
         p = nl ? nl + 1 : text + n;
     }
     free(text);
     if (on && m + strlen(id) + 1 < sizeof out) m += (size_t)snprintf(out + m, sizeof out - m, "%s\n", id);
-    (void)had;
     return plat_file_write_atomic(path, out, m);
 }
 

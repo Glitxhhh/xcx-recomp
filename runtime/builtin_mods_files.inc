@@ -12,6 +12,6 @@ static const unsigned char builtin_file_1[] = {
 static const BuiltinFile builtin_files[] = {
     {"classic.enemy-index", "library.ini", builtin_file_0, sizeof builtin_file_0 - 1},
     {"classic.enemy-index", "mod.json", builtin_file_1, sizeof builtin_file_1 - 1},
-    {0, 0, 0, 0}
+    {0, 0, 0, 0}   // the end, and a valid array when no mod is built in
 };
 #define BUILTIN_COUNT 2

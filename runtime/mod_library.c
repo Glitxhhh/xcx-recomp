@@ -25,6 +25,7 @@
 #include "host.h"
 #include "mod_fetch.h"
 #include "mod_zip.h"
+#include "builtin_mods.h"
 #include "platform/platform.h"
 #include "romfs_mods.h"
 #include "sha256.h"
@@ -738,11 +739,9 @@ static int scan_entry(const char *name, int kind, uint64_t size, void *ctx) {
         ini_value(ini, "description", r.description, sizeof r.description);
         ini_value(ini, "description.ru", r.description_ru, sizeof r.description_ru);
         ini_value(ini, "description.zh-Hans", r.description_zh_hans, sizeof r.description_zh_hans);
-        char builtin[8] = "";
-        ini_value(ini, "builtin", builtin, sizeof builtin);
-        r.builtin = builtin[0] == '1';
         free(ini);
     }
+    r.builtin = builtin_mods_ships(name);   // this build ships it, whatever a copy's library.ini says
     r.installed = 1;
     r.enabled = in_list(!strcmp(r.kind, "romfs") ? "romfs-enabled.txt" : "enabled.txt", name);
     s->rows[s->n++] = r;
@@ -1258,12 +1257,7 @@ void modlib_install(const char *id) {
 
 void modlib_remove(const char *id) {
     if (!id || !valid_id(id)) return;
-    int builtin = 0;
-    plat_mutex_lock(&lock);
-    for (int i = 0; i < view.count; i++)
-        if (!strcmp(view.rows[i].id, id)) builtin |= view.rows[i].builtin;
-    plat_mutex_unlock(&lock);
-    if (builtin) {   // shipped with the build: it can't be downloaded again (the button is grayed; this is the guard)
+    if (builtin_mods_ships(id)) {   // shipped with the build: it can't be downloaded again (the button is grayed)
         rt_log("mods: %s is built in; it can be turned off, not removed", id);
         return;
     }

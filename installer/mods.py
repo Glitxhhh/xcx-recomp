@@ -529,6 +529,7 @@ def installed(dest, notes=None):
     record = load_record(root)
     on = {k: set(read_list(root / f)) for k, f in LISTS.items()}
     caps = read_capabilities(root, Path(dest) / GAME_EXE if (Path(dest) / GAME_EXE).is_file() else None)
+    shipped = builtin_ids(root)
     out = []
     for folder in sorted(p for p in root.iterdir() if p.is_dir() and valid_id(p.name)):
         kind = kind_of(root, folder.name, record)
@@ -537,7 +538,7 @@ def installed(dest, notes=None):
         rec = dict(record.get(folder.name, {}), **read_info(folder))   # library.ini is the newer word
         row = {'id': folder.name, 'kind': kind, 'version': rec.get('version', ''),
                'name': rec.get('name') or folder.name, 'enabled': folder.name in on.get(kind, ()),
-               'builtin': rec.get('builtin') == '1', 'descriptions': local_descriptions(rec)}
+               'builtin': folder.name in shipped, 'descriptions': local_descriptions(rec)}
         if kind == 'romfs':
             row['needs'] = needs_of(folder, caps)
         out.append(row)
@@ -554,10 +555,23 @@ def local_descriptions(info):
     return out
 
 
+BUILTIN_RECORD = 'builtin-mods.txt'
+
+
+def builtin_ids(root):
+    """The ids of the mods that come with the build: the game lists the ones it installed in mods/builtin-mods.txt at
+    every start (runtime/builtin_mods.c), so it is the build that says, not a line a copied folder could keep."""
+    try:
+        text = (Path(root) / BUILTIN_RECORD).read_text(encoding='utf-8', errors='replace')
+    except OSError:
+        return set()
+    return {s for s in (line.strip() for line in text.splitlines()) if s and not s.startswith('#') and valid_id(s)}
+
+
 def is_builtin(dest, mid):
-    """A mod that comes with the build (library.ini builtin = 1, runtime/builtin_mods.c): it can't be downloaded again,
-    so it can be turned off but not removed."""
-    return bool(valid_id(mid) and read_info(mods_dir(dest) / mid).get('builtin') == '1')
+    """A mod that comes with the build (runtime/builtin_mods.c): it can't be downloaded again, so it can be turned off
+    but not removed."""
+    return bool(valid_id(mid) and mid in builtin_ids(mods_dir(dest)))
 
 
 def needs_of(folder, caps):
@@ -1018,9 +1032,10 @@ def status(dest, index, notes=None):
         for p in parts_of(e):
             m = have.pop(p['mid'], None)
             rows.append(dict(p, installed=bool(m), enabled=bool(m and m['enabled']),
-                             update=bool(m and m['version'] != e.get('version', '')), needs=m and m.get('needs')))
+                             update=bool(m and m['version'] != e.get('version', '')), needs=m and m.get('needs'),
+                             builtin=bool(m and m['builtin'])))
         row = dict(e, installed=any(r['installed'] for r in rows), enabled=any(r['enabled'] for r in rows),
-                   update=any(r['update'] for r in rows))
+                   update=any(r['update'] for r in rows), builtin=bool(rows) and all(r['builtin'] for r in rows))
         if e.get('parts'):
             row['parts'] = rows   # each part says what it needs on its own row
         else:

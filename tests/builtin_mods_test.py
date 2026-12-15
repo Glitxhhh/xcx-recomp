@@ -1,12 +1,14 @@
 """Built-in mods (docs/builtin-mods.md).
 
-- runtime/builtin_mods.c through tests/builtin_mods_check.c, on a made-up file list: a first install (default off and
-  default on), a part turned off by the player staying off, hand-edited and extra files put back as built, a deleted
-  folder restored, a part the build no longer ships turned off and deleted, XCX_BUILTIN_MODS=0.
+- runtime/builtin_mods.c through tests/builtin_mods_check.c, on made-up file lists: a first install (default off and
+  default on), a part turned off by the player staying off (also when the record is lost), hand-edited and extra files
+  put back as built, a deleted folder restored, a part the build no longer ships turned off and deleted (also by a
+  build that ships none), links never followed, record lines that aren't ids or aren't ours left alone, many parts.
 - tools/gen_builtin_mods.py: runtime/builtin_mods_files.inc is current, and every built-in mod in
   tools/data/builtin-mods/ says builtin = 1, default = on|off, a name and a description in English, Russian and
   Simplified Chinese (the menu languages).
-- installer/mods.py: a built-in is listed with its own description and can't be removed.
+- installer/mods.py: a built-in (one the game lists in builtin-mods.txt) is listed with its own description and can't
+  be removed; a copied folder that says builtin = 1 is an ordinary mod.
 Needs clang for the first part (MSYS2 UCRT64, or the llvm folder of XCX Setup on PATH).
 """
 import configparser
@@ -52,6 +54,19 @@ BUILD_A = [('t.on', 'mod.json', b'{"id": "t.on"}'), ('t.on', 'library.ini', ON_I
            ('t.off', 'mod.json', b'{"id": "t.off"}'), ('t.off', 'library.ini', OFF_INI),
            ('t.off', 'romfs/x/y.xpatch', b'XPAT\x01'), ('t.off', 'romfs/empty.txt', b'')]
 BUILD_B = [f for f in BUILD_A if f[0] == 't.off']   # a later build that no longer ships t.on
+BUILD_NONE = []
+# More parts than the record held in 4 KB, with long ids.
+MANY = [f'p{i:03d}.' + 'x' * 55 for i in range(80)]
+BUILD_MANY = [f for mid in MANY for f in ((mid, 'mod.json', b'{}'), (mid, 'library.ini', OFF_INI))]
+
+
+def link_dir(target, link):
+    """A link to a folder: a junction on Windows (no rights needed), a symbolic link elsewhere."""
+    if os.name == 'nt':
+        import _winapi
+        _winapi.CreateJunction(str(target), str(link))
+    else:
+        os.symlink(target, link, target_is_directory=True)
 
 
 @unittest.skipUnless(clang(), 'needs clang (MSYS2 UCRT64, or XCX Setup\'s llvm folder on PATH)')
@@ -59,7 +74,8 @@ class Installer(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.build = tempfile.TemporaryDirectory()
-        cls.exes = {name: cls.compile(name, files) for name, files in (('a', BUILD_A), ('b', BUILD_B))}
+        cls.exes = {name: cls.compile(name, files) for name, files in
+                    (('a', BUILD_A), ('b', BUILD_B), ('none', BUILD_NONE), ('many', BUILD_MANY))}
 
     @classmethod
     def compile(cls, name, files):
@@ -131,7 +147,7 @@ class Installer(unittest.TestCase):
         self.assertEqual((self.mods / 't.on/romfs/bdat/a.json').read_bytes(), b'{"patch": true}')
         self.assertFalse((self.mods / 't.on/romfs/bdat/extra.json').exists())
         self.assertEqual((self.mods / 't.off/romfs/x/y.xpatch').read_bytes(), b'XPAT\x01')
-        self.assertEqual(out.count('reload'), 2)
+        self.assertEqual(out.count('reload'), 1)   # once, for both parts
         quiet = self.run_build()   # nothing to do: nothing written, nothing logged
         self.assertEqual(quiet, [])
 
@@ -149,6 +165,84 @@ class Installer(unittest.TestCase):
         self.assertIn('set t.on 0', out)
         self.assertEqual(self.enabled(), [])
         self.assertTrue((self.mods / 't.off/mod.json').exists())
+
+    def record(self):
+        return (self.mods / 'builtin-mods.txt').read_text(encoding='utf-8').splitlines()[1:]
+
+    def test_lost_record_keeps_choice(self):
+        self.run_build()
+        (self.mods / 'romfs-enabled.txt').write_text('', encoding='utf-8')   # the player turned t.on off
+        (self.mods / 'builtin-mods.txt').unlink()
+        out = self.run_build()
+        self.assertEqual(self.enabled(), [])   # its folder is there: not a first install, default = on not applied
+        self.assertFalse([line for line in out if line.startswith('set ')], out)
+        self.assertEqual(self.record(), ['t.on', 't.off'])
+
+    def test_record_lines_not_ours(self):
+        self.run_build()
+        hand = self.mods / 'by.hand'
+        (hand / 'romfs').mkdir(parents=True)
+        (hand / 'library.ini').write_text('name = By hand\n', encoding='utf-8')
+        with open(self.mods / 'builtin-mods.txt', 'a', encoding='utf-8') as f:
+            f.write('t.off.\nT.on\n../t.on\nby.hand\n')   # Windows reads "t.off." as t.off's folder
+        out = self.run_build()
+        self.assertEqual((self.mods / 't.off/romfs/x/y.xpatch').read_bytes(), b'XPAT\x01')
+        self.assertTrue((self.mods / 't.on/mod.json').is_file())
+        self.assertTrue((hand / 'library.ini').is_file())   # not a built-in's folder: it stays
+        self.assertFalse([line for line in out if line.startswith('set ')], out)
+        self.assertEqual(self.record(), ['t.on', 't.off'])
+
+    def test_linked_part_folder(self):
+        outside = Path(self.tmp.name) / 'outside'
+        (outside / 'romfs' / 'bdat').mkdir(parents=True)
+        (outside / 'romfs' / 'bdat' / 'a.json').write_bytes(b'theirs')
+        (outside / 'romfs' / 'keep.txt').write_bytes(b'keep')
+        self.mods.mkdir()
+        link_dir(outside, self.mods / 't.on')
+        out = self.run_build()
+        self.assertEqual((outside / 'romfs' / 'bdat' / 'a.json').read_bytes(), b'theirs')
+        self.assertEqual((outside / 'romfs' / 'keep.txt').read_bytes(), b'keep')
+        self.assertFalse((outside / 'mod.json').exists())
+        self.assertTrue(any('t.on is a link' in line for line in out), out)
+        self.assertTrue((self.mods / 't.off/mod.json').is_file())   # the other part as usual
+
+    def test_link_under_romfs(self):
+        self.run_build()
+        outside = Path(self.tmp.name) / 'outside'
+        outside.mkdir()
+        (outside / 'keep.txt').write_bytes(b'keep')
+        link_dir(outside, self.mods / 't.on/romfs/linked')
+        out = self.run_build()
+        self.assertFalse(os.path.lexists(self.mods / 't.on/romfs/linked'), out)
+        self.assertEqual((outside / 'keep.txt').read_bytes(), b'keep')
+
+    def test_case_and_folder_in_place_of_a_file(self):
+        self.run_build()
+        bdat = self.mods / 't.on/romfs/bdat'
+        (bdat / 'a.json').rename(bdat / 'A.json')   # same bytes, another case
+        (self.mods / 't.off/romfs/x/y.xpatch').unlink()
+        (self.mods / 't.off/romfs/x/y.xpatch').mkdir()   # a folder where the file belongs
+        (self.mods / 't.off/romfs/x/y.xpatch/z').write_bytes(b'z')
+        self.run_build()
+        self.assertEqual((bdat / 'a.json').read_bytes(), b'{"patch": true}')
+        self.assertEqual((self.mods / 't.off/romfs/x/y.xpatch').read_bytes(), b'XPAT\x01')
+
+    def test_build_with_none(self):
+        self.run_build('a')
+        out = self.run_build('none')
+        self.assertFalse((self.mods / 't.on').exists())
+        self.assertFalse((self.mods / 't.off').exists())
+        self.assertIn('set t.on 0', out)
+        self.assertIn('set t.off 0', out)
+        self.assertEqual(self.record(), [])
+
+    def test_many_parts(self):
+        self.run_build('many')
+        self.assertEqual(self.record(), MANY)   # whole, past the 4 KB the record once had
+        self.assertGreater((self.mods / 'builtin-mods.txt').stat().st_size, 4096)
+        for mid in (MANY[0], MANY[41], MANY[-1]):
+            self.assertTrue((self.mods / mid / 'romfs').is_dir())
+        self.assertEqual(self.run_build('many'), [])
 
     def test_switched_off(self):
         self.assertEqual(self.run_build(env={'XCX_BUILTIN_MODS': '0'}), [])
@@ -185,8 +279,11 @@ class Setup(unittest.TestCase):
         (part / 'romfs').mkdir(parents=True)
         (part / 'library.ini').write_text('name = Classic: Test\nbuiltin = 1\ndescription = What it does.\n'
                                           'description.ru = Что он делает.\n', encoding='utf-8')
-        hand = self.dest / 'mods' / 'by.hand'
+        hand = self.dest / 'mods' / 'by.hand'   # a copy of a built-in: its library.ini still says builtin = 1
         (hand / 'romfs').mkdir(parents=True)
+        (hand / 'library.ini').write_text('name = Copy\nbuiltin = 1\n', encoding='utf-8')
+        # what the game wrote at its last start (runtime/builtin_mods.c)
+        (self.dest / 'mods' / 'builtin-mods.txt').write_text('# comment\nclassic.test\n', encoding='utf-8')
 
     def tearDown(self):
         self.tmp.cleanup()

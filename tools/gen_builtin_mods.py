@@ -15,7 +15,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 SOURCES = ROOT / 'tools' / 'data' / 'builtin-mods'
 OUT = ROOT / 'runtime' / 'builtin_mods_files.inc'
-ID = re.compile(r'^[a-z0-9][a-z0-9._-]{0,63}$')   # as mod_library.c valid_id, lower case only
+# mod_library.c valid_id: a-z first, then a-z 0-9 . _ -, at most 64, no dot at the end (Windows drops it)
+ID = re.compile(r'^[a-z][a-z0-9._-]{0,63}(?<!\.)$')
+# A path goes into a C string as it is: nothing that needs escaping, and nothing Windows can't name.
+PATH_OK = re.compile(r'^[A-Za-z0-9._/ -]+$')
 TOP = ('mod.json', 'library.ini')
 
 
@@ -35,6 +38,8 @@ def files():
                 inst = 'romfs/' + rel[len('files/'):]
             else:
                 raise SystemExit(f'{d.name}/{rel}: a built-in mod holds mod.json, library.ini and files/ only')
+            if not PATH_OK.match(rel):
+                raise SystemExit(f'{d.name}/{rel}: use letters, digits and . _ - / and spaces in file names')
             out.append((d.name, inst, f.relative_to(ROOT).as_posix()))
         for need in TOP:
             if not (d / need).is_file():
@@ -52,7 +57,7 @@ def render():
     lines.append('static const BuiltinFile builtin_files[] = {')
     for i, (mod, inst, _) in enumerate(fs):
         lines.append(f'    {{"{mod}", "{inst}", builtin_file_{i}, sizeof builtin_file_{i} - 1}},')
-    lines += ['    {0, 0, 0, 0}', '};', f'#define BUILTIN_COUNT {len(fs)}', '']
+    lines += ['    {0, 0, 0, 0}   // the end, and a valid array when no mod is built in', '};', f'#define BUILTIN_COUNT {len(fs)}', '']
     return '\n'.join(lines)
 
 

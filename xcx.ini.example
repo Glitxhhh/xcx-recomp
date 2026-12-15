@@ -243,6 +243,9 @@
 # in the game's save (docs/mod-state.md). 0 turns this off: mods' flag ids then reach the game's own flag storage.
 # Default: 1. Read once at start.
 # mod_state = 1
+# The mods that come with XCX Recomp (docs/builtin-mods.md), put in the mods folder as the build has them at every
+# start. 0 leaves the mods folder alone: none is installed, put back or deleted. Default: 1. Read once at start.
+# builtin_mods = 1
 # Map regions a game-file mod adds by shipping a SEG_TerminalZone<id> table, and a mod's own minimap and map screen
 # tiles (docs/regions.md). 0 turns this off: such tables are not looked for, the tiles aren't served, and the game runs
 # its own region code and reads its own map files only. Default: 1. Read once a boot.

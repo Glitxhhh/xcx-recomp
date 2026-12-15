@@ -29,7 +29,7 @@ typedef struct {
     // from library.ini. The Mods tab lists an entry's parts together under one row that opens.
     char group[65];
     char group_name[96];
-    // Shipped with the build (library.ini builtin = 1, runtime/builtin_mods.c): it can't be downloaded again, so it can
+    // Shipped with this build (builtin_mods_ships, runtime/builtin_mods.c): it can't be downloaded again, so it can
     // be turned off but not removed.
     int builtin;
     // The mod's own description from its library.ini, in the other menu languages (description.ru,
