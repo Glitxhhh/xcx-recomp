@@ -189,6 +189,7 @@ static int addon_idle(void) { return !g.session || coop_session_state(g.session)
 static unsigned want_count;
 static int addon_counts(void) { return addon_active() && coop_roster_count(g.session) == want_count; }
 static int other0_active(void) { return coop_session_state(other[0]) == COOP_SESSION_ACTIVE; }
+static int two_active(void) { return other0_active() && coop_session_state(other[1]) == COOP_SESSION_ACTIVE; }
 static int count_is(unsigned n) { return want_count = n, until(addon_counts); }
 
 // ---- the cases
@@ -268,7 +269,7 @@ static void test_create_card(void) {
     host_clear();
     CoopTpConfig c = other_config(port);
     CHECK(coop_session_join(other_new(0), &c) && coop_session_join(other_new(1), &c), "two games join by the passcode");
-    CHECK(count_is(3), "the add-on's roster has them");
+    CHECK(count_is(3) && until(two_active), "the add-on's roster has them");
     CHECK(log_has("joined at station 2") && log_has("joined at station 3") && log_has("3 in the room"),
           "log: %s", logged);
     CHECK(strstr(told, "S:2 / 4 ") && strstr(told, "S:3 / 4 "), "the details screen's count follows: %s", told);
@@ -500,7 +501,7 @@ static void test_close(void) {
     wait_now = 51;
     CHECK(kept.create(passcode, sizeof passcode) == 2 && until(addon_active), "a room");
     CoopTpConfig c = other_config((unsigned)atoi(passcode));
-    CHECK(coop_session_join(other_new(0), &c) && count_is(2), "with a member");
+    CHECK(coop_session_join(other_new(0), &c) && count_is(2) && until(other0_active), "with a member");
     host_clear();
     coop_addon_close();
     CHECK(!g.session && !strcmp(told, "S:1 / 4 E0 "), "close tells the session off, with no toast: %s", told);
@@ -531,7 +532,8 @@ static void room_with_member(void) {
     coop_addon_init();
     CHECK(until(addon_active), "a room");
     CoopTpConfig c = other_config(coop_session_port(g.session));
-    CHECK(coop_session_join(other_new(0), &c) && count_is(2), "with a member");
+    // the creator counts the member before that has its own seat, and a game still joining is told of no room's end
+    CHECK(coop_session_join(other_new(0), &c) && count_is(2) && until(other0_active), "with a member");
     host_clear();
 }
 static void test_exit(void) {
