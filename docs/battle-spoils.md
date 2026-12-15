@@ -37,6 +37,8 @@ count.
   with different traits get a line each.
 - **Copies sold** (an item already at 99) show Sold and the credits.
 
+![A piece of gear in focus with its card: kind, name, rarity, level, Attack and three battle traits with what each gives.](images/battle-spoils-gear-card.webp)
+
 A line is up for about 0.8 seconds, the whole list for at least 2.4 and at most 20. A fight won while the list is up
 adds its loot at the bottom and its numbers to the header's; what is left to show then takes at most 20 seconds. While
 others still fight, a fallen enemy's items count in the header at once, and their lines come when the battle ends. The
