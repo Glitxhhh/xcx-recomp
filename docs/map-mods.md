@@ -403,11 +403,12 @@ the place of the land are checked before the build starts, except whether the `-
 
 `check` (`tools/ground_check.py`) reads the build back and ends with exit code 1 on any problem: a shape that doesn't
 decode with the game's slot orders, a tile that fails the navmesh tile checks (`tools/navmesh_tiles.py`: vertex counts,
-winding, convexity, links answered inside and between tiles), no walkable ground or no navmesh on it, heights away from
-the field (more than 1 % of them off by over four times the build's tolerance and 0.25 m, both from the field's height
-there and from the range of its heights at the corners of the lattice cell), or a `--path` with no way between its ends.
-It prints each path's length beside the straight line, for you to judge. It reads OUT's files, the field and the game's
-collision file the build named; `map_pieces.py verify` checks the pieces themselves.
+winding, convexity, links answered inside and between tiles), no walkable ground or no navmesh on it, heights of the
+walkable ground (slopes up to 1 in the collision) or the navmesh away from the field (more than 1 % of them off by over
+four times the build's tolerance and 0.25 m, both from the field's height there and from the range of its heights at the
+corners of the lattice cell), or a `--path` with no way between its ends. It prints each path's length beside the
+straight line, for you to judge. It reads OUT's files, the field and the game's collision file the build named;
+`map_pieces.py verify` checks the pieces themselves.
 
 The cost: the bodies go into `ma00a_grd` by default, the sea-wide collision file the game keeps loaded all over Mira, so
 their shapes (about 80 bytes a triangle) are memory wherever the player is. Measured with a 20 km landmass of 196
