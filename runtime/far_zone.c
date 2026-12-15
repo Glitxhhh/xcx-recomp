@@ -8,15 +8,15 @@
 // says where it lies ({"origin": [x0, z0], "cell": c, "size": [w, h]}: cell (0, 0)'s corner in meters, the cell in
 // meters, the size in cells), and paint files in the world raster's own format (zone/chart/<any>.json, runs of
 // [row, col, len, region], region a number or "@region:<name>") paint it. A cell no mod paints holds 0. The manifest
-// of the highest mod that has one is used. Every other enabled mod's paint files are put on it with the world
+// of the highest mod that has one is used. Every other mod's paint files are put on it with the world
 // raster's rules (bdat_raster_layers: lowest priority first, each mod's files by name, numbers from mod ids), unless
 // that mod has a zone/chart.json of its own that is not the one in use: its runs are for another place.
 //
 // At the entry of main+0x18108c (recomp/regions.py FAR_ZONE) region_far_zone answers for a point outside the world
 // raster that falls on a painted chart cell whose region this boot set up (region_known), and leaves every other
 // point to the game: inside the world raster the game's answer never changes. The chart is built once a boot, at the
-// first lookup past the world raster, from the mods the game started with (romfs_mods_started): like the world raster
-// and the regions, a mods change applies at the next start. Files are found as the romfs walk and strict mode find
+// first lookup past the world raster, from the mods the game started with (romfs_mods_started), their files as they
+// are then: like the world raster and the regions, a change of the mods applies at the next start. Files are found as the romfs walk and strict mode find
 // them: in <mod>/romfs, no links followed, and below it in any letter case. XCX_FAR_ZONE=0 (far_zone in xcx.ini)
 // turns it off.
 #include "regions.h"
@@ -58,7 +58,8 @@ static void note(void *ctx, const char *line) {
 }
 
 // A folder's entry by name, letter case aside (the folders mods ship differ between systems), into out. A link is no
-// entry: the romfs walk and strict mode don't follow one, so a file behind one is no file of the mod's.
+// entry: the romfs walk and strict mode don't follow one, so a file behind one is no file of the mod's. Of two entries
+// that differ only in case (a case-sensitive file system), the first listed is used.
 typedef struct {
     const char *want;
     int kind;
@@ -151,7 +152,7 @@ static int add_paint(const char *name, int kind, uint64_t size, void *ctx) {
     if (!data || !stem) {
         free(data);
         free(stem);
-        snprintf(line, sizeof line, "left out: %s: its paint file %s can't be read", p->id, name);
+        snprintf(line, sizeof line, "left out: %s: paint file %s: it can't be read", p->id, name);
         say(line);
         return 1;
     }

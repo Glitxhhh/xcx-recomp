@@ -4,7 +4,7 @@
 //                           prints "X,Z region N" (the chart answered) or "X,Z game" (left to the game), then "built 0|1"
 // The environment says what the stubs answer:
 //   XCX_MOD_DIR      the mods folder (romfs_mods_dir)
-//   XCX_TEST_MODS    the mods the game started with, highest priority first, joined by ',' (romfs_mods_started)
+//   XCX_TEST_MODS    the mods the game loaded, highest priority first, joined by ',' (romfs_mods_started)
 //   XCX_TEST_IDS     region numbers handed out: mod:name=number, joined by ',' (mod_ids_of)
 //   XCX_TEST_UNKNOWN regions this boot did not set up, joined by ',' (region_known: every other one is)
 // The runtime's log lines are printed as "log <line>".

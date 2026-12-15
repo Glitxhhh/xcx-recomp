@@ -158,7 +158,32 @@ class FarZone(unittest.TestCase):
         (self.mods / 'm/romfs/zone/chart/empty.json').write_bytes(b'')
         a, log, _ = self.ask(['m'], '30005,-95')
         self.assertEqual(a['30005,-95'], 30)
-        self.has(log, 'left out: m: its paint file empty.json can\'t be read')
+        self.has(log, 'left out: m: paint file empty.json: it can\'t be read')
+
+    def test_links_are_not_followed(self):
+        # as the romfs walk and strict mode: a chart folder behind a link (a junction on Windows, which needs no
+        # privilege; a symbolic link elsewhere) is no folder of the mod's
+        self.mod('m', CHART, {'a': [run(0, 0, 1, 30)]})
+        elsewhere = self.mods / 'elsewhere'
+        elsewhere.mkdir()
+        (elsewhere / 'a.json').write_text(json.dumps({'runs': [run(0, 0, 1, 31)]}))
+        link = self.mods / 'm/romfs/zone/chart'
+        shutil.rmtree(link)
+        if os.name == 'nt':
+            subprocess.run(['cmd', '/c', 'mklink', '/J', str(link), str(elsewhere)], check=True, capture_output=True)
+        else:
+            os.symlink(elsewhere, link, target_is_directory=True)
+        a, _, _ = self.ask(['m'], '30005,-95')
+        self.assertIsNone(a['30005,-95'])
+
+    def test_romfs_folder_in_another_case(self):
+        # <mod>/romfs is opened by that name, as the romfs walk and strict mode open it: on a file system that tells
+        # case apart a "RomFS" folder is not it, elsewhere it is
+        self.mod('m', CHART, {'a': [run(0, 0, 1, 30)]})
+        (self.mods / 'm/romfs').rename(self.mods / 'm/RomFS')
+        folded = (self.mods / 'm/romfs').exists()
+        a, _, _ = self.ask(['m'], '30005,-95')
+        self.assertEqual(a['30005,-95'], 30 if folded else None)
 
     def test_lower_mod_with_another_chart(self):
         self.mod('top', CHART, {'a': [run(0, 0, 1, 30)]})
