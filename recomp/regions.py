@@ -191,8 +191,8 @@ SEG_INIT = 0x3fd110          # the segment manager's init: stp x29, x30, [sp, #-
 # object manager (main+0x36cf40.., the gimmick set it loads for the current region) and main+0xe2dc0 skip such a region,
 # so no enemies, wrecks or other gimmicks spawn in it. A far region answers 0 (runtime/regions.c region_field_test).
 FIELD_TEST = 0x1823e8
-# main+0x18108c: the world raster's lookup (x0 = the raster: cells at +8, width +16, height +20; x1 = the point, x at +0,
-# z at +8; one byte per 10 m cell, a point outside reads the edge cell). Past the raster's edge a mod's chart raster
+# main+0x18108c: the world raster's lookup (x0 = the raster: cells at +8, width +16, height +20; x1 = the point, x at
+# +0, z at +8; one byte per 10 m cell, a point outside reads the edge cell). Past the raster's edge a mod's chart raster
 # answers (runtime/far_zone.c region_far_zone).
 FAR_ZONE = 0x18108c
 PROBE_REVEAL = 0x3fe980      # a site's probe install reveals segments (x0 = manager, w1 = site): stp x29, x30, [sp, #-0x60]!

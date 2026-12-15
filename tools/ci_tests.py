@@ -111,9 +111,10 @@ LEFT_OUT = [
     ('tests/controller_keyboard_check.py', BOTH, 'links against a native build of the game'),
     ('tests/achievements_fake_launcher.py', BOTH, 'starts xcx.exe'),
     ('tests/cfg_rows_identity.py', BOTH, 'a check run by hand against a revision given on its command line'),
-    ('tests/bdat_merge_test.py, region_paint_test.py, far_zone_test.py, mods_priority_test.py, romfs_mods_test.py, mod_ids_test.py, '
+    ('tests/bdat_merge_test.py, region_paint_test.py, mods_priority_test.py, romfs_mods_test.py, mod_ids_test.py, '
      'mod_strict_test.py, region_guide_test.py, gimk_merge_test.py, file_patch_test.py', BOTH,
      'run by Data table merge tests'),
+    ('tests/far_zone_test.py', BOTH, 'run by Data table merge tests'),
     ('tests/mods_archive_test.py, mods_library_test.py, mods_manager_test.py', BOTH, 'run by Mod manager tests'),
     ('tests/day_length_test.py, battle_results_test.py, battle_music_test.py, region_book_test.py, '
      'collect_regions_test.py, menu_text_test.py, ini_sections_test.py',

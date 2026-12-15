@@ -41,10 +41,6 @@ void romfs_mods_load_started(void);
 // A generation bumped whenever the list changed or a mod was updated in place.
 #define ROMFS_MODS_MAX 32
 int romfs_mods_enabled(char (*ids)[65], int cap);
-// The mods the game loaded when it read its first data table (the file map's mods, highest priority first; the map
-// now before that): what the data merged at start-up was made from, for files read once a boot (runtime/far_zone.c).
-// The same verdicts as the map's (requires, strict mode), not the ones a later change of the list would give.
-int romfs_mods_started(char (*ids)[65], int cap);
 // Whether the enabled mod id is left out, as the last rebuild of the file map decided: for its mod.json's requires
 // (mod_requires_unmet's answer: 1 with the missing names in why, 2 for a requires that is not a list of names), or
 // ROMFS_MOD_NUMBERED for a number it gives something it adds (mod_strict_refused; the file and the fix in why); 0
@@ -82,6 +78,19 @@ int romfs_game_in_world(void);
 // times, as last looked at: romfs_mods_check_files), 2 it was turned on since, 0 neither (or it has none). For the mark
 // on its Mod priority row.
 int romfs_mod_changed(const char *id);
+// A chart's files (runtime/far_zone.c) as the file map has them, case folded as every mod file is: per loaded mod with
+// any, highest priority first, its zone/chart.json (NULL: none) and its zone/chart/<any>.json paint files in key order,
+// up to cap mods (ROMFS_MODS_MAX takes them all). The mods are the loaded ones only while romfs-enabled.txt is as it
+// was when the game read its data tables (or before it read one): -2 when it is not, -1 out of memory, else how many.
+// Free with romfs_mods_chart_free.
+typedef struct {
+    char id[65];
+    char *manifest;
+    char **paint;
+    int npaint;
+} RomfsChartMod;
+int romfs_mods_chart(RomfsChartMod *out, int cap);
+void romfs_mods_chart_free(RomfsChartMod *m, int n);
 // Writes romfs-enabled.txt back as it was when the game read its data tables; 1 when written.
 int romfs_mods_restore_list(void);
 // 1 when the mods that data tables the game read at start-up would be made from (which mods, in which order, and

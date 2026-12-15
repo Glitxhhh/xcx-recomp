@@ -290,10 +290,12 @@ class RegionPaint(unittest.TestCase):
     def test_chart_manifest(self):
         ok = {'origin': [29600, -10400.5], 'cell': 10, 'size': [2080, 2080]}
         self.assertEqual(self.chart(json.dumps(ok)), 'chart 29600 -10400.5 10 2080 2080')
-        self.assertEqual(self.chart(json.dumps(dict(ok, cell=1, size=[4096, 4096]))), 'chart 29600 -10400.5 1 4096 4096')
+        self.assertEqual(self.chart(json.dumps(dict(ok, cell=1, size=[4096, 4096]))),
+                         'chart 29600 -10400.5 1 4096 4096')
         for bad in ('not json', '[]', json.dumps(dict(ok, extra=1)), json.dumps({'origin': [0, 0], 'cell': 10}),
                     '{"origin": [0, 0], "origin": [1, 1], "size": [2, 2]}', json.dumps(dict(ok, origin=[0])),
-                    json.dumps(dict(ok, origin=['0', 0])), json.dumps(dict(ok, cell=0)), json.dumps(dict(ok, cell=1001)),
+                    json.dumps(dict(ok, origin=['0', 0])), json.dumps(dict(ok, cell=0)),
+                    json.dumps(dict(ok, cell=1001)),
                     json.dumps(dict(ok, cell=2.5)), json.dumps(dict(ok, size=[0, 5])),
                     json.dumps(dict(ok, size=[16385, 1])), json.dumps(dict(ok, size=[5, -1])), ' ' * 5000):
             self.assertTrue(self.chart(bad).startswith('unmergeable '), bad[:80])
@@ -376,7 +378,8 @@ class AuthorTool(unittest.TestCase):
             man.write_text('{"origin": [30000, -100], "size": [50, 10], "cell": %s}' % bad)
             with self.assertRaises(SystemExit, msg=bad[:40]):
                 self.rp.Grid(None, str(man))
-        for raw in (b'{"origin": [0, 0], "cell": 20, "size": [50, 10]', b'{"origin": [0, 0], "cell": 20, "size": [50, \xff]}'):
+        for raw in (b'{"origin": [0, 0], "cell": 20, "size": [50, 10]',
+                    b'{"origin": [0, 0], "cell": 20, "size": [50, \xff]}'):
             man.write_bytes(raw)
             with self.assertRaises(SystemExit, msg=raw):
                 self.rp.Grid(None, str(man))

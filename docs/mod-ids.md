@@ -294,8 +294,8 @@ Before anything is compared, in each mod's copy of each data table:
   copy of its region's last hexagon (the same cell and flags): it draws and opens with it, and the survey rate doesn't
   change. A row number far past a table's end means as many gap rows in every copy of it; past 1024 the merge report
   has a caveat line.
-- Only data tables, the world raster's paint files and placement records take names. A script, a model, a map file or
-  a whole placement file of a game zone (an added enemy in a spawn group) that holds such a number keeps it, and the
+- Only data tables, the paint files of the world raster and of a chart past it, and placement records take names. A
+  script, a model, a map file or a whole placement file of a game zone (an added enemy in a spawn group) that holds such a number keeps it, and the
   check for numbers doesn't look in them. The same holds for a label: a whole location file of a game zone with labels
   of its own is not looked at (the location's row in `FLD_Location` is), nor is a spare row of the game's location
   table given another label in a whole copy. A set's item list is told by its spelled name (`Litemlist20005`), not by

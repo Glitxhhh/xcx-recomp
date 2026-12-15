@@ -114,7 +114,7 @@ python tools/region_paint.py info all.json
 - One byte per cell: region ids 0 to 255, as the far regions ([regions.md](regions.md)).
 - Only the world map `zone/zone0001.atr`. A region outside it (past 10 km) is painted on a chart instead (below).
 
-## Past the world raster
+## Past the world map
 
 The world map covers 20 x 20 km around Mira's origin, and a point outside it reads the map's edge cell. Land a mod
 places farther out gets its regions from a chart: a second map of its own placement.
@@ -126,32 +126,34 @@ places farther out gets its regions from a chart: a second map of its own placem
   `origin`: the world x and z of cell (0, 0)'s corner, in meters, each within 1e9. `cell`: the cell's size in whole
   meters (1 to 1000). `size`: columns (x) and rows (z), each 1 to 16384, at most 16,777,216 cells in all. Each key
   once, no other key, and the file at most 4096 bytes. A cell covers `[origin + col * cell, origin + (col + 1) * cell)`;
-  there is no center rule as on the world map.
+  unlike the world map, no row or column is wider than the others.
 - `zone/chart/<any>.json` are paint files in the format above (`size` checked against the chart's), painting the chart.
   Row = z, column = x, as on the world map, but by this floor rule from the manifest, not the world map's rounding
   toward zero. `tools/region_paint.py ... --chart zone/chart.json` writes them by this rule:
   ```
-  python tools/region_paint.py polygon ice.json --region "@region:glacier" --chart chart.json --points "38000,-2000 42000,-2000 42000,2000 38000,2000"
+  python tools/region_paint.py polygon ice.json --region "@region:glacier" --chart chart.json \
+      --points "38000,-2000 42000,-2000 42000,2000 38000,2000"
   ```
-  Folder and file names below the mod's `romfs` are matched in any letter case. Links (symbolic links, junctions) are
-  not followed, as for every other mod file.
-- The chart of the highest mod that has a `zone/chart.json` is used. The paint files of every other mod are put on
-  it by the world map's rules: lowest priority first, each mod's in the order of their names without
-  `.json`, so a higher mod's cell wins; `"@region:<name>"`, and a number of the mod's own that mod ids gave another
+  The files are found as every mod file is: names in any letter case, links (symbolic links, junctions) not followed.
+- The chart of the highest mod that has a `zone/chart.json` is used. The paint files of every other mod are put on it
+  by the world map's rules: lowest priority first, each mod's in the order of their names without `.json` (its first
+  256), so a higher mod's cell wins; `"@region:<name>"`, and a number of the mod's own that mod ids gave another
   number, paint the number the region was given. A mod whose own `zone/chart.json` is not the one in use (another
-  place, or not a manifest) is left out of the chart: its runs are for another place. A mod with no
-  `zone/chart.json` paints on the one in use.
-- Strict mode checks a chart's paint files as it checks the world map's: a mod with a `mod.json` that paints a new
-  region by number is left out.
+  place, or not a manifest) is left out of the chart: its runs are for another place. A mod with no `zone/chart.json`
+  paints on the one in use. A paint file that can't be read is left out alone, with a line.
+- Strict mode checks a chart's paint files as it checks the world map's, at start-up: a mod with a `mod.json` that
+  paints a new region by number is left out.
 - A cell no paint file sets (region 0) answers as before: the world map's edge cell. So does a cell painted with a
   region this boot did not set up (a far region needs its `SEG_TerminalZone<id>` at start-up, [regions.md](regions.md)).
   Inside the world map the chart is never asked.
-- The chart is built once a boot, at the first lookup past the world map, from the mods the game started with and
-  their files as they are then. Like the world map and the regions, a change of the mods applies at the next start.
-  The build runs on the thread that asks first: a 2080 x 2080 chart with 1.4 M cells painted from one file took 4 to
-  12 ms. A paint file that can't be read is left
-  out alone, with a line.
+- The chart is built once a boot, while the world loads, from the mods the game started with (their files as they are
+  then). Its regions are those the game started with, so with the mods list changed since start-up there is no chart
+  until the next start, with a line. A 2080 x 2080 chart with 1.4 M cells painted from one file took 4 to 12 ms.
 - Lines start `far zone:` in `xcx.log` (the chart's lines are not in the Mods tab): the chart in use, what each mod
-  painted and what was left out, the build's time, and each region a lookup finds, once.
+  painted and what was left out, the build's time, and each region a lookup finds (once as answered, and once more
+  if a lookup before the world load found it not set up yet).
 - `far_zone` in `xcx.ini`, or `XCX_FAR_ZONE`: `1` (default) on, `0` off. Read once a boot.
-- Memory: one byte per cell (2080 x 2080 = 4.3 MB; 16 MiB at most), kept until the game ends.
+- Memory: one byte per cell (2080 x 2080 = 4.3 MB; 16 MiB at most), kept until the game ends, and as much again
+  while it is built.
+- Builds from before charts ignore `zone/chart.json` and its paint files: the land then has the world map's edge
+  cell's region, as with no chart.

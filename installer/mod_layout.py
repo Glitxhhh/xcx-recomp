@@ -123,8 +123,8 @@ class Plan:
 
     @property
     def new_files(self):
-        """The added files that are not JSON tables, placement records, map pieces, region paint files or a chart, and the
-        patches of placement files the package also has records for (a file patch among them is one the game never
+        """The added files that are not JSON tables, placement records, map pieces, region paint files or a chart,
+        and the patches of placement files the package also has records for (a file patch among them is one the game never
         uses)."""
         added = [g for g in self.added if not is_table_json(g) and not is_placement_json(g) and not is_map_piece(g)
                  and not is_paint_file(g) and not is_chart_file(g)]
@@ -161,7 +161,7 @@ def is_map_piece(game_path):
 
 def is_chart_file(game_path):
     """A mod's chart past the region map, zone/chart.json, or one of its paint files, zone/chart/<name>.json
-    (docs/region-paint.md, "Past the world raster"). Matched in any case, as the game finds it; a file deeper in the
+    (docs/region-paint.md, "Past the world map"). Matched in any case, as the game finds it; a file deeper in the
     folder is not one."""
     parts = game_path.lower().split('/')
     return (len(parts) == 2 and parts[0] == 'zone' and parts[1] == 'chart.json'
@@ -193,8 +193,8 @@ def table_target(game_path):
 
 def in_game(game_path, game):
     """Whether a path is a game file, a JSON table or placement records of one, a map piece of the game's map, a paint
-    file of its region map or a chart past it, or a patch of a file of the game's archive (the game patches only those: a patch of a loose
-    file of the RomFS is never used)."""
+    file of its region map or a chart past it, or a patch of a file of the game's archive (the game patches only
+    those: a patch of a loose file of the RomFS is never used)."""
     if not game:
         return False
     return (game_path in game or is_table_json(game_path) and table_target(game_path) in game

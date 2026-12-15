@@ -2,7 +2,6 @@
 raster"). tests/far_zone_check.c runs the real file with the rest of the runtime stubbed out, on mods made up here."""
 import json
 import os
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -31,7 +30,8 @@ class FarZone(unittest.TestCase):
         stub = []
         if os.name != 'nt':   # linux.c's one SDL call, without an SDL3 package
             (b / 'sdl/SDL3').mkdir(parents=True)
-            (b / 'sdl/SDL3/SDL_clipboard.h').write_text('#include <stdbool.h>\nbool SDL_SetClipboardText(const char *t);\n')
+            (b / 'sdl/SDL3/SDL_clipboard.h').write_text('#include <stdbool.h>\n'
+                                                        'bool SDL_SetClipboardText(const char *t);\n')
             (b / 'sdl/stub.c').write_text('#include <SDL3/SDL_clipboard.h>\n'
                                           'bool SDL_SetClipboardText(const char *t) { (void)t; return false; }\n')
             stub = ['-I%s' % (b / 'sdl'), str(b / 'sdl/stub.c')]
@@ -63,23 +63,25 @@ class FarZone(unittest.TestCase):
             (z / folder).mkdir(exist_ok=True)
             (z / folder / ('%s.json' % stem)).write_text(json.dumps({'runs': runs}))
 
-    def ask(self, mods, *points, ids=None, unknown=()):
+    def ask(self, mods, *points, ids=None, unknown=(), prepare=False, **extra):
         env = dict(os.environ, XCX_MOD_DIR=str(self.mods), XCX_TEST_MODS=','.join(mods),
                    XCX_TEST_IDS=','.join('%s:%s=%d' % k for k in (ids or [])),
-                   XCX_TEST_UNKNOWN=','.join(map(str, unknown)))
-        r = subprocess.run([str(self.exe), *points], capture_output=True, text=True, env=env)
+                   XCX_TEST_UNKNOWN=','.join(map(str, unknown)), **extra)
+        r = subprocess.run([str(self.exe), *(['prepare'] if prepare else []), *points], capture_output=True, text=True,
+                           env=env)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         lines = r.stdout.splitlines()
         # every line is a log line, an answer to a point asked, or the last one: a log line with a newline in it
         # would show here as a line of its own
         for line in lines:
-            self.assertTrue(line.startswith(('log ', 'built ')) or line.split(' ', 1)[0] in points, line)
+            self.assertTrue(line.startswith(('log ', 'built ', 'prepared')) or line.split(' ', 1)[0] in points, line)
         answers = {}
         for line in lines:
-            if not line.startswith(('log ', 'built ')):
+            if not line.startswith(('log ', 'built ', 'prepared')):
                 p, rest = line.split(' ', 1)
                 answers[p] = int(rest.split()[1]) if rest.startswith('region') else None
         log = [x[4:] for x in lines if x.startswith('log ')]
+        self.prepared = [x for x in lines if x.startswith('prepared')]
         built = int(lines[-1].split()[1])
         return answers, log, built
 
@@ -160,31 +162,39 @@ class FarZone(unittest.TestCase):
         self.assertEqual(a['30005,-95'], 30)
         self.has(log, 'left out: m: paint file empty.json: it can\'t be read')
 
-    def test_links_are_not_followed(self):
-        # as the romfs walk and strict mode: a chart folder behind a link (a junction on Windows, which needs no
-        # privilege; a symbolic link elsewhere) is no folder of the mod's
+    def test_built_at_the_world_load(self):
+        # far_setup's call: the chart is built before any lookup, and a lookup then only reads it
         self.mod('m', CHART, {'a': [run(0, 0, 1, 30)]})
-        elsewhere = self.mods / 'elsewhere'
-        elsewhere.mkdir()
-        (elsewhere / 'a.json').write_text(json.dumps({'runs': [run(0, 0, 1, 31)]}))
-        link = self.mods / 'm/romfs/zone/chart'
-        shutil.rmtree(link)
-        if os.name == 'nt':
-            subprocess.run(['cmd', '/c', 'mklink', '/J', str(link), str(elsewhere)], check=True, capture_output=True)
-        else:
-            os.symlink(elsewhere, link, target_is_directory=True)
-        a, log, _ = self.ask(['m'], '30005,-95')
-        self.assertIsNone(a['30005,-95'])
-        self.has(log, 'chart ready, 0 of 5000 cell(s) painted')   # the chart was read; only the link was passed over
+        a, log, built = self.ask(['m'], '30005,-95', prepare=True)
+        self.assertEqual(self.prepared, ['prepared, built 1'])
+        self.assertEqual((a['30005,-95'], built), (30, 1))
+        self.assertEqual(len([x for x in log if 'chart ready' in x]), 1)
 
-    def test_romfs_folder_in_another_case(self):
-        # <mod>/romfs is opened by that name, as the romfs walk and strict mode open it: on a file system that tells
-        # case apart a "RomFS" folder is not it, elsewhere it is
+    def test_no_chart_when_the_mods_list_changed(self):
+        # the regions are the ones the game started with: a chart from another list could paint numbers they don't
+        # hold, so there is none this boot, with a line
         self.mod('m', CHART, {'a': [run(0, 0, 1, 30)]})
-        (self.mods / 'm/romfs').rename(self.mods / 'm/RomFS')
-        folded = (self.mods / 'm/romfs').exists()
-        a, _, _ = self.ask(['m'], '30005,-95')
-        self.assertEqual(a['30005,-95'], 30 if folded else None)
+        a, log, built = self.ask(['m'], '30005,-95', prepare=True, XCX_TEST_CHANGED='1')
+        self.assertEqual((a['30005,-95'], built), (None, 1))
+        self.has(log, 'no chart this boot: the mods list changed since the game started')
+        self.assertEqual([x for x in log if 'chart ready' in x], [])
+
+    def test_switched_off(self):
+        self.mod('m', CHART, {'a': [run(0, 0, 1, 30)]})
+        a, log, built = self.ask(['m'], '30005,-95', prepare=True, XCX_FAR_ZONE='0')
+        self.assertEqual(self.prepared, ['prepared, built 0'])
+        self.assertEqual((a['30005,-95'], built, log), (None, 0, []))
+        a, _, _ = self.ask(['m'], '30005,-95', XCX_FAR_ZONE='off')   # only "0" turns it off, as region_tables
+        self.assertEqual(a['30005,-95'], 30)
+
+    def test_paint_files_past_the_first_256(self):
+        # the first 256 in name order are read and used, as on the world raster; the 257th is left out with its line
+        runs = {'p%03d' % k: [run(0, 0, 1, 30)] for k in range(256)}
+        runs['p256'] = [run(0, 1, 1, 31)]
+        self.mod('m', CHART, runs)
+        a, log, _ = self.ask(['m'], '30005,-95', '30015,-95')
+        self.assertEqual(a, {'30005,-95': 30, '30015,-95': None})
+        self.has(log, 'left out: m: paint files past its first 256')
 
     def test_lower_mod_with_another_chart(self):
         self.mod('top', CHART, {'a': [run(0, 0, 1, 30)]})
@@ -201,12 +211,6 @@ class FarZone(unittest.TestCase):
         a, log, _ = self.ask(['glacier-v2'], '30005,-95', '30015,-95', ids=[('glacier-v2', 'ice', 77)])
         self.assertEqual(a, {'30005,-95': 77, '30015,-95': None})
         self.has(log, 'left out: glacier-v2: paint file b.json: run 2: region none has no number')
-
-    def test_letter_case_of_folders_and_files(self):
-        self.mod('m', None, {'A': [run(0, 0, 1, 30)]}, zone='Zone', folder='Chart')
-        (self.mods / 'm/romfs/Zone/Chart.JSON').write_text(json.dumps(CHART))
-        a, _, _ = self.ask(['m'], '30005,-95')
-        self.assertEqual(a['30005,-95'], 30)
 
     def test_bad_paint_file_and_control_characters(self):
         self.mod('m', CHART, {'a': [run(0, 0, 1, 30)]})

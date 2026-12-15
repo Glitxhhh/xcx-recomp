@@ -140,6 +140,9 @@ int region_field_test(Cpu *c);
 // At the entry of main+0x18108c (the world raster's lookup): a point outside the world raster on a mod's painted chart
 // cell answers that cell's region (1 returned); everything else is the game's (runtime/far_zone.c).
 int region_far_zone(Cpu *c);
+// Builds the chart region_far_zone answers from, once a boot: at the world load, where the far regions are decided
+// (runtime/far_zone.c).
+void far_zone_prepare(void);
 // 1 when the game can take region id this boot: one of its own (below 24), or a far region given a live slot at the
 // world load (runtime/regions.c). A region a mod paints that this boot never set up is no region to answer with.
 int region_known(uint32_t id);

@@ -4,27 +4,110 @@
 //                           and prints "X,Z region N" (the chart answered) or "X,Z game" (left to the game), then
 //                           "built 0|1"
 // The environment says what the stubs answer:
-//   XCX_MOD_DIR      the mods folder (romfs_mods_dir)
-//   XCX_TEST_MODS    the mods the game loaded, highest priority first, joined by ',' (romfs_mods_started)
-//   XCX_TEST_IDS     region numbers handed out: mod:name=number, joined by ',' (mod_ids_of)
-//   XCX_TEST_UNKNOWN regions this boot did not set up, joined by ',' (region_known: every other one is)
-// The runtime's log lines are printed as "log <line>".
+//   XCX_MOD_DIR        the mods folder
+//   XCX_TEST_MODS      the mods the game loaded, highest priority first, joined by ',' (romfs_mods_chart: each one's
+//                      romfs/zone/chart.json and romfs/zone/chart/*.json, folder and file names in any case, in the
+//                      order of their lower-case names, as the file map has them)
+//   XCX_TEST_CHANGED   1: the mods list changed since start-up (romfs_mods_chart -2)
+//   XCX_TEST_IDS       region numbers handed out: mod:name=number, joined by ',' (mod_ids_of)
+//   XCX_TEST_UNKNOWN   regions this boot did not set up, joined by ',' (region_known: every other one is)
+//   XCX_FAR_ZONE       the setting (cfg_get)
+// The runtime's log lines are printed as "log <line>". With the argument "prepare" first, far_zone_prepare runs (the
+// world load) before the points are asked.
 #include "../runtime/far_zone.c"
 
+#include <ctype.h>
 #include <stdarg.h>
 
-const char *romfs_mods_dir(void) { return getenv("XCX_MOD_DIR"); }
+const char *cfg_get(const char *key) { return getenv(key); }
 
-int romfs_mods_started(char (*ids)[65], int cap) {
-    const char *s = getenv("XCX_TEST_MODS");
+static int same_ci(const char *a, const char *b) {
+    for (; *a && *b; a++, b++)
+        if (tolower((unsigned char)*a) != tolower((unsigned char)*b)) return 0;
+    return !*a && !*b;
+}
+
+typedef struct {
+    const char *want;
+    int kind;
+    char found[400];
+    char (*names)[400];
+    int n;
+} Entry;
+
+static int entry(const char *name, int kind, uint64_t size, void *ctx) {
+    (void)size;
+    Entry *e = ctx;
+    if (kind != e->kind) return 1;
+    if (e->want) {
+        if (same_ci(name, e->want)) snprintf(e->found, sizeof e->found, "%s", name);
+        return 1;
+    }
+    size_t n = strlen(name);
+    if (n > 5 && same_ci(name + n - 5, ".json") && e->n < 400) snprintf(e->names[e->n++], 400, "%s", name);
+    return 1;
+}
+
+static int by_folded(const void *a, const void *b) {
+    const char *x = a, *y = b;
+    for (; *x && *y; x++, y++) {
+        int d = tolower((unsigned char)*x) - tolower((unsigned char)*y);
+        if (d) return d;
+    }
+    return (unsigned char)*x - (unsigned char)*y;
+}
+
+static char *child(const char *dir, const char *want, int kind) {
+    Entry e = {want, kind, "", NULL, 0};
+    plat_fs_list(dir, entry, &e);
+    if (!e.found[0]) return NULL;
+    char *p = malloc(strlen(dir) + strlen(e.found) + 2);
+    sprintf(p, "%s/%s", dir, e.found);
+    return p;
+}
+
+int romfs_mods_chart(RomfsChartMod *out, int cap) {
+    const char *s = getenv("XCX_TEST_MODS"), *dir = getenv("XCX_MOD_DIR");
+    if (getenv("XCX_TEST_CHANGED")) return -2;
     int n = 0;
     while (s && *s && n < cap) {
         const char *e = strchr(s, ',');
-        size_t len = e ? (size_t)(e - s) : strlen(s);
-        snprintf(ids[n++], 65, "%.*s", (int)len, s);
+        char id[65], romfs[1000];
+        snprintf(id, sizeof id, "%.*s", (int)(e ? (size_t)(e - s) : strlen(s)), s);
         s = e ? e + 1 : NULL;
+        snprintf(romfs, sizeof romfs, "%s/%s/romfs", dir, id);
+        char *zone = child(romfs, "zone", PLAT_FS_DIR);
+        if (!zone) continue;
+        RomfsChartMod *m = &out[n];
+        memset(m, 0, sizeof *m);
+        snprintf(m->id, sizeof m->id, "%s", id);
+        m->manifest = child(zone, "chart.json", PLAT_FS_FILE);
+        char *folder = child(zone, "chart", PLAT_FS_DIR);
+        if (folder) {
+            static char names[400][400];
+            Entry en = {NULL, PLAT_FS_FILE, "", names, 0};
+            plat_fs_list(folder, entry, &en);
+            qsort(names, (size_t)en.n, sizeof names[0], by_folded);
+            m->paint = calloc((size_t)en.n + 1, sizeof *m->paint);
+            for (int k = 0; k < en.n; k++) {
+                m->paint[k] = malloc(strlen(folder) + strlen(names[k]) + 2);
+                sprintf(m->paint[k], "%s/%s", folder, names[k]);
+            }
+            m->npaint = en.n;
+            free(folder);
+        }
+        free(zone);
+        if (m->manifest || m->npaint) n++;
     }
     return n;
+}
+
+void romfs_mods_chart_free(RomfsChartMod *m, int n) {
+    for (int i = 0; i < n; i++) {
+        for (int k = 0; k < m[i].npaint; k++) free(m[i].paint[k]);
+        free(m[i].paint);
+        free(m[i].manifest);
+    }
 }
 
 BdatId *mod_ids_of(const char *mod, int *n) {
@@ -63,11 +146,6 @@ int region_known(uint32_t id) {
     return 1;
 }
 
-int rt_knob(const char *name, const char *def) {
-    (void)name;
-    return def && *def != '0';
-}
-
 void rt_mods_shutdown(void) {}   // platform exit's hook
 
 void rt_log(const char *fmt, ...) {
@@ -88,7 +166,13 @@ int main(int argc, char **argv) {
     memcpy(raster + 16, &side, 4);
     memcpy(raster + 20, &side, 4);
     static Cpu c;
-    for (int i = 1; i < argc; i++) {
+    int first = 1;
+    if (argc > 1 && !strcmp(argv[1], "prepare")) {
+        far_zone_prepare();
+        printf("prepared, built %d\n", built);
+        first = 2;
+    }
+    for (int i = first; i < argc; i++) {
         float point[3] = {0};                   // x at +0, z at +8
         if (!strcmp(argv[i], "nan")) {
             point[0] = point[2] = NAN;

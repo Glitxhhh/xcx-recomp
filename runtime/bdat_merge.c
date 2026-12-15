@@ -4453,14 +4453,15 @@ done:
     return ok;
 }
 
-// A far raster's manifest (zone/chart.json; runtime/far_zone.c, docs/region-paint.md "Past the world raster"):
+// A far raster's manifest (zone/chart.json; runtime/far_zone.c, docs/region-paint.md "Past the world map"):
 // {"origin": [x0, z0], "cell": c, "size": [w, h]}, each key once and no other: origin in meters (cell (0, 0)'s corner),
-// c a whole number of meters 1..1000, w and h 1..16384 and at most 16 M cells in all (one byte each).
+// c a whole number of meters 1..CHART_CELL_MAX, w and h 1..CHART_SIDE_MAX and at most CHART_CELLS_MAX in all (one byte
+// each).
 int bdat_chart_manifest(const uint8_t *json, size_t size, double origin[2], uint32_t *cell, uint32_t *width,
                         uint32_t *height, char *why, size_t cap) {
     Arena arena = {0};
     int ok = 0;
-    if (size > 4096 || !utf8_ok(json, size)) {
+    if (size > CHART_MANIFEST_MAX || !utf8_ok(json, size)) {
         snprintf(why, cap, "it is not a short JSON file");
         return 0;
     }
@@ -4474,9 +4475,11 @@ int bdat_chart_manifest(const uint8_t *json, size_t size, double origin[2], uint
     const JNode *o = jget(root, "origin", 6), *c = jget(root, "cell", 4), *s = jget(root, "size", 4);
     uint32_t w = 0, h = 0, cl = 0;
     if (!o || o->type != J_ARR || o->len != 2 || o->items[0]->type != J_NUM || o->items[1]->type != J_NUM ||
-        !c || !paint_uint(c, &cl) || cl < 1 || cl > 1000 || !s || s->type != J_ARR || s->len != 2 ||
-        !paint_uint(s->items[0], &w) || !paint_uint(s->items[1], &h) || !w || !h || w > 16384 || h > 16384) {
-        snprintf(why, cap, "it is not {\"origin\": [x, z], \"cell\": 1..1000, \"size\": [1..16384, 1..16384]}");
+        !c || !paint_uint(c, &cl) || cl < 1 || cl > CHART_CELL_MAX || !s || s->type != J_ARR || s->len != 2 ||
+        !paint_uint(s->items[0], &w) || !paint_uint(s->items[1], &h) || !w || !h || w > CHART_SIDE_MAX ||
+        h > CHART_SIDE_MAX) {
+        snprintf(why, cap, "it is not {\"origin\": [x, z], \"cell\": 1..%u, \"size\": [1..%u, 1..%u]}", CHART_CELL_MAX,
+                 CHART_SIDE_MAX, CHART_SIDE_MAX);
         goto done;
     }
     if ((uint64_t)w * h > CHART_CELLS_MAX) {
@@ -4555,11 +4558,11 @@ int bdat_raster_layers(uint8_t *cells, uint32_t w, uint32_t h, const BdatInput *
             }
         }
         // its paint files, in name order (a later one paints over an earlier one of the same mod)
-        const BdatJson *order[256];
+        const BdatJson *order[BDAT_RASTER_PAINT_MAX];
         int no = 0;
-        for (int x = 0; x < m->njson && no < 256; x++) order[no++] = &m->json[x];
-        if (m->njson > 256) {
-            snprintf(line, sizeof line, "left out: %s: paint files past its first 256", m->name);
+        for (int x = 0; x < m->njson && no < BDAT_RASTER_PAINT_MAX; x++) order[no++] = &m->json[x];
+        if (m->njson > BDAT_RASTER_PAINT_MAX) {
+            snprintf(line, sizeof line, "left out: %s: paint files past its first %d", m->name, BDAT_RASTER_PAINT_MAX);
             if (note) note(ctx, one_line(line));
         }
         qsort(order, (size_t)no, sizeof *order, paint_by_stem);
