@@ -689,6 +689,8 @@ int plat_file_replace(const char *from, const char *to) {
     return MoveFileExW(a, b, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
 }
 
+int plat_file_write_shared(const char *path, const void *data, size_t n) { return plat_file_write(path, data, n); }
+
 int plat_file_write_atomic(const char *path, const void *data, size_t n) {
     char tmp[WPATH + 48];
     wchar_t a[WPATH], b[WPATH];

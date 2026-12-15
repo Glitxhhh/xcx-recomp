@@ -341,6 +341,10 @@ int plat_file_replace(const char *from, const char *to);  // rename, replacing t
 // Writes path.<pid>.<tid>.tmp, flushes it to the disk and renames it over path: a crash leaves the old file or the new
 // one, never a torn or zero-filled one. 1 on success.
 int plat_file_write_atomic(const char *path, const void *data, size_t n);
+// A file other processes may write at the same time, readers seeing the old content or the new, never a mix; nothing is
+// flushed (a crash may leave it torn: for files checked when read, such as the shader cache's). Linux: path.<pid>.<tid>
+// .tmp renamed over path. Windows: plat_file_write, whose handle shares nothing while it writes. 1 on success.
+int plat_file_write_shared(const char *path, const void *data, size_t n);
 int plat_file_flush(const char *path);                   // flushes a written file's data to the disk; 1 on success
 int plat_file_sync(FILE *f);                              // fflush, then the file's data to the disk; 1 on success
 // fseek and ftell with 64-bit offsets (a long is 32 bits on Windows).

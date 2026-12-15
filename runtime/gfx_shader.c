@@ -138,14 +138,10 @@ static PlatOnce paths_once = PLAT_ONCE_INIT;
 #define read_file plat_file_read
 #define write_file plat_file_write
 // A translation's files. Two processes may write the same key at once (two games, or the game and --prepare-shaders,
-// on one folder). On Windows a file being written is opened by no one else (plat_file_write shares nothing), so a
-// reader never sees half of it. On Linux the second writer's truncation would, so the file is written beside and
-// renamed over (a rename costs little there).
-#ifdef _WIN32
-#define cache_write plat_file_write
-#else
-#define cache_write plat_file_write_atomic
-#endif
+// on one folder): plat_file_write_shared keeps a reader from seeing half of one. Nothing is flushed per file (a flush
+// each made a Steam Deck preparation four times slower); a file torn by a crash fails its check on load and is
+// translated again.
+#define cache_write plat_file_write_shared
 
 // Appends a UTF-8 string as a JSON string body: ASCII as is, quotes and backslashes escaped, the rest as \uXXXX
 // (UTF-16 units), so the service's stdin encoding does not matter.
