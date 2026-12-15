@@ -3,7 +3,7 @@ test's own (settings, log, registration, the cards' waits and reports, the toast
 transport and its loopback backend are the real ones, and the other members of a room are sessions the test opens. It
 registers only when asked and when no other add-on did; the create and the join card answer their waits with the
 room's passcode, a failure with its words; members join, leave and are lost; a wait that timed out is answered
-nothing; coop_start makes a room with no card; the game's end tells the members. No game files.
+nothing; coop_start makes a room with no card; the game's end tells the members, through plat_exit too. No game files.
 
     python tests/coop_addon_test.py       (needs clang: MSYS2 UCRT64, or XCX_CLANG=<path to clang>; it skips without
                                             one, unless XCX_REQUIRE_CLANG=1, as on CI, makes that a failure)
@@ -57,6 +57,13 @@ class CoopAddon(unittest.TestCase):
             r = subprocess.run([str(exe)], capture_output=True, text=True, env=env, timeout=600)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             print(opt, r.stdout.splitlines()[-1])
+            for code in (0, 71):    # the window closed, and a crash report's end
+                r = subprocess.run([str(exe), 'exit', str(code)], capture_output=True, text=True, env=env, timeout=60)
+                self.assertEqual((r.returncode, r.stdout.strip()), (code, 'exit hook: the member was told'), r.stderr)
+        # the game's own hook leaves the room, and before the run marker goes
+        main = (rt / 'main.c').read_text(encoding='utf-8')
+        self.assertIn('plat_exit_hook(exit_hook);', main)
+        self.assertRegex(main, r'static void exit_hook\(void\) \{\s*coop_addon_exit\(\);\s*run_marker_clear\(\);\s*\}')
 
 
 if __name__ == '__main__':

@@ -77,7 +77,7 @@ static unsigned wait_now;           // the card's open wait
 unsigned online_addon_wait(void) { return wait_now; }
 
 // What the add-on told the screens, in order: "D<wait>:<passcode>:<mode>:<label>:<status>" for a report with
-// details, "F<wait>:<text>" and "K<wait>" for a plain report, "T:<text>" for a toast, "S:<status>" for a status,
+// details, "F<wait>:<text>" ("F<wait>:(the game's)" for no text) and "K<wait>" for a plain report, "T:<text>" for a toast, "S:<status>" for a status,
 // "E1" and "E0" for online_ext_session.
 static char told[4096];
 static int details_open;            // the details screen is open: a status is accepted
@@ -94,7 +94,7 @@ static void tell(const char *fmt, ...) {
 int online_addon_report(unsigned wait, int ok, const char *text) {
     if (!wait || wait != wait_now) return 0;
     if (ok) tell("K%u", wait);
-    else tell("F%u:%s", wait, text ? text : "");
+    else tell("F%u:%s", wait, text ? text : "(the game's)");
     wait_now = 0;
     return 1;
 }
@@ -388,8 +388,7 @@ static void test_join_fails(void) {
     wait_now = 31;
     CHECK(kept.join(passcode) == 2, "join answers pending");
     CHECK(until(addon_idle), "it gives up after loss_ms");
-    CHECK(!strcmp(told, "F31:No squad answered at that passcode. "),
-          "the failure window's words, no session: %s", told);
+    CHECK(!strcmp(told, "F31:(the game's) "), "the game's own message, in its language, and no session: %s", told);
     CHECK(log_has("coop: session ended: no answer (reason 16)") && !session_on, "log: %s", logged);
 
     // a full room
@@ -514,8 +513,84 @@ static void test_close(void) {
     others_free();
 }
 
-int main(void) {
+// The exit hook's leave. In the game it runs on any thread, also on one that holds the add-on's lock (a crash inside
+// a poll), so it must come back either way.
+static atomic_int exit_returned;
+static void exit_thread(void *unused) {
+    (void)unused;
+    coop_addon_exit();
+    atomic_store(&exit_returned, 1);
+}
+static int other0_told(void) {
+    for (uint64_t t0 = plat_now_ms(); plat_now_ms() - t0 < 5000 && other0_active(); plat_sleep_ms(2)) others_poll();
+    return coop_session_state(other[0]) == COOP_SESSION_IDLE && coop_session_last_end(other[0]) == COOP_HUB_CLOSED;
+}
+static int not_live(void) { return !atomic_load(&g.live); }
+static void room_with_member(void) {
+    new_run("1", NULL, "create");
+    coop_addon_init();
+    CHECK(until(addon_active), "a room");
+    CoopTpConfig c = other_config(coop_session_port(g.session));
+    CHECK(coop_session_join(other_new(0), &c) && count_is(2), "with a member");
+    host_clear();
+}
+static void test_exit(void) {
+    new_run("1", NULL, NULL);
+    coop_addon_init();
+    uint64_t t0 = plat_now_ms();
+    coop_addon_exit();
+    CHECK(plat_now_ms() - t0 < EXIT_WAIT_MS && !g.session && !logged[0], "with no room the exit does nothing");
+
+    room_with_member();
+    coop_addon_exit();
+    CHECK(not_live() && !strcmp(told, "E0 "), "the room is left when it returns, with no toast: %s", told);
+    CHECK(other0_told(), "and the member was told (reason %u)", coop_session_last_end(other[0]));
+    coop_addon_exit();      // Windows can run the hook a second time
+    coop_addon_close();
+    coop_addon_poll();
+    CHECK(!g.session, "a second exit, a close and a poll after it do nothing");
+    others_free();
+
+    // another thread is inside a poll: the exit waits its turn
+    room_with_member();
+    atomic_store(&exit_returned, 0);
+    plat_mutex_lock(&g.lock);
+    PlatThread *t = plat_thread_new(exit_thread, NULL, "test exit");
+    plat_sleep_ms(50);
+    CHECK(t && !atomic_load(&exit_returned) && !not_live(), "while a poll runs the room stands and the exit waits");
+    plat_mutex_unlock(&g.lock);
+    if (t) plat_thread_join(t);
+    CHECK(not_live() && other0_told(), "then the room is left and the member told");
+    others_free();
+
+    // the exiting thread holds the lock itself: it gives up after EXIT_WAIT_MS instead of hanging
+    room_with_member();
+    plat_mutex_lock(&g.lock);
+    t0 = plat_now_ms();
+    coop_addon_exit();
+    uint64_t took = plat_now_ms() - t0;
+    CHECK(took >= EXIT_WAIT_MS && took < EXIT_WAIT_MS + 2000 && !not_live(), "bounded (%u ms)", (unsigned)took);
+    plat_mutex_unlock(&g.lock);
+    CHECK(until(not_live) && other0_told(), "and the leave it asked for still comes when the lock is free");
+    others_free();
+}
+
+// `coop_addon_check exit <code>`: the game ends through plat_exit with a room up. The hook is main.c's, without the
+// run marker; what it prints is what the member had heard before the process was gone.
+static void exit_hook(void) {
+    coop_addon_exit();
+    printf("exit hook: the member was %s\n", other0_told() ? "told" : "not told");
+}
+static int exit_run(int code) {
+    room_with_member();
+    if (failures) return 1;
+    plat_exit_hook(exit_hook);
+    plat_exit(code);
+}
+
+int main(int argc, char **argv) {
     setvbuf(stdout, NULL, _IONBF, 0);
+    if (argc == 3 && !strcmp(argv[1], "exit")) return exit_run(atoi(argv[2]));
     test_not_asked();
     test_registration();
     test_create_card();
@@ -525,6 +600,7 @@ int main(void) {
     test_wait_closed();
     test_start_setting();
     test_close();
+    test_exit();
     new_run(NULL, NULL, NULL);
     others_free();
     printf("coop_addon_check: %d checks, %d failures\n", checks, failures);

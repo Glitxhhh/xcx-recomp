@@ -45,7 +45,7 @@ owner.
 | | the session reports its start | the details screen opens with the passcode and `Players: 1 / 4`; `online_ext_session(1)`; `coop: session started: ...` |
 | confirms Play in Private Squad and types a passcode | joins the room it names (`coop_session_join`) and answers 2 | the busy window |
 | | the seat comes | the details screen, as above; the members already there follow as joins |
-| | the room does not answer, or is full | the game's failure window with the add-on's words ("No squad answered at that passcode.", "The squad is full."); no session |
+| | the room does not answer, or is full | the game's failure window: its own "squad not found" message for no answer, "The squad is full." for a full room; no session |
 | | another game joins or leaves | the count on the details screen changes; `coop: peer 2 joined at station 2 ...` |
 | presses Leave on the details screen | leaves the room (`coop_session_leave`); the creator's leaving ends it for everyone | `online_ext_session(0)`; `coop: session ended: left (reason 1) ...` |
 | presses Start | nothing yet: a room has nothing to start | `coop: Start pressed with 2 in the room (members 0x3)`; the screen closes as the game's own does |
@@ -61,14 +61,23 @@ details screen's field. A backend that reaches another computer names a room in 
 functions (`passcode_of`, `port_of`), and nothing else here knows what a passcode is made of.
 
 **The card's wait.** A create or a join answers 2 and the outcome answers the numbered wait once
-(`online_addon_report_details` for a room that is up, `online_addon_report` with the failure's words for one that is
-not). When the wait times out, the host calls `leave`: the attempt is dropped and no answer is sent for it. When the
+(`online_addon_report_details` for a room that is up, `online_addon_report` for one that is not). When the wait times out, the host calls `leave`: the attempt is dropped and no answer is sent for it. When the
 wait closed another way and the room came up all the same, the session is on and the log says the answer was not taken;
 Leave ends it.
 
 **When the session is told on.** `online_ext_session(1)` is called when this game has its seat, after the card's
 answer, and `online_ext_session(0)` when the session ends, whichever way it ends. The creator is in its room alone
 until someone joins; the game's screens see a squad from the start.
+
+**The room across the title.** Going back to the title, or loading another save, does not end a room yet: the session
+and `online_ext_session(1)` stay on into the save loaded next. While a room shares nothing that changes nothing in the
+game. From step 4b on, when a room has players in the world, the return to the title ends the session, as the plan in
+jmars125/xcx-recomp#396 has it.
+
+**The words.** A room that does not answer, or a create or join that fails any other way, reports no text, so the
+failure window shows the game's own message in the game's language. Four texts are the add-on's and English only so
+far: "The squad is full.", the two toasts ("The squad has ended.", "You were removed from the squad.") and the details
+screen's label "Players:". They get their words in the game's nine languages with step 4b.
 
 ## A room from the settings
 
@@ -97,14 +106,21 @@ copy 2: coop: coop_start: joining the room on port 24872
 
 The cards' handlers run on the game's UI thread and the poll on the thread that reads the controller
 (`ov_input.c` `npad_states`); the session takes calls from one thread at a time, so one lock is around every use of
-it. The session's callbacks run inside that lock and call only the host's report functions.
+it. The session's callbacks run inside that lock and call only the host's report functions. The first room of a run
+also starts one thread, which sleeps until the game ends (below).
 
 Without `coop_addon` the poll is one test of a flag per controller read. With the add-on registered and no room
 wanted it is that test and one atomic load. With a room, each controller read takes the lock and polls the session,
 which hands over what the transport's own thread received.
 
-When the game ends, `coop_addon_close` (`main.c`, after `rt_boot` returns) leaves the room, so the other members are
-told at once and do not wait for the keep-alive to miss them.
+When the game ends, it leaves the room, so the other members are told at once and do not wait for the keep-alive to
+miss this game. A game run ends in `plat_exit` (the window closed, the game's own exit, the end of a `--seconds` run)
+or on purpose by the OS (Ctrl+C, the console closed, log-off), and both run the exit hook: `main.c` `exit_hook` calls
+`coop_addon_exit`, then removes the run marker. The hook also runs at the end of a crash report, where the thread may
+hold the add-on's lock or be one of the transport's own, and on Linux in a signal handler. So it does not leave by
+itself: it wakes the sleeping thread, which does, and waits until the room is left, for half a second at most (a leave
+takes about 20 ms). `coop_addon_close`, after `rt_boot`, is for a guest that returns. A process that is killed tells
+nobody; its members see it lost by the keep-alive.
 
 ## What is tested
 
@@ -119,11 +135,13 @@ a room are sessions the test opens beside the add-on's. No game files.
   the passcode and leave; the count follows; a second create or join is refused; Leave ends it with no toast;
 - `coop_port`: the room's port, a taken port fails at once, a value that is no port means any free port;
 - the join card: into another game's room; the room's end reaches the screens; a second session in the same process;
-- passcodes that name no room, a room that does not answer and a full room, each with its words;
+- passcodes that name no room, a room that does not answer (the game's own message) and a full room (its words);
 - a wait that timed out is answered nothing, and a room that came up after its wait closed is on and can be left;
 - `coop_start`: create and join, read once, ignored with a log line outside Co-op and Hybrid, when the add-on was let
   go and for a value that is neither;
-- the game's end tells the members.
+- the game's end tells the members: by the close, and by the exit hook in a process that ends through `plat_exit`, with
+  code 0 and with a crash's; an exit during a poll waits its turn, and one on the thread that holds the lock comes back
+  after half a second.
 
 Not covered by a test: the handlers called by the real card hooks in the game (the screens' side is
 `tests/native_ui`), and two copies of the game. Those need the game and are the next step's ground.

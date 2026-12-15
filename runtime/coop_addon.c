@@ -10,7 +10,8 @@
 // Threads. The cards' handlers run on the game's UI thread and the poll on the thread that reads the controller; the
 // session takes calls from one thread at a time, so one lock is around every use of it. The session's callbacks run
 // inside that lock (from the poll, or from a leave) and call the host's report functions, which take their own locks
-// and never call back into this file.
+// and never call back into this file. A room's first start also starts one thread that sleeps until the game ends
+// (coop_addon_exit).
 #include "coop_addon.h"
 
 #include <stdatomic.h>
@@ -29,7 +30,7 @@ static struct {
     PlatMutex lock;
     CoopSession *session;
     int registered;         // online_addon_register accepted this add-on
-    int start_read;         // the setting coop_start was read (once, at the first poll)
+    atomic_int start_read;  // the setting coop_start was read (once, at the first poll); written under the lock
     unsigned wait;          // the card wait this attempt answers (online_addon_wait); 0: none, or it has its answer
     int told_on;            // online_ext_session(1) was called for the session that is up
     int leaving;            // the end being told is this game's own leave
@@ -38,6 +39,11 @@ static struct {
     // run with no room pays one load per controller read.
     atomic_int live;
 } g;
+
+// The leave at the game's end (coop_addon_exit). Not in `g`: the thread serves every room of the process.
+enum { EXIT_WAIT_MS = 500 };    // a leave takes the transport's two threads one receive wait each, about 20 ms
+static PlatEvent exit_asked;    // auto-reset
+static int exit_ready;          // the thread runs; written under the lock, before `live` goes up
 
 // The transport's periods. Zero means the transport's own defaults; the test shortens them.
 static CoopTpConfig addon_times;
@@ -59,14 +65,10 @@ static const char *reason_words(unsigned reason) {
 }
 
 // The words of the game's failure window for a join or create that did not get a seat (75 printable characters at
-// most, host.h online_addon_report).
-static const char *failure_text(unsigned reason) {
-    switch (reason) {
-    case COOP_TP_FULL: return "The squad is full.";
-    case COOP_TP_NO_ANSWER: return "No squad answered at that passcode.";
-    default: return "The squad could not be reached.";
-    }
-}
+// most, host.h online_addon_report). NULL: the game's own message, in the game's language ("squad not found" for a
+// join, "could not create" for a create). Only a full room needs words the game's message does not have; they are
+// English, as the toasts and the details screen's label are so far (addon.md, "The words").
+static const char *failure_text(unsigned reason) { return reason == COOP_TP_FULL ? "The squad is full." : NULL; }
 
 // A room's passcode on loopback: its port. 1 to 5 digits, so it fits the details screen's field
 // (ONLINE_ADDON_FIELD_MAX).
@@ -134,6 +136,14 @@ static void on_peer(void *context, const CoopPeer *peer, int joined, unsigned re
     show_count();
 }
 
+static void exit_main(void *unused) {
+    (void)unused;
+    for (;;) {
+        plat_event_wait(&exit_asked);
+        coop_addon_close();
+    }
+}
+
 // Starts a session: creates a room on `port` (0: a port the OS picks) or joins the room there. `wait` is the card's
 // wait the outcome answers, 0 for a room the settings asked for. The lock is held.
 static int begin(int create, unsigned port, unsigned wait) {
@@ -151,6 +161,11 @@ static int begin(int create, unsigned port, unsigned wait) {
     g.wait = wait;
     g.leaving = 0;
     g.port = coop_session_port(g.session);
+    if (!exit_ready) {
+        plat_event_init(&exit_asked, 0, 0);
+        exit_ready = plat_thread_spawn(exit_main, NULL, "coop exit", PLAT_STACK_MIN);
+        if (!exit_ready) rt_log("coop: no thread for the leave at the game's end: the others would see a lost game");
+    }
     atomic_store(&g.live, 1);
     return 1;
 }
@@ -273,9 +288,11 @@ static void start_from_settings(void) {
 
 void coop_addon_poll(void) {
     if (!g.registered) return;
-    if (g.start_read && !atomic_load_explicit(&g.live, memory_order_relaxed)) return;
+    if (atomic_load_explicit(&g.start_read, memory_order_relaxed) &&
+        !atomic_load_explicit(&g.live, memory_order_relaxed))
+        return;
     plat_mutex_lock(&g.lock);
-    if (!g.start_read) g.start_read = 1, start_from_settings();
+    if (!atomic_load(&g.start_read)) atomic_store(&g.start_read, 1), start_from_settings();
     if (g.session) coop_session_poll(g.session);
     plat_mutex_unlock(&g.lock);
 }
@@ -290,4 +307,14 @@ void coop_addon_close(void) {
         g.session = NULL;
     }
     plat_mutex_unlock(&g.lock);
+}
+
+// Runs in the exit hook, so on any thread and in any state: a crash's own exit can come from the thread that holds
+// the lock or from one of the transport's threads, which a leave waits for, and on Linux SIGHUP interrupts a thread
+// anywhere, the allocator included. So nothing is locked, allocated or logged here: the waiting thread leaves the
+// room, and this one only watches `live`, which falls after the others were told. Bounded, whatever that thread meets.
+void coop_addon_exit(void) {
+    if (!atomic_load(&g.live) || !exit_ready) return;
+    plat_event_set(&exit_asked);
+    for (uint64_t t0 = plat_now_ms(); atomic_load(&g.live) && plat_now_ms() - t0 < EXIT_WAIT_MS;) plat_sleep_ms(2);
 }
