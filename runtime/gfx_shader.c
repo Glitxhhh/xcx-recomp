@@ -2702,9 +2702,12 @@ static int prepare_seed(const char *dir, int threads, int procs, int background)
     return ok ? 0 : 1;
 }
 
+static void sweep_finish(void);
+
 int gfx_shader_prepare_seed(const char *dir, int threads, int procs) {
     prep_console = 1;
     int rc = prepare_seed(dir, threads, procs, 0);
+    sweep_finish();
     prep_console = 0;
     return rc;
 }
@@ -2849,6 +2852,8 @@ typedef struct {
     size_t n, cap, files;
 } SweepList;
 
+static volatile int64_t sweep_busy, sweep_hurry;   // a sweep thread runs; --prepare-shaders waits for it
+
 static int sweep_name(const char *name) { return strlen(name) >= 64 && strlen(name) < 200 && own_name(name, 0); }
 
 static int sweep_listed(const char *name, void *ctx) {
@@ -2872,8 +2877,10 @@ static void sweep_worker(void *arg) {
     char *list = arg;   // "name\n...", NUL-terminated
     plat_thread_priority(PLAT_PRIO_BELOW_NORMAL);
     size_t done = 0, failed = 0;
+    int hurried = 0;
     for (char *s = list, *e; *s && (e = strchr(s, '\n')); s = e + 1) {
         *e = 0;
+        if (!hurried && sweep_hurry) hurried = 1, plat_thread_priority(PLAT_PRIO_NORMAL);   // nothing else to do now
         if (!sweep_name(s)) continue;   // the list is read back from disk: only names the cache writes
         char p[PATH_CAP + 208];
         snprintf(p, sizeof p, "%s/%s", cache_dir, s);
@@ -2886,6 +2893,7 @@ static void sweep_worker(void *arg) {
     if (!failed) gone(p);
     rt_log("gfx_shader: deleted %zu files of another translator's shaders%s", done,
            failed ? "; some are in use or not allowed, the next start tries them again" : "");
+    plat_xchg64(&sweep_busy, 0);
 }
 
 static void cache_sweep(void) {
@@ -2935,7 +2943,20 @@ static void cache_sweep(void) {
     }
     plat_file_unlock(f);
     plat_file_close(f);
-    if (todo && !plat_thread_spawn(sweep_worker, todo, "cache sweep", 0)) free(todo);
+    if (todo) {
+        plat_xchg64(&sweep_busy, 1);
+        if (!plat_thread_spawn(sweep_worker, todo, "cache sweep", 0)) free(todo), plat_xchg64(&sweep_busy, 0);
+    }
+}
+
+// --prepare-shaders ends the process when the preparation is done: a sweep still running is finished first, at normal
+// priority (the preparation's threads are idle by then), or the setup would leave it to the game's first start.
+static void sweep_finish(void) {
+    if (!sweep_busy) return;
+    double t0 = (double)plat_now_ms();
+    plat_xchg64(&sweep_hurry, 1);
+    while (sweep_busy) plat_sleep_ms(20);
+    rt_log("gfx_shader: waited %.0f ms for the deletion of another translator's shaders", (double)plat_now_ms() - t0);
 }
 
 // ---- clearing the caches (the menu's "Clear shader cache"): the files are open and the memory cache is in use while
