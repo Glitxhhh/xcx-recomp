@@ -1,6 +1,7 @@
 # Map mods as pieces on Linux and Windows: runtime/map_overlay.c serving a small made-up map from its game copy and
 # two mods' pieces, checked byte for byte against tools/map_pieces.py (tests/map_overlay_test.py through
-# tests/map_overlay_check.c), the ground builder's collision and navmesh tiles on a made-up heightfield
+# tests/map_overlay_check.c), a mod's drawn ground built from made-up files (tests/map_ground_test.py), the ground
+# builder's collision, navmesh tiles and drawn ground on a made-up heightfield
 # (tests/ground_builder_test.py), then a compile of the overlay with the real zstd header and of the files that call
 # it. No game files: the tests make their own map and field. Windows builds with MSYS2 UCRT64 clang, Linux with the runner's clang.
 name: Map pieces tests
@@ -49,6 +50,7 @@ jobs:
           python tests/map_overlay_test.py -v
           python tests/map_place_test.py -v
           python tests/map_place_coli_test.py -v
+          python tests/map_ground_test.py -v
           python tests/havok_writer_test.py -v
       # Pure Python with numpy, so with setup-python's interpreter: MSYS2 is not on PATH here.
       - name: Ground builder test
@@ -61,9 +63,9 @@ jobs:
           export PATH="/c/msys64/ucrt64/bin:$PATH"
           # -Wall -Wextra with no warning in the overlay's own files (headers it includes from elsewhere may warn on
           # some compilers; they are not this workflow's to judge)
-          out=$("$CLANG" -std=gnu11 -fsyntax-only -Wall -Wextra -Iruntime runtime/map_overlay.c runtime/map_place_coli.c 2>&1) || { echo "$out"; exit 1; }
+          out=$("$CLANG" -std=gnu11 -fsyntax-only -Wall -Wextra -Iruntime runtime/map_overlay.c runtime/map_place_coli.c runtime/map_ground.c 2>&1) || { echo "$out"; exit 1; }
           echo "$out"
-          if grep -q "map_overlay\.[ch]:[0-9]*:[0-9]*: warning\|map_place_coli\.[ch]:[0-9]*:[0-9]*: warning" <<< "$out"; then exit 1; fi
+          if grep -q "map_overlay\.[ch]:[0-9]*:[0-9]*: warning\|map_place_coli\.[ch]:[0-9]*:[0-9]*: warning\|map_ground\.[ch]:[0-9]*:[0-9]*: warning\|map_chunk\.h:[0-9]*:[0-9]*: warning" <<< "$out"; then exit 1; fi
           for f in runtime/romfs_mods.c runtime/fs_host.c; do
             "$CLANG" -std=gnu11 -fsyntax-only -Wall -Werror=implicit-function-declaration -Iruntime "$f"
           done
