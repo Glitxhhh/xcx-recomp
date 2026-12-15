@@ -32,6 +32,7 @@
 #include <string.h>
 
 #include "cfg.h"
+#include "coop_addon.h"
 #include "host.h"
 #include "platform/platform.h"
 #ifdef _WIN32
@@ -1344,7 +1345,9 @@ int main(int argc, char **argv) {
         profile_fallback(&cfg);
         cfg.boot = cfg.seconds > 0;   // --seconds starts the game like --boot, with its checkpoints
         if (!cfg.shot && !cfg.seconds) rt_mods_start();
+        coop_addon_init();   // after the mods (an add-on a mod registered keeps the place), before the Online mode applies
         rt_boot();
+        coop_addon_close();
         rt_mods_shutdown();
         run_marker_clear();
         return 0;
