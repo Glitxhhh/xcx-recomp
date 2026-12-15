@@ -1252,12 +1252,15 @@ NVN_API(nvnCommandBufferDrawArrays) {
     if (TEST_HOOKS_ON() && g_test_draw_callers) draw_caller(c, (int)arg_x(c, 3), 1);
     *REC(cmd_of(c), OP_DRAW, p_draw) = (p_draw){(int)arg_x(c, 1), (int)arg_x(c, 2), (int)arg_x(c, 3), 0, 1};
 }
-// The game draws all its grass from two calls in its grass renderer (main+0x9923b4 and its twin main+0x9927f0 are the
-// return addresses), instanced. The replay narrows the RDNA 4 draw barrier to those draws (vk_exec_draw.c
-// draw_barrier_prepare).
+// The game draws its grass from two twin functions of its grass renderer, five instanced draw calls each, the meshes of
+// Noctilum's grass among them. Their return addresses all lie in main+0x992308..0x9928f8
+// (the first function's at 0x992308, 0x9923b4, 0x99243c, 0x9924e4 and 0x99256c; the second's 0x428..0x438 higher),
+// and no other draw call returns into that range (XCX_DRAW_CALLERS=1 in Primordia and Noctilum). The replay narrows the
+// RDNA 4 draw barrier to those draws (vk_exec_draw.c draw_barrier_prepare).
+enum { GRASS_DRAW_LO = 0x992308, GRASS_DRAW_HI = 0x9928f8 };
 static uint32_t draw_flags(const Cpu *c) {
-    uint64_t lr = c->x[30];
-    return lr == MOD_MAIN_BASE + 0x9923b4 || lr == MOD_MAIN_BASE + 0x9927f0 ? DRAW_GRASS : 0;
+    uint64_t at = c->x[30] - (MOD_MAIN_BASE + GRASS_DRAW_LO);
+    return at <= GRASS_DRAW_HI - GRASS_DRAW_LO ? DRAW_GRASS : 0;
 }
 // void nvnCommandBufferDrawArraysInstanced(NVNcommandBuffer *cmd, NVNdrawPrimitive prim, int first, int count,
 // int base_instance, int instances): zero instances draw nothing
