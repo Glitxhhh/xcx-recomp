@@ -3,7 +3,8 @@
 //   bdat_merge_check rewrite FILE...                rebuild every table, print how many differ from the file's own
 //   bdat_merge_check merge BASE OUT MOD...            merge (mods highest priority first), print the notes and counts
 //                                                     --loose=NAME: NAME has no mod.json; --id=NAME:ID: the id in it
-//                                                     when it isn't NAME
+//                                                     when it isn't NAME; --english=NAME:TABLE: its TABLE.json is an
+//                                                     English one standing in for another language's
 //   bdat_merge_check gimk GAME OUT MOD...             a zone's placement files: each mod's JSON records put on its
 //                                                     copy (or the game's), then combined (runtime/gimk_merge.c)
 //   bdat_merge_check paint BASE OUT [@NAME=N...] MOD...   the world raster: mods' whole copies (name=file.atr) and
@@ -196,7 +197,9 @@ int main(int argc, char **argv) {
                 continue;
             }
             // ends' --declares and a mod with no mod.json: read below, once the mods are known
-            if (!strncmp(p, "--declares=", 11) || !strncmp(p, "--loose=", 8) || !strncmp(p, "--id=", 5)) continue;
+            if (!strncmp(p, "--declares=", 11) || !strncmp(p, "--loose=", 8) || !strncmp(p, "--id=", 5) ||
+                !strncmp(p, "--english=", 10))
+                continue;
             if (!eq) return 1;
             char *name = malloc((size_t)(eq - p) + 1);
             memcpy(name, p, (size_t)(eq - p));
@@ -220,7 +223,7 @@ int main(int argc, char **argv) {
                 char *stem = malloc(strlen(file) - 4);
                 memcpy(stem, file, strlen(file) - 5);
                 stem[strlen(file) - 5] = 0;
-                json[k][mods[k].njson++] = (BdatJson){stem, data, sz};
+                json[k][mods[k].njson++] = (BdatJson){stem, data, sz, 0};
             } else {
                 mods[k].data = data;
                 mods[k].size = sz;
@@ -230,6 +233,14 @@ int main(int argc, char **argv) {
         for (int a = 4; a < argc; a++)   // --loose=MOD: one with no mod.json
             for (int k = 0; k < n; k++)
                 if (!strncmp(argv[a], "--loose=", 8) && !strcmp(argv[a] + 8, mods[k].name)) mods[k].loose = 1;
+        for (int a = 4; a < argc; a++) {   // --english=MOD:TABLE: its TABLE.json is an English one standing in
+            const char *colon = strncmp(argv[a], "--english=", 10) ? NULL : strchr(argv[a] + 10, ':');
+            for (int k = 0; colon && k < n; k++)
+                for (int x = 0; x < mods[k].njson; x++)
+                    if (strlen(mods[k].name) == (size_t)(colon - argv[a] - 10) &&
+                        !memcmp(mods[k].name, argv[a] + 10, strlen(mods[k].name)) && !strcmp(json[k][x].stem, colon + 1))
+                        json[k][x].english = 1;
+        }
         for (int a = 4; a < argc; a++) {   // --id=MOD:ID: its mod.json's id, where it isn't its name ("": none)
             const char *colon = strncmp(argv[a], "--id=", 5) ? NULL : strchr(argv[a] + 5, ':');
             for (int k = 0; colon && k < n; k++)
@@ -324,7 +335,7 @@ int main(int argc, char **argv) {
                 char *stem = malloc(strlen(file) - 4);
                 memcpy(stem, file, strlen(file) - 5);
                 stem[strlen(file) - 5] = 0;
-                json[k][mods[k].njson++] = (BdatJson){stem, data, sz};
+                json[k][mods[k].njson++] = (BdatJson){stem, data, sz, 0};
             } else {
                 mods[k].data = data;
                 mods[k].size = sz;

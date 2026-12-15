@@ -9,6 +9,7 @@ typedef struct {
     const char *stem;     // the file name without .json: the table's name, or "<8 hex digits>" (its hash)
     const uint8_t *data;
     size_t size;
+    int english;          // 1: an English table standing in for another language's (BdatModFiles.nfallback)
 } BdatJson;
 
 // A number handed out to a mod (runtime/mod_ids.c; docs/mod-ids.md): what its mod.json calls it, the number its own
@@ -129,7 +130,7 @@ typedef struct {
 } BdatSummary;
 
 // One line per event: "priority: ...", "left out: <mod>: ...", "caveat: <mod>: ...", "adds nothing: <mod>: ...",
-// "partly alike: <mod>: ...".
+// "partly alike: <mod>: ..."; and "patched: <mod>: ..." for the rows of other mods it changes, which is no event.
 typedef void (*BdatNote)(void *ctx, const char *line);
 
 // Runs fn(ctx, i) for every i in [0, n), in any order and possibly at the same time; returns when all have returned.

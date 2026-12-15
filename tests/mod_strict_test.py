@@ -379,6 +379,9 @@ class ModStrict(unittest.TestCase):
             self.refused_with({path: {'records': [dict(box, label='@label:loc/shore'), dict(box, label=label)]}},
                               'romfs/%s: record 2: a new location with its label written by hand ("%s"); %s'
                               % (path, label, LOC_FIX), rows)
+        # another mod's location changed ("$of") is no new one: what its row may not give is the merge's to say
+        self.loads({'bdat/common/FLD_Location.json': patch({'$of': 'o/k', 'name': 'A place'}, {'$of': 'o/k', 'ID': 'x'})},
+                   rows)
         # the game's locations edited, by "$id" or by key, and boxes added under their labels
         self.loads({'bdat/common/FLD_Location.json': patch({'$id': 2, 'name': 'renamed'},
                                                            {'ID': 'FLD_ZONE01_03', 'name': 'FLD_ZONE01_03'},

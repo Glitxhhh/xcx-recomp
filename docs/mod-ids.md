@@ -121,7 +121,7 @@ label share the key 0 (eleven of them, most NPC tables among them) do both rows 
 **What leaves the table out**, with a line that says why:
 
 - `"$key"` beside `"$id"`, `"$name"` or the key itself, or in a table of labels;
-- one name on two rows of a table;
+- one name on two rows of a table of only some rows, or two rows of a new table whose names make one key;
 - a name in a mod without a `mod.json`: it has no id to make keys of, and writes them by hand;
 - a name in `MNU_GuestNpc`, `EVT_sevwpn` or `EVT_cswpn`: the game finds their rows by the key, the name of a look or of
   a model a cutscene uses, so it is written by hand;
@@ -138,6 +138,36 @@ mod that edits the row by the old key no longer finds it.
 Release 0.2.0 doesn't make keys: it leaves a table out when one of its rows has none, so half the mod would be missing.
 A mod that uses them says **`"requires": ["row-keys"]`** in its `mod.json` ([mod-state.md](mod-state.md), "Mods that
 need a capability"): 0.2.0 then doesn't load the mod at all, and the Mods tab says what it needs.
+
+### Rows of another mod
+
+A translation or a patch of another mod changes rows that mod adds. It names them as their mod does:
+**`"$of": "<mod id>/<name>"`**, with the `"id"` in that mod's `mod.json` and the row's `"$name"` or `"$key"` there. It
+is the spelling a region's `"after"` has.
+
+```json
+{ "patch": true, "rows": [
+  { "$of": "ashen-shoal/name/shoal", "name": "Le Haut-fond cendré" } ] }
+```
+
+- The row gets the cells given here and keeps its others; its key, its number and its label stay its mod's. Nothing is
+  added.
+- These cells win over the row's own mod **whatever the order of the two mods**. When two mods change one cell this way,
+  the higher one's value is used, with a priority line. (A higher mod that writes the key of a `"$key"` row by hand
+  still replaces that row whole, as before.)
+- `"@row:<name>"` and the like in these cells are names of the mod that writes them, as in all its files.
+- When that mod is off, or adds no row of that name to the table, the row is left out with a line and the rest of the
+  file is used. Each table changed this way gets a **patched** line in the report.
+- English rows standing in for another language ([bdat-merge.md](bdat-merge.md), "Text in every language") change only
+  rows that are English there too: a fix of a mod's English text leaves the mod's own French alone, and gives way to a
+  French translation by a third mod.
+- A build that doesn't know `"$of"` leaves the whole file out, 0.2.0 among them. Such a mod says
+  `"requires": ["row-keys"]` too ("Row keys" above), also when it adds no row of its own.
+
+The file is left out, with a line, for an `"$of"` that isn't an id, `/` and a name, names the mod's own row, has no
+cells, or stands in a table without `"patch": true`; for `"$id"`, `"$name"` or `"$key"` beside it; and for a cell in the
+key column, the label of a table of labels or the column of the row's own number. A row without a name, and a row of a
+table another mod makes itself, can't be named this way.
 
 ### Rows of the mod's own tables
 
