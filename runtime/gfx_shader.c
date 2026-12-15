@@ -6,7 +6,7 @@
 //
 // Keys. The code hash is sha256 over stage (u32), the 0x880-byte control section, code_size (u64), the code, the c1
 // length (u32) and bytes. Per code hash and translator the cache holds a use mask (<sha256("TKSU", xlate id, code
-// hash)>, a record of <cache>/shader-masks.bin; older caches hold one <name>.use file each, still read): the
+// hash)>, a record of <cache>/shader-masks.bin): the
 // texture/image slots the translator queried (.res.json tex_queried, img_queried), the vertex
 // attributes a VS declares and the colour targets an FS declares (SPIR-V Locations). The input id is sha256 over "TKSI",
 // IN_VERSION, the code hash and the answers with everything outside the mask zeroed (fixed little-endian layout), so
@@ -50,8 +50,6 @@
                                                            // translator changes are covered by its identity
 #define IN_VERSION 1                                       // in every input id and .in file: bump when the answers layout
                                                            // or the program hash changes (drops every stored input)
-#define USE_MAGIC 0x4d554b54u                              // "TKUM", .use files
-#define USE_VERSION 1
 #define IN_MAGIC 0x49534b54u                               // "TKSI", .in files
 #define MAX_SVC 32                                         // translator processes
 
@@ -124,6 +122,8 @@ static struct {                                            // translations in fl
 static char cache_dir[PATH_CAP];
 static char xlate_exe[PATH_CAP];
 static uint8_t xlate_id[32];                               // translator identity (see the keys at the top)
+static int xlate_kind;                                     // where it came from: XLATE_* below
+enum { XLATE_NONE, XLATE_NAMED, XLATE_EXE_HASH };          // no translator; XCX_XLATE_ID or xcx_xlate.id; its exe's hash
 static int host_f64 = 1, host_set;                         // gfx_shader_set_host
 static uint32_t host_sbuf, host_sg[3] = {32, 32, 32}, host_gather;
 static PlatOnce paths_once = PLAT_ONCE_INIT;
@@ -178,6 +178,7 @@ static void xlate_identity(void) {
     if (id_env && *id_env && strlen(id_env) < sizeof text) {
         strcpy(text, id_env);
         if (!hex32(text, xlate_id)) rt_sha256(text, strlen(text), xlate_id);
+        xlate_kind = XLATE_NAMED;
     } else {
         char p[PATH_CAP + 8];
         strcpy(p, xlate_exe);
@@ -187,9 +188,11 @@ static void xlate_identity(void) {
         uint64_t size = 0;
         char *f = (char *)read_file(p, &size);
         how = "xcx_xlate.id";
+        xlate_kind = XLATE_NAMED;
         if (!f || !hex32(f, xlate_id)) {
             uint8_t *exe = read_file(xlate_exe, &size);
             how = exe ? "sha256 of the exe; tools/build_xlate.py writes xcx_xlate.id" : "none: no translator";
+            xlate_kind = exe ? XLATE_EXE_HASH : XLATE_NONE;
             if (exe) rt_sha256(exe, (size_t)size, xlate_id);
             free(exe);
         }
@@ -201,7 +204,7 @@ static void xlate_identity(void) {
 
 // The repository root is the nearest parent of xcx.exe that holds build/xlate/xcx_xlate.exe. The shader cache lives
 // next to xcx.exe, so every build dir has its own (as the pipeline cache, vk_pipeline.c cache_path_init).
-static void use_preload_start(void);
+static void mask_load(void);
 
 // The shader cache folder: XCX_SHADER_CACHE (a relative path from the exe's folder, as the setup reads it:
 // installer/shaders.py shader_cache), else <exe folder>/shader-cache; "" when it does not fit PATH_CAP. One rule for
@@ -253,10 +256,10 @@ static void init_paths(void *param) {
     else if (exe_dir[0] && file_exists(beside)) strcpy(xlate_exe, beside);
     else if (root[0]) snprintf(xlate_exe, sizeof xlate_exe, "%s/build/xlate/xcx_xlate" PLAT_EXE_SUFFIX, root);
     cache_folder(exe_dir, cache_dir);
-    if (cache_dir[0]) mkdir_p(cache_dir);   // once: the inline translation writes into it without a check per shader
     xlate_identity();
-    use_preload_start();
-    return;
+    // once: the inline translation writes into it without a check per shader. Without a translator nothing is written.
+    if (cache_dir[0] && xlate_kind != XLATE_NONE) mkdir_p(cache_dir);
+    if (cache_dir[0]) mask_load();
 }
 
 static void paths(void) { plat_once(&paths_once, init_paths, NULL); }
@@ -851,36 +854,17 @@ static UseMask use_of(const GfxShader *s) {
     return m;
 }
 
-// <sha256("TKSU", translator identity, code hash)>.use: masks are per translator.
+// sha256("TKSU", translator identity, code hash): masks are per translator.
 static void use_name(const uint8_t h[32], uint8_t name[32]) {
     uint8_t buf[4 + 32 + 32];
     memcpy(buf, "TKSU", 4), memcpy(buf + 4, xlate_id, 32), memcpy(buf + 36, h, 32);
     rt_sha256(buf, sizeof buf, name);
 }
 
-static void use_path_of(const uint8_t name[32], char *p) {
-    char hex[65];
-    key_hex(name, hex);
-    snprintf(p, PATH_CAP + 80, "%s/%s.use", cache_dir, hex);
-}
-
-// Every .use file of the cache, read by a background thread when the paths are set (use_preload), by file name: a
-// lookup on the render thread then opens no file. Opening one took 0.1 ms alone but 11-40 ms in play, behind the
-// translator's and the pipeline cache's writes and flushes on the same volume, and each new shader of a draw opened one.
-// The table is complete and read-only once use_files_ready is 1; masks found later are in use_buckets.
-#define USE_FILE_BUCKETS 65536
 typedef struct UseFile { struct UseFile *next; uint8_t name[32]; UseMask m; } UseFile;
-static UseFile *use_files[USE_FILE_BUCKETS];
-static volatile int32_t use_files_ready;
-
-static UseFile **use_file_slot(const uint8_t name[32]) {
-    UseFile **e = &use_files[(name[0] | name[1] << 8) % USE_FILE_BUCKETS];
-    while (*e && memcmp((*e)->name, name, 32)) e = &(*e)->next;
-    return e;
-}
 
 // ---- packs: shader-masks.bin and in/shader-inputs.bin with its index in/shader-inputs.idx
-// One file each instead of a file per program (<name>.use) and per variant (in/<input id>.in). The volume serves file
+// One file each instead of a file per program and per variant (in/<input id>.in, still read). The volume serves file
 // creates and renames about one at a time (~5,500 creates a second on a 7800X3D whatever the thread count, Defender's
 // real-time scan included), and those two kinds were a third of a shader preparation's time. A pack opens once and
 // takes positional writes at its end under its owner's lock; nothing is flushed per record (gfx_shader_packs_sync at
@@ -1092,65 +1076,6 @@ static void mask_append(const uint8_t name[32], const UseMask *m) {
     plat_mutex_unlock(&mask_lock);
 }
 
-static int hex_byte(const char *c) {
-    int v = 0;
-    for (int i = 0; i < 2; i++) {
-        int d = isdigit((unsigned char)c[i]) ? c[i] - '0' : c[i] >= 'a' && c[i] <= 'f' ? c[i] - 'a' + 10 : -1;
-        if (d < 0) return -1;
-        v = v << 4 | d;
-    }
-    return v;
-}
-
-typedef struct { int n, bad; } UsePreload;
-
-// One <64 hex digits>.use file of the cache directory into the table.
-static int use_preload_file(const char *name, void *ctx) {
-    UsePreload *st = ctx;
-    char p[PATH_CAP + 80];
-    UseFile e = {0};
-    int ok = strlen(name) == 68;
-    for (int i = 0; ok && i < 32; i++) {
-        int v = hex_byte(name + 2 * i);
-        ok = v >= 0, e.name[i] = (uint8_t)v;
-    }
-    uint64_t len = 0;
-    uint32_t *u = NULL;
-    if (ok) {
-        snprintf(p, sizeof p, "%s/%s", cache_dir, name);
-        u = (uint32_t *)read_file(p, &len);
-        ok = u && len == 20 && u[0] == USE_MAGIC && u[1] == USE_VERSION;
-    }
-    UseFile **slot = ok ? use_file_slot(e.name) : NULL, *x;
-    if (slot && !*slot && (x = malloc(sizeof *x))) {
-        e.m.slots = u[2], e.m.attrs = u[3], e.m.fouts = u[4];
-        *x = e, *slot = x, st->n++;
-    } else if (!ok) {
-        st->bad++;
-    }
-    free(u);
-    return 1;
-}
-
-static void use_preload(void *arg) {
-    (void)arg;
-    plat_thread_priority(PLAT_PRIO_BELOW_NORMAL);
-    uint64_t t0 = plat_now_ns();
-    UsePreload st = {0};
-    plat_file_list(cache_dir, ".use", use_preload_file, &st);
-    int n = st.n, bad = st.bad;
-    plat_xchg32(&use_files_ready, 1);
-    rt_log("gfx_shader: %d use masks read in %.0f ms on a background thread (%d unreadable)", n,
-           (plat_now_ns() - t0) / 1e6, bad);
-    return;
-}
-
-static void use_preload_start(void) {
-    if (!cache_dir[0]) return;
-    mask_load();   // the pack, at once (well under a megabyte); the legacy .use files on the thread
-    plat_thread_spawn(use_preload, NULL, "use preload", 0);
-}
-
 static UseEnt **use_slot(const uint8_t h[32]) {         // caller holds cache_lock
     UseEnt **e = &use_buckets[(h[0] | h[1] << 8) % BUCKETS];
     while (*e && memcmp((*e)->code_hash, h, 32)) e = &(*e)->next;
@@ -1165,7 +1090,8 @@ static void use_put(const uint8_t h[32], int known, const UseMask *m) {
     if (known) (*e)->known = 1, (*e)->m = *m;
 }
 
-// 1 with *m when the use mask of h is known (memory, then <hash>.use; a disk miss is remembered).
+// 1 with *m when the use mask of h is known (memory, then shader-masks.bin as read at the start; a miss is
+// remembered).
 static int use_find(const uint8_t h[32], UseMask *m) {
     plat_mutex_lock_shared(&cache_lock);
     UseEnt *e = *use_slot(h);
@@ -1176,20 +1102,7 @@ static int use_find(const uint8_t h[32], UseMask *m) {
     uint8_t name[32];
     use_name(h, name);
     UseFile *pk = *mask_slot(name);
-    if (pk) {
-        known = 1, *m = pk->m;
-    } else if (plat_cas32(&use_files_ready, 0, 0)) {   // complete: a name not in it has no file
-        UseFile *u = *use_file_slot(name);
-        if ((known = u != NULL)) *m = u->m;
-    } else {
-        char p[PATH_CAP + 80];
-        use_path_of(name, p);
-        uint64_t n = 0;
-        uint32_t *f = (uint32_t *)read_file(p, &n);
-        known = f && n == 20 && f[0] == USE_MAGIC && f[1] == USE_VERSION;
-        if (known) m->slots = f[2], m->attrs = f[3], m->fouts = f[4];
-        free(f);
-    }
+    if ((known = pk != NULL)) *m = pk->m;
     plat_mutex_lock(&cache_lock);
     use_put(h, known, m);
     plat_mutex_unlock(&cache_lock);
@@ -1383,7 +1296,8 @@ uint64_t gfx_shader_failures(void) { return (uint64_t)n_failures; }
 uint64_t gfx_shader_requests(void) { return (uint64_t)n_requests; }   // lines sent to the service
 uint64_t gfx_shader_cache_hits(void) { return (uint64_t)n_hits; }     // gets answered from memory or disk
 
-// Drops the memory cache (the probe uses it to prove the disk cache). Pointers handed out before are invalid.
+// Drops the memory cache (the probe uses it to prove the disk cache). Pointers handed out before are invalid. The use
+// masks stay: shader-masks.bin is read once at the start, so the masks this run stored are only in use_buckets.
 void gfx_shader_drop_memory(void) {
     plat_mutex_lock(&cache_lock);
     for (int i = 0; i < BUCKETS; i++) {
@@ -1393,14 +1307,6 @@ void gfx_shader_drop_memory(void) {
         }
         buckets[i] = NULL;
         n_keys = 0;
-        for (UseEnt *e = use_buckets[i], *n; e; e = n) n = e->next, free(e);
-        use_buckets[i] = NULL;
-    }
-    // the preloaded .use table misses the masks this run wrote, which only use_buckets held: back to the disk
-    plat_xchg32(&use_files_ready, 0);
-    for (int i = 0; i < USE_FILE_BUCKETS; i++) {
-        for (UseFile *e = use_files[i], *n; e; e = n) n = e->next, free(e);
-        use_files[i] = NULL;
     }
     plat_mutex_unlock(&cache_lock);
 }
@@ -2702,12 +2608,10 @@ static int prepare_seed(const char *dir, int threads, int procs, int background)
     return ok ? 0 : 1;
 }
 
-static void sweep_finish(void);
-
 int gfx_shader_prepare_seed(const char *dir, int threads, int procs) {
     prep_console = 1;
     int rc = prepare_seed(dir, threads, procs, 0);
-    sweep_finish();
+    gfx_shader_sweep_finish();
     prep_console = 0;
     return rc;
 }
@@ -2877,6 +2781,7 @@ static void sweep_worker(void *arg) {
     char *list = arg;   // "name\n...", NUL-terminated
     plat_thread_priority(PLAT_PRIO_BELOW_NORMAL);
     size_t done = 0, failed = 0;
+    SweepList left = {0};   // the names that could not be deleted, for the next start
     int hurried = 0;
     for (char *s = list, *e; *s && (e = strchr(s, '\n')); s = e + 1) {
         *e = 0;
@@ -2885,21 +2790,34 @@ static void sweep_worker(void *arg) {
         char p[PATH_CAP + 208];
         snprintf(p, sizeof p, "%s/%s", cache_dir, s);
         if (gone(p)) done++;
-        else failed++;
+        else failed++, sweep_listed(s, &left);
     }
     free(list);
     char p[PATH_CAP + 32];
     snprintf(p, sizeof p, "%s/" SWEEP_LIST, cache_dir);
     if (!failed) gone(p);
+    else if (left.files) plat_file_write_atomic(p, left.buf, left.n);   // else the whole list stays
+    free(left.buf);
     rt_log("gfx_shader: deleted %zu files of another translator's shaders%s", done,
            failed ? "; some are in use or not allowed, the next start tries them again" : "");
     plat_xchg64(&sweep_busy, 0);
 }
 
 static void cache_sweep(void) {
-    if (!cache_dir[0]) return;
+    // Without a translator (not found, or quarantined by a virus scanner) the identity says nothing about the folder's
+    // shaders; an identity from the exe's hash (a build without xcx_xlate.id) changes with every rebuild of it. Neither
+    // deletes anything: the files stay for the translator that made them.
+    if (!cache_dir[0] || xlate_kind == XLATE_NONE) return;
+    if (xlate_kind == XLATE_EXE_HASH) {
+        rt_log("gfx_shader: the translator identity is its exe's hash; other translators' shaders are not deleted");
+        return;
+    }
     char stamp[PATH_CAP + 32], lp[PATH_CAP + 32], hex[65], have[64];
-    key_hex(xlate_id, hex);
+    uint8_t buf[4 + 32 + 4], id[32];   // the stamp: sha256("TKST", translator identity, KEY_VERSION)
+    uint32_t kv = KEY_VERSION;
+    memcpy(buf, "TKST", 4), memcpy(buf + 4, xlate_id, 32), memcpy(buf + 36, &kv, 4);
+    rt_sha256(buf, sizeof buf, id);
+    key_hex(id, hex);
     snprintf(stamp, sizeof stamp, "%s/" SWEEP_STAMP, cache_dir);
     snprintf(lp, sizeof lp, "%s/" SWEEP_LIST, cache_dir);
     int err = 0;
@@ -2949,9 +2867,9 @@ static void cache_sweep(void) {
     }
 }
 
-// --prepare-shaders ends the process when the preparation is done: a sweep still running is finished first, at normal
-// priority (the preparation's threads are idle by then), or the setup would leave it to the game's first start.
-static void sweep_finish(void) {
+// --prepare-shaders and --warm-shaders end the process when their work is done: a sweep still running is finished
+// first, at normal priority (their threads are idle by then), or the setup would leave it to the game's first start.
+void gfx_shader_sweep_finish(void) {
     if (!sweep_busy) return;
     double t0 = (double)plat_now_ms();
     plat_xchg64(&sweep_hurry, 1);
