@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "cfg.h"
+#include "frame_queue.h"
 #include "gfx_wsys.h"
 #include "host.h"
 #include "input.h"
@@ -175,6 +176,14 @@ int probe_cfg(void) {
           "two example lines: the key goes after the one in its own section");
     free(got);
     plat_file_delete(path);
+
+    plat_setenv("XCX_FRAME_QUEUE", NULL);
+    CHECK(frame_reuse_time(100, 16) == 116, "default pacing waits an extra display period");
+    cfg_set("XCX_FRAME_QUEUE", "1");
+    CHECK(frame_reuse_time(100, 16) == 100, "queue allows reuse at the presentation slot");
+    cfg_set("XCX_FRAME_QUEUE", "0");
+    CHECK(frame_reuse_time(100, 16) == 116, "disabling the queue restores the wait live");
+    CHECK(frame_reuse_time(100, 0) == 100, "no extra wait without a display period");
 
     // Defaults table: the menu's "default" marks and Reset
     const CfgMeta *m = cfg_meta("FPS60");
