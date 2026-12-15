@@ -116,7 +116,7 @@ that a player turns off like any other:
   the mod id rule, up to 8). A feature is on while an enabled mod names it. If several do, the one highest in the
   priority list owns it (`mod_state_feature` in `runtime/mod_state.h`). The mod needs no game files. To tune the
   feature, it can change the game tables the feature reads, which the bdat merge combines like any other change
-  ([bdat-merge.md](bdat-merge.md)).
+  ([bdat-merge.md](bdat-merge.md)). One is `enemy-index-stages` ([enemy-index-stages.md](enemy-index-stages.md)).
 - **Values.** Runtime code keeps per-save numbers of its own in a `values` object inside a section
   (`mod_state_value`, `mod_state_set_value`), in one of two places:
   - Under the id of the mod that turns the feature on. While that mod is off, the values stay dormant like its flags,

@@ -94,6 +94,7 @@ Mods that add new content to the game: regions, enemies, collectibles and more. 
 | [Map mods in pieces](map-mods.md) | changing the world map without shipping the whole map |
 | [Placement files](placement-files.md) | letting several mods place things in the same zone |
 | [Custom enemies](mod-enemies.md) | new kinds of enemies, where they spawn and their Enemy Index entries |
+| [Enemy Index stages](enemy-index-stages.md) | Enemy Index entries that fill in as you defeat an enemy, as in the original release |
 | [Mod state](mod-state.md) | how a mod remembers events, discoveries and collectibles in your save |
 | [Collectopedia pictures](collectopedia-pictures.md) | giving each new collectible its own picture |
 | [Mod IDs](mod-ids.md) | how IDs are assigned so mods don't clash |
