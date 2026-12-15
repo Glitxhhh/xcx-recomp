@@ -264,12 +264,17 @@ static void paths(void) { plat_once(&paths_once, init_paths, NULL); }
 // Host answers (vk_caps.c, at device creation, before any translation). Answers other than the defaults (Float64,
 // exact storage offsets, 32 lanes, no gather bias) are mixed into the translator identity, so they get their own cache
 // keys.
+static void cache_sweep(void);
+
 void gfx_shader_set_host(int float64, uint32_t sbuf_align, const uint32_t subgroup[3], uint32_t gather_bits) {
     paths();
     if (host_set++) return;
     host_f64 = float64, host_sbuf = sbuf_align, host_gather = gather_bits;
     memcpy(host_sg, subgroup, sizeof host_sg);
-    if (float64 && !sbuf_align && subgroup[0] == 32 && subgroup[1] == 32 && subgroup[2] == 32 && !gather_bits) return;
+    if (float64 && !sbuf_align && subgroup[0] == 32 && subgroup[1] == 32 && subgroup[2] == 32 && !gather_bits) {
+        cache_sweep();
+        return;
+    }
     uint8_t buf[32 + 96];
     int n = snprintf((char *)buf + 32, 96, "TKHO f64=%d sbuf=%u sg=%u,%u,%u", float64, sbuf_align, subgroup[0], subgroup[1],
                      subgroup[2]);
@@ -277,6 +282,7 @@ void gfx_shader_set_host(int float64, uint32_t sbuf_align, const uint32_t subgro
     memcpy(buf, xlate_id, 32);
     rt_sha256(buf, 32 + (size_t)n, xlate_id);
     rt_log("gfx_shader: host options %s: own shader cache keys", (char *)buf + 37);
+    cache_sweep();
 }
 
 // ---- the translator children
@@ -2820,6 +2826,118 @@ void gfx_shader_prepare_start(void) {
 
 int gfx_shader_prepare_now(void) { return prepare_begin(1); }
 
+// ---- a translator change: the old translator's shaders go
+// Every cache key holds the translator identity with the host answers (gfx_shader_set_host), so after a translator
+// update or a graphics card change the old .spv, .res.json and .use files and the use masks are never read again, and
+// nothing else deletes them: each update used to leave a full set behind. shader-cache.id names the identity the
+// folder's shaders were made under. When it names another (or is missing: a folder from before it existed), this
+// start lists the folder's own files (own_name), before it writes any, into shader-cache.sweep, writes the new identity
+// and deletes the prepared list (so the seed is prepared again, not left to be translated in play), all under the
+// stamp's file lock; a thread then deletes the listed files below the game's priority (tens of thousands of deletes take
+// seconds on Windows) and the list last. A start that finds the list with the identity unchanged finishes it (a run
+// that ended first, --prepare-shaders above all). The stored inputs (in/) stay: they hold no translator output, and
+// preparing again from them needs neither the game's files nor play. Going back to an older translator translates
+// everything again.
+#define SWEEP_STAMP "shader-cache.id"
+#define SWEEP_LIST "shader-cache.sweep"
+
+static int gone(const char *path);
+static int own_name(const char *name, int in);
+
+typedef struct {
+    char *buf;                // "name\n" each
+    size_t n, cap, files;
+} SweepList;
+
+static int sweep_name(const char *name) { return strlen(name) >= 64 && strlen(name) < 200 && own_name(name, 0); }
+
+static int sweep_listed(const char *name, void *ctx) {
+    SweepList *l = ctx;
+    if (!sweep_name(name)) return 1;
+    size_t k = strlen(name) + 1;
+    if (l->n + k + 1 > l->cap) {
+        size_t cap = l->cap ? l->cap * 2 : (size_t)1 << 20;
+        char *b = realloc(l->buf, cap);
+        if (!b) return 0;
+        l->buf = b, l->cap = cap;
+    }
+    memcpy(l->buf + l->n, name, k - 1);
+    l->buf[l->n + k - 1] = '\n';
+    l->n += k, l->files++;
+    l->buf[l->n] = 0;
+    return 1;
+}
+
+static void sweep_worker(void *arg) {
+    char *list = arg;   // "name\n...", NUL-terminated
+    plat_thread_priority(PLAT_PRIO_BELOW_NORMAL);
+    size_t done = 0, failed = 0;
+    for (char *s = list, *e; *s && (e = strchr(s, '\n')); s = e + 1) {
+        *e = 0;
+        if (!sweep_name(s)) continue;   // the list is read back from disk: only names the cache writes
+        char p[PATH_CAP + 208];
+        snprintf(p, sizeof p, "%s/%s", cache_dir, s);
+        if (gone(p)) done++;
+        else failed++;
+    }
+    free(list);
+    char p[PATH_CAP + 32];
+    snprintf(p, sizeof p, "%s/" SWEEP_LIST, cache_dir);
+    if (!failed) gone(p);
+    rt_log("gfx_shader: deleted %zu files of another translator's shaders%s", done,
+           failed ? "; some are in use or not allowed, the next start tries them again" : "");
+}
+
+static void cache_sweep(void) {
+    if (!cache_dir[0]) return;
+    char stamp[PATH_CAP + 32], lp[PATH_CAP + 32], hex[65], have[64];
+    key_hex(xlate_id, hex);
+    snprintf(stamp, sizeof stamp, "%s/" SWEEP_STAMP, cache_dir);
+    snprintf(lp, sizeof lp, "%s/" SWEEP_LIST, cache_dir);
+    int err = 0;
+    PlatFile *f = plat_fs_open(stamp, 1, &err);
+    if (!f) {
+        PlatFile *c = plat_fs_create(stamp, &err);
+        if (c) plat_file_close(c);
+        if (c || err == PLAT_FS_EXISTS) f = plat_fs_open(stamp, 1, &err);
+    }
+    if (!f || !plat_file_lock(f)) {
+        if (f) plat_file_close(f);
+        rt_log("gfx_shader: cannot open %s (%d); another translator's shaders are not deleted", stamp, err);
+        return;
+    }
+    char *todo = NULL;
+    if (plat_file_pread(f, have, 64, 0) == 64 && !memcmp(have, hex, 64)) {
+        uint64_t n = 0;
+        uint8_t *b = plat_file_exists(lp) ? plat_file_read(lp, &n) : NULL;   // a sweep a run left unfinished
+        if (b && (todo = malloc(n + 1))) memcpy(todo, b, n), todo[n] = 0;
+        free(b);
+    } else {
+        SweepList l = {0};
+        plat_file_list(cache_dir, "", sweep_listed, &l);
+        char masks[PATH_CAP + 80], dir[PATH_CAP], prp[PATH_CAP + 32];
+        mask_path(masks);
+        int ok = (!l.files || plat_file_write_atomic(lp, l.buf, l.n)) && gone(masks) &&
+                 plat_file_set_size(f, 0) == PLAT_FS_OK && plat_file_pwrite(f, hex, 64, 0) == 64 && plat_file_fsync(f);
+        if (ok && gfx_shader_seed_dir(dir, sizeof dir))
+            for (int i = 0; i < 2; i++) {
+                snprintf(prp, sizeof prp, "%s/%s", dir, i ? "shader-prepared.id" : "shader-prepared.bin");
+                gone(prp);
+            }
+        if (ok && l.files) {
+            rt_log("gfx_shader: the shader cache holds another translator's shaders (or another graphics card's); "
+                   "deleting its %zu files in the background", l.files);
+            todo = l.buf;
+        } else {
+            free(l.buf);
+            if (!ok) rt_log("gfx_shader: cannot write %s; another translator's shaders are not deleted", stamp);
+        }
+    }
+    plat_file_unlock(f);
+    plat_file_close(f);
+    if (todo && !plat_thread_spawn(sweep_worker, todo, "cache sweep", 0)) free(todo);
+}
+
 // ---- clearing the caches (the menu's "Clear shader cache"): the files are open and the memory cache is in use while
 // the game runs, so the press leaves a mark beside xcx.exe and the next start deletes them before anything reads them
 // (rt_boot, before the prewarm). What goes: the shader cache folder, the pipeline cache and keys, the record of what
@@ -2883,7 +3001,7 @@ static int own_name(const char *name, int in) {
 static int clear_listed(const char *name, void *ctx) {
     ClearWalk *w = ctx;
     int pack = w->in ? !strcmp(name, "shader-inputs.bin") || !strcmp(name, "shader-inputs.idx")
-                     : !strcmp(name, "shader-masks.bin");
+                     : !strcmp(name, "shader-masks.bin") || !strcmp(name, SWEEP_STAMP) || !strcmp(name, SWEEP_LIST);
     if (!pack && (strlen(name) < 64 || !own_name(name, w->in))) return 1;
     char p[PATH_CAP * 2 + 8];
     snprintf(p, sizeof p, "%s/%s", w->dir, name);
