@@ -36,6 +36,32 @@ start; writing the same seed again keeps them.
 The shader cache is the folder `shader_cache` names in `xcx.ini` (or `XCX_SHADER_CACHE`; a relative path is taken
 from the folder of `xcx.exe`), else `shader-cache` beside `xcx.exe`.
 
+## The shader cache's files
+
+| File | What it holds |
+|---|---|
+| `<key>.spv`, `<key>.res.json` | one translated variant: its SPIR-V and the translator's description of it |
+| `shader-masks.bin` | which texture slots, vertex inputs and outputs each shader uses (48-byte records) |
+| `in/shader-inputs.bin`, `in/shader-inputs.idx` | what each variant was translated from, so it can be prepared again without the game's files; the index points into the data |
+| `shader-cache.id` | the translator identity the folder's shaders were made under |
+| `shader-cache.sweep` | while it exists: the files of a previous identity still to delete |
+
+The masks and the inputs are record files rather than a file per shader: Windows creates, renames and deletes files
+about one at a time, so a few files per shader held a full preparation near 40 s whether it had 8 CPUs or 16.
+Each record carries a check, so a record cut short by a crash or power loss is skipped and stored again when next
+met. Appends take a lock on the file and go at its end as it is then, after reading what other processes
+appended since, so the setup preparing while the game runs, or two games on one folder, neither lose nor duplicate
+records. The translator hands each translation back over its pipe; the runtime writes the two files of a variant
+itself. Caches made before the record files still work: their `.use` files and `in/*.in` files are read when a record
+is missing.
+
+When `shader-cache.id` names another identity (a new translator, or a graphics card whose answers differ), or is
+missing, the next start lists the folder's old variant files into `shader-cache.sweep`, deletes the masks and the
+prepared list, writes the new identity, and deletes the listed files on a thread below the game's priority;
+`--prepare-shaders` waits for it before it exits, and a start that finds the list left over finishes it. Those files
+could never be read again, as every cache key includes the identity. The stored inputs stay, so the seed is prepared
+again from them.
+
 ## In the background while the game runs
 
 At start, after the prewarm, when the seed is there (the setup's choice "Prepare while I play", or a preparation
@@ -79,9 +105,10 @@ The F1 menu's Advanced tab, under Shaders and pipelines, has both settings and t
 
 ## Cost
 
-PC A (16 threads, NVIDIA): `xcx.exe --prepare-shaders` with the full seed takes about a minute (2 / 4 / 8 / 16 CPUs:
-113 / 73 / 61 / 61 s). The background pass on PC B (4 threads) took 69 s; while it ran, the first minute had a few
-more frames over 50 ms than a start without it, and none after; peak memory was within the noise between starts.
+`xcx.exe --prepare-shaders` with the full seed, from an empty cache: PC A (16 threads) 13 / 10.5 / 10 s on 4 / 8 /
+16 CPUs; Steam Deck 17 s on 4 CPUs, 10 s on all 8. The background pass on PC B (4 threads) took 69 s; while it ran,
+the first minute had a few more frames over 50 ms than a start without it, and none after; peak memory was within
+the noise between starts.
 Prepared, a fresh install translated 4 shaders during 133 s of play in the city instead of about 2,000, and 141 draws
 waited instead of about 200,000.
 
@@ -91,4 +118,5 @@ waited instead of about 200,000.
   census updated (the counts in its line show it).
 - The two programs in the executable, and vertex variants with other integer inputs than the seed's, are translated in
   play when met (5,529 of 5,533 recorded pairs were covered on PC B).
-- The prepared shaders live in the translator's cache, so a new translator identity prepares them again.
+- The prepared shaders live in the translator's cache, so a new translator identity prepares them again and deletes
+  the previous identity's files; going back to an older translator translates everything again.
