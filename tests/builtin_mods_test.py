@@ -27,7 +27,8 @@ import gen_builtin_mods  # noqa: E402
 
 
 def clang():
-    found = os.environ.get('XCX_CLANG') or shutil.which('clang') or \
+    env = os.environ.get('XCX_CLANG', '')   # a path, or a name on PATH (CI's Linux job says "clang")
+    found = (shutil.which(env) if env else None) or env or shutil.which('clang') or \
         ('C:/msys64/ucrt64/bin/clang.exe' if os.name == 'nt' else None)
     return found if found and Path(found).is_file() else None
 
