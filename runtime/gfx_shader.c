@@ -886,6 +886,7 @@ typedef struct {
     char path[PLAT_PATH_MAX + 80];
     const char *magic;
     uint32_t rec_size;
+    uint64_t seen;          // fixed-size records: the part of the file this process has read (its own and others')
     int failed, dirty;
 } Pack;
 #define PACK_HEAD 16
@@ -952,21 +953,41 @@ static int pack_open(Pack *k, const char *path, const char *magic, uint32_t rec_
     return 1;
 }
 
-// Appends n bytes at the file's end under its lock; *at gets where they landed. A record cut short by a crash (a size
-// that is no whole number of fixed-size records) is written over; in a pack of own-length records it stays as junk
-// that no index record points at. Caller holds the in-process lock; k is open.
-static int pack_put(Pack *k, const void *rec, size_t n, uint64_t *at) {
+// Takes the file's lock and gives where the next record goes: the file's end as it is now. A record cut short by a
+// crash (a size that is no whole number of fixed-size records) is written over; in a pack of own-length records it
+// stays as junk that no index record points at. 0 (lock released) when the file can't be read. Caller holds the
+// in-process lock; k is open. Packs locked together are locked in one order (the index, then the data).
+static int pack_lock(Pack *k, uint64_t *end) {
     if (!plat_file_lock(k->f)) return 0;
     int64_t size = pack_head(k->f, k->path, k->magic, k->rec_size);
-    uint64_t end = size < 0                  ? 0
-                   : k->rec_size ? PACK_HEAD + ((uint64_t)size - PACK_HEAD) / k->rec_size * k->rec_size
-                                 : (uint64_t)size;
-    int ok = size >= 0 && plat_file_pwrite(k->f, rec, (uint32_t)n, end) == (int64_t)n;
-    plat_file_unlock(k->f);
-    if (!ok) return 0;
-    if (at) *at = end;
+    if (size < 0) return plat_file_unlock(k->f), 0;
+    *end = k->rec_size ? PACK_HEAD + ((uint64_t)size - PACK_HEAD) / k->rec_size * k->rec_size : (uint64_t)size;
+    if (k->seen > *end) k->seen = PACK_HEAD;   // the file started again (another process found another format)
+    return 1;
+}
+
+static void pack_unlock(Pack *k) { plat_file_unlock(k->f); }
+
+static int pack_write(Pack *k, const void *rec, size_t n, uint64_t at) {   // under pack_lock
+    if (plat_file_pwrite(k->f, rec, (uint32_t)n, at) != (int64_t)n) return 0;
     k->dirty = 1;
     return 1;
+}
+
+// The fixed-size records other processes appended since this one last looked, [k->seen, end), to cb; then seen = end.
+// Under pack_lock. Records stored meanwhile by another process are then not stored a second time.
+static void pack_catch_up(Pack *k, uint64_t end, void (*cb)(const uint8_t *rec, void *ctx), void *ctx) {
+    while (k->seen < end) {
+        uint8_t buf[64 * 48];
+        uint32_t n = (uint32_t)(end - k->seen < sizeof buf / k->rec_size * k->rec_size
+                                    ? end - k->seen
+                                    : sizeof buf / k->rec_size * k->rec_size);
+        if (plat_file_pread(k->f, buf, n, k->seen) != (int64_t)n) break;
+        for (uint32_t o = 0; o + k->rec_size <= n; o += k->rec_size)
+            if (rd32(buf + o + k->rec_size - 4) == fnv32(buf + o, k->rec_size - 4)) cb(buf + o, ctx);
+        k->seen += n;
+    }
+    k->seen = end;
 }
 
 static void pack_sync(Pack *k) {   // caller holds the lock
@@ -981,6 +1002,10 @@ static void pack_sync(Pack *k) {   // caller holds the lock
 static UseFile *mask_table[MASK_BUCKETS];                  // read-only after mask_load
 static PlatMutex mask_lock = PLAT_MUTEX_INIT;
 static Pack mask_pack;
+static struct {                                            // names stored since mask_load, here or by another process;
+    uint8_t (*v)[32];                                      // open addressing, cap a power of two; under mask_lock
+    size_t cap, n;
+} mask_more;
 
 static void mask_path(char *p) { snprintf(p, PATH_CAP + 80, "%s/shader-masks.bin", cache_dir); }
 
@@ -1006,10 +1031,40 @@ static void mask_load(void) {
                 *slot = x, good++;
             }
         }
+    mask_pack.seen = f && n >= PACK_HEAD ? PACK_HEAD + (n - PACK_HEAD) / MASK_REC * MASK_REC : PACK_HEAD;
     free(f);
     if (good || bad) rt_log("gfx_shader: %zu use masks in shader-masks.bin (%zu damaged records skipped)", good, bad);
 }
 
+static int mask_known(const uint8_t name[32], int add) {   // caller holds mask_lock; add: remember it
+    if (*mask_slot(name)) return 1;
+    if (add && (mask_more.n + 1) * 10 > mask_more.cap * 7) {
+        size_t cap = mask_more.cap ? mask_more.cap * 2 : 4096;
+        uint8_t(*v)[32] = calloc(cap, 32), (*old)[32] = mask_more.v;
+        if (!v) return 0;
+        size_t oc = mask_more.cap;
+        mask_more.v = v, mask_more.cap = cap, mask_more.n = 0;
+        for (size_t i = 0; i < oc; i++)
+            if (rd32(old[i]) | rd32(old[i] + 4)) mask_known(old[i], 1);
+        free(old);
+    }
+    if (!mask_more.cap) return 0;
+    for (size_t i = (size_t)rd32(name) & (mask_more.cap - 1);; i = (i + 1) & (mask_more.cap - 1)) {
+        if (!(rd32(mask_more.v[i]) | rd32(mask_more.v[i] + 4))) {   // empty (a sha256 name is never 8 zero bytes)
+            if (!add) return 0;
+            memcpy(mask_more.v[i], name, 32), mask_more.n++;
+            return 0;
+        }
+        if (!memcmp(mask_more.v[i], name, 32)) return 1;
+    }
+}
+
+static void mask_seen(const uint8_t *rec, void *ctx) {
+    (void)ctx;
+    mask_known(rec, 1);
+}
+
+// Stores a mask unless the pack has it: this process's earlier masks and other processes' since the last look count.
 static void mask_append(const uint8_t name[32], const UseMask *m) {
     uint8_t r[MASK_REC];
     uint32_t v[3] = {m->slots, m->attrs, m->fouts};
@@ -1018,8 +1073,16 @@ static void mask_append(const uint8_t name[32], const UseMask *m) {
     memcpy(r + 44, &c, 4);
     char p[PATH_CAP + 80];
     mask_path(p);
+    uint64_t end;
     plat_mutex_lock(&mask_lock);
-    if (pack_open(&mask_pack, p, "XCXSUSE", MASK_REC)) pack_put(&mask_pack, r, sizeof r, NULL);
+    if (!mask_known(name, 0) && pack_open(&mask_pack, p, "XCXSUSE", MASK_REC) && pack_lock(&mask_pack, &end)) {
+        pack_catch_up(&mask_pack, end, mask_seen, NULL);
+        if (!mask_known(name, 0) && pack_write(&mask_pack, r, sizeof r, end)) {
+            mask_pack.seen = end + sizeof r;
+            mask_known(name, 1);
+        }
+        pack_unlock(&mask_pack);
+    }
     plat_mutex_unlock(&mask_lock);
 }
 
@@ -1534,6 +1597,7 @@ static void in_index_load(void *arg) {
                 in_put(r, off, len);
         }
     size_t have = IP.n;
+    IP.idx.seen = PACK_HEAD + (recs * IDX_REC);
     plat_mutex_unlock(&IP.lock);
     free(f);
     char dir[PATH_CAP + 80];
@@ -1572,6 +1636,17 @@ static int in_packs_open(void) {
     return pack_open(&IP.idx, p, "XCXSIDX", IDX_REC);
 }
 
+typedef struct {
+    uint64_t data_end;
+} InCatch;
+
+static void in_seen(const uint8_t *r, void *ctx) {   // an index record another process wrote (IP.lock, both packs locked)
+    uint64_t off;
+    memcpy(&off, r + 32, 8);
+    uint32_t len = rd32(r + 40);
+    if (len && off >= PACK_HEAD && off + INR_HEAD + len <= ((InCatch *)ctx)->data_end) in_put(r, off, len);
+}
+
 // Stores the inputs of a translation unless they are stored already: a data record, then its index record.
 static void in_store(const uint8_t iid[32], int stage, const uint8_t *control, const uint8_t *code, const Req *r,
                      const GfxShaderAnswers *a) {
@@ -1590,13 +1665,21 @@ static void in_store(const uint8_t iid[32], int stage, const uint8_t *control, c
     memcpy(buf, head, 8), memcpy(buf + 8, iid, 32), memcpy(buf + 40, &check, 4);
     uint8_t x[IDX_REC];
     plat_mutex_lock(&IP.lock);
-    uint64_t at;
-    if (!in_find(iid) && in_packs_open() && pack_put(&IP.data, buf, INR_HEAD + n, &at)) {
-        uint32_t len = (uint32_t)n;
-        memcpy(x, iid, 32), memcpy(x + 32, &at, 8), memcpy(x + 40, &len, 4);
-        uint32_t c = fnv32(x, 44);
-        memcpy(x + 44, &c, 4);
-        if (pack_put(&IP.idx, x, sizeof x, NULL)) in_put(iid, at, len);
+    uint64_t iend, at;
+    if (!in_find(iid) && in_packs_open() && pack_lock(&IP.idx, &iend)) {
+        if (pack_lock(&IP.data, &at)) {
+            InCatch cc = {at};
+            pack_catch_up(&IP.idx, iend, in_seen, &cc);   // another process's inputs: not stored twice
+            if (!in_find(iid) && pack_write(&IP.data, buf, INR_HEAD + n, at)) {
+                uint32_t len = (uint32_t)n;
+                memcpy(x, iid, 32), memcpy(x + 32, &at, 8), memcpy(x + 40, &len, 4);
+                uint32_t c = fnv32(x, 44);
+                memcpy(x + 44, &c, 4);
+                if (pack_write(&IP.idx, x, sizeof x, iend)) IP.idx.seen = iend + sizeof x, in_put(iid, at, len);
+            }
+            pack_unlock(&IP.data);
+        }
+        pack_unlock(&IP.idx);
     }
     plat_mutex_unlock(&IP.lock);
     free(buf);
