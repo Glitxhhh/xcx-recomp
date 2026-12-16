@@ -786,15 +786,15 @@ static void hash_ids(Sha256 *s, const BdatId *ids, int n) {
     sha256_update(s, "|", 1);
 }
 
-// The "@setting:" values of a mod's settings page (runtime/mod_state.c, mod_setting_values; docs/mod-settings.md) are
-// inputs as its files are: another value is another merge, in both keys.
+// The "@setting:" values of a mod's settings page (runtime/mod_state.c, mod_state_setting_values;
+// docs/mod-settings.md) are inputs as its files are: another value is another merge, in both keys.
 static void hash_settings(Sha256 *s, const BdatSetting *v, int n) {
     for (int i = 0; i < n; i++) {
         int32_t x[3] = {v[i].value, v[i].lo, v[i].hi};
         sha256_update(s, v[i].name, strlen(v[i].name) + 1);
         sha256_update(s, x, sizeof x);
     }
-    sha256_update(s, "|", 1);
+    if (n) sha256_update(s, "|", 1);   // none: the key a mod without settings always had
 }
 
 // 1 when mod id has no mod.json: its added rows get a caveat (BdatInput.loose).
@@ -984,7 +984,7 @@ static int serve(const char *mount, const char *key, const BdatModFiles *mods, i
         ids[k] = mod_ids_of(mods[k].id, &nids[k]);   // the numbers each was given
         mod_ids_id_of(mods[k].id, own_ids[k]);
         // its "@setting:" values: only JSON tables can name them, so a whole copy alone keeps its keys
-        if (!raster && mods[k].njson) sets[k] = mod_setting_values(mods[k].id, &nsets[k]);
+        if (!raster && mods[k].njson) sets[k] = mod_state_setting_values(mods[k].id, &nsets[k]);
     }
     if (!(stored = game_stored(mount, key, &stored_n, why, sizeof why))) {
         // the game has no such file: a mod's whole copy is served as it is (it fits); tables alone have nothing to go on

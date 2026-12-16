@@ -362,8 +362,7 @@ static void write_status(const Judged *j, int n) {
     if (!text) return;
     size_t w = (size_t)snprintf(text, cap, "# Written by xcx.exe at each look at romfs-enabled.txt: mod, state, reason\n");
     for (int i = 0; i < n && w < cap; i++) {
-        const char *state = j[i].unmet == ROMFS_MOD_VERSION || j[i].unmet == ROMFS_MOD_UNFIT ||
-                                    j[i].unmet == ROMFS_MOD_VARIANTS ? "not applied"
+        const char *state = romfs_mods_not_applied(j[i].unmet) ? "not applied"
                           : j[i].unmet ? "left out" : j[i].later ? "checking" : "applied";
         char why[ROMFS_MOD_WHY + 120];
         if (mod_whole_reason(j[i].unmet, j[i].why, why, sizeof why))
@@ -426,17 +425,16 @@ static void rebuild(const char *list) {
             } else if (unmet) {
                 rt_log("romfs mods: %s left out: needs %s (unknown to this build, or off)", line, why);
             } else if (valid_id(line, n)) {
+                // the variants that hold at this start (docs/mod-settings.md, "Variants"), each a folder laid out as
+                // romfs/ is, walked before it: their files win over its, an earlier variant's over a later's. judge
+                // left the mod out when one can't be used, so -1 here is a mod.json changed since: left out too.
+                char vars[MOD_MANIFEST_VARIANTS + 1][MOD_VARIANT_PATH], vwhy[300];
+                int nv = mod_state_variants(line, vars, MOD_MANIFEST_VARIANTS, vwhy, sizeof vwhy);
                 int len = snprintf(w.host, sizeof w.host, "%s/%s/romfs", root, line);
-                if (len > 0 && (size_t)len < sizeof w.host && plat_fs_kind(w.host) == PLAT_FS_DIR) {
-                    // the variants that hold at this start (docs/mod-settings.md, "Variants"), each a folder laid out
-                    // as romfs/ is, walked before it: their files win over its, an earlier variant's over a later's.
-                    // judge left the mod out when one can't be used, so -1 here is only a mod.json changed since.
-                    char vars[MOD_MANIFEST_VARIANTS + 1][MOD_VARIANT_PATH], vwhy[300];
-                    int nv = mod_state_variants(line, vars, MOD_MANIFEST_VARIANTS, vwhy, sizeof vwhy);
-                    if (nv < 0) {
-                        rt_log("romfs mods: %s: its variants are not used: %s", line, vwhy);
-                        nv = 0;
-                    }
+                int base = len > 0 && (size_t)len < sizeof w.host && plat_fs_kind(w.host) == PLAT_FS_DIR;
+                if (nv < 0) {
+                    rt_log("romfs mods: %s not applied: a variant can't be used: %s", line, vwhy);
+                } else if (base || nv > 0) {   // romfs/ may be missing when every file is a variant's
                     snprintf(vars[nv], sizeof vars[nv], "romfs");
                     w.id = line;
                     for (int v = 0; v <= nv; v++) {
@@ -444,7 +442,7 @@ static void rebuild(const char *list) {
                         w.hlen = (size_t)len;
                         w.klen = 0;
                         w.key[0] = 0;
-                        if (v < nv && plat_fs_kind(w.host) != PLAT_FS_DIR) continue;   // judge says so
+                        if (v < nv ? !mod_state_variant_dir(root, line, vars[v]) : !base) continue;   // judge says so
                         if (v < nv) rt_log("romfs mods: %s: variant %s used", line, vars[v]);
                         plat_fs_list(w.host, walk_entry, &w);
                     }

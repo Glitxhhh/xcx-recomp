@@ -191,7 +191,7 @@ static const char *needs_of(const char *id,bool *red) {
     for(int i=0;i<n;++i)if(!strcmp(ids[i],id)){*red=reds[i];return line[i][0]?line[i]:nullptr;}
     char why[ROMFS_MOD_WHY];int unmet=romfs_mods_unmet(id,why,sizeof why);
     snprintf(ids[n],sizeof ids[n],"%s",id);
-    reds[n]=unmet==ROMFS_MOD_UNFIT||unmet==ROMFS_MOD_VERSION||unmet==ROMFS_MOD_VARIANTS;*red=reds[n];
+    reds[n]=romfs_mods_not_applied(unmet);*red=reds[n];
     if(unmet==2)snprintf(line[n],sizeof line[n],"%s",menu_text(UI_MODS_NEEDS_BAD));
     else if(unmet==ROMFS_MOD_UNFIT)snprintf(line[n],sizeof line[n],menu_text(UI_MODS_NOT_APPLIED),why);
     else if(unmet==ROMFS_MOD_VARIANTS)snprintf(line[n],sizeof line[n],menu_text(UI_MODS_VARIANTS_BAD),why);

@@ -1391,6 +1391,11 @@ int main(int argc, char **argv) {
         mod_data_pages_install();   // a mod's variants and "@setting:" table values read its settings page
         return mod_whole_check_all();
     }
-    if (!strcmp(mode, "--boot")) { cfg.boot = 1; rt_boot(); return 0; }
+    if (!strcmp(mode, "--boot")) {
+        cfg.boot = 1;
+        mod_data_pages_install();   // as a start: mod.json pages, which variants and "@setting:" cells read
+        rt_boot();
+        return 0;
+    }
     return usage(argv[0]);
 }

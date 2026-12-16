@@ -1235,6 +1235,17 @@ static int json_cell(const JNode *v, uint8_t ty, uint32_t table, const BdatInput
             wr32(d, (uint32_t)st->n);
             if (!put(st, e->label, n + 1)) return -1;
         }
+    } else if (is_setting(v)) {
+        // a setting of the mod's page: its value at this start (docs/mod-settings.md); before the text branch, so a text
+        // column refuses it too
+        const BdatSetting *e = setting_of(in, v, ty, why, cap);
+        if (!e) return 2;
+        if (ty == 8) {
+            float f = (float)e->value;
+            memcpy(d, &f, 4);
+        } else {
+            set_ival(d, ty, e->value);
+        }
     } else if (IS_STR(ty)) {
         good = v->type == J_STR && !memchr(v->s, 0, v->len);
         if (good) {
@@ -1243,15 +1254,6 @@ static int json_cell(const JNode *v, uint8_t ty, uint32_t table, const BdatInput
                 wr32(d, (uint32_t)st->n);
                 if (!put(st, v->s, v->len + 1)) return -1;
             }
-        }
-    } else if (is_setting(v)) {   // a setting of the mod's page: its value at this start (docs/mod-settings.md)
-        const BdatSetting *e = setting_of(in, v, ty, why, cap);
-        if (!e) return 2;
-        if (ty == 8) {
-            float f = (float)e->value;
-            memcpy(d, &f, 4);
-        } else {
-            set_ival(d, ty, e->value);
         }
     } else if (ty == 8) {
         double x = v->type != J_NUM ? 0 : v->isint == 1 ? (double)v->i : v->d;

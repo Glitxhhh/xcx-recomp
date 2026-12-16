@@ -77,7 +77,7 @@ typedef struct {
     const char *id;       // its mod.json's "id", which the keys of the rows it adds by name are made of (bdat_row_key);
                           // NULL or "": none
     const BdatSetting *settings;   // what "@setting:<name>" cells of its JSON tables may name (none: such a cell is
-    int nsettings;                 // left out with the reason)
+    int nsettings;                 // left out with the reason); bdat_merge_serve.c takes them from mod_state.c
 } BdatInput;
 
 // A name as the game's tables and bdat-toolset write it: "<8 hex digits>" is the hash itself, anything else its
@@ -259,9 +259,6 @@ typedef struct {
 // per set of inputs and kept in <profile>/bdat-merge/. When it can't be merged and no mod has a full copy, the game's
 // own copy is written there and served. 0 when nothing is served: the caller serves the top mod's full copy.
 int bdat_merge_serve(const char *mount, const char *key, const BdatModFiles *mods, int n, char *out, size_t cap);
-
-// bdat_merge_serve (and the check and the merge made ahead) give each mod its "@setting:" values (BdatInput.settings)
-// from runtime/mod_state.c's mod_setting_values.
 
 // The merge bdat_merge_serve would make from mods, made now for the next start (the list changed while the game runs;
 // runtime/romfs_mods.c, romfs_mods_premerge): kept in the same place, so that start uses it without merging, and the

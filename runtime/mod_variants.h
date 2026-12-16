@@ -16,6 +16,9 @@ void mod_state_page_source(ModPageSource page);
 // one can't be used ("variants" unreadable; a when naming no field or option of the page, an integer field or one that
 // applies live; no page, or a refused one), the reason in why. The mod is then left out (runtime/mod_whole.c).
 int mod_state_variants(const char *folder, char (*romfs)[MOD_VARIANT_PATH], int cap, char *why, size_t wcap);
+// 1 when <dir>/<folder>/<romfs>, a variant's folder, is a folder of the mod's: each of its parts a real folder, none a
+// link (a link out of the mods folder is refused, as romfs/ itself is).
+int mod_state_variant_dir(const char *dir, const char *folder, const char *romfs);
 // The "@setting:" values of the mod's next-start fields for its data tables' number cells (BdatSetting, for
 // runtime/bdat_merge_serve.c): a malloc'd block (free it whole), NULL with *n 0 when it has none.
-BdatSetting *mod_setting_values(const char *folder, int *n);
+BdatSetting *mod_state_setting_values(const char *folder, int *n);

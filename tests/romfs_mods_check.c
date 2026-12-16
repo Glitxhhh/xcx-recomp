@@ -126,12 +126,12 @@ int mod_ids_set_of(uint32_t number, char *folder, size_t fcap, char *name, size_
     return 1;
 }
 void mod_ids_sets_start(void) {}
-// Variants (runtime/mod_state.c's mod_state_variants) stand in: mod va's picked ones, "<folder>[,<folder>...]" in
-// mod.json's order; "!" one can't be used (judge left the mod out, so here only a mod.json changed since).
+// Variants (runtime/mod_state.c's mod_state_variants) stand in: mods va's and vb's picked ones,
+// "<folder>[,<folder>...]" in mod.json's order; "!" one can't be used (judge left the mod out, so here only a mod.json changed since).
 static const char *picked;
 int mod_state_variants(const char *folder, char (*romfs)[MOD_VARIANT_PATH], int cap, char *why, size_t wcap) {
     if (why && wcap) why[0] = 0;
-    if (strcmp(folder, "va") || !picked) return 0;
+    if ((strcmp(folder, "va") && strcmp(folder, "vb")) || !picked) return 0;
     if (!strcmp(picked, "!")) {
         snprintf(why, wcap, "variant variants/hard: its settings page has no field level");
         return -1;
@@ -144,6 +144,11 @@ int mod_state_variants(const char *folder, char (*romfs)[MOD_VARIANT_PATH], int 
         p += len + (e != NULL);
     }
     return n;
+}
+int mod_state_variant_dir(const char *dir, const char *folder, const char *romfs) {
+    char path[1400];
+    snprintf(path, sizeof path, "%s/%s/%s", dir, folder, romfs);
+    return plat_fs_kind(path) == PLAT_FS_DIR;
 }
 // No row waits for where its table ends here (runtime/mod_ids.c, mod_ids_rows_waiting): nothing is settled.
 int mod_ids_rows_waiting(const char *mod, uint32_t *tables, int cap) {
@@ -704,13 +709,31 @@ int main(void) {
     verify(romfs_mod_file("rom:/f/v.bin", out, sizeof out) && ends(out, "/va/variants/easy/f/v.bin") &&
                romfs_mod_file("rom:/f/hard_only.bin", out, sizeof out),
            "two picked: the earlier one's file wins, the later one's own are served");
+    put("va/variants/extra/f/extra_only.bin", "extra");
+    picked = "variants/easy,variants/hard,variants/extra";
+    romfs_mods_reload();
+    game_reads();
+    verify(romfs_mod_file("rom:/f/v.bin", out, sizeof out) && ends(out, "/va/variants/easy/f/v.bin") &&
+               romfs_mod_file("rom:/f/hard_only.bin", out, sizeof out) &&
+               romfs_mod_file("rom:/f/extra_only.bin", out, sizeof out) &&
+               ends(out, "/va/variants/extra/f/extra_only.bin"),
+           "three picked: each one's own files served, the first one's wins");
     picked = "!";
     logged[0] = 0;
     romfs_mods_reload();
     game_reads();
-    verify(romfs_mod_file("rom:/f/v.bin", out, sizeof out) && ends(out, "/va/romfs/f/v.bin") &&
-               strstr(logged, "va: its variants are not used: variant variants/hard") != NULL,
-           "variants that can't be read since judge: romfs/ alone, said in the log");
+    verify(!romfs_mod_file("rom:/f/v.bin", out, sizeof out) &&
+               !romfs_mod_file("rom:/f/base_only.bin", out, sizeof out) &&
+               strstr(logged, "va not applied: a variant can't be used: variant variants/hard") != NULL,
+           "variants that can't be read since judge: the mod left out, said in the log");
+    // a mod whose files are all a variant's: no romfs/ folder
+    put("vb/variants/only/f/vb_only.bin", "only");
+    put("romfs-enabled.txt", "vb\n");
+    picked = "variants/only";
+    romfs_mods_reload();
+    game_reads();
+    verify(romfs_mod_file("rom:/f/vb_only.bin", out, sizeof out) && ends(out, "/vb/variants/only/f/vb_only.bin"),
+           "a mod without romfs/: its picked variant is served");
     picked = NULL;
 
     if (!failures) printf("ok %d\n", checks);

@@ -55,9 +55,10 @@ mod's `requires` and its numbers (`mod_strict.c`):
 - A file that can't be looked at for a reason of the game's (out of memory, the game's copy can't be read) lets the
   mod in, with a line in the log; the merge at the file's open then says what it does.
 - A mod with variants ([mod-settings.md](mod-settings.md), "Variants") is checked once with `romfs/` alone and once with
-  each variant over it, whether its setting picks it now or not: a choice on the mod's page never makes it refuse.
-  Two variants that hold at once are not checked together. `@setting:` table values are checked over every value
-  their field can hold.
+  each variant over it, whether its setting picks it now or not, so picking any one of them later can't make it refuse.
+  When two or more hold at this start, they are also checked together over `romfs/`; a clash between them refuses
+  the mod and the reason names them ("with variants variants/a and variants/b"). `@setting:` table values are checked
+  over every value their field can hold.
 - The answer is kept while the mod's files (names, sizes, dates), its `mod.json` and its own numbers stay the same, so
   turning another mod on or off doesn't look at this one again.
 
@@ -71,7 +72,7 @@ mod's `requires` and its numbers (`mod_strict.c`):
   not all of it fits this game, so none of it is used." followed by the first file and why (and how many more), or
   "On, not applied: made for game version 1.0.1; this game is 2.0.0".
 - **A start notice**: a line in the top left corner once the title screen or the world is up ("Mod Classic: Ending was
-  not applied: it doesn't fit this game. See Mods in the F1 menu."), for 20 seconds or until the F1 menu opens. It
+  not applied. Its row in Mods in the F1 menu says why."), for 20 seconds or until the F1 menu opens. It
   shows once per build and set of such mods (`mods/mod-notice.txt`, reset when every mod fits again), so the player
   sees it after the update that caused it, not at every start.
 - **The log**: `romfs mods: <id> not applied: <reason>`, and `mods: <id> is all or nothing: ...` with how many files

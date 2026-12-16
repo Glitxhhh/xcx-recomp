@@ -60,6 +60,11 @@ int romfs_mods_numbered(char (*ids)[65], int cap);
 static inline int romfs_mods_unmet_of(int whole) {
     return whole == 1 ? ROMFS_MOD_VERSION : whole == 2 ? ROMFS_MOD_UNFIT : whole == 3 ? ROMFS_MOD_VARIANTS : 0;
 }
+// 1 for a mod that is on and "not applied" (red in the Mods tab, in the start notice): another game version, all or
+// nothing and not all of it fits, or variants that can't be used. Other unmet answers are "left out".
+static inline int romfs_mods_not_applied(int unmet) {
+    return unmet == ROMFS_MOD_VERSION || unmet == ROMFS_MOD_UNFIT || unmet == ROMFS_MOD_VARIANTS;
+}
 #define ROMFS_MOD_WHY 600   // room for the longest why
 int romfs_mods_unmet(const char *id, char *why, size_t cap);
 uint32_t romfs_mods_generation(void);

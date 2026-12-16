@@ -684,6 +684,7 @@ class BdatMerge(unittest.TestCase):
             '"Count": "@setting:gone"': 'it names "@setting:gone", which is no field (or option) of its mod\'s settings '
                                         'page that applies at the next start',
             '"Id": "@setting:timer=wiiu"': '"@setting:timer=wiiu" stands in a column of text or hashes',
+            '"<55555555>": "@setting:level"': '"@setting:level" stands in a column of text or hashes',   # a text column
         }
         for cell, why in cases.items():
             patch = '{"patch": true, "rows": [{"$id": 2, %s}]}' % cell

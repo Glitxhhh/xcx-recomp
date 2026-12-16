@@ -29,15 +29,17 @@ int mod_whole_refused(const char *folder, char *why, size_t cap, int *later, int
 const char *mod_whole_game_version(void);
 
 // For the start notice (runtime/ui/menu.cpp): once the game is at its title screen or in the world, the enabled mods
-// left out for not fitting this game (ROMFS_MOD_UNFIT, ROMFS_MOD_VERSION): how many, and the first's folder in first.
+// on but not applied (romfs_mods_not_applied: another game version, files that don't fit, variants that can't be
+// used): how many, and the first's folder in first.
 // The answer is 0 when there are none, or when the notice was already shown for this build and this set of mods
 // (mods/mod-notice.txt, written here on the first answer that is not 0, and reset when none is left out): a player
 // sees it after the game update that made a mod stop fitting, not at every start. -1 while it can't be told yet
 // (before the title screen).
 int mod_whole_notice(char *first, size_t cap);
 
-// The reason a mod left out with unmet (ROMFS_MOD_VERSION, ROMFS_MOD_UNFIT) and why (as romfs_mods_unmet gives them)
-// is not applied, in the words of the log, mods/mod-status.txt and --check-mods; 0 for another unmet (out untouched).
+// The reason a mod left out with unmet (ROMFS_MOD_VERSION, ROMFS_MOD_UNFIT, ROMFS_MOD_VARIANTS) and why (as
+// romfs_mods_unmet gives them) is not applied, in the words of the log, mods/mod-status.txt and --check-mods; 0 for
+// another unmet (out untouched).
 int mod_whole_reason(int unmet, const char *why, char *out, size_t cap);
 
 // xcx.exe --check-mods: as a start does with the mods (the built-in mods put in place, numbers handed out and kept in

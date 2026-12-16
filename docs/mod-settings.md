@@ -143,7 +143,8 @@ name a field of the mod's own page, as an option does:
 - A cell the merge can't use (no such field, a live one, a value that doesn't fit) is left out as any change that
   doesn't fit, with the reason in the merge's report; an all-or-nothing mod is then refused.
 - The value is part of what the merge is made from: a start with another value makes the table again. A merge
-  made ahead in the Mods tab uses the values this run started with.
+  made ahead in the Mods tab uses the values this run started with, so after a `next-start` field changes, the next
+  start merges that mod's tables again.
 
 ### Variants
 
@@ -159,20 +160,31 @@ holds:
 
 - `when`: `"<field>=<option>"` for an enum, `"<field>=true"` or `"=false"` for a bool, naming a `next-start` field of
   the mod's page. An integer field can't pick a variant.
-- `romfs`: a folder in the mod's folder (by convention `variants/<name>`): lower case letters, digits, `.`, `_` and
-  `-`, at most 4 parts and 99 bytes, and not inside `romfs/`.
+- `romfs`: a folder in the mod's `variants/` folder, `variants/<name>` (up to 3 parts below `variants/`, 99 bytes in
+  all): lower case letters, digits, `.`, `_` and `-`, each part starting with a letter or digit and not ending in `.`,
+  and no Windows device name (`con`, `aux`, `nul`, `prn`, `com1`, `lpt1` ...). Each part must be a real folder, not a
+  link. XCX Setup and the Mods tab's library install `variants/` beside `romfs/`; with a Setup from before variants,
+  copy the folder into the mod's folder by hand.
 - While the setting holds at the start, the variant's files are served in place of `romfs/`'s files of the same path,
   and its other files are added. A JSON table of the variant stands in for `romfs/`'s table of the same name; `romfs/`'s
   other tables of that file are merged with it as usual. Two variants that hold at once: the earlier one's file wins.
 - Up to 8 variants; keys other than `when` and `romfs` are refused, except `x-` ones (the author's notes).
+- A mod whose every file is a variant's may leave out `romfs/`.
+- A variant's files follow the same rules as `romfs/`'s: what a mod adds goes by name alone (`docs/mod-ids.md`),
+  whether the variant is picked now or not.
 - The log says which variants a start uses ("romfs mods: <mod>: variant <folder> used").
+
+A mod with variants or `@setting:` cells should require the capability `setting-variants` (`"requires":
+["setting-variants"]`): a build from before them would ignore `variants` and serve `romfs/` alone, and leave such
+cells out.
 
 A variant that can't be used leaves the whole mod out, all or nothing or not, with the reason in red under its row,
 in `mods/mod-status.txt` and in the start notice: `variants` that is not a list of such objects, a `when` naming a
 field the page doesn't have (or a live or integer one, or an option it doesn't have), a page that is refused, or a
 folder the mod doesn't have. A mod that uses the wrong files for a setting would be worse than one that waits for a
-fix. An all-or-nothing mod is checked with each of its variants over `romfs/`, picked or not
-(`docs/mod-all-or-nothing.md`), so changing a setting never makes it refuse.
+fix. An all-or-nothing mod is checked with each of its variants over `romfs/`, picked or not, and with the ones this
+start picks together (`docs/mod-all-or-nothing.md`): a choice on the page can make it refuse only when two variants it
+picks at once clash, and the reason names them.
 
 ### A Lua mod with a mod.json page
 
@@ -197,9 +209,11 @@ Lua mod that runs (16 at most) may have one. Per page: 8 fields, 4 sections, 8 o
 |---|---|
 | `runtime/mod_page.c` | the validator for both sources (`mod_page_read`), the reader of `mod.json`'s page (`mod_page_from_json`), and the page texts by mod (`mod_ui_text`) |
 | `runtime/mod_data_pages.c` | game-file mods' pages: read on first use, read again when the Mods tab shows the mod and its `mod.json` changed; `mod_data_page_value` gives `@setting:` options and Lua's `host.settings.get` their values |
-| `runtime/mod_state.c` | `variants` in `mod.json` (`read_variants`), whether a variant holds at this start (`mod_state_variants`, declared in `runtime/mod_variants.h`), the `@setting:` values for data tables (`mod_setting_values`) |
+| `runtime/mod_state.c` | `variants` in `mod.json` (`read_variants`), whether a variant holds at this start (`mod_state_variants`, declared in `runtime/mod_variants.h`), the `@setting:` values for data tables (`mod_state_setting_values`) |
 | `runtime/romfs_mods.c` | the variants that hold walked before `romfs/` in the map of the mods' files (`rebuild`) |
 | `runtime/bdat_merge.c` | `@setting:` in a number cell (`setting_of`); `runtime/bdat_merge_serve.c` puts the values in the merge's keys |
-| `runtime/mod_whole.c` | a variant that can't be used (`MOD_WHOLE_VARIANTS`), and an all-or-nothing mod's files checked with each variant |
+| `runtime/mod_whole.c` | a variant that can't be used (`MOD_WHOLE_VARIANTS`), and an all-or-nothing mod's files checked with each variant and with the ones a start picks together |
+| `runtime/romfs_mods.c` | the variants a start picks, walked before `romfs/` (`rebuild`) |
+| `runtime/mod_strict.c` | names only, for `romfs/` and every variant (`mod_strict_refused`) |
 | `runtime/mod_runtime.c` | Lua's `host.settings.register`: version 1 as before, version 2 through `mod_page_read` |
 | `runtime/ui/mods_page.cpp` | `settings_rows`, the one drawing of a page for both |

@@ -306,6 +306,25 @@ class ModWhole(unittest.TestCase):
         self.assertNotIn('more file', why)
         self.assertNotIn('with variant', why)
 
+    TOGETHER = {'id': 'm', 'all_or_nothing': True, 'settings': {'version': 2, 'id': 'options', 'title': 'Options', 'fields': [
+        {'id': 'a', 'type': 'bool', 'default': True, 'label': 'A', 'applies': 'next-start'},
+        {'id': 'b', 'type': 'bool', 'default': True, 'label': 'B', 'applies': 'next-start'},
+        {'id': 'c', 'type': 'bool', 'default': True, 'label': 'C', 'applies': 'next-start'}]}}
+
+    def test_the_variants_picked_together_are_looked_at_together(self):
+        """each fits over romfs/ alone; picked at once their tables clash, so the mod is refused, naming both"""
+        files = {'variants/a/bdat/common/a.json': '{"patch": true, "rows": [{"Id": "clash"}]}',
+                 'variants/b/bdat/common/b.json': '{"patch": true, "rows": [{"Id": "clash"}]}',
+                 'variants/c/chr/c.bin': b'c'}
+        variants = [{'when': 'a=true', 'romfs': 'variants/a'}, {'when': 'b=true', 'romfs': 'variants/b'},
+                    {'when': 'c=true', 'romfs': 'variants/c'}]
+        v, _, why = self.judge(files, dict(self.TOGETHER, variants=variants))
+        self.assertEqual((v, why), (2, 'romfs/bdat/common/: two of its tables add the same row (with variants '
+                                       'variants/a and variants/b and variants/c)'))
+        variants[1]['when'] = 'b=false'   # not picked now: each alone fits
+        v, _, why = self.judge(files, dict(self.TOGETHER, variants=variants))
+        self.assertEqual((v, why), (0, ''), self.out)
+
     def test_a_variant_patch_that_doesnt_fit(self):
         files = {'chr/thing.bin.xpatch': file_patch.make(GAME_FILE, GAME_FILE + b'more'),
                  'variants/wiiu/chr/thing.bin.xpatch': file_patch.make(OTHER_COPY, b'x')}
@@ -343,9 +362,13 @@ class ModWhole(unittest.TestCase):
         cases = [
             ('"variants/v"', "its mod.json's variants: it is not a list"),
             ('[{"when": "timer", "romfs": "variants/v"}]', 'variant 1\'s when "timer" is not "<field>=<option>"'),
-            ('[{"when": "timer=wiiu", "romfs": "../other"}]', 'variant 1\'s romfs "../other" is not a folder of the '
-             'mod outside romfs/ (lower case, at most 4 parts)'),
+            ('[{"when": "timer=wiiu", "romfs": "../other"}]', 'variant 1\'s romfs "../other" is not a folder '
+             'variants/<name> (lower case, at most 4 parts)'),
             ('[{"when": "timer=wiiu", "romfs": "romfs/v"}]', None),
+            ('[{"when": "timer=wiiu", "romfs": "other/v"}]', None),   # installers keep variants/ alone (MOD_ROOT)
+            ('[{"when": "timer=wiiu", "romfs": "variants"}]', None),
+            ('[{"when": "timer=wiiu", "romfs": "variants/aux"}]', None),   # a Windows device name
+            ('[{"when": "timer=wiiu", "romfs": "variants/com1.x"}]', None),
             ('[{"when": "timer=wiiu", "romfs": "Variants/V"}]', None),
             ('[{"when": "timer=wiiu", "romfs": "variants/v/"}]', None),
             ('[{"when": "timer=wiiu"}]', 'variant 1 needs both when and romfs'),
@@ -361,10 +384,35 @@ class ModWhole(unittest.TestCase):
                 want = "its mod.json's variants: " + want
             if want:
                 self.assertEqual(why, want, text)
+        eight = ', '.join('{"when": "timer=wiiu", "romfs": "variants/v%d"}' % i for i in range(8))
+        manifest = '{"id": "m", "settings": %s, "variants": [%s]}' % (json.dumps(self.PAGE), eight)
+        files = {'variants/v%d/chr/x%d.bin' % (i, i): b'x' for i in range(8)}
+        self.assertEqual(self.judge(files, manifest, mode='versions'), (0, False, ''), 'eight variants are taken')
         ok = '[{"when": "timer=wiiu", "romfs": "variants/v", "x-note": "harder"}]'
         manifest = '{"id": "m", "settings": %s, "variants": %s}' % (json.dumps(self.PAGE), ok)
         self.assertEqual(self.judge({'variants/v/chr/x.bin': b'x'}, manifest, mode='versions'), (0, False, ''),
                          'x- keys are the author\'s own')
+
+    def test_the_setting_values_a_table_merge_gets(self):
+        """runtime/mod_state.c, mod_state_setting_values: the next-start fields as they started, each with every value it
+        can hold; a live field gives none (docs/mod-settings.md, "Table values from a setting")"""
+        page = json.loads(json.dumps(self.PAGE))
+        page['fields'][3].update({'default': 3, 'min': -2, 'max': 9})
+        name = self.mod({}, {'id': 'm', 'settings': page})
+        got = [x for x in self.run_check('settings', name) if x.startswith('setting')]
+        self.assertEqual(got, ['setting timer 0 0 1', 'setting timer=de 1 0 1', 'setting timer=wiiu 0 0 1',
+                               'setting scene 0 0 1', 'setting scene=true 0 0 1', 'setting scene=false 1 0 1',
+                               'setting level 3 -2 9', 'settings 7'])
+        name = self.mod({}, {'id': 'm'})
+        self.assertEqual(self.run_check('settings', name)[-1], 'settings 0', 'no page')
+        page['fields'][0]['type'] = 'colour'   # a page version 2 refuses
+        name = self.mod({}, {'id': 'm', 'settings': page})
+        self.assertEqual(self.run_check('settings', name)[-1], 'settings 0', 'a refused page')
+        v, _, why = self.judge({'variants/v/chr/x.bin': b'x'},
+                               dict(self.variant_mod([{'when': 'timer=wiiu', 'romfs': 'variants/v'}], False),
+                                    settings=page), mode='versions')
+        self.assertEqual(v, 3)
+        self.assertTrue(why.startswith('variant variants/v: when "timer=wiiu": its settings page is refused ('), why)
 
     def test_check_mods_lists_a_mod_with_variants(self):
         self.mod({'variants/v/chr/x.bin': b'x'}, self.variant_mod([{'when': 'timer=wiiu', 'romfs': 'variants/v'}], False))

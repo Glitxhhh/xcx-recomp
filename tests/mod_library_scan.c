@@ -113,6 +113,10 @@ int mod_state_variants(const char *folder, char (*romfs)[MOD_VARIANT_PATH], int 
     if (why && wcap) why[0] = 0;
     return 0;
 }
+int mod_state_variant_dir(const char *dir, const char *folder, const char *romfs) {
+    (void)dir, (void)folder, (void)romfs;
+    return 0;
+}
 int bdat_merge_prepare(const char *mount, const char *key, const BdatModFiles *mods, int n) {
     (void)mount; (void)key; (void)mods; (void)n;
     return 0;

@@ -600,10 +600,11 @@ static void read_options(J *j, ModManifest *m, const char *folder) {
     }
 }
 
-// A variant's folder: a path inside the mod's folder, its parts lower case letters, digits, '.', '_', '-' (no part "." or
-// "..", none ending in '.', which Windows drops), at most 4 parts, and not in romfs/, which is the base it goes on.
+// A variant's folder: "variants/" and 1 to 3 more parts, lower case letters, digits, '.', '_', '-', each starting with
+// a letter or digit and not ending in '.' (Windows drops it), none a Windows device name (con, aux, com1 ...: Windows
+// opens the device instead). Installers keep variants/ beside romfs/ (MOD_ROOT, runtime/mod_zip.h).
 static int variant_path_ok(const char *s, int n) {
-    if (n <= 0 || n >= MOD_VARIANT_PATH || (n >= 5 && !memcmp(s, "romfs", 5) && (n == 5 || s[5] == '/'))) return 0;
+    if (n <= 9 || n >= MOD_VARIANT_PATH || memcmp(s, "variants/", 9)) return 0;
     int parts = 0;
     for (int i = 0; i < n;) {
         int e = i;
@@ -611,6 +612,12 @@ static int variant_path_ok(const char *s, int n) {
         if (e == i || s[e - 1] == '.' || !((s[i] >= 'a' && s[i] <= 'z') || (s[i] >= '0' && s[i] <= '9'))) return 0;
         for (int k = i; k < e; k++)
             if (!((s[k] >= 'a' && s[k] <= 'z') || (s[k] >= '0' && s[k] <= '9') || strchr("._-", s[k]))) return 0;
+        int stem = 0;
+        while (i + stem < e && s[i + stem] != '.') stem++;
+        if ((stem == 3 && (!memcmp(s + i, "con", 3) || !memcmp(s + i, "prn", 3) || !memcmp(s + i, "aux", 3) ||
+                           !memcmp(s + i, "nul", 3))) ||
+            (stem == 4 && (!memcmp(s + i, "com", 3) || !memcmp(s + i, "lpt", 3)) && s[i + 3] >= '1' && s[i + 3] <= '9'))
+            return 0;
         if (++parts > 4) return 0;
         i = e + 1;
         if (e < n && i == n) return 0;   // a trailing '/'
@@ -643,7 +650,7 @@ static void read_variants(J *j, ModManifest *m) {
                 if ((jeq(k, kn, "when") || jeq(k, kn, "romfs")) && jstr(j, &s, &n)) {
                     if (jeq(k, kn, "romfs") && variant_path_ok(s, n)) jcopy(v.romfs, sizeof v.romfs, s, n);
                     else if (jeq(k, kn, "romfs")) snprintf(bad, sizeof bad, "variant %d's romfs \"%.*s\" is not a folder "
-                                                          "of the mod outside romfs/ (lower case, at most 4 parts)",
+                                                          "variants/<name> (lower case, at most 4 parts)",
                                                           m->nvariants + 1, n > 60 ? 60 : n, s);
                     else {
                         int eq = 0;
@@ -2409,6 +2416,7 @@ void mod_capabilities_builtin(void) {
     mod_capability_set("row-keys", 1);   // the keys of added rows made of names (docs/mod-ids.md, "Row keys")
     mod_capability_set("flag-answers", 1);   // flags the runtime answers, and options (docs/mod-flag-answers.md)
     mod_capability_set("settings-pages", 1);   // settings pages in mod.json, "@setting:" options (docs/mod-settings.md)
+    mod_capability_set("setting-variants", 1);   // variants and "@setting:" table values (docs/mod-settings.md)
 }
 
 void mod_capability_set(const char *name, int on) {
@@ -2583,7 +2591,8 @@ void mod_state_page_source(ModPageSource page) { page_source = page; }
 // The mod's page into *v (malloc'd; NULL with the reason in why when it has none, or it is refused).
 static ModView *page_of(const char *folder, char *why, size_t cap) {
     ModView *v = malloc(sizeof *v);
-    int r = v && page_source ? page_source(folder, v) : 0;
+    if (!v) rt_fatal("mod state: out of memory");   // not "no page": that would leave a mod with variants out
+    int r = page_source ? page_source(folder, v) : 0;
     if (r == 1) return v;
     if (why && cap) {
         if (r < 0) snprintf(why, cap, "its settings page is refused (%s)", v->diagnostic);
@@ -2639,7 +2648,9 @@ int mod_state_variants(const char *folder, char (*romfs)[MOD_VARIANT_PATH], int 
         if (why && wcap) snprintf(why, wcap, "its mod.json's variants: %s", m.variants_bad);
         n = -1;
     }
-    ModView *v = n >= 0 && m.nvariants ? page_of(folder, page_why, sizeof page_why) : NULL;   // once for them all
+    // once for them all. A mod.json caught while it is written reads as a refused page: the mod is left out for this
+    // look, and the next look (runtime/romfs_mods.c, at each change of the file) reads it again.
+    ModView *v = n >= 0 && m.nvariants ? page_of(folder, page_why, sizeof page_why) : NULL;
     for (int i = 0; n >= 0 && i < m.nvariants; i++) {
         int r = variant_holds(v, page_why, m.variants[i].when, line, sizeof line);
         if (r < 0) {
@@ -2654,7 +2665,22 @@ int mod_state_variants(const char *folder, char (*romfs)[MOD_VARIANT_PATH], int 
     return n;
 }
 
-BdatSetting *mod_setting_values(const char *folder, int *n) {
+int mod_state_variant_dir(const char *dir, const char *folder, const char *romfs) {
+    char path[1400];
+    int len = snprintf(path, sizeof path, "%s/%s/%s", dir, folder, romfs);
+    if (len <= 0 || (size_t)len >= sizeof path) return 0;
+    for (int i = len - (int)strlen(romfs); i <= len; i++) {
+        if (i < len && path[i] != '/') continue;
+        char c = path[i];
+        path[i] = 0;
+        int kind = plat_fs_kind(path);
+        path[i] = c;
+        if (kind != PLAT_FS_DIR) return 0;
+    }
+    return 1;
+}
+
+BdatSetting *mod_state_setting_values(const char *folder, int *n) {
     *n = 0;
     ModView *v = page_of(folder, NULL, 0);
     if (!v) return NULL;
@@ -2665,6 +2691,7 @@ BdatSetting *mod_setting_values(const char *folder, int *n) {
     }
     enum { NAME = 132 };   // "<field>=<option>", 64 bytes each
     BdatSetting *out = count ? malloc((size_t)count * (sizeof *out + NAME)) : NULL;
+    if (count && !out) rt_fatal("mod state: out of memory");   // not "no field": that would leave cells out
     char *names = out ? (char *)(out + count) : NULL;
     for (int i = 0; out && i < v->field_count; i++) {
         const ModField *f = &v->fields[i];
