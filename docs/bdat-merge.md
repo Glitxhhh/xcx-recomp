@@ -154,7 +154,7 @@ A mod that ships none of the game's data writes only the rows it adds or changes
   "patch": true,
   "rows": [
     { "$id": 12, "Price": 500 },
-    { "<8C7DD24D>": "my_mod_line1", "<554EE944>": 1, "<DBAF43F0>": "A line of our own." }
+    { "<8C7DD24D>": "my-mod/line1", "<554EE944>": 1, "<DBAF43F0>": "A line of our own." }
   ]
 }
 ```
