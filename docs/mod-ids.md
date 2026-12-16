@@ -67,8 +67,9 @@ of numbers", below), and its cells say `"@kind:name"`.
 In a JSON table ([bdat-merge.md](bdat-merge.md), "Tables as JSON", a table of only some rows included), an integer
 cell may hold **`"@kind:name"`** instead of a number (`"@region:reef"`, `"@flag:discovered/reef"`,
 `"@reward:reef/5"`, `"@row:name/reef"`, `"@site:relay"`, `"@set:shoal"`): the number that name was
-given. A JSON table may also say which table it is with a **`"table"`** key, the name in which may end in a name of
-the same kind: `"table": "SEG_TerminalZone@region:reef"` is the table `SEG_TerminalZone26` when `reef` was
+given. `"@setting:<field>[=<option>]"` is the number of the flag the `mod.json` declares with that text as its
+`answer` ([mod-settings.md](mod-settings.md), "Conditions that follow a setting"). A JSON table may also say which
+table it is with a **`"table"`** key, the name in which may end in a name of the same kind: `"table": "SEG_TerminalZone@region:reef"` is the table `SEG_TerminalZone26` when `reef` was
 given 26. A table named that way that the game doesn't have is a new table of the mod ([bdat-merge.md](bdat-merge.md),
 "New tables"). A name neither the mod's `mod.json` nor a row of its own tables (below) has leaves that table out,
 with a line.

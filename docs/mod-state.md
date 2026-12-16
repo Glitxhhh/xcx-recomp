@@ -144,8 +144,9 @@ may lack, or has switched off. Such a mod says so in its `mod.json`:
 - **Capabilities** are names the runtime's own code registers, on or off (`mod_capability_set` in
   `runtime/mod_state.h`); a name follows the mod id rule, and a build has at most 32. Which ones a build has, and when
   each is on, is up to the code that registers it, at boot before the game opens its first file (`runtime/boot.c` is
-  the place). The mod loader keeps no list of its own. This build registers two, always on: `row-keys`
-  ([mod-ids.md](mod-ids.md), "Row keys") and `flag-answers` ([mod-flag-answers.md](mod-flag-answers.md)).
+  the place). The mod loader keeps no list of its own. This build registers these, always on: `row-keys`
+  ([mod-ids.md](mod-ids.md), "Row keys"), `flag-answers` ([mod-flag-answers.md](mod-flag-answers.md)),
+  `settings-pages` and `setting-flags` ([mod-settings.md](mod-settings.md)).
   Capabilities are not other mods: `requires` here names no mod (unlike `requires=` in a Lua mod's `mod.ini`, which
   lists the mods it needs), and a mod id written there is a capability no build has, so the mod is never loaded.
 - **A mod whose requirement is unknown to this build, or off, is left out as if it were turned off.** Each time
