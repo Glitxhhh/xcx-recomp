@@ -18,16 +18,15 @@ mod's own.
 | `23786F1B` (`bdat/<language>/common_ms.bdat`), the enemy name table, by hash | name | from 1; the game's are 1 to 3084 |
 | `BTL_EnBook` (`bdat/common.bdat`) | Enemy Index entry | from 1; the game's are 1 to 1451 |
 
-Ids are those of the 2.0.0 update's data. A mod never writes the ids of the rows it adds. Each added row has a key of
-its own (a name, hashed); start it with the mod's id and a slash (`ashen-shoal/evello`), so two mods never add rows with
-the same key (of two such rows the higher mod's is kept, [bdat-merge.md](bdat-merge.md)).
+Ids are those of the 2.0.0 update's data. A mod never writes the ids of the rows it adds, nor their keys (the first
+column, `ID` or `8C7DD24D`): the recomp makes both from the row's `"$name"` ([mod-ids.md](mod-ids.md), "Row keys"). When
+the cells of a game row are copied, its key is left out.
 
 **`CHR_EnList`**: an added row's cells start at 0, so a mod gives it every cell. The simple way is to copy the cells
 of a game enemy it should look, move and fight like (from the player's own data, with a tool such as bdat-toolset),
 one that has an Enemy Index entry of its own (a `BookID` other than 0; most of the game's rows have 0), and change
 these:
 
-- `ID`: the row's key.
 - `Name`: the row of the enemy name table.
 - `ZoneID`: the region it belongs to. Its Enemy Index entry shows that region's name as "Region Found", and the
   region's checkbox in the filter lists it ([regions.md](regions.md)). For a mod region, `@region:<name>`.
@@ -48,7 +47,6 @@ same `"$name"` in each. A language folder the mod leaves out gets the English ro
 
 **`BTL_EnBook`**: copy the entry of the game enemy the row was copied from (its `BookID`) and change:
 
-- `ID`: the row's key.
 - `6AD989F7`: the enemy row the entry stands for: its name, region, level range and time come from that row.
 - `BEF6C870`: a second enemy row of the entry (in 1434 of the game's 1451 entries the same as `6AD989F7`); give it the
   same row.
@@ -83,8 +81,8 @@ point at it say `@row:<name>`:
 {
   "patch": true,
   "rows": [
-    { "$name": "enemy/evello", "ID": "ashen-shoal/evello", "Name": "@row:enemy-name/evello",
-      "ZoneID": "@region:shoal", "BookID": "@row:book/evello", "LvMin": 11, "LvMax": 20 }
+    { "$name": "enemy/evello", "Name": "@row:enemy-name/evello", "ZoneID": "@region:shoal",
+      "BookID": "@row:book/evello", "LvMin": 11, "LvMax": 20 }
   ]
 }
 ```
@@ -96,8 +94,7 @@ point at it say `@row:<name>`:
 {
   "patch": true,
   "rows": [
-    { "$name": "enemy-name/evello", "<8C7DD24D>": "ashen-shoal/name/evello", "<554EE944>": 19,
-      "<DBAF43F0>": "Cinder Evello" }
+    { "$name": "enemy-name/evello", "<554EE944>": 19, "<DBAF43F0>": "Cinder Evello" }
   ]
 }
 ```
@@ -108,8 +105,7 @@ point at it say `@row:<name>`:
 {
   "patch": true,
   "rows": [
-    { "$name": "book/evello", "ID": "ashen-shoal/book/evello", "<6AD989F7>": "@row:enemy/evello",
-      "<BEF6C870>": "@row:enemy/evello" }
+    { "$name": "book/evello", "<6AD989F7>": "@row:enemy/evello", "<BEF6C870>": "@row:enemy/evello" }
   ]
 }
 ```
