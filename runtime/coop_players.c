@@ -353,8 +353,8 @@ int rt_coop_player_read(Cpu *c) {
 
 // The records of category 1 are an online mission's own state, which its players share: flags, the clock, the weather
 // and the mission's progress. Here each player has a story of its own, so they stay in the game that made them. The
-// answer 0 is the one the game gives without a queue. The game queues records from many places; this only reads the record it
-// is given and keeps nothing, so it needs no check of the thread.
+// answer 0 is the one the game gives without a queue. The game queues records from many places; this only reads the
+// record it is given and keeps nothing, so it needs no check of the thread.
 int rt_coop_record_queue(Cpu *c) {
     uint32_t header = 0;
     if (!atomic_load_explicit(&on, memory_order_acquire) || !coop_read(c->x[3], &header, sizeof header) ||
