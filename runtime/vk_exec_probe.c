@@ -148,6 +148,9 @@ static int test_present(const GfxBackend *b, uint8_t *guest, int *w_out, int *h_
     for (long k = 0, n = (long)w * h; k < n; k++)
         CHECK(p[k] == wv, "presented pixel %ld is %08x, expected %08x", k, p[k], wv);
     vk_present_capture(0);
+    b->cpu_synced(b->fence_done());
+    for (int i = 0; i < 4; i++)
+        CHECK(t.mem[i] == to_byte(rgba[i]), "fence readback channel %d was %u", i, t.mem[i]);
     b->texture_release(&t);
     b->pool_fini(&pool);
     *w_out = w, *h_out = h;
