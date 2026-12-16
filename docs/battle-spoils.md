@@ -31,7 +31,13 @@ count.
 - **Rarity**: a bar before each name in the rarity's color, and the item's icon, as in the game's window.
 - **Key items** come first, with a gold Important Item tag, then **Intergalactic items** (the top rarity) with a tag of
   their own. The reel holds on both twice as long.
+- **Gear** has a card at the panel's right while it is in focus, a small form of the game's own item details: its
+  kind, name, rarity, level, Attack or Defense, and its battle traits with their tier (I to XX) and what each gives
+  (+150, +25%, -20%, or a plain 50% for a chance). It stays 1.2 to 2.4 seconds, longer with more traits. Equal pieces
+  with different traits get a line each.
 - **Copies sold** (an item already at 99) show Sold and the credits.
+
+![A piece of gear in focus with its card: kind, name, rarity, level, Attack and three battle traits with what each gives.](images/battle-spoils-gear-card.webp)
 
 A line is up for about 0.8 seconds, the whole list for at least 2.4 and at most 20. A fight won while the list is up
 adds its loot at the bottom and its numbers to the header's; what is left to show then takes at most 20 seconds. While

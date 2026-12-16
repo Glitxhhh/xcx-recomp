@@ -29,7 +29,7 @@ uint64_t rt_call(Cpu *c, uint64_t fn, int n, ...) {
     return 0;
 }
 
-static void add(const char *name, int rarity, int key) { list_add(name, rarity, 0, 0, key, 0); }
+static void add(const char *name, int rarity, int key) { list_add(name, rarity, 0, 0, key, 0, NULL); }
 static void want(const char *what, int i, const char *name, uint32_t n) {
     if (i >= n_list || strcmp(list[i].name, name) || list[i].n != n)
         fails++, printf("FAIL %s: line %d is %s x%u, wanted %s x%u\n", what, i, i < n_list ? list[i].name : "(none)",
@@ -265,6 +265,23 @@ int main(void) {
     for (int i = 0; i < LINES; i++) snprintf(b, sizeof b, "key %d", i), add(b, 1, 1);
     add("gun", LEGENDARY, 0), add("key x", 1, 1), count("all key items", LINES, 2);
     snprintf(b, sizeof b, "key %d", LINES - 1), want("all key items", LINES - 1, b, 1);
+
+    // gear: one line only for the same battle traits, and a longer look with each
+    RtSpoilsGear g0 = {.known = 1, .level = 10}, g2 = {.known = 1, .level = 10, .traits = 2, .trait = {"Max HP Up XX", "Max TP Up I"}};
+    n_list = n_more = 0;
+    list_add("gun", 1, 0, 0, 0, 0, &g0), list_add("gun", 1, 0, 0, 0, 0, &g0),
+        list_add("gun", 1, 0, 0, 0, 0, &g2), add("fur", 1, 0);
+    count("gear", 3, 0), want("gear", 0, "gun", 2), want("gear", 1, "gun", 1);
+    if (!(line_weight(&list[1]) > line_weight(&list[0]) && line_weight(&list[0]) > line_weight(&list[2]))) fails++, puts("FAIL gear: how long a line stays");
+
+    static const struct { int kind, chance, p1, p2; const char *want; } gives[] = {
+        {1, 100, 5, 150, "+150"}, {2, 100, 5, 25, "+25%"}, {41, 100, 100, 0, "-100%"}, {32, 50, 18, 4, "50%"}, {68, 100, 20, 0, "20%"},
+        {14, 100, 25, 0, "+25 m"}, {79, 100, 23, 20, "+20 s"}, {66, 100, 50, 0, "+50%"}, {73, 100, 18, 0, ""}, {0, 0, 0, 0, ""}, {200, 1, 1, 1, ""}};
+    for (unsigned i = 0; i < sizeof gives / sizeof *gives; i++) {
+        char got[12];
+        trait_amount(gives[i].kind, gives[i].chance, gives[i].p1, gives[i].p2, got, sizeof got);
+        if (strcmp(got, gives[i].want)) fails++, printf("FAIL amount %u: %s, wanted %s\n", i, got, gives[i].want);
+    }
 
     static const char *const said[][2] = {{"en-US", "Sold"}, {"de", "Verkauft"}, {"fr-CA", "Vendu"}, {"es-419", "Vendido"},
                                           {"pt", "Vendido"}, {"ru", "Sold"}, {NULL, "Sold"}};

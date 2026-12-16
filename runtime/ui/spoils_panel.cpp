@@ -1,18 +1,20 @@
 // Battle spoils at Streamlined: what was taken after a fight, in place of the game's window (battle_spoils.c,
 // spoils_list.h). A panel low in the middle in the game's own UI look, its frame painted from our pieces
-// (tools/ui_paint/pieces/spoils_*.toml, built into the exe; ui/ui_pieces.h) and drawn the way the game draws its UI:
-// a flat dark body, a stepped line that opens into a readout cell for the counts (cyan label, white value, the game's
+// (tools/ui_paint/pieces/spoils_*.toml, built into the exe; ui/ui_pieces.h) and drawn the way the game draws its UI: a
+// flat dark body, a stepped line that opens into a readout cell for the counts (cyan label, white value, the game's
 // numerals), one heavy bright slant and a slate foot. Under the title a short reel steps through the loot one line at a
 // time under a cyan plate, every line at one text size, in soft text (a blurred shadow, no hard outline). A rarity bar
 // in the game's colors and the item's category icon (from the game's icon sheet) before each name; a key item comes
-// first, pops a little and shows a gold chip; copies sold (over 99) slide the line right and show Sold in the
-// game's caution salmon with a coin and the credits; an Intergalactic item has a starfield chip, an orange glow on its
-// name, and while it is in focus a star turns at the row's left and a shimmer crosses the name. A key item or an
-// Intergalactic keeps the focus twice as long. About 0.8 s a line, at least 2.4 s in all; a fight won meanwhile adds
-// its loot at the bottom; it fades in and out where it stands and never takes input. Its words are the game's own
-// (word), its numbers in the game's numeral font. The numerals, the icons and the frame's pieces are loaded once Battle
-// spoils is Streamlined (ui/game_font.cpp, ui/ui_pieces.cpp): at Original nothing is read or loaded here. An overlay
-// because, with the window gone, the game has no screen of its own that lists what a fight gave.
+// first, pops a little and shows a gold chip; copies sold (over 99) slide the line right and show Sold in the game's
+// caution salmon with a coin and the credits; an Intergalactic item has a starfield chip, an orange glow on its name,
+// and while it is in focus a star turns at the row's left and a shimmer crosses the name. A key item or an
+// Intergalactic keeps the focus twice as long. About 0.8 s a line (gear 1.2-2.4 s), at least 2.4 s in all; a fight won
+// meanwhile adds its loot at the bottom; it fades in and out where it stands and never takes input. Its words are the
+// game's own (word), its numbers in the game's numeral font. Gear in focus has a card at the panel's right, a small
+// form of the game's own item details: kind, name, rarity, level, Attack or Defense, and its battle traits with their
+// tier and what each gives. The numerals, the icons and the frame's pieces are loaded once Battle spoils is
+// Streamlined (ui/game_font.cpp, ui/ui_pieces.cpp): at Original nothing is read or loaded here. An overlay because,
+// with the window gone, the game has no screen of its own that lists what a fight gave.
 #include "ui/spoils_panel.h"
 #include "ui/game_font.h"
 #include "ui/ui_pieces.h"
@@ -121,8 +123,9 @@ static void names_font(ImFontAtlas *fa, float px, const void *latin, int latin_s
 
 // A word of the panel: the game's own (spoils_list.h), English when the game's isn't there or the font can't show it.
 static const char *word(ImFont *f, int w) {
-    static const char *const english[SPOILS_WORDS] = {"Battle Spoils", "Items", "Sold", "Important Items", "Important Item",
-                                                      "Intergalactic"};
+    static const char *const english[SPOILS_WORDS] = {"Battle Spoils", "Items", "Sold", "Important Items",
+                                                      "Important Item", "Intergalactic", "Prime", "Unique", "Rare",
+                                                      "Common", "Attack", "Defense", "Lv."};
     const char *s = rt_spoils_list_word(w);
     for (const char *p = s; *p;) {
         unsigned ch;
@@ -509,6 +512,94 @@ void spoils_panel_draw(int width, int height, bool behind) {
         }
     }
     dl->PopClipRect();
+    // Gear in focus: a card right of the panel, its foot level with the panel's, as tall as it needs (the game's item
+    // details in small: kind, name, tier, level, Attack or Defense, battle traits with their tier). One card fades out
+    // before the next fades in.
+    auto card = [&](const RtSpoilsLine &ln, float al) {
+        const RtSpoilsGear &g = ln.gear;
+        static const int strip[5][3] = {{63, 66, 73}, {35, 76, 106}, {76, 68, 31}, {96, 45, 104}, {112, 62, 40}},
+                         head[5][3] = {{44, 46, 52}, {25, 52, 73}, {52, 47, 24}, {62, 32, 70}, {74, 42, 30}}, label[3] = {126, 219, 229};
+        const int tier = ln.rarity < 1 ? 0 : ln.rarity > 5 ? 4 : ln.rarity - 1, *tc = rarity_col[tier];
+        const float cw = 426 * s, ch_ = (156 + (g.traits ? 24 + 30 * g.traits : 6)) * s, k_ = 10 * s;
+        const float lx = roundf(x1 + 16 * s), rx_ = lx + cw, by = y1, ty = roundf(by - ch_), pad = 15 * s;
+        al *= 255;
+        const ImVec2 body[5] = {{lx, ty}, {rx_ - k_, ty}, {rx_, ty + k_}, {rx_, by}, {lx, by}};
+        dl->AddConvexPolyFilled(body, 5, A(14, 15, 23, al * 0.87f));
+        const ImVec2 top_[5] = {{lx, ty}, {rx_ - k_, ty}, {rx_, ty + k_}, {rx_, ty + 33 * s}, {lx, ty + 33 * s}};
+        dl->AddConvexPolyFilled(top_, 5, A(strip[tier][0], strip[tier][1], strip[tier][2], al * 0.94f));
+        dl->AddRectFilled(ImVec2(lx, ty + 33 * s), ImVec2(rx_, ty + 111 * s), A(head[tier][0], head[tier][1], head[tier][2], al * 0.94f));
+        // text held by its middle: returns its width; right: at is its right end; made smaller to fit in room
+        auto put = [&](ImFont *ff, float size, float at, float mid, const int *c, const char *t_, bool right, float room) {
+            ImVec2 z = ff->CalcTextSizeA(size, FLT_MAX, 0, t_);
+            if (room > 0 && z.x > room) size *= room / z.x, z = ff->CalcTextSizeA(size, FLT_MAX, 0, t_);
+            stext(ff, size, ImVec2(right ? at - z.x : at, mid - z.y * 0.5f), c, al, t_, false);
+            return z.x;
+        };
+        char n_[16];
+        static const int soft[3] = {206, 204, 214};
+        game_icon_draw(dl, GAME_SHEET_ITEMS, ln.icon, ImVec2(lx + 9 * s, ty + 4 * s), ImVec2(lx + 35 * s, ty + 30 * s), A(225, 228, 236, al));
+        put(f, 21 * s, lx + 43 * s, ty + 17 * s, soft, g.type, false, cw - 43 * s - pad);
+        put(f, 24.75f * s, lx + pad, ty + 53 * s, cool, ln.name, false, cw - 2 * pad);
+        // the tier's chip over its five-part meter, the level at the right
+        static const int tiers[5] = {SPOILS_COMMON, SPOILS_RARE, SPOILS_UNIQUE, SPOILS_PRIME, SPOILS_LEGENDARY};
+        const float px_ = lx + pad, py_ = ty + 73 * s, pw = 128 * s, ph = 24 * s;
+        dl->AddRectFilled(ImVec2(px_, py_), ImVec2(px_ + pw, py_ + ph), A(tc[0], tc[1], tc[2], al));
+        const char *tn = word(f, tiers[tier]);
+        float cf = 18.5f * s;
+        ImVec2 tz = f->CalcTextSizeA(cf, FLT_MAX, 0, tn);
+        if (tz.x > pw - 8 * s) cf *= (pw - 8 * s) / tz.x, tz = f->CalcTextSizeA(cf, FLT_MAX, 0, tn);
+        dl->AddText(f, cf, ImVec2(px_ + (pw - tz.x) * 0.5f, py_ + (ph - tz.y) * 0.5f), A(18, 16, 22, al), tn);
+        for (int j = 0; j < 5; j++) {
+            const float mx = px_ + j * (pw + 3 * s) / 5, on_ = j <= tier;
+            dl->AddRectFilled(ImVec2(mx, py_ + ph + 4 * s), ImVec2(mx + pw / 5 - 3 * s, py_ + ph + 6 * s),
+                              on_ ? A(tc[0], tc[1], tc[2], al) : A(88, 86, 96, al * 0.6f));
+        }
+        snprintf(n_, sizeof n_, "%d", g.level);
+        const float lw = put(nf, 26 * s, rx_ - pad, ty + 87 * s, cool, n_, true, 0);
+        put(f, 22 * s, rx_ - pad - lw - 8 * s, ty + 87 * s, cool, word(f, SPOILS_LV), true, 0);
+        snprintf(n_, sizeof n_, "%d", g.value);
+        const float vw = put(nf, 26 * s, rx_ - pad, ty + 134 * s, cool, n_, true, 0);
+        put(f, 24 * s, lx + pad, ty + 134 * s, label, word(f, g.armor ? SPOILS_DEFENSE : SPOILS_ATTACK), false, cw - 3 * pad - vw);
+        if (g.traits) dl->AddRectFilled(ImVec2(lx + 12 * s, ty + 156 * s), ImVec2(rx_ - 12 * s, ty + 156 * s + px1), A(90, 104, 128, al * 0.75f));
+        for (int j = 0; j < g.traits; j++) {
+            // the name ends in the trait's tier (I to XX): that part after it in the gear's color
+            const float my = ty + (180 + 30 * j) * s;
+            char nm[sizeof g.trait[0]];
+            snprintf(nm, sizeof nm, "%s", g.trait[j]);
+            // Japanese and Chinese write it in the Roman numeral characters (U+2160 to U+216B, three bytes each): as
+            // letters
+            static const char *const roman[12] = {"I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI", "XII"};
+            char tail[24] = "";
+            for (size_t n = strlen(nm); n >= 3 && !memcmp(nm + n - 3, "\xE2\x85", 2) && (unsigned char)nm[n - 1] - 0xA0u < 12; n -= 3) {
+                char more[sizeof tail];
+                snprintf(more, sizeof more, "%s%.10s", roman[(unsigned char)nm[n - 1] - 0xA0], tail);
+                memcpy(tail, more, sizeof tail);
+                nm[n - 3] = 0;
+            }
+            snprintf(nm + strlen(nm), sizeof nm - strlen(nm), "%s", tail);
+            // after a space, or in some languages right after an arrow
+            size_t e = strlen(nm), b0_ = e;
+            while (b0_ && strchr("IVX", nm[b0_ - 1])) b0_--;
+            char grade[12] = "";
+            if (b0_ && b0_ < e && e - b0_ < sizeof grade && (nm[b0_ - 1] == ' ' || (nm[b0_ - 1] & 0x80))) {
+                memcpy(grade, nm + b0_, e - b0_ + 1);
+                nm[nm[b0_ - 1] == ' ' ? b0_ - 1 : b0_] = 0;
+            }
+            const float gw = *grade ? f->CalcTextSizeA(23 * s, FLT_MAX, 0, grade).x + 9 * s : 0;
+            dl->AddRectFilled(ImVec2(lx + pad, my - 3.5f * s), ImVec2(lx + pad + 7 * s, my + 3.5f * s), A(label[0], label[1], label[2], al));
+            // what it gives, at the right, in the game's numerals when they have every character
+            ImFont *af = nf;
+            for (const char *q = g.amount[j]; *q; q++)
+                if (*q != ' ' && !nf->FindGlyphNoFallback((ImWchar)(unsigned char)*q)) af = f;
+            const float aw = *g.amount[j] ? put(af, 22 * s, rx_ - pad, my, cool, g.amount[j], true, 0) + 12 * s : 0;
+            const float nw = put(f, 22 * s, lx + pad + 16 * s, my, cool, nm, false, cw - 2 * pad - 16 * s - gw - aw);
+            if (*grade) put(f, 23 * s, lx + pad + 25 * s + nw, my, tier ? tc : cool, grade, false, 0);
+        }
+        const ImVec2 rim[5] = {{lx, by}, {lx, ty}, {rx_ - k_, ty}, {rx_, ty + k_}, {rx_, by}};
+        dl->AddPolyline(rim, 5, A(150, 164, 188, al * 0.84f), 0, 2 * s);
+    };
+    for (int i = 0; i < nl; i++)
+        if (float w = clamp01(1 - 2 * fabsf((float)i - p)); L[i].gear.known && w > 0) card(L[i], w);
     // an Intergalactic in focus: a white four-point star turning at the row's left edge, with an orange glow
     if (hot > 0) {
         float rot = now * 1.96f, sx = cx0, sr = 8 * u_ * hot;
@@ -518,8 +609,7 @@ void spoils_panel_draw(int width, int height, bool behind) {
                 float ang = rot + j * IM_PI * 0.5f, c_ = cosf(ang), s_ = sinf(ang);
                 ImVec2 tip(c_ * rr, s_ * rr), side(-s_ * w, c_ * w);
                 dl->AddQuadFilled(ImVec2(sx + tip.x, cy + tip.y), ImVec2(sx + side.x, cy + side.y),
-                        ImVec2(sx - tip.x, cy - tip.y),
-                                  ImVec2(sx - side.x, cy - side.y), col);
+                                  ImVec2(sx - tip.x, cy - tip.y), ImVec2(sx - side.x, cy - side.y), col);
             }
         };
         dl->AddCircleFilled(ImVec2(sx, cy), sr * 0.7f, A(255, 154, 64, 60), 24);
