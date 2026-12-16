@@ -560,6 +560,7 @@ void rt_boot(void) {
     cheats_start();
     achievements_start();
     mod_capability_set("row-keys", 1);   // the keys of added rows made of names (docs/mod-ids.md, "Row keys")
+    mod_capability_set("flag-answers", 1);   // flags the runtime answers, and options (docs/mod-flag-answers.md)
     // the capabilities registered so far (mod_capability_set), for XCX Setup's Mods window (mods/capabilities.txt)
     mod_capabilities_publish();
     dev_state_start();
