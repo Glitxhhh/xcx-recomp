@@ -92,7 +92,7 @@ Mods that add new content to the game: regions, enemies, collectibles and more. 
 | Page | What it covers |
 |---|---|
 | [Map regions](regions.md) | adding regions beyond the game's own |
-| [Region paint](region-paint.md) | marking which part of Mira belongs to your region |
+| [Region paint](region-paint.md) | marking which part of Mira, or of land past it, belongs to your region |
 | [Map mods in pieces](map-mods.md) | changing the world map without shipping the whole map |
 | [Placement files](placement-files.md) | letting several mods place things in the same zone |
 | [Custom enemies](mod-enemies.md) | new kinds of enemies, where they spawn and their Enemy Index entries |
