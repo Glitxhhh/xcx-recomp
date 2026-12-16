@@ -4,7 +4,7 @@ The encrypted connection between two members of a room. It is the part of the `d
 that needs no socket: the two prove to each other that they hold the room's secret, and from then on what one sends
 only the other can read, and nobody can change it or send it twice. The code is `runtime/coop_link.c`
 (`coop_link.h`); the cryptography is all Mbed TLS ([deps/mbedtls](../../deps/mbedtls/README.md)). Its user is
-the transport's `dtls` backend ([transport.md](transport.md)), which nothing in the game opens yet.
+the transport's `dtls` backend ([transport.md](transport.md)), which the add-on opens for a room between computers.
 
 ## What it is
 

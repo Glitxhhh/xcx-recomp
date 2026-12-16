@@ -53,6 +53,9 @@ static void put(Out *o, const char *fmt, ...) {
 }
 
 static void put_setting(const char *key, const char *value, int from_env, void *ctx) {
+    // Players post this text: no way into their room, and no address of theirs.
+    if (*value && (!strcasecmp(key, "coop_secret") || !strcasecmp(key, "coop_address") ||
+                   !strcasecmp(key, "coop_start"))) value = "(set)";
     put(ctx, from_env ? "  XCX_%s=%s (environment)\n" : "  %s = %s\n", key, value);
 }
 

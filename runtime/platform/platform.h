@@ -327,6 +327,9 @@ int plat_udp_send(PlatUdp *u, uint64_t to, const void *bytes, size_t n);
 // Waits up to ms for one datagram. Returns its length with *from set, 0 when none came in time, -1 on an error that
 // will not go away. A datagram longer than cap returns cap + 1 and is gone. One thread at a time.
 int plat_udp_recv(PlatUdp *u, uint64_t *from, void *buf, size_t cap, uint32_t ms);
+// The IPv4 address of this computer that its way to the internet begins at, in host order; on a home network the one
+// the other computers there reach it at. 0 without a network. Sends nothing.
+uint32_t plat_udp_own_ip4(void);
 void plat_udp_close(PlatUdp *u);            // no thread is inside plat_udp_recv or plat_udp_send
 
 // ---- files. Paths are UTF-8 with either separator; each implementation converts to what the OS wants.

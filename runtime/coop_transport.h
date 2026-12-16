@@ -31,6 +31,7 @@ enum {
     COOP_TP_BUDGET = 0x200,   // the game's packets one destination takes per pass (the original's own number)
     // Datagrams and room events kept between two polls; more datagrams are dropped and counted. It holds what every
     // other member can send this game in one pass: their full budgets, each packet in two datagrams.
+    COOP_TP_ALSO = 2,
     COOP_TP_QUEUE = (COOP_MAX_PEERS - 1) * COOP_TP_BUDGET * 2,
     // The receive and the send buffer asked of the OS for each socket, in bytes: the same pass. The OS may give less
     // (docs/sim-online/transport.md, "The loopback backend").
@@ -55,6 +56,8 @@ typedef struct {
     // dtls only. `ip4` is an IPv4 address in host order: to create, the one the hub listens on, 0 for every network of
     // this computer; to join, the one the hub is at.
     uint32_t ip4;
+    uint64_t also[COOP_TP_ALSO];    // to join, other addresses the hub may be at (plat_udp_address), 0 for none: HELLO
+                                    // goes to all, and the one that answers first is the hub's
     const void *secret;     // the room's secret, the same at every member: 1 to COOP_LINK_SECRET_MAX bytes, copied by
     size_t secret_size;     // coop_tp_open
     uint32_t alive_ms;      // the keep-alive's period; 0: 1,000. Less than loss_ms

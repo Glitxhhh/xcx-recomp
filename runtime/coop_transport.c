@@ -54,7 +54,10 @@ typedef struct {
 struct CoopTp {
     CoopTpConfig config;
     PlatUdp *socket;
-    uint64_t hub;                   // the hub's address
+    // The hub's address. A joiner that was given several takes the first that answers; until then this is the first of
+    // them. Atomic: changes on the transport's thread, before the game hears JOINED.
+    uint64_t hub;
+    int settled;                    // the transport's thread: `hub` is where the hub answered, or the only address
     PlatThread *thread;
     int stop;                       // atomic: set by coop_tp_close
 
@@ -125,6 +128,8 @@ static uint64_t random64(void *unused) {
     return v;
 }
 
+static uint64_t hub_of(const CoopTp *tp) { return __atomic_load_n(&tp->hub, __ATOMIC_ACQUIRE); }
+
 static int encrypted(const CoopTp *tp) { return tp->config.backend == COOP_TP_DTLS; }
 
 // ---- pairs: the links of the dtls backend
@@ -139,7 +144,7 @@ static void pair_out(void *context, const uint8_t *datagram, size_t size) {
     if (!coop_wire_put(&h, out)) return;
     memcpy(out + COOP_WIRE_HEADER, datagram, size);
     if (p->direct) plat_udp_send(p->tp->room_socket, p->direct, out, COOP_WIRE_HEADER + size);
-    else plat_udp_send(p->tp->socket, p->tp->hub, out, COOP_WIRE_HEADER + size);
+    else plat_udp_send(p->tp->socket, hub_of(p->tp), out, COOP_WIRE_HEADER + size);
 }
 
 // The link's state, 0 when there is none.
@@ -308,7 +313,9 @@ static void say(CoopTp *tp, unsigned message, const uint8_t *rest, size_t rest_s
         (pair_send(&tp->pair[tp->net.creator - 1], out, n + rest_size, 0) || tp->net.state != WAITING ||
          message != COOP_HUB_END))
         return;
-    plat_udp_send(tp->socket, tp->hub, out, n + rest_size);
+    plat_udp_send(tp->socket, hub_of(tp), out, n + rest_size);
+    for (int i = 0; i < COOP_TP_ALSO && !tp->settled; i++)
+        if (tp->config.also[i]) plat_udp_send(tp->socket, tp->config.also[i], out, n + rest_size);
 }
 
 // The room is over for this game. The end waits outside the queue, as the state and its reason: coop_tp_poll reports
@@ -617,6 +624,25 @@ static void received_encrypted(CoopTp *tp, const CoopWireHeader *h, const uint8_
     if (n && came_through(tp, h->src, inside, n, now)) tp->net.heard = now;
 }
 
+// A joiner that was given several addresses heard from one of them. The first that answers its HELLO, which the nonce
+// shows, is the hub's from here on.
+static int settles(CoopTp *tp, uint64_t from, const uint8_t *datagram, size_t size) {
+    CoopWireHeader h;
+    const uint8_t *body;
+    size_t body_size;
+    int known = from == hub_of(tp);
+    for (int i = 0; i < COOP_TP_ALSO; i++) known |= tp->config.also[i] && from == tp->config.also[i];
+    if (!known || !coop_wire_get(datagram, size, &h, &body, &body_size) || h.kind != COOP_WIRE_CONTROL) return 0;
+    int at = body_size == COOP_HUB_CHALLENGE_SIZE && body[0] == COOP_HUB_CHALLENGE ? COOP_HUB_CHALLENGE_NONCE
+             : body_size == COOP_HUB_WELCOME_SIZE && body[0] == COOP_HUB_WELCOME   ? COOP_HUB_WELCOME_NONCE
+             : body_size == COOP_HUB_FULL_SIZE && body[0] == COOP_HUB_FULL         ? COOP_HUB_FULL_NONCE
+                                                                                   : 0;
+    if (!at || get64(body + at) != tp->net.nonce) return 0;
+    __atomic_store_n(&tp->hub, from, __ATOMIC_RELEASE);
+    tp->settled = 1;
+    return 1;
+}
+
 static void received(CoopTp *tp, const uint8_t *datagram, size_t size, uint64_t now) {
     CoopWireHeader h;
     const uint8_t *body;
@@ -652,7 +678,9 @@ static void transport_main(void *arg) {
         int n = plat_udp_recv(tp->socket, &from, buf, COOP_TP_DATAGRAM, WAIT_MS);
         uint64_t now = plat_now_ms();
         if (n < 0) plat_sleep_ms(WAIT_MS);
-        if (n > 0 && from == tp->hub) received(tp, buf, (size_t)n, now);    // only the hub talks to a transport
+        // only the hub talks to a transport
+        if (n > 0 && (tp->settled ? from == hub_of(tp) : settles(tp, from, buf, (size_t)n)))
+            received(tp, buf, (size_t)n, now);
         // A join has loss_ms from its beginning, whatever the hub said meanwhile (a CHALLENGE each time and never a
         // seat). A member has it from the last word of its hub.
         uint64_t since = tp->net.state == MEMBER ? tp->net.heard : tp->net.opened;
@@ -698,6 +726,11 @@ CoopTp *coop_tp_open(const CoopTpConfig *config) {
     // the hub is on this computer.
     uint32_t hub_ip4 = dtls && config->ip4 ? config->ip4 : PLAT_UDP_LOCALHOST;
     uint32_t own_ip4 = config->create || hub_ip4 == PLAT_UDP_LOCALHOST ? hub_ip4 : 0;
+    tp->settled = 1;
+    for (int i = 0; i < COOP_TP_ALSO; i++) {
+        if (!dtls || config->create) tp->config.also[i] = 0;
+        if (tp->config.also[i]) own_ip4 = 0, tp->settled = 0;
+    }
     tp->socket = plat_udp_open(own_ip4, 0, COOP_TP_SOCKET_BUFFER);
     uint64_t now = plat_now_ms();
     tp->net.nonce = random64(NULL);
@@ -758,7 +791,7 @@ static int member(const CoopTp *tp, unsigned dst) {
 
 static int emit(void *context, const uint8_t *datagram, size_t size) {
     CoopTp *tp = context;
-    return plat_udp_send(tp->socket, tp->hub, datagram, size);
+    return plat_udp_send(tp->socket, hub_of(tp), datagram, size);
 }
 
 static int emit_encrypted(void *context, const uint8_t *datagram, size_t size) {
@@ -852,7 +885,7 @@ unsigned coop_tp_self(const CoopTp *tp) { return tp->game.self; }
 unsigned coop_tp_creator(const CoopTp *tp) { return tp->game.creator; }
 unsigned coop_tp_roster(const CoopTp *tp) { return tp->game.roster; }
 unsigned coop_tp_generation(const CoopTp *tp) { return tp->game.generation; }
-unsigned coop_tp_port(const CoopTp *tp) { return (unsigned)(tp->hub & 0xffff); }
+unsigned coop_tp_port(const CoopTp *tp) { return (unsigned)(hub_of(tp) & 0xffff); }
 
 uint64_t coop_tp_overflowed(const CoopTp *tp) {
     CoopTp *t = (CoopTp *)tp;

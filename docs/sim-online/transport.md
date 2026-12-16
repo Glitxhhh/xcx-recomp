@@ -5,7 +5,7 @@ whole messages for the layers above, and tells them who the other members are. T
 session and roster on top of it, or another backend below it. The code is `runtime/coop_transport.c`
 (`coop_transport.h`); the datagram is in [wire.md](wire.md), the hub in [hub.md](hub.md); the plan is issue #396.
 
-The session and roster ([session.md](session.md)) are its user; nothing in the game calls either yet.
+The session and roster ([session.md](session.md)) are its user, and the add-on ([addon.md](addon.md)) is theirs.
 
 ## The interface
 
@@ -175,7 +175,8 @@ secret for, and everything between them goes through it. The hub is the same one
 only address a joiner has to reach: it forwards what it cannot read, except to and from the creator.
 
 The config adds `secret`, the same at every member, and `ip4`: to create, the address the hub listens on (0: every
-network of the computer), to join, the address it is at.
+network of the computer), to join, the address it is at. A joiner may be given two more in `also`: its `HELLO`
+goes to all, and the address whose answer carries its nonce first is the hub's from then on.
 
 **A datagram.** What the network carries is a `LINK` datagram: the 16-byte header for the hub, then one record of the
 pair's link. Inside is a whole co-op datagram as `loopback` sends it, with its own header. The receiver takes the
@@ -231,7 +232,7 @@ Sending a full datagram costs the game's thread 1.5 µs more than `loopback` ([l
 
 - The game does not call it. The backend object the game talks to (capacity, send, the packet count per pass) is
   connected in the adapter's pull requests.
-- The invite, which carries the address and the secret, and the settings that open a `dtls` room.
+- Help for a creator behind a router: the port is passed on by hand ([invite.md](invite.md)).
 - `relay`, another backend below the same five functions.
 - A kick. The hub has it; the transport gets a call for it when the session layer has a use.
 - A measured loss time and datagram size. 10 s and 1,200 are the plan's starting values.

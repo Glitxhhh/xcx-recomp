@@ -1240,14 +1240,63 @@ static void test_cut(void) {
           "joining needs an address");
 }
 
+// A joiner that was given several addresses: nobody at the first, someone who is no hub at the second, the room at the
+// third. And the same with nobody anywhere.
+static void test_addresses(void) {
+    uint8_t in[COOP_TP_DATAGRAM], end[COOP_WIRE_HEADER + COOP_HUB_ENDED_SIZE];
+    PlatUdp *nobody = plat_udp_open(PLAT_UDP_LOCALHOST, 0, 0), *other = plat_udp_open(PLAT_UDP_LOCALHOST, 0, 0);
+    CoopWireHeader h = {.version = COOP_WIRE_VERSION, .kind = COOP_WIRE_CONTROL, .parts = 1};
+    CHECK(nobody && other, "two sockets that are no hub");
+    if (!nobody || !other) return;
+    coop_wire_put(&h, end);
+    end[COOP_WIRE_HEADER] = COOP_HUB_END, end[COOP_WIRE_HEADER + 1] = COOP_HUB_CLOSED;
+    for (int there = 1; there >= 0; there--) {
+        open_room(1500);
+        uint64_t second = plat_udp_address(PLAT_UDP_LOCALHOST, plat_udp_port(other)), from;
+        if (!there) coop_tp_close(games[0].tp), games[0].tp = NULL;
+        games[1].tp = coop_tp_open(&(CoopTpConfig){ROOM, .port = plat_udp_port(nobody), .alive_ms = 100, .loss_ms = 800,
+                                                   .also = {second, plat_udp_address(PLAT_UDP_LOCALHOST,
+                                                                                     (uint16_t)port)}});
+        // the one that is no hub is heard first: its END and its noise count for nothing
+        CHECK(plat_udp_recv(other, &from, in, sizeof in, 2000) > 0, "HELLO went to the second address too");
+        plat_udp_send(other, from, end, sizeof end);
+        plat_udp_send(other, from, in, 40);
+        if (there) {
+            CHECK(wait_event(1, COOP_TP_PEER_JOINED, 1, 1) && wait_event(0, COOP_TP_PEER_JOINED, 2, 1),
+                  "the room at the third address is joined");
+            CHECK(coop_tp_port(games[1].tp) == port, "and is the hub from then on");
+            while (plat_udp_recv(other, &from, in, sizeof in, 0) > 0) {}
+            coop_tp_send(games[1].tp, 1, COOP_WIRE_CARRIER, message(9000, 1400), 1400);
+            CHECK(wait_tag(0, 9000, 1) && plat_udp_recv(other, &from, in, sizeof in, 300) == 0,
+                  "only it hears anything more");
+        } else {
+            CHECK(wait_event(1, COOP_TP_ENDED, 0, 1) && last(&games[1], COOP_TP_ENDED)->reason == COOP_TP_NO_ANSWER,
+                  "with nobody at any of them: no answer");
+        }
+        close_room();
+    }
+    plat_udp_close(nobody), plat_udp_close(other);
+}
+
 // Every network of this computer, as a room for other computers is opened.
 static void test_every_network(void) {
     games[0].tp = coop_tp_open(&(CoopTpConfig){.backend = COOP_TP_DTLS, .secret = secret, .secret_size = 8,
-                                               .create = 1, .capacity = 2, .alive_ms = 100, .loss_ms = 1500});
+                                               .create = 1, .capacity = 2, .alive_ms = 100, .loss_ms = 1500,
+                                               .hold_ms = 300});
     CHECK(games[0].tp, "a room on every network opened");
     port = coop_tp_port(games[0].tp);
     games[1].tp = join_room();
     CHECK(wait_event(1, COOP_TP_PEER_JOINED, 1, 1) && wait_event(0, COOP_TP_PEER_JOINED, 2, 1), "and is joined");
+    // and at the address other computers of the network reach it at, when there is a network
+    uint32_t own = plat_udp_own_ip4();
+    if (own) {
+        coop_tp_close(games[1].tp), games[1].n = 0;
+        quiet(500);
+        games[1].tp = coop_tp_open(&(CoopTpConfig){.backend = COOP_TP_DTLS, .secret = secret, .secret_size = 8,
+                                                   .ip4 = own, .port = (uint16_t)port, .alive_ms = 100,
+                                                   .loss_ms = 5000});
+        CHECK(wait_event(1, COOP_TP_PEER_JOINED, 1, 1), "and at the network's own address");
+    }
     close_room();
 }
 
@@ -1272,6 +1321,7 @@ int main(int argc, char **argv) {
     if (!failures) test_end();
     if (!failures && !dtls) test_fake_hub();
     if (!failures && dtls) test_every_network();
+    if (!failures && dtls) test_addresses();
     if (!failures && dtls) test_secret();
     if (!failures && dtls) test_liar();
     if (!failures && dtls) test_on_the_way();
