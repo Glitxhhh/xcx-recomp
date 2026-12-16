@@ -122,6 +122,7 @@ Mods that add new content to the game: regions, enemies, collectibles and more. 
 | [Building from source](building.md) | the tools you need, the steps, quick dev builds and checks |
 | [Tester guide](tester-guide.md) | running the build on your own GPU |
 | [Test hooks](testing.md) | automated runs that play the game without anyone at the controller |
+| [Releases and patches](releasing.md) | version numbers, release branches and how a fix reaches the last release |
 
 ## Work in progress
 

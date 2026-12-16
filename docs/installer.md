@@ -449,9 +449,9 @@ test-issue123`), or start the Release workflow on a branch from the Actions tab 
 started by hand); link the run in the issue for the reporter. `python tools/gather_changelog.py --since <previous
 test tag>` prints what the build adds since that tag, for its "New since" notes; it changes no files.
 
-For a release:
+For a release (which branch, and what goes into a patch: [releasing.md](releasing.md)):
 
-1. On the release branch, bump `VERSION`, run `python tools/gather_changelog.py --release <VERSION>`, commit and push.
+1. On the release branch (`release-X.Y`), bump `VERSION`, run `python tools/gather_changelog.py --release <VERSION>`, commit and push.
    The script prints the release notes from the `changelog/<PR>.md` files (grouped by area, in the release notes'
    order), adds them to the top of `CHANGELOG.md` and deletes the gathered files ([changelog/README.md](../changelog/README.md)).
 2. Tag that commit `v<VERSION>` and push the tag. A tag that differs from `VERSION` stops the run. A passing run
@@ -472,7 +472,7 @@ For a release:
 
 4. Install from both packages with real game files and play the build.
 5. Publish the draft (a person, on the release page or with `gh release edit v<VERSION> --draft=false --latest`), then
-   merge the release branch.
+   merge the release branch into `master` through a pull request ([releasing.md](releasing.md)).
 
 Without Actions, the same two scripts build the packages locally; on Windows run `tools/build_hactool.py` and
 `tools/build_xlate.py` first (`tools/make_release.py` copies their output).
