@@ -348,6 +348,14 @@ class RowKeys(unittest.TestCase):
             texts = [(r[0], r[c]) for r in t.rows if r[c]] if c is not None else []
             self.assertFalse(texts and sum(mm3(s) == k for k, s in texts) > len(texts) / 2, '%08X' % t.name)
 
+    def test_the_key_columns_are_the_games(self):
+        # KEY_COL and KEY_COL2: the first column of every table, and of no table another one (the check of keys written
+        # by hand tells the column by its name alone; the English text file beside common.bdat is looked at too)
+        tables, _ = self.listed()
+        text = Path(os.environ['XCX_ROW_KEYS_GAME']).parent / 'us/common_ms.bdat'
+        for t in tables + (read_file(text.read_bytes()) if text.exists() else []):
+            self.assertEqual(t.cols[0][1], 9, '%08X' % t.name)
+            self.assertEqual([i for i, (h, _) in enumerate(t.cols) if h in (H['ID'], 0x8C7DD24D)], [0], '%08X' % t.name)
 
     def test_every_label_of_the_games_finds_its_own_row(self):
         tables, listed = self.listed()

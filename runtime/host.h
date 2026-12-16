@@ -284,6 +284,8 @@ int kern_svc(Cpu *c, uint32_t imm);                        // thread/sync SVCs; 
 uint64_t kern_now_ns(void);
 int oe_suspended(void);              // ov_system.c: the game is out of focus (suspended, as under the console's HOME menu)
 uint64_t oe_clock_ns(void);          // ov_system.c: kern_now_ns less the time spent out of focus
+uint64_t oe_suspended_ns(void);      // ov_system.c: cumulative ns spent suspended out of focus
+void oe_wait_resumed(void);          // ov_system.c: block a frame boundary while out of focus (caller must release core)
 void audio_out_suspend(int on);      // ov_audio_out.c: pause every started AudioOut stream while out of focus
 int audio_out_device_channels(void);   // ov_audio_out.c: 2 or 6, what the output device reports (speaker_setup)
 extern uint64_t rt_guest_start_ns;   // kern_now_ns when the guest started (boot.c), 0 before
@@ -331,6 +333,7 @@ void *rt_patch_page(void);                                 // the page the patch
 void rt_grass_init(void);                                  // after rt_patches_init: XCX_GRASS_DISTANCE (grass.c)
 void rt_grass_update(void);                                // at every present: applies a changed grass distance
 int rt_grass_available(void);                              // the grass patch set exists (the 2.0.0 update)
+float rt_grass_scale(void);                                // Grass distance as applied (1 before the first update)
 void rt_objlod_update(void);                               // at every present: XCX_OBJECT_LOD_RANGE (objlod.c)
 int rt_objlod_available(void);                             // the 2.0.0 update's map object settings were found
 // the automatic object detail range (objlod.c): its state for the menu; 0 when Auto is not in effect
@@ -508,6 +511,10 @@ void frame_step_present(uint64_t display_ns, int interval); // nvnQueuePresentTe
 // ---- Battle results (battle_results.c): XCX_BATTLE_RESULTS
 void rt_battle_results_update(void);                       // every present
 int rt_battle_results_available(void);                     // this game build has the hooks (the 2.0.0 update)
+// ---- Battle spoils (battle_spoils.c): XCX_BATTLE_SPOILS
+void rt_battle_spoils_update(void);                        // every present
+int rt_battle_spoils_available(void);                      // this game build has the hooks (the 2.0.0 update)
+int rt_battle_spoils_on(void);                             // Streamlined, on a build with the hooks
 // ---- battle music (battle_music.c): XCX_BATTLE_MUSIC
 void rt_battle_music_update(void);                         // every present
 int rt_battle_music_available(void);                       // this game build has the hook (the 2.0.0 update)

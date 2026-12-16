@@ -182,29 +182,62 @@ static int assume_focus(void) {
     return (int)a;
 }
 // Out of focus is suspended time. On the console the system stops the whole application, its audio with it, while
-// the HOME menu has the focus; here the game only pauses itself when it reads focus state 2, so audren.c render_thread
-// holds its voices while oe_suspended, ov_audio_out.c audio_out_suspend pauses the AudioOut streams, and ov_movie.c paces movies by oe_clock_ns, which stops for that time. Otherwise
-// a movie's sound plays on during the pause and the picture never catches up.
+// the HOME menu has the focus (and XCX never calls SetFocusHandlingMode, relying on that default suspend rather than
+// pausing its own main loop on focus state 2). So audren.c render_thread holds its voices while oe_suspended,
+// ov_audio_out.c audio_out_suspend pauses the AudioOut streams, ov_movie.c paces movies by oe_clock_ns, and
+// nvn_api_obj.c nvnWindowAcquireTexture holds the frame boundary in oe_wait_resumed until focus returns.
 static PlatMutex suspend_lock = PLAT_MUTEX_INIT;
+static PlatCond suspend_cv = PLAT_COND_INIT;
 static uint64_t suspended_ns, suspend_start;
+static uint32_t suspend_gen;
+static volatile int32_t focus_seen_out;
 void oe_set_focus(int in_focus) {
     int32_t state = in_focus || assume_focus() ? 1 : 2;
     plat_mutex_lock(&suspend_lock);
     uint64_t now = kern_now_ns();
-    if (state == 2 && !suspend_start) suspend_start = now ? now : 1;
-    if (state == 1 && suspend_start) suspended_ns += now - suspend_start, suspend_start = 0;
+    if (state == 2 && !suspend_start) {
+        suspend_start = now ? now : 1;
+        suspend_gen++;
+        plat_xchg32(&focus_seen_out, 0);
+    }
+    if (state == 1 && suspend_start) {
+        __atomic_store_n(&suspended_ns, suspended_ns + (now - suspend_start), __ATOMIC_RELEASE);
+        suspend_start = 0;
+    }
     plat_xchg32(&focus_state, state);
+    if (state == 1) plat_cond_broadcast(&suspend_cv);
     plat_mutex_unlock(&suspend_lock);
     audio_out_suspend(state == 2);
 }
 int oe_suspended(void) { return plat_cas32(&focus_state, 0, 0) == 2; }
+uint64_t oe_suspended_ns(void) { return __atomic_load_n(&suspended_ns, __ATOMIC_ACQUIRE); }
 uint64_t oe_clock_ns(void) {
     plat_mutex_lock(&suspend_lock);
     uint64_t now = kern_now_ns(), t = now - suspended_ns - (suspend_start ? now - suspend_start : 0);
     plat_mutex_unlock(&suspend_lock);
     return t;
 }
-static void ov_focus_state(Cpu *c) { ret_x(c, (uint64_t)focus_state); }
+// Block at a clean frame boundary (nvnWindowAcquireTexture, with the virtual core given up) while the game is
+// suspended out of focus. If the game has not yet polled GetCurrentFocusState() for this focus loss, allow one grace
+// frame so its OE_MSG_FOCUS_STATE_CHANGED listeners (such as XCX's time-of-day clock stamp reset and movie pause) can
+// observe focus state 2 before the main loop stops.
+void oe_wait_resumed(void) {
+    if (!oe_suspended()) return;
+    static uint32_t grace_gen;
+    plat_mutex_lock(&suspend_lock);
+    if (plat_cas32(&focus_state, 0, 0) == 2 && !plat_cas32(&focus_seen_out, 0, 0) && grace_gen != suspend_gen) {
+        grace_gen = suspend_gen;
+        plat_mutex_unlock(&suspend_lock);
+        return;
+    }
+    while (plat_cas32(&focus_state, 0, 0) == 2) plat_cond_wait(&suspend_cv, &suspend_lock);
+    plat_mutex_unlock(&suspend_lock);
+}
+static void ov_focus_state(Cpu *c) {
+    int32_t s = plat_cas32(&focus_state, 0, 0);
+    if (s == 2) plat_xchg32(&focus_seen_out, 1);
+    ret_x(c, (uint64_t)s);
+}
 
 static volatile int32_t notify_resume, notify_operation, notify_performance;
 static void ov_resume_enabled(Cpu *c) { plat_xchg32(&notify_resume, (int32_t)(arg_x(c, 0) & 0xff)); }
