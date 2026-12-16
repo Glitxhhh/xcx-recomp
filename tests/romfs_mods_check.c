@@ -126,6 +126,25 @@ int mod_ids_set_of(uint32_t number, char *folder, size_t fcap, char *name, size_
     return 1;
 }
 void mod_ids_sets_start(void) {}
+// Variants (runtime/mod_state.c's mod_state_variants) stand in: mod va's picked ones, "<folder>[,<folder>...]" in
+// mod.json's order; "!" one can't be used (judge left the mod out, so here only a mod.json changed since).
+static const char *picked;
+int mod_state_variants(const char *folder, char (*romfs)[MOD_VARIANT_PATH], int cap, char *why, size_t wcap) {
+    if (why && wcap) why[0] = 0;
+    if (strcmp(folder, "va") || !picked) return 0;
+    if (!strcmp(picked, "!")) {
+        snprintf(why, wcap, "variant variants/hard: its settings page has no field level");
+        return -1;
+    }
+    int n = 0;
+    for (const char *p = picked; *p && n < cap;) {
+        const char *e = strchr(p, ',');
+        size_t len = e ? (size_t)(e - p) : strlen(p);
+        snprintf(romfs[n++], MOD_VARIANT_PATH, "%.*s", (int)len, p);
+        p += len + (e != NULL);
+    }
+    return n;
+}
 // No row waits for where its table ends here (runtime/mod_ids.c, mod_ids_rows_waiting): nothing is settled.
 int mod_ids_rows_waiting(const char *mod, uint32_t *tables, int cap) {
     (void)mod; (void)tables; (void)cap;
@@ -641,6 +660,58 @@ int main(void) {
     before_mount = romfs_mods_generation();
     game_reads();
     verify(romfs_mods_generation() == before_mount, "with the list unchanged, nothing is looked at again");
+
+    // variants (docs/mod-settings.md, "Variants"): the picked ones' files win over romfs/'s, an earlier one's over a
+    // later one's; romfs/'s other files are served as ever. A JSON table of a variant stands in for romfs/'s of that name.
+    put("va/romfs/f/v.bin", "base");
+    put("va/romfs/f/base_only.bin", "base");
+    put("va/variants/hard/f/v.bin", "hard");
+    put("va/variants/hard/f/hard_only.bin", "hard");
+    put("va/variants/easy/f/v.bin", "easy");
+    put("va/romfs/bdat/vz/t.json", "{}");
+    put("va/romfs/bdat/vz/u.json", "{}");
+    put("va/variants/hard/bdat/vz/t.json", "{}");
+    put("romfs-enabled.txt", "va\n");
+    picked = NULL;
+    game_reads();
+    verify(romfs_mod_file("rom:/f/v.bin", out, sizeof out) && ends(out, "/va/romfs/f/v.bin") &&
+               !romfs_mod_file("rom:/f/hard_only.bin", out, sizeof out),
+           "a variant not picked: romfs/ alone");
+    picked = "variants/hard";
+    romfs_mods_reload();
+    game_reads();
+    verify(romfs_mod_file("rom:/f/v.bin", out, sizeof out) && ends(out, "/va/variants/hard/f/v.bin"),
+           "the picked variant's file wins over romfs/'s");
+    verify(romfs_mod_file("rom:/f/base_only.bin", out, sizeof out) && ends(out, "/va/romfs/f/base_only.bin") &&
+               romfs_mod_file("rom:/f/hard_only.bin", out, sizeof out) && ends(out, "/va/variants/hard/f/hard_only.bin"),
+           "romfs/'s other files and the variant's own are served");
+    verify(strstr(logged, "romfs mods: va: variant variants/hard used") != NULL, "the log says which variant is used");
+    {
+        BdatModFiles in[MOD_CAP];
+        int ok = 1, merge = 0, nin = gather("bdat/vz.bdat", in, &ok, &merge);
+        int hard = 0, base = 0;
+        for (int x = 0; nin == 1 && x < in[0].njson; x++) {
+            hard += strstr(in[0].json[x], "/va/variants/hard/bdat/vz/t.json") != NULL;
+            base += strstr(in[0].json[x], "/va/romfs/bdat/vz/u.json") != NULL;
+        }
+        verify(nin == 1 && in[0].njson == 2 && hard == 1 && base == 1,
+               "a variant's JSON table stands in for romfs/'s of its name; the others stay, one copy each");
+        free_gathered(in, nin);
+    }
+    picked = "variants/easy,variants/hard";
+    romfs_mods_reload();
+    game_reads();
+    verify(romfs_mod_file("rom:/f/v.bin", out, sizeof out) && ends(out, "/va/variants/easy/f/v.bin") &&
+               romfs_mod_file("rom:/f/hard_only.bin", out, sizeof out),
+           "two picked: the earlier one's file wins, the later one's own are served");
+    picked = "!";
+    logged[0] = 0;
+    romfs_mods_reload();
+    game_reads();
+    verify(romfs_mod_file("rom:/f/v.bin", out, sizeof out) && ends(out, "/va/romfs/f/v.bin") &&
+               strstr(logged, "va: its variants are not used: variant variants/hard") != NULL,
+           "variants that can't be read since judge: romfs/ alone, said in the log");
+    picked = NULL;
 
     if (!failures) printf("ok %d\n", checks);
     return failures;

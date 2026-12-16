@@ -540,9 +540,9 @@ class BdatMerge(unittest.TestCase):
 
     # ---- bdat-toolset JSON tables
 
-    def merge_json(self, base, *mods, expect=0):
-        """mods: (name, tables or None, {table index: json text}) highest priority first."""
-        args = self.cmd + ['merge', self.put('game.bdat', write_file(base)), str(self.dir / 'out.bdat')]
+    def merge_json(self, base, *mods, expect=0, extra=()):
+        """mods: (name, tables or None, {table index: json text}) highest priority first; extra: more arguments."""
+        args = self.cmd + ['merge', self.put('game.bdat', write_file(base)), str(self.dir / 'out.bdat'), *extra]
         for name, tables, jsons in mods:
             if tables is not None:
                 data = tables if isinstance(tables, bytes) else write_file(tables)
@@ -666,6 +666,34 @@ class BdatMerge(unittest.TestCase):
             path = self.put('ispatch%d.json' % i, text.encode('utf-8', 'surrogateescape'))
             r = subprocess.run(self.cmd + ['ispatch', path], capture_output=True, text=True)
             self.assertEqual(r.stdout.strip(), 'ispatch %d' % want, text[:40])
+
+    def test_table_values_from_a_setting(self):
+        """"@setting:<name>" in a number cell: the value the mod's settings page started with (docs/mod-settings.md,
+        "Table values from a setting"); every value the setting can hold must fit the column"""
+        if self.cmd[0] == sys.executable:
+            self.skipTest('a C-only check')
+        g = named(game())
+        sets = ['--setting=m:timer=wiiu:1:0:1', '--setting=m:level:-5:-10:10', '--setting=m:big:3:0:300']
+        patch = json.dumps({'patch': True, 'rows': [
+            {'$id': 2, 'Count': '@setting:timer=wiiu', '<33333333>': '@setting:level', '<44444444>': '@setting:level'}]})
+        out, notes, s = self.merge_json(g, ('m', None, [('T0', patch)]), extra=sets)
+        self.assertEqual(out[0].rows[1][1:4], (1, -5, -5.0), notes)
+        self.assertEqual(s['leftout'], '0', notes)
+        cases = {
+            '"Count": "@setting:big"': '"@setting:big" can hold 0 to 300, which its column can\'t',
+            '"Count": "@setting:gone"': 'it names "@setting:gone", which is no field (or option) of its mod\'s settings '
+                                        'page that applies at the next start',
+            '"Id": "@setting:timer=wiiu"': '"@setting:timer=wiiu" stands in a column of text or hashes',
+        }
+        for cell, why in cases.items():
+            patch = '{"patch": true, "rows": [{"$id": 2, %s}]}' % cell
+            out, notes, s = self.merge_json(g, ('m', None, [('T0', patch)]), extra=sets)
+            self.assertEqual(s['leftout'], '1', (cell, notes))
+            self.has(notes, 'left out', why)
+            self.assertEqual(out[0].rows[1], g[0].rows[1], 'the row as the game has it')
+        out, notes, s = self.merge_json(g, ('m', None, [('T0', '{"patch": true, "rows": [{"$id": 2, '
+                                                                 '"Count": "@setting:timer=wiiu"}]}')]))
+        self.has(notes, 'left out', 'no field (or option)')   # a mod with no settings: none to name
 
     def test_a_table_of_only_some_rows_on_the_mods_own_copy(self):
         g = named(game())

@@ -3,7 +3,7 @@
 #pragma once
 #include <stddef.h>
 
-enum { MOD_WHOLE_OK = 0, MOD_WHOLE_VERSION = 1, MOD_WHOLE_FILES = 2 };
+enum { MOD_WHOLE_OK = 0, MOD_WHOLE_VERSION = 1, MOD_WHOLE_FILES = 2, MOD_WHOLE_VARIANTS = 3 };
 
 // Whether the mod in mods/<folder> is left out for this start: MOD_WHOLE_VERSION when its mod.json's "game_versions"
 // doesn't name this game build (the versions it names in why) or is not a list of versions (why empty), MOD_WHOLE_FILES
@@ -18,6 +18,9 @@ enum { MOD_WHOLE_OK = 0, MOD_WHOLE_VERSION = 1, MOD_WHOLE_FILES = 2 };
 // enabled mods that ask about a mod the last rebuild of the file map didn't judge: the file look reads the mod's
 // numbers (runtime/mod_ids.c), whose hand-out reads the enabled mods, so only the rebuild, which no hand-out calls,
 // looks.
+// MOD_WHOLE_VARIANTS, for any mod: its mod.json's "variants" can't be used (unreadable, a "when" its settings page can't
+// answer at the start, a folder it doesn't have; docs/mod-settings.md, "Variants"), the reason in why. An all-or-nothing
+// mod's files are looked at with each of its variants over romfs/, picked or not.
 // 0 with why set: let in, but a file couldn't be told (why says which and what), and asked again at the next look.
 int mod_whole_refused(const char *folder, char *why, size_t cap, int *later, int files);
 

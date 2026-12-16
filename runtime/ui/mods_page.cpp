@@ -191,9 +191,10 @@ static const char *needs_of(const char *id,bool *red) {
     for(int i=0;i<n;++i)if(!strcmp(ids[i],id)){*red=reds[i];return line[i][0]?line[i]:nullptr;}
     char why[ROMFS_MOD_WHY];int unmet=romfs_mods_unmet(id,why,sizeof why);
     snprintf(ids[n],sizeof ids[n],"%s",id);
-    reds[n]=unmet==ROMFS_MOD_UNFIT||unmet==ROMFS_MOD_VERSION;*red=reds[n];
+    reds[n]=unmet==ROMFS_MOD_UNFIT||unmet==ROMFS_MOD_VERSION||unmet==ROMFS_MOD_VARIANTS;*red=reds[n];
     if(unmet==2)snprintf(line[n],sizeof line[n],"%s",menu_text(UI_MODS_NEEDS_BAD));
     else if(unmet==ROMFS_MOD_UNFIT)snprintf(line[n],sizeof line[n],menu_text(UI_MODS_NOT_APPLIED),why);
+    else if(unmet==ROMFS_MOD_VARIANTS)snprintf(line[n],sizeof line[n],menu_text(UI_MODS_VARIANTS_BAD),why);
     else if(unmet==ROMFS_MOD_VERSION&&why[0])snprintf(line[n],sizeof line[n],menu_text(UI_MODS_WRONG_VERSION),why,mod_whole_game_version());
     else if(unmet==ROMFS_MOD_VERSION)snprintf(line[n],sizeof line[n],"%s",menu_text(UI_MODS_VERSIONS_BAD));
     else if(unmet==ROMFS_MOD_NUMBERED)snprintf(line[n],sizeof line[n],menu_text(UI_MODS_NUMBERED),why);
@@ -548,7 +549,10 @@ static void settings_rows(const ModView &page,bool off,PageSet set,bool pane) {
         if(pane)pane_item(f.type!=MOD_INTEGER);
         snprintf(key,sizeof key,"%s.desc",f.id);page_desc(page_text(page,key,nullptr,b,sizeof b));
         if(f.type==MOD_ENUM){snprintf(key,sizeof key,"%s.%s.desc",f.id,f.options[f.value].id);const char *d=page_text(page,key,nullptr,b,sizeof b);if(d){ImGui::PushTextWrapPos(0);ImGui::TextDisabled("%s",d);ImGui::PopTextWrapPos();}}
-        if(f.next_start){ImGui::PushTextWrapPos(0);ImGui::TextDisabled("%s",menu_text(UI_MODS_SETTINGS_NEXT_START));ImGui::PopTextWrapPos();}
+        // a next-start field: greyed, until its value differs from the one this run started with (what the mod, its
+        // variants and its "@setting:" table values read): then said in the restart color the Mods tab uses
+        if(f.next_start&&f.value!=f.start_value){ImGui::PushStyleColor(ImGuiCol_Text,ImVec4(1.0f,0.82f,0.1f,1));ImGui::PushTextWrapPos(0);ImGui::TextUnformatted(menu_text(UI_MODS_SETTINGS_CHANGED));ImGui::PopTextWrapPos();ImGui::PopStyleColor();}
+        else if(f.next_start){ImGui::PushTextWrapPos(0);ImGui::TextDisabled("%s",menu_text(UI_MODS_SETTINGS_NEXT_START));ImGui::PopTextWrapPos();}
         if(changed)set(page,f,value,held?PAGE_MOVING:PAGE_DONE);
         else if(released)set(page,f,value,PAGE_LET_GO);
         ImGui::PopID();

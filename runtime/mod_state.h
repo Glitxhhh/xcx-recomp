@@ -2,6 +2,7 @@
 // JSON file per save slot inside the save folder, never in the game's save data (runtime/mod_state.c,
 // docs/mod-state.md). The game side is recomp/mod_state.py.
 #pragma once
+#include "bdat_merge.h"
 #include "cpu.h"
 #include <stdint.h>
 

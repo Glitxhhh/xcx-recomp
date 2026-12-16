@@ -50,6 +50,7 @@
 // archive, and the rest of the mods are served as usual.
 #include "mod_ids.h"
 #include "mod_state.h"
+#include "mod_variants.h"
 #include "mod_strict.h"
 #include "romfs_mods.h"
 #include "mod_whole.h"
@@ -234,9 +235,18 @@ static int set_key(Walk *w) {
     return 1;
 }
 
+// 1 when the last copy f has is of mod id: one of its variants had the file, which stands in for its romfs/ copy.
+static int last_of(const ModFile *f, const char *id) {
+    if (f->nalts) return !strcmp(f->ids[f->nalts - 1], id);
+    char first[80];
+    id_of(f->host, first, sizeof first);
+    return !strcmp(first, id);
+}
+
 static int add_file(Walk *w) {
     for (size_t i = 0; i < w->n; i++)   // an earlier mod's file wins; lists are small enough for a scan at rebuild
-        if (!strcmp(w->v[i].key, w->key)) return keeps_every_copy(w->key) ? add_alt(&w->v[i], w->host, w->id) : 1;
+        if (!strcmp(w->v[i].key, w->key))   // and in a mod, its variant's file wins over romfs/ (rebuild walks it first)
+            return keeps_every_copy(w->key) && !last_of(&w->v[i], w->id) ? add_alt(&w->v[i], w->host, w->id) : 1;
     if (w->n == w->cap) {
         size_t cap = w->cap ? w->cap * 2 : 256;
         ModFile *v = realloc(w->v, cap * sizeof *v);
@@ -319,7 +329,8 @@ static uint32_t generation;
 // ROMFS_MOD_NUMBERED with the file, the number and the fix (mod_strict_refused; a mod that needs something the build
 // lacks is told that first); 0 loaded. *later: as mod_strict_refused's.
 // Then, for a mod that is all or nothing or names its game versions (runtime/mod_whole.c), ROMFS_MOD_VERSION or
-// ROMFS_MOD_UNFIT; its files are looked at only with files (the rebuild: mod_whole.h says why).
+// ROMFS_MOD_UNFIT, or for any mod ROMFS_MOD_VARIANTS (its variants can't be used); its files are looked at only with
+// files (the rebuild: mod_whole.h says why).
 static int judge(const char *id, char *why, size_t cap, int *later, int files) {
     if (later) *later = 0;
     int unmet = mod_requires_unmet(id, why, cap);
@@ -327,7 +338,7 @@ static int judge(const char *id, char *why, size_t cap, int *later, int files) {
     if (mod_strict_refused(id, why, cap, later)) return ROMFS_MOD_NUMBERED;
     int wait = 0, whole = mod_whole_refused(id, why, cap, &wait, files);
     if (later) *later |= wait;
-    return whole == MOD_WHOLE_VERSION ? ROMFS_MOD_VERSION : whole ? ROMFS_MOD_UNFIT : 0;
+    return romfs_mods_unmet_of(whole);
 }
 
 // The verdicts of the last rebuild (judge's answer and reason for each mod it looked at), so
@@ -351,7 +362,8 @@ static void write_status(const Judged *j, int n) {
     if (!text) return;
     size_t w = (size_t)snprintf(text, cap, "# Written by xcx.exe at each look at romfs-enabled.txt: mod, state, reason\n");
     for (int i = 0; i < n && w < cap; i++) {
-        const char *state = j[i].unmet == ROMFS_MOD_VERSION || j[i].unmet == ROMFS_MOD_UNFIT ? "not applied"
+        const char *state = j[i].unmet == ROMFS_MOD_VERSION || j[i].unmet == ROMFS_MOD_UNFIT ||
+                                    j[i].unmet == ROMFS_MOD_VARIANTS ? "not applied"
                           : j[i].unmet ? "left out" : j[i].later ? "checking" : "applied";
         char why[ROMFS_MOD_WHY + 120];
         if (mod_whole_reason(j[i].unmet, j[i].why, why, sizeof why))
@@ -416,11 +428,26 @@ static void rebuild(const char *list) {
             } else if (valid_id(line, n)) {
                 int len = snprintf(w.host, sizeof w.host, "%s/%s/romfs", root, line);
                 if (len > 0 && (size_t)len < sizeof w.host && plat_fs_kind(w.host) == PLAT_FS_DIR) {
-                    w.hlen = (size_t)len;
-                    w.klen = 0;
-                    w.key[0] = 0;
+                    // the variants that hold at this start (docs/mod-settings.md, "Variants"), each a folder laid out
+                    // as romfs/ is, walked before it: their files win over its, an earlier variant's over a later's.
+                    // judge left the mod out when one can't be used, so -1 here is only a mod.json changed since.
+                    char vars[MOD_MANIFEST_VARIANTS + 1][MOD_VARIANT_PATH], vwhy[300];
+                    int nv = mod_state_variants(line, vars, MOD_MANIFEST_VARIANTS, vwhy, sizeof vwhy);
+                    if (nv < 0) {
+                        rt_log("romfs mods: %s: its variants are not used: %s", line, vwhy);
+                        nv = 0;
+                    }
+                    snprintf(vars[nv], sizeof vars[nv], "romfs");
                     w.id = line;
-                    plat_fs_list(w.host, walk_entry, &w);
+                    for (int v = 0; v <= nv; v++) {
+                        len = snprintf(w.host, sizeof w.host, "%s/%s/%s", root, line, vars[v]);
+                        w.hlen = (size_t)len;
+                        w.klen = 0;
+                        w.key[0] = 0;
+                        if (v < nv && plat_fs_kind(w.host) != PLAT_FS_DIR) continue;   // judge says so
+                        if (v < nv) rt_log("romfs mods: %s: variant %s used", line, vars[v]);
+                        plat_fs_list(w.host, walk_entry, &w);
+                    }
                     memcpy(ids[mods], line, n + 1);
                     heads[mods] = (uint8_t)head_mod_unserved(line);
                     mods++;
@@ -1380,7 +1407,7 @@ static int read_enabled(char (*ids)[65], int cap, int loaded) {
                 memcpy(ids[n], p, len);
                 ids[n][len] = 0;
                 int unmet = loaded ? romfs_mods_unmet(ids[n], NULL, 0) : 0;
-                if (!unmet || (loaded == 2 && unmet == ROMFS_MOD_UNFIT)) n++;
+                if (!unmet || (loaded == 2 && (unmet == ROMFS_MOD_UNFIT || unmet == ROMFS_MOD_VARIANTS))) n++;
             }
         }
         if (!e) break;

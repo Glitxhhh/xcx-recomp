@@ -4,6 +4,8 @@
 //   mod_whole_check versions <folder>   the same with files 0 (a reader's question: mod.json only)
 //   mod_whole_check notice              "notice <count> <first>" (mod_whole_notice), the mods judged as below
 //   mod_whole_check check-all           xcx.exe --check-mods, its exit code last as "exit <n>"
+// Variants read the mod's settings page with the real page reader (runtime/mod_data_pages.c), a page's defaults as the
+// values this start began with.
 // The game's files (data tables, placement files and the files patches go on) are files under XCX_TEST_GAME; unset,
 // the game's files are not mounted yet. The game is 2.0.0. The data table merge
 // (bdat_merge_check, runtime/bdat_merge_serve.c) stands in: each call is printed as "table <key> <whole copy 0/1>
@@ -16,6 +18,9 @@
 #include "../runtime/builtin_mods.h"
 #include "../runtime/fs.h"
 #include "../runtime/host.h"
+#include "../runtime/mod_data_pages.h"
+#include "../runtime/mod_state.h"
+#include "../runtime/mod_variants.h"
 #include "../runtime/mod_whole.h"
 #include "../runtime/platform/platform.h"
 #include "../runtime/rom_archive.h"
@@ -114,12 +119,15 @@ int romfs_mods_priority(char (*ids)[65], int cap) {
     return k;
 }
 int romfs_mods_unmet(const char *id, char *why, size_t cap) {
-    int v = mod_whole_refused(id, why, cap, NULL, 1);
-    return v == MOD_WHOLE_VERSION ? ROMFS_MOD_VERSION : v ? ROMFS_MOD_UNFIT : 0;
+    return romfs_mods_unmet_of(mod_whole_refused(id, why, cap, NULL, 1));
 }
 
 int main(int argc, char **argv) {
     if (argc < 2) return 2;
+    // the settings pages a mod's variants read: the real reader (runtime/mod_data_pages.c, its test build), as the boot
+    // installs it
+    mod_data_pages_root(getenv("XCX_MOD_DIR"));
+    mod_state_page_source(mod_data_page);
     if (!strcmp(argv[1], "notice")) {
         char first[65];
         at_title = 0;

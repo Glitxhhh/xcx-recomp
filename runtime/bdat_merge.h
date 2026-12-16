@@ -55,6 +55,16 @@ static inline void bdat_label_of(const char *mod, const char *name, char out[16]
     out[15] = 0;
 }
 
+// A setting of the mod's own settings page that its JSON tables may name in a number cell, "@setting:<name>"
+// (docs/mod-settings.md, "Table values from a setting"): a field that applies at the next start, or one of its options.
+// name: "<field>" (a bool's 0 or 1, an integer's value, an enum's option index) or "<field>=<option>" (1 when it holds
+// that option, else 0; a bool's options are true and false). value: what it holds at this start; lo..hi: every value it
+// can hold, all of which must fit the cell's column, so another choice on the page can't make the cell refuse.
+typedef struct {
+    const char *name;
+    int32_t value, lo, hi;
+} BdatSetting;
+
 typedef struct {
     const uint8_t *data;  // the whole file; NULL for a mod that has only JSON tables of it
     size_t size;
@@ -66,6 +76,8 @@ typedef struct {
     int loose;            // 1: the mod has no mod.json (a caveat says which rows it adds by number)
     const char *id;       // its mod.json's "id", which the keys of the rows it adds by name are made of (bdat_row_key);
                           // NULL or "": none
+    const BdatSetting *settings;   // what "@setting:<name>" cells of its JSON tables may name (none: such a cell is
+    int nsettings;                 // left out with the reason)
 } BdatInput;
 
 // A name as the game's tables and bdat-toolset write it: "<8 hex digits>" is the hash itself, anything else its
@@ -247,6 +259,9 @@ typedef struct {
 // per set of inputs and kept in <profile>/bdat-merge/. When it can't be merged and no mod has a full copy, the game's
 // own copy is written there and served. 0 when nothing is served: the caller serves the top mod's full copy.
 int bdat_merge_serve(const char *mount, const char *key, const BdatModFiles *mods, int n, char *out, size_t cap);
+
+// bdat_merge_serve (and the check and the merge made ahead) give each mod its "@setting:" values (BdatInput.settings)
+// from runtime/mod_state.c's mod_setting_values.
 
 // The merge bdat_merge_serve would make from mods, made now for the next start (the list changed while the game runs;
 // runtime/romfs_mods.c, romfs_mods_premerge): kept in the same place, so that start uses it without merging, and the
