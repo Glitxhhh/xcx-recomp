@@ -54,6 +54,10 @@ mod's `requires` and its numbers (`mod_strict.c`):
   any of its files. A check that meets a merge made ahead (the Mods tab's) lets the mod in for this look.
 - A file that can't be looked at for a reason of the game's (out of memory, the game's copy can't be read) lets the
   mod in, with a line in the log; the merge at the file's open then says what it does.
+- A mod with variants ([mod-settings.md](mod-settings.md), "Variants") is checked once with `romfs/` alone and once with
+  each variant over it, whether its setting picks it now or not: a choice on the mod's page never makes it refuse.
+  Two variants that hold at once are not checked together. `@setting:` table values are checked over every value
+  their field can hold.
 - The answer is kept while the mod's files (names, sizes, dates), its `mod.json` and its own numbers stay the same, so
   turning another mod on or off doesn't look at this one again.
 

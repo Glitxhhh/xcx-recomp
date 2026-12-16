@@ -117,6 +117,63 @@ for features"). In place of a number, an option can name a field of the mod's ow
   default, and the log says why once.
 - `@setting:` reads the `mod.json` page only, never a page a Lua mod registers.
 
+## Settings the game reads at the start
+
+The game reads its data tables and most of its files once, when it starts. A setting that changes them (a timer's
+length in a table, a scene that differs between two file sets) is a `next-start` field, and it reaches the files in
+one of two ways: a table value taken from the setting, or a variant, a second set of the mod's files. Both read the
+value the page had when the game started; a field that applies `live` can't feed either. While the field's value
+differs from the one the game started with, its row says "Changed: takes effect at the next start of the game" in
+the Mods tab's restart color, in place of the greyed "Applies at the next start of the game".
+
+### Table values from a setting
+
+In a JSON table of only some rows (`bdat/<file>/<table>.json`, `docs/bdat-merge.md`), a number cell can
+name a field of the mod's own page, as an option does:
+
+```json
+{"patch": true, "rows": [{"$id": 12, "Time": "@setting:timer", "Hard": "@setting:mode=wiiu"}]}
+```
+
+- `"@setting:<field>"`: a bool's 0 or 1, an integer's value, an enum's option index (0 for the first).
+- `"@setting:<field>=<option>"`: 1 while an enum field holds that option, else 0 (for a bool, `=true` or `=false`).
+- The field applies at the next start. Integer and float columns take it; a column of text or hashes refuses it.
+- Every value the field can hold must fit the column: an integer field from 0 to 300 can't stand in a one-byte
+  column, even while it holds 3, so another choice on the page never turns a working cell into one that is left out.
+- A cell the merge can't use (no such field, a live one, a value that doesn't fit) is left out as any change that
+  doesn't fit, with the reason in the merge's report; an all-or-nothing mod is then refused.
+- The value is part of what the merge is made from: a start with another value makes the table again. A merge
+  made ahead in the Mods tab uses the values this run started with.
+
+### Variants
+
+A variant is another folder of the mod's files, laid out as `romfs/` is, used on top of `romfs/` while a setting
+holds:
+
+```json
+"variants": [
+  {"when": "timer=wiiu", "romfs": "variants/timer-wiiu"},
+  {"when": "scene=true", "romfs": "variants/scene"}
+]
+```
+
+- `when`: `"<field>=<option>"` for an enum, `"<field>=true"` or `"=false"` for a bool, naming a `next-start` field of
+  the mod's page. An integer field can't pick a variant.
+- `romfs`: a folder in the mod's folder (by convention `variants/<name>`): lower case letters, digits, `.`, `_` and
+  `-`, at most 4 parts and 99 bytes, and not inside `romfs/`.
+- While the setting holds at the start, the variant's files are served in place of `romfs/`'s files of the same path,
+  and its other files are added. A JSON table of the variant stands in for `romfs/`'s table of the same name; `romfs/`'s
+  other tables of that file are merged with it as usual. Two variants that hold at once: the earlier one's file wins.
+- Up to 8 variants; keys other than `when` and `romfs` are refused, except `x-` ones (the author's notes).
+- The log says which variants a start uses ("romfs mods: <mod>: variant <folder> used").
+
+A variant that can't be used leaves the whole mod out, all or nothing or not, with the reason in red under its row,
+in `mods/mod-status.txt` and in the start notice: `variants` that is not a list of such objects, a `when` naming a
+field the page doesn't have (or a live or integer one, or an option it doesn't have), a page that is refused, or a
+folder the mod doesn't have. A mod that uses the wrong files for a setting would be worse than one that waits for a
+fix. An all-or-nothing mod is checked with each of its variants over `romfs/`, picked or not
+(`docs/mod-all-or-nothing.md`), so changing a setting never makes it refuse.
+
 ### A Lua mod with a mod.json page
 
 A Lua package whose folder also has a `mod.json` page uses that page: `host.settings.register` is then refused ("this
@@ -140,5 +197,9 @@ Lua mod that runs (16 at most) may have one. Per page: 8 fields, 4 sections, 8 o
 |---|---|
 | `runtime/mod_page.c` | the validator for both sources (`mod_page_read`), the reader of `mod.json`'s page (`mod_page_from_json`), and the page texts by mod (`mod_ui_text`) |
 | `runtime/mod_data_pages.c` | game-file mods' pages: read on first use, read again when the Mods tab shows the mod and its `mod.json` changed; `mod_data_page_value` gives `@setting:` options and Lua's `host.settings.get` their values |
+| `runtime/mod_state.c` | `variants` in `mod.json` (`read_variants`), whether a variant holds at this start (`mod_state_variants`, declared in `runtime/mod_variants.h`), the `@setting:` values for data tables (`mod_setting_values`) |
+| `runtime/romfs_mods.c` | the variants that hold walked before `romfs/` in the map of the mods' files (`rebuild`) |
+| `runtime/bdat_merge.c` | `@setting:` in a number cell (`setting_of`); `runtime/bdat_merge_serve.c` puts the values in the merge's keys |
+| `runtime/mod_whole.c` | a variant that can't be used (`MOD_WHOLE_VARIANTS`), and an all-or-nothing mod's files checked with each variant |
 | `runtime/mod_runtime.c` | Lua's `host.settings.register`: version 1 as before, version 2 through `mod_page_read` |
 | `runtime/ui/mods_page.cpp` | `settings_rows`, the one drawing of a page for both |

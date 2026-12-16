@@ -99,7 +99,7 @@ Mods that add new content to the game: regions, enemies, collectibles and more. 
 | [Enemy Index stages](enemy-index-stages.md) | Enemy Index entries that fill in as you defeat an enemy, as in the original release |
 | [Mod state](mod-state.md) | how a mod remembers events, discoveries and collectibles in your save |
 | [Answered flags and options](mod-flag-answers.md) | flags a built-in feature answers or hears, and the numbers a mod gives a feature in `mod.json` |
-| [Settings pages](mod-settings.md) | a settings page for your mod in F1 > Mods, from `mod.json` or Lua: sections, descriptions, translations |
+| [Settings pages](mod-settings.md) | a settings page for your mod in F1 > Mods, from `mod.json` or Lua: sections, descriptions, translations; variants and table values picked by a setting |
 | [Collectopedia pictures](collectopedia-pictures.md) | giving each new collectible its own picture |
 | [Mod IDs](mod-ids.md) | how IDs are assigned so mods don't clash |
 | [All or nothing](mod-all-or-nothing.md) | a mod used whole or not at all, and only on the game versions it names |
