@@ -168,30 +168,34 @@ static int assume_focus(void) {
 // Out of focus is suspended time. On the console the system stops the whole application, its audio with it, while
 // the HOME menu has the focus (and XCX never calls SetFocusHandlingMode, relying on that default suspend rather than
 // pausing its own main loop on focus state 2). So audren.c render_thread holds its voices while oe_suspended,
-// ov_audio_out.c audio_out_suspend pauses the AudioOut streams, ov_movie.c paces movies by oe_clock_ns, and
-// nvn_api_obj.c nvnWindowAcquireTexture holds the frame boundary in oe_wait_resumed until focus returns.
+// ov_audio_out.c audio_out_suspend pauses the AudioOut streams, GetReleasedAudioOutBuffer parks polling audio threads
+// in oe_wait_focus, ov_movie.c paces movies by oe_clock_ns, and nvn_api_obj.c nvnWindowAcquireTexture holds the frame
+// boundary in oe_wait_resumed until focus returns.
 static PlatMutex suspend_lock = PLAT_MUTEX_INIT;
 static PlatCond suspend_cv = PLAT_COND_INIT;
 static uint64_t suspended_ns, suspend_start;
 static uint32_t suspend_gen;
-static volatile int32_t focus_seen_out;
+static volatile int32_t focus_seen_out, suspend_parked;
 void oe_set_focus(int in_focus) {
     int32_t state = in_focus || assume_focus() ? 1 : 2;
+    if (state == 1) audio_out_suspend(0);   // resume SDL streams before waking audio threads
     plat_mutex_lock(&suspend_lock);
     uint64_t now = kern_now_ns();
     if (state == 2 && !suspend_start) {
         suspend_start = now ? now : 1;
         suspend_gen++;
         plat_xchg32(&focus_seen_out, 0);
+        plat_xchg32(&suspend_parked, 0);
     }
     if (state == 1 && suspend_start) {
         __atomic_store_n(&suspended_ns, suspended_ns + (now - suspend_start), __ATOMIC_RELEASE);
         suspend_start = 0;
+        plat_xchg32(&suspend_parked, 0);
     }
     plat_xchg32(&focus_state, state);
     if (state == 1) plat_cond_broadcast(&suspend_cv);
     plat_mutex_unlock(&suspend_lock);
-    audio_out_suspend(state == 2);
+    if (state == 2) audio_out_suspend(1);
 }
 int oe_suspended(void) { return plat_cas32(&focus_state, 0, 0) == 2; }
 uint64_t oe_suspended_ns(void) { return __atomic_load_n(&suspended_ns, __ATOMIC_ACQUIRE); }
@@ -214,8 +218,30 @@ void oe_wait_resumed(void) {
         plat_mutex_unlock(&suspend_lock);
         return;
     }
+    if (plat_cas32(&focus_state, 0, 0) == 2) plat_xchg32(&suspend_parked, 1);
     while (plat_cas32(&focus_state, 0, 0) == 2) plat_cond_wait(&suspend_cv, &suspend_lock);
     plat_mutex_unlock(&suspend_lock);
+}
+// Block a background/audio thread while out of focus, releasing its virtual core only while waiting. Skips blocking
+// until oe_wait_resumed() parks or 100 ms elapse so the render thread's grace-frame focus-lost handlers usually finish
+// without contending on guest audio mutexes; on a non-presenting screen (such as a loading screen) it parks after
+// 100 ms even if the caller holds a guest mutex, which may stall the main thread on that mutex until focus returns.
+// Never touches oe_wait_resumed's grace_gen.
+void oe_wait_focus(void) {
+    if (!oe_suspended()) return;
+    plat_mutex_lock(&suspend_lock);
+    if (plat_cas32(&focus_state, 0, 0) == 2 && !plat_cas32(&suspend_parked, 0, 0) && suspend_start &&
+        kern_now_ns() - suspend_start < 100000000ull) {
+        plat_mutex_unlock(&suspend_lock);
+        return;
+    }
+    int away = 0;
+    while (plat_cas32(&focus_state, 0, 0) == 2) {
+        if (!away) away = kern_core_away();
+        plat_cond_wait(&suspend_cv, &suspend_lock);
+    }
+    plat_mutex_unlock(&suspend_lock);
+    kern_core_back(&away);
 }
 static void ov_focus_state(Cpu *c) {
     int32_t s = plat_cas32(&focus_state, 0, 0);
