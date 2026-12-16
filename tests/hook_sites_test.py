@@ -176,6 +176,9 @@ class HookSites(unittest.TestCase):
         for off, to in coop_hooks.LEFT_CALLS.items():
             self.assertEqual(coop_hooks.call(mod, mod.base + off, mod.base + to),
                              f'rt_coop_start_left(c); f_{mod.base + to:x}(c);')
+        over = mod.base + coop_hooks.OVER_TARGET
+        self.assertEqual(coop_hooks.call(mod, mod.base + coop_hooks.OVER_CALL, over),
+                         f'if (!rt_coop_start_over(c)) f_{over:x}(c);')
 
     def test_regions_patch_guard(self):
         # a patch on any hooked site (a checked word, an entry, an after site, a hooked call) stops the generation

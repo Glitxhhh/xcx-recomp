@@ -36,5 +36,7 @@ int rt_coop_start_config(Cpu *c);
 int rt_coop_start_connection(Cpu *c);
 // Before the game looks up the character or the Skell of a station that left, by party entry.
 void rt_coop_start_left(Cpu *c);
+// Before the game tells the world (x0) that a session is over: 1 to leave the call out, since there is no world.
+int rt_coop_start_over(Cpu *c);
 
 #endif

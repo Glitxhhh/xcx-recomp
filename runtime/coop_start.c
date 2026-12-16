@@ -185,6 +185,10 @@ void rt_coop_start_left(Cpu *c) {
     if (mine()) c->x[0] = 4;
 }
 
+// The game's handler for the end of a session (main+0x446e18) does not look whether the world is there: an online
+// mission ends before the player can leave it. This session is still up when the player goes back to the title.
+int rt_coop_start_over(Cpu *c) { return mine() && !c->x[0]; }
+
 int coop_start_begin(Cpu *c, uint64_t controller, int host, CoopProvider *provider) {
     if (!scratch || atomic_load(&s.on)) return 0;
     memset(scratch, 0, sizeof *scratch);

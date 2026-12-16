@@ -13,7 +13,9 @@ add-on's, and otherwise leaves the function as it is.
 
 When a station leaves, the game takes the number of its player for a party entry and removes the character and the
 Skell that stand there (main+0x44661c), which is right in a mission only. The two calls that look them up
-(main+0x44663c, main+0x446664) get a number without an entry instead. Another build gets no hook.
+(main+0x44663c, main+0x446664) get a number without an entry instead. When a session is over, the game
+tells a part of the world (the call at main+0x446e78), which is gone once the player is back at the title: the call is
+left out then. Another build gets no hook.
 """
 
 BUILD = 'ec4ed46bbc4a9ebbe7ce0af7a4a8ebbc09e5724a'
@@ -21,7 +23,8 @@ SHA256 = '0a9dbf1f3816dd0fab0a08883d538c74d9b9fd7d939cb29aaf0947d71a201026'
 
 UPDATE_CALL, UPDATE_TARGET = 0x45fd80, 0x4dd480
 LEFT_CALLS = {0x44663c: 0x174eec, 0x446664: 0x1751f8}   # a left station's character and Skell, by party entry
-CALLS = {UPDATE_CALL: UPDATE_TARGET, **LEFT_CALLS}
+OVER_CALL, OVER_TARGET = 0x446e78, 0x166ec8             # the end of a session, told to a part of the world
+CALLS = {UPDATE_CALL: UPDATE_TARGET, **LEFT_CALLS, OVER_CALL: OVER_TARGET}
 HOOKS = {
     0x3bb5f0: 'if (rt_coop_start_host(c)) return;',
     0x3bbe90: 'if (rt_coop_start_join(c)) return;',
@@ -37,6 +40,7 @@ WORDS = {
     0x45fd84: 0xf9487a60,     # ldr x0, [x19, #0x10f0]
     0x44663c: 0x97f4ba2c,     # bl main+0x174eec
     0x446664: 0x97f4bae5,     # bl main+0x1751f8
+    OVER_CALL: 0x97f48014,    # bl main+0x166ec8
     0x3bb5f0: 0xd10343ff,     # sub sp, sp, #0xd0
     0x3bbe90: 0xd10343ff,     # sub sp, sp, #0xd0
     0x4df2a0: 0xa9bf7bfd,     # stp x29, x30, [sp, #-0x10]!
@@ -71,6 +75,8 @@ def call(mod, address, target):
     assert target == mod.base + CALLS[site]
     if site in LEFT_CALLS:
         return f'rt_coop_start_left(c); f_{target:x}(c);'
+    if site == OVER_CALL:
+        return f'if (!rt_coop_start_over(c)) f_{target:x}(c);'
     return f'f_{target:x}(c); rt_coop_controller_update(c, c->x[19]);'   # x19: the controller, kept by the callee
 
 

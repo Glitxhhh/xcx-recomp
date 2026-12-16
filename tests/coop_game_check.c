@@ -230,6 +230,12 @@ static void session_open(Cpu *c, uint64_t controller, uint64_t out, int host) {
 static void session_close(Cpu *c, uint64_t controller) {
     if (!get64(controller + 0x18)) return;
     CHECK(answers_held, "the answers stopped before the game's session did");
+    uint64_t x0 = c->x[0];      // the game's handler for the end: with the world there, and after a return to the title
+    c->x[0] = GAME(SCENE);
+    CHECK(!rt_coop_start_over(c), "the world was not told that the session is over");
+    c->x[0] = 0;
+    CHECK(rt_coop_start_over(c), "a world that is gone was told that the session is over");
+    c->x[0] = x0;
     tell("close ");
     put64(controller + 0x18, 0), put64(controller + 0x20, 0);
     put8(GAME(TASKS + 0x409), 1);
@@ -409,6 +415,8 @@ static void no_room(void) {
     cpu.x[0] = 2;
     rt_coop_start_left(&cpu);
     CHECK(cpu.x[0] == 2, "a party entry of the game's own online session was replaced");
+    cpu.x[0] = 0;
+    CHECK(!rt_coop_start_over(&cpu), "the end of the game's own online session was changed");
     CHECK(!rt_coop_start_host(&cpu) && !rt_coop_start_join(&cpu) && !rt_coop_start_config(&cpu) &&
           !rt_coop_start_connection(&cpu) && !rt_coop_topic_allocator(&cpu) && !rt_coop_topic_subscribe(&cpu) &&
           !rt_coop_topic_publish(&cpu), "a hook answered without a session");

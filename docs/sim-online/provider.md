@@ -63,6 +63,7 @@ member that comes later gets the value as it is then.
 | 0x3b5fbc | "is the network there?" | yes for our session |
 | 0x1017e50, 0x1017ce0, 0xbef940 | a messaging topic's allocator, subscribe and publish | answered for our topic |
 | 0x44663c, 0x446664 | a station left: its character and Skell are looked up by party entry, to be removed | the lookup gets a number without an entry |
+| 0x446e78 | the session is over: a part of the world is told | left out when there is no world, after a return to the title |
 
 While the session is up, the game's session test (main+0x45e710) says yes everywhere, and some of its callers would
 then treat the open world as a mission. Seven get the answer "no" through the answer table ([coop.md](coop.md), "The
