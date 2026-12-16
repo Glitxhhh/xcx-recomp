@@ -32,6 +32,11 @@ int bdat_merge_serve_whole(const char *mount, const char *key, const BdatModFile
     (void)mount; (void)key; (void)mods; (void)n; (void)out; (void)cap;
     return 0;
 }
+// No built-in mods here (runtime/builtin_mods.c).
+int builtin_mods_ships(const char *id) {
+    (void)id;
+    return 0;
+}
 // No mod.json hand-out here (runtime/mod_ids.c): no mod's numbers move.
 int mod_ids_moved(const char *mod, uint32_t kinds) {
     (void)mod;
