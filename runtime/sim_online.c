@@ -16,6 +16,7 @@
 // game's online code as shipped. Read at start only, like the game's text file our wording goes in (sim_text.c), so a
 // run is wholly simulated or wholly as shipped, never half of each.
 #include "cfg.h"
+#include "coop_addon.h"
 #include "host.h"
 #include "platform/platform.h"
 #include "test_hooks.h"
@@ -447,7 +448,10 @@ int sim_online_active(void) { return sim_set >= 0 && rt_patch_enabled(sim_set); 
 void sim_online_poll(void) {
     static int was_loaded;   // the controller-read thread only
     int loaded = rt_world_loaded();
-    if (was_loaded && !loaded) party_slots_reset();   // back at the title: held party entries end with the world
+    if (was_loaded && !loaded) {    // back at the title: held party entries end with the world, and a co-op room
+        party_slots_reset();
+        coop_addon_title();
+    }
     was_loaded = loaded;
     if (sim_set < 0) return;
     if (sim_online_active()) {

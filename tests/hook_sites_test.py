@@ -28,6 +28,7 @@ import layout_files  # noqa: E402
 import native_ui  # noqa: E402
 import regions  # noqa: E402
 import romfs_mods  # noqa: E402
+import coop_hooks  # noqa: E402
 import session_test  # noqa: E402
 
 BASE = 0x7000000000
@@ -154,6 +155,24 @@ class HookSites(unittest.TestCase):
             session_test.validate_patches(table)
         self.assertIsNotNone(hook_checks.refusal([session_test.SESSION_TEST]))
         session_test.validate_patches(SimpleNamespace(sites={'main': {session_test.SESSION_TEST + 4: None}}))
+
+    def test_coop_hooks(self):
+        self.check(coop_hooks)
+        self.mismatch(coop_hooks)
+
+    def test_coop_hooks_patch_guard(self):
+        for site in [*coop_hooks.HOOKS, coop_hooks.UPDATE_CALL]:
+            with self.assertRaises(ValueError):
+                coop_hooks.validate_patches(SimpleNamespace(sites={'main': {site: None}}))
+            self.assertIsNotNone(hook_checks.refusal([site]))
+        coop_hooks.validate_patches(SimpleNamespace(sites={'main': {coop_hooks.UPDATE_CALL + 4: None}}))
+
+    def test_coop_hooks_call(self):
+        mod = SimpleNamespace(base=0x7000000000)
+        site, target = mod.base + coop_hooks.UPDATE_CALL, mod.base + coop_hooks.UPDATE_TARGET
+        self.assertEqual(coop_hooks.call(mod, site, target),
+                         f'f_{target:x}(c); rt_coop_controller_update(c, c->x[19]);')
+        self.assertIsNone(coop_hooks.call(mod, site + 4, target))
 
     def test_regions_patch_guard(self):
         # a patch on any hooked site (a checked word, an entry, an after site, a hooked call) stops the generation

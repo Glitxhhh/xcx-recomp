@@ -1,0 +1,674 @@
+// The co-op provider and the game adapter (runtime/coop_game.c, coop_provider.c, coop_topic.c, coop_start.c,
+// coop_guest.c; docs/sim-online/provider.md) with the game and the add-on around them replaced by this file: the game's
+// functions the adapter calls are small stand-ins that keep the game's objects the way the adapter reads them, and the
+// other members of the room are status messages and packets this file hands in. So each case says what the game was
+// told and what left for which station, with up to four players. tests/coop_game_test.py builds it. No game files.
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <sys/mman.h>
+#endif
+
+#include "../runtime/coop_game.c"
+#include "../runtime/coop_provider.c"
+
+static int failures, checks;
+#define CHECK(cond, ...)                                                                                              \
+    do {                                                                                                              \
+        checks++;                                                                                                     \
+        if (!(cond)) {                                                                                                \
+            failures++;                                                                                               \
+            printf("FAIL line %d: ", __LINE__);                                                                       \
+            printf(__VA_ARGS__);                                                                                      \
+            printf("\n");                                                                                             \
+        }                                                                                                             \
+    } while (0)
+
+// ---- the platform: one thread, and a clock this file moves
+static uint64_t clock_ms = 1000;
+uint64_t plat_now_ns(void) { return clock_ms * 1000000u; }
+uint32_t plat_thread_id(void) { return 7; }
+static int locked;
+void plat_mutex_lock(PlatMutex *m) {
+    (void)m;
+    CHECK(!locked, "the adapter's lock was taken twice");
+    locked = 1;
+}
+void plat_mutex_unlock(PlatMutex *m) { (void)m, locked = 0; }
+
+static char logged[65536];
+void rt_log(const char *fmt, ...) {
+    size_t n = strlen(logged);
+    if (n > sizeof logged - 600) n = 0;
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(logged + n, 500, fmt, ap);
+    va_end(ap);
+    strcat(logged, "\n");
+}
+static int log_has(const char *text) { return strstr(logged, text) != NULL; }
+
+// ---- guest memory: a block where the game's modules are, with room behind for what is allocated
+enum { GUEST_BYTES = 0x7000000, ARENA = 0x6000000 };
+static size_t arena_at = ARENA;
+static int blocks;      // allocated and not freed
+static int in_guest(uint64_t a, size_t n) {
+    return a >= MOD_MAIN_BASE && a - MOD_MAIN_BASE <= GUEST_BYTES && n <= GUEST_BYTES - (a - MOD_MAIN_BASE);
+}
+int plat_mem_read(uint64_t a, void *out, size_t n) {
+    if (!in_guest(a, n)) return 0;
+    memcpy(out, (void *)(uintptr_t)a, n);
+    return 1;
+}
+void *mem_kernel_alloc(uint64_t size, uint64_t align) {
+    (void)align;
+    size_t at = arena_at;
+    arena_at += (size + 63) & ~63ull;
+    if (arena_at > GUEST_BYTES) abort();
+    blocks++;
+    return (void *)(uintptr_t)(MOD_MAIN_BASE + at);
+}
+void mem_kernel_free(void *p, uint64_t size) {
+    memset(p, 0xdd, size);
+    blocks--;
+}
+static void put64(uint64_t a, uint64_t v) { memcpy((void *)(uintptr_t)a, &v, sizeof v); }
+static void put32(uint64_t a, uint32_t v) { memcpy((void *)(uintptr_t)a, &v, sizeof v); }
+static void put8(uint64_t a, uint8_t v) { *(uint8_t *)(uintptr_t)a = v; }
+static uint8_t get8(uint64_t a) { return *(uint8_t *)(uintptr_t)a; }
+static uint64_t get64(uint64_t a) {
+    uint64_t v;
+    memcpy(&v, (void *)(uintptr_t)a, sizeof v);
+    return v;
+}
+
+// ---- host functions: called by the address they were registered at
+static GuestFn fns[64];
+static unsigned fn_count;
+#define FN_BASE 0x70200000000ull
+uint64_t hostfn_register(const char *name, GuestFn fn) {
+    (void)name;
+    fns[fn_count] = fn;
+    return FN_BASE + 16 * fn_count++;
+}
+
+// ---- the answer table: the rows are asked by hand
+static int answer_rows;
+static int (*story_member)(Cpu *c, uint32_t site);
+int session_answer_owner(const char *name) { return !strcmp(name, "test") ? 3 : -1; }
+int session_answer_row(int owner, uint32_t check, uint32_t site, int answer, int (*when)(Cpu *c, uint32_t site),
+                       unsigned flags, const char *why) {
+    CHECK(owner == 3 && check == SESSION_TEST_CHECK && answer == SESSION_DOWN && !flags && why, "row %#x", site);
+    answer_rows++;
+    if (when) story_member = when;
+    return 1;
+}
+
+// ---- the add-on: what left for which station
+enum { SENT_MAX = 4096 };
+static struct {
+    unsigned station, kind;
+    size_t size;
+    uint8_t bytes[64];
+} sent[SENT_MAX];
+static unsigned sent_count;
+static const char *gave_up;
+int coop_addon_send(unsigned station, unsigned kind, const void *bytes, size_t size) {
+    CHECK(!locked, "a send with the adapter's lock held");
+    if (sent_count == SENT_MAX) sent_count = 0;
+    sent[sent_count].station = station;
+    sent[sent_count].kind = kind;
+    sent[sent_count].size = size;
+    memcpy(sent[sent_count].bytes, bytes, size < 64 ? size : 64);
+    sent_count++;
+    return 1;
+}
+unsigned coop_addon_budget(unsigned station) { return 100 + station; }
+void coop_addon_give_up(const char *why) {
+    gave_up = why;
+    coop_game_room(0, 0);
+}
+static int sent_state(unsigned station, unsigned type) {    // the index of the last one and 1; 0: none
+    for (unsigned i = sent_count; i-- > 0;)
+        if (sent[i].station == station && sent[i].kind == COOP_WIRE_STATE && sent[i].bytes[1] == type) return (int)i + 1;
+    return 0;
+}
+
+// ---- the game
+#define GAME(offset) (MOD_MAIN_BASE + (offset))
+enum {
+    CTRL = 0x5800000, ROOT = 0x5810000, SCENE = 0x5811000, ENV = 0x5812000, APP = 0x5813000, TASKS = 0x5814000,
+    SESSION = 0x5820000, MANAGER = 0x5821000, SUBSCRIBER = 0x5822000, ACTOR = 0x5824000, CHANGE = 0x5825000,
+    NOTES = 0x5826000,
+};
+static struct {
+    uint64_t listener;
+    char told[4096];            // what the listener heard, one word each
+    int starts, refuse, never_ready, hold_session;
+    int values;                 // session values delivered, and the last one
+    uint8_t value[3];
+    CoopPair operation;         // the reference the session's task holds
+} game;
+
+static void tell(const char *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    size_t n = strlen(game.told);
+    vsnprintf(game.told + n, sizeof game.told - n, fmt, ap);
+    va_end(ap);
+}
+
+// libc++'s two releases on a control block: ours has host functions in its table, the game's own has none here.
+static void control_release(Cpu *c, uint64_t control, int weak) {
+    int64_t n = (int64_t)get64(control + 8 + 8 * (unsigned)weak);
+    CHECK(n >= 0, "a reference too many was released");
+    put64(control + 8 + 8 * (unsigned)weak, (uint64_t)(n - 1));
+    if (n) return;
+    uint64_t table = get64(control), fn = table ? get64(table + (weak ? 0x20 : 0x10)) : 0;
+    if (fn >= FN_BASE) {
+        c->x[0] = control;
+        fns[(fn - FN_BASE) / 16](c);
+    }
+    if (!weak) control_release(c, control, 1);
+}
+
+// The game's start, as far as the hooks see it.
+static void session_open(Cpu *c, uint64_t controller, uint64_t out, int host) {
+    game.starts++;
+    memset((void *)(uintptr_t)GAME(SESSION - 0x20), 0, 0x220);      // its control block is in front of it
+    uint64_t task = GAME(TASKS + 0x400);
+    memset((void *)(uintptr_t)task, 0, 0x200);
+    put64(task, GAME(0x1ca14d8));
+    put64(GAME(SESSION + 0x38), GAME(MANAGER));
+    put64(GAME(MANAGER + 0x18), GAME(MANAGER + 0x100));
+    put64(GAME(SESSION + 0x48), task);
+    put64(controller + 0x18, GAME(SESSION));
+    put64(controller + 0x20, GAME(SESSION - 0x20));
+    if (host) {
+        c->x[0] = controller + 8, c->x[30] = GAME(0x45cbbc);
+        CHECK(rt_coop_start_config(c), "the service's configuration was not answered");
+        c->x[30] = GAME(0x45cbc0);
+        CHECK(!rt_coop_start_config(c), "another caller's configuration was answered");
+    }
+    if (!game.refuse) {
+        c->x[0] = GAME(SESSION), c->x[8] = out;
+        CHECK(!(host ? rt_coop_start_join(c) : rt_coop_start_host(c)), "the other start function was answered");
+        CHECK(host ? rt_coop_start_host(c) : rt_coop_start_join(c), "the start was not answered");
+        // the subscriber of the session's messages, and its subscription
+        memset((void *)(uintptr_t)GAME(SUBSCRIBER - 0x20), 0, 0x1100);
+        uint64_t context = get64(get64(GAME(SESSION + 0x108)) + 0x278);
+        put64(GAME(SUBSCRIBER + 0xd0), get64(get64(context + 0x1f8) + 0x10));
+        put32(GAME(SUBSCRIBER + 0x140), 1);
+        put64(controller + 0x28, GAME(SUBSCRIBER));
+        put64(controller + 0x30, GAME(SUBSCRIBER - 0x20));
+        uint64_t given = GAME(SUBSCRIBER + 0x800);
+        put64(given, GAME(0x1c5b418));
+        put64(given + 0x40, GAME(0x1c5b6e8));
+        c->x[0] = GAME(SUBSCRIBER + 0xd0), c->x[1] = given, c->x[2] = given + 0x40, c->x[8] = GAME(SUBSCRIBER + 0x148);
+        CHECK(rt_coop_topic_subscribe(c), "the subscription was not answered");
+        c->x[0] = GAME(SUBSCRIBER + 0xd0);
+        CHECK(rt_coop_topic_allocator(c) && c->x[0] == GAME(0x1d81d78), "the topic's allocator");
+        c->x[0] = GAME(SUBSCRIBER + 0x108);
+        CHECK(!rt_coop_topic_allocator(c), "another topic was answered");
+    }
+    put64(controller + 0x92b0, (uint64_t)host);     // the host is in its own list
+    put64(controller + 0x880, (uint64_t)host), put64(controller + 0x690, GAME(0x1c57308));
+    put64(controller + 0x698, controller);
+    put64(controller + 0xa90, (uint64_t)host), put64(controller + 0x8a0, GAME(0x1c57350));
+    put64(controller + 0x8a8, controller);
+}
+
+// The controller lets go of the session, whose parts let go of ours.
+static void session_close(Cpu *c, uint64_t controller) {
+    if (!get64(controller + 0x18)) return;
+    tell("close ");
+    put64(controller + 0x18, 0), put64(controller + 0x20, 0);
+    put8(GAME(TASKS + 0x409), 1);
+    if (game.hold_session || !game.operation.control) return;
+    control_release(c, game.operation.control, 0);
+    game.operation.control = 0;
+    control_release(c, get64(GAME(SESSION + 0x110)), 0);
+    put64(GAME(SESSION - 0x18), get64(GAME(SESSION - 0x18)) - 1);
+}
+
+static unsigned station_in(uint64_t pair, uint8_t state) {
+    uint64_t record = get64(pair);
+    CHECK(get8(record + 8) == state, "a station's record has state %u", get8(record + 8));
+    return (unsigned)get64(record);
+}
+
+uint64_t rt_call(Cpu *c, uint64_t fn, int n, ...) {
+    uint64_t a[4] = {0}, x8 = c->x[8], controller = GAME(CTRL);
+    va_list ap;
+    va_start(ap, n);
+    for (int i = 0; i < n && i < 4; i++) a[i] = va_arg(ap, uint64_t);
+    va_end(ap);
+    CHECK(!locked, "a call into the game with the adapter's lock held");
+    if (fn >= FN_BASE) {
+        memcpy(c->x, a, sizeof a);
+        fns[(fn - FN_BASE) / 16](c);
+        return c->x[0];
+    }
+    if (fn == MOD_SDK_BASE + 0x5b7970) {
+        control_release(c, a[0], 0);
+        return 0;
+    }
+    switch (fn - MOD_MAIN_BASE) {
+    case 0x17329c0: control_release(c, a[0], 1); return 0;
+    case 0x1732d30:
+        if ((int64_t)get64(a[0] + 8) < 0) return 0;
+        put64(a[0] + 8, get64(a[0] + 8) + 1);
+        return a[0];
+    case 0x45cab0:
+        CHECK(a[1] == 4, "%u players asked for", (unsigned)a[1]);
+        session_open(c, a[0], x8, 1);
+        return 0;
+    case 0x45d180: session_open(c, a[0], x8, 0); return 0;
+    case 0x4dd2ec: session_close(c, a[0]); return 0;
+    case 0x3bcd08: return !game.never_ready;
+    case 0x111000: {        // the game's allocator; what it gives is not ours to free
+        uint64_t p = coop_address(mem_kernel_alloc(a[1], a[2]));
+        blocks--;
+        return p;
+    }
+    case 0xc072f0:          // the session's adapter listens to the backend
+        game.listener = a[0];
+        c->x[0] = get64(a[2]), c->x[1] = a[0];
+        fns[(get64(get64(c->x[0]) + 8 * 6) - FN_BASE) / 16](c);
+        return 0;
+    case 0x160900:          // the task takes the function object's reference over and leaves an empty one
+        game.operation = (CoopPair){get64(a[1] + 8), get64(a[1] + 16)};
+        put64(GAME(0x111100), GAME(0x111104));
+        put64(a[1], GAME(0x111100));
+        return 0;
+    case 0xbf7a48: return (uint32_t)get64(a[0] + 0x210);
+    case 0xc07b80:
+        tell("ready ");
+        put64(GAME(SESSION + 0x88), GAME(MANAGER + 0x200));
+        put8(GAME(MANAGER + 0x231), 1);
+        put64(GAME(SESSION + 0xa8), controller + 0x10d8);
+        return 0;
+    case 0xc07ac0:
+        CHECK(a[0] == game.listener, "another listener");
+        tell("+%u ", station_in(a[1], 2));
+        put64(controller + 0x92b0, get64(controller + 0x92b0) + 1);
+        return 0;
+    case 0xc07b20:
+        tell("-%u ", station_in(a[1], 3));
+        put64(controller + 0x92b0, get64(controller + 0x92b0) - 1);
+        return 0;
+    case 0xc078f0: tell("%u:%u ", station_in(a[1], 2), get8(a[2])); return a[3] - a[2];
+    case 0xc07bd0: tell("closed "); return 0;
+    // the session's messages
+    case 0x4da1d0: put64(a[1], GAME(0x1c5b470)); return 0;
+    case 0x4dc42c: put64(a[1], GAME(0x1c5b740)); return 0;
+    case 0x1046a40: put64(a[0], get64(a[1])); return 0;
+    case 0x1046bc0: put64(a[0], 0); return 0;
+    case 0x101dd54: put64(a[0], a[1]), put64(a[0] + 8, 0); return 0;
+    case 0x101ddc4: return 1;
+    case 0x101ed18: put64(x8, a[0]); return 0;
+    case 0x4da318: {
+        uint64_t state = get64(get64(a[1] + 0x50) + 0x18);
+        game.values++;
+        game.value[0] = get8(state + 1), game.value[1] = get8(state + 2), game.value[2] = get8(state + 0x28);
+        return 0;
+    }
+    case 0x4dc5d8: put32(GAME(SUBSCRIBER + 0x140), 2); return 0;
+    case 0xca4f14: return get8(a[0] + (a[1] == GAME(0x17cfc8a) ? 0 : a[1] == GAME(0x1781948) ? 1 : 2));
+    default: return 0;
+    }
+}
+
+static Cpu cpu;
+static void step(unsigned ms) {
+    clock_ms += ms;
+    Cpu before = cpu;
+    rt_coop_controller_update(&cpu, GAME(CTRL));
+    CHECK(!memcmp(&before, &cpu, offsetof(Cpu, fpcr)), "the update changed the game's registers");
+}
+static void steps(unsigned count) {
+    while (count--) step(100);
+}
+
+static void world(int up) { put32(GAME(0x1f97dbc), up ? 0 : 1); }
+static void game_reset(void) {
+    memset(&game, 0, sizeof game);
+    gave_up = NULL;
+    logged[0] = 0;
+    sent_count = 0;
+    memset((void *)(uintptr_t)GAME(CTRL), 0, 0x10000);
+    put64(GAME(CTRL + 8), GAME(ENV));
+    world(1);
+}
+static void game_setup(void) {
+    put64(GAME(0x1e0cc48), GAME(ROOT)), put64(GAME(ROOT + 0x78), GAME(SCENE));
+    put64(GAME(SCENE + 0xcf0), GAME(CTRL)), put64(GAME(SCENE + 0xcf8), GAME(CTRL + 0xf000));
+    put64(GAME(0x1ff39b8), GAME(APP)), put64(GAME(APP + 0x18), GAME(APP + 0x100));
+    put64(GAME(ROOT + 0x30), GAME(TASKS)), put64(GAME(APP + 0x60), GAME(TASKS + 0x200));
+    put64(GAME(TASKS), GAME(0x1ca14d8)), put64(GAME(TASKS + 0x200), GAME(0x1ca14d8));
+    put64(GAME(0x1d81d78), GAME(0x112000)), put64(GAME(0x112010), GAME(0x111000));
+    for (unsigned i = 0; i < 4; i++) put64(GAME(0x1d5a2b0 + 8 * i), GAME(0x113000));
+    // the player: party entry 0 names row 3 of the actors, generation 5
+    uint32_t handle = 3u << 19 | 5;
+    put8(GAME(0x1df58d0 + 0x15), 1), put32(GAME(0x1df58d0 + 0xc), handle);
+    put32(GAME(0x1dc1868 + 3 * 0x18 + 0x20), 5), put64(GAME(0x1dc1868 + 3 * 0x18 + 0x10), GAME(ACTOR));
+    put8(GAME(ACTOR + 0xb4), 2), put32(GAME(ACTOR + 0x130), handle), put64(GAME(ACTOR + 0x1f0), GAME(ACTOR + 0x800));
+    put64(GAME(0x26d7228), GAME(CHANGE));
+    memcpy((void *)(uintptr_t)GAME(0x1f97ed8), "ma9990", 7);
+}
+
+// ---- the other members
+static CoopPeer members[STATIONS + 1];
+static uint32_t arrivals = 1;
+static void member(unsigned station, int there) {
+    if (there)
+        members[station] = (CoopPeer){.id = (uint8_t)station, .station = (uint8_t)station, .arrival = ++arrivals};
+    coop_game_member(&members[station], there);
+}
+static void says(unsigned station, unsigned type, uint32_t sequence, const void *fields, size_t size) {
+    uint8_t m[16] = {0, (uint8_t)type};
+    memcpy(m + 4, &sequence, 4);
+    if (size) memcpy(m + HEADER, fields, size);
+    coop_game_message(&members[station], COOP_WIRE_STATE, m, HEADER + size);
+}
+static void status(unsigned station, uint8_t flags) { says(station, TYPE_STATUS, 1, &flags, 1); }
+static void packet(unsigned station, uint8_t first, size_t size) {
+    uint8_t p[COOP_TP_PACKET] = {first};
+    coop_game_message(&members[station], COOP_WIRE_CARRIER, p, size);
+}
+static int told_is(const char *text) { return !strcmp(game.told, text); }
+enum { BOTH = STATUS_WORLD | STATUS_SESSION };
+
+// ---- the cases
+static void no_room(void) {
+    game_reset();
+    steps(50);
+    CHECK(!sent_count && !game.starts && !logged[0], "without a room the update did something");
+    cpu.x[0] = GAME(SESSION), cpu.x[30] = GAME(0x45cbbc);
+    CHECK(!rt_coop_start_host(&cpu) && !rt_coop_start_join(&cpu) && !rt_coop_start_config(&cpu) &&
+          !rt_coop_start_connection(&cpu) && !rt_coop_topic_allocator(&cpu) && !rt_coop_topic_subscribe(&cpu) &&
+          !rt_coop_topic_publish(&cpu), "a hook answered without a session");
+    memset(&cpu, 0, sizeof cpu);
+}
+
+static void story_members(void) {
+    uint64_t records = GAME(NOTES + 0x400);
+    put64(GAME(0x1f90530), records);
+    static const uint8_t mode[4] = {1, 2, 0x20, 0x0a};      // this player, a story member, another game's player, a hire
+    for (unsigned i = 0; i < 4; i++) put8(records + 0x28 + 0xb0 * i + 0x12, mode[i]);
+    static const int yes[6] = {0, 1, 0, 1, 0, 0};
+    for (unsigned i = 0; i < 6; i++) {
+        cpu.x[19] = i, cpu.x[21] = 99;
+        CHECK(story_member(&cpu, 0xc3b70) == yes[i], "party entry %u", i);
+        cpu.x[19] = 99, cpu.x[21] = i;
+        CHECK(story_member(&cpu, 0xc5b20) == yes[i], "party entry %u, the stand-in", i);
+    }
+    memset(&cpu, 0, sizeof cpu);
+}
+
+static void host_of_three(void) {
+    game_reset();
+    int before = blocks;
+    coop_game_room(1, 1);
+    member(2, 1);
+    status(2, 0);
+    steps(40);
+    CHECK(!game.starts, "the host started for a member whose world is not up");
+    int s = sent_state(2, TYPE_STATUS);
+    CHECK(s && sent[s - 1].bytes[HEADER] == STATUS_WORLD, "the host did not say that its world is up");
+    unsigned count = sent_count;
+    steps(12);
+    CHECK(sent_count - count == 4, "%u statuses in 1.2 s of 100 ms updates", sent_count - count);
+    status(2, STATUS_WORLD);
+    steps(3);
+    CHECK(game.starts == 1 && told_is("ready "), "one start: %d, '%s'", game.starts, game.told);
+    s = sent_state(2, TYPE_STATUS);
+    CHECK(s && sent[s - 1].bytes[HEADER] == BOTH, "the host did not say that its session is up");
+
+    // packets before the member is shown are kept, in order
+    packet(2, 11, 100), packet(2, 12, COOP_TP_PACKET);
+    steps(3);
+    CHECK(told_is("ready "), "a packet from a station the game does not know: '%s'", game.told);
+    status(2, BOTH);
+    packet(2, 13, 8);
+    step(16);
+    CHECK(told_is("ready +2 2:11 2:12 2:13 "), "the order of packets: '%s'", game.told);
+    CHECK(log_has("up, 2 of 2 players"), "the session is up: %s", logged);
+
+    // two more, and one of them is not ready at first
+    member(3, 1), member(4, 1);
+    status(3, BOTH), status(4, STATUS_WORLD);
+    packet(3, 31, 8), packet(4, 41, 8);
+    step(16);
+    status(4, BOTH);
+    step(16);
+    CHECK(told_is("ready +2 2:11 2:12 2:13 +3 3:31 +4 4:41 "), "three members: '%s'", game.told);
+
+    // what the game sends goes to the station it names
+    uint64_t backend = get64(GAME(SESSION + 0x108)), table = get64(backend), pieces = GAME(NOTES + 0x100);
+    uint64_t text = GAME(NOTES + 0x200), pair = GAME(NOTES);
+    memcpy((void *)(uintptr_t)text, "abcdef", 6);
+    put64(pieces, 2);
+    put64(pieces + 8, text), put64(pieces + 16, text + 2);
+    put64(pieces + 24, text + 2), put64(pieces + 32, text + 6);
+    for (unsigned station = 2; station <= 4; station++) {
+        put64(pair, g.provider->record[station].object);
+        CHECK(rt_call(&cpu, get64(table + 8 * 9), 3, backend, pair, pieces) == 1, "a send to %u", station);
+        CHECK(sent[sent_count - 1].station == station && sent[sent_count - 1].kind == COOP_WIRE_CARRIER &&
+              sent[sent_count - 1].size == 6 && !memcmp(sent[sent_count - 1].bytes, "abcdef", 6),
+              "what was sent to %u", station);
+        CHECK(rt_call(&cpu, get64(table + 8 * 10), 2, backend, pair) == COOP_TP_PACKET, "the capacity");
+        CHECK(rt_call(&cpu, get64(table + 8 * 11), 2, backend, pair) == 100 + station, "the budget of %u", station);
+    }
+    count = sent_count;
+    put64(pieces + 32, text + 2000);
+    CHECK(!rt_call(&cpu, get64(table + 8 * 9), 3, backend, pair, pieces), "a packet that is too long");
+    put64(pieces + 32, text + 6);
+    put64(pair, g.provider->host.object);
+    CHECK(!rt_call(&cpu, get64(table + 8 * 9), 3, backend, pair, pieces) && sent_count == count, "a send to itself");
+    CHECK(rt_call(&cpu, get64(table + 8 * 4), 1, backend) == STATE_OPEN, "the state");
+    CHECK(!rt_call(&cpu, get64(table + 8 * 3), 1, backend), "done while it is open");
+    cpu.x[30] = GAME(0x3bd080), cpu.x[19] = GAME(SESSION);
+    CHECK(rt_coop_start_connection(&cpu) && cpu.x[0] == 1, "the network is there");
+    memset(&cpu, 0, sizeof cpu);
+
+    // one leaves; another leaves and is back before the next update
+    game.told[0] = 0;
+    member(3, 0);
+    packet(4, 42, 8);
+    packet(2, 98, 8);
+    member(2, 0);
+    member(2, 1);
+    status(2, BOTH);
+    packet(2, 21, 8);
+    step(16);
+    CHECK(told_is("-2 +2 -3 4:42 2:21 "), "leaving and coming back: '%s'", game.told);
+
+    // the room ends
+    game.told[0] = 0;
+    coop_game_room(0, 0);
+    steps(3);
+    CHECK(told_is("close -2 -4 closed "), "the end: '%s'", game.told);
+    CHECK(log_has("has ended after"), "the end was not finished: %s", logged);
+    CHECK(!gave_up && blocks == before, "%d blocks left", blocks - before);
+    count = sent_count;
+    steps(20);
+    CHECK(sent_count == count, "messages after the end");
+}
+
+static void joining(void) {
+    game_reset();
+    int before = blocks;
+    coop_game_room(1, 3);
+    member(1, 1), member(2, 1);
+    status(1, STATUS_WORLD), status(2, BOTH);
+    steps(40);
+    CHECK(!game.starts, "joined before the host's session was there");
+    world(0);
+    step(16);
+    status(1, BOTH);
+    steps(30);
+    CHECK(!game.starts, "joined outside the world");
+    world(1);
+    steps(15);
+    CHECK(!game.starts, "joined before the player stood for two seconds");
+    steps(10);
+    CHECK(game.starts == 1 && told_is("ready +1 +2 "), "joined: '%s'", game.told);
+    CHECK((uint32_t)get64(get64(GAME(SESSION + 0x108)) + 0x210) == 3, "this game's station");
+
+    // the session's messages: the default first, then what the host published, taken once and answered each time
+    CHECK(game.values == 1 && !game.value[0] && !game.value[1] && !game.value[2], "the first of %d", game.values);
+    uint8_t value[3] = {1, 0, 1};
+    for (int i = 0; i < 2; i++) {
+        says(1, TYPE_TOPIC, 40, value, sizeof value);
+        sent_count = 0;
+        step(16);
+        int s = sent_state(1, TYPE_TOPIC_HAVE);
+        CHECK(s && sent[s - 1].bytes[4] == 40, "no answer to the host's value");
+    }
+    CHECK(game.values == 2 && game.value[0] == 1 && !game.value[1] && game.value[2] == 1, "the host's value");
+    coop_game_room(0, 0);
+    steps(3);
+    CHECK(log_has("has ended after") && blocks == before, "%d blocks left", blocks - before);
+}
+
+static void publishing(void) {
+    game_reset();
+    coop_game_room(1, 1);
+    member(2, 1), member(3, 1);
+    status(2, BOTH), status(3, BOTH);
+    steps(25);
+    CHECK(told_is("ready +2 +3 "), "'%s'", game.told);
+    uint64_t properties = GAME(NOTES), out = GAME(NOTES + 0x100);
+    put8(properties, 1), put8(properties + 1, 1), put8(properties + 2, 0);
+    cpu.x[0] = get64(get64(GAME(SESSION + 0x108)) + 0x278), cpu.x[2] = properties, cpu.x[8] = out;
+    CHECK(rt_coop_topic_publish(&cpu), "the publication was not answered");
+    memset(&cpu, 0, sizeof cpu);
+    uint64_t operation = get64(out), operation_status = get64(get64(operation) + 8 * 4);
+    sent_count = 0;
+    step(16);
+    int two = sent_state(2, TYPE_TOPIC), three = sent_state(3, TYPE_TOPIC);
+    CHECK(two && three && sent[two - 1].bytes[HEADER] == 1 && sent[two - 1].bytes[HEADER + 1] == 1 &&
+          !sent[two - 1].bytes[HEADER + 2], "what was published");
+    uint32_t sequence;
+    memcpy(&sequence, sent[two ? two - 1 : 0].bytes + 4, 4);
+    says(2, TYPE_TOPIC_HAVE, sequence, NULL, 0);
+    step(16);
+    Cpu other = {0};
+    CHECK(rt_call(&other, operation_status, 1, operation) == COOP_OPERATION_PENDING, "done with one answer of two");
+    sent_count = 0;
+    step(260);
+    CHECK(!sent_state(2, TYPE_TOPIC) && sent_state(3, TYPE_TOPIC), "repeated to the one that did not answer");
+    says(3, TYPE_TOPIC_HAVE, sequence, NULL, 0);
+    step(16);
+    CHECK(rt_call(&other, operation_status, 1, operation) == COOP_OPERATION_DONE, "not done with both answers");
+    control_release(&other, get64(out + 8), 0);
+    // one that comes later gets the value as it is
+    member(4, 1);
+    status(4, BOTH);
+    sent_count = 0;
+    step(16);
+    CHECK(sent_state(4, TYPE_TOPIC) && !sent_state(2, TYPE_TOPIC), "the value for a late member");
+    coop_game_room(0, 0);
+    steps(3);
+    CHECK(log_has("has ended after"), "%s", logged);
+}
+
+static void room_with_two(void) {
+    coop_game_room(1, 1);
+    member(2, 1);
+    status(2, BOTH);
+}
+
+static void failing(void) {
+    // the game does not build the session
+    game_reset();
+    int before = blocks;
+    game.refuse = 1;
+    room_with_two();
+    steps(30);
+    CHECK(gave_up && log_has("has ended after") && blocks == before, "a start the game refused: %s", logged);
+
+    // it is never up
+    game_reset();
+    game.never_ready = 1;
+    room_with_two();
+    steps(280);
+    CHECK(!gave_up, "gave up early");
+    steps(60);
+    CHECK(gave_up && log_has("not up in time") && log_has("has ended after") && blocks == before, "never up: %s", logged);
+
+    // the game closes it by itself
+    game_reset();
+    room_with_two();
+    steps(25);
+    Cpu other = {0};
+    session_close(&other, GAME(CTRL));
+    steps(5);
+    CHECK(gave_up && log_has("the game closed it") && log_has("has ended after") && blocks == before,
+          "closed by the game: %s", logged);
+
+    // the game keeps something of it: given up after ten seconds, and the next room works
+    game_reset();
+    game.hold_session = 1;
+    room_with_two();
+    steps(25);
+    coop_game_room(0, 0);
+    steps(50);
+    CHECK(!log_has("has ended after"), "ended while the game holds it");
+    room_with_two();
+    steps(60);
+    CHECK(log_has("they stay until the game ends"), "%s", logged);
+    game.hold_session = 0;
+    game.told[0] = 0;
+    steps(30);
+    CHECK(game.starts == 2 && told_is("ready +2 "), "the next room: %d '%s'", game.starts, game.told);
+    coop_game_room(0, 0);
+    steps(3);
+    CHECK(strstr(game.told, "closed"), "the next room's end: '%s'", game.told);
+}
+
+static void too_much(void) {
+    game_reset();
+    coop_game_room(1, 1);
+    member(2, 1);
+    for (int i = 0; i < INBOX_MAX + 50; i++) packet(2, 1, 8);
+    CHECK(waiting == INBOX_MAX && dropped == 50, "%u waiting, %u dropped", waiting, dropped);
+    uint8_t bad[3] = {0, TYPE_STATUS, 0};
+    coop_game_message(&members[2], COOP_WIRE_STATE, bad, sizeof bad);       // shorter than its header
+    coop_game_message(&members[2], COOP_WIRE_LINK, bad, sizeof bad);
+    coop_game_room(0, 0);
+    CHECK(!waiting && !inbox, "messages of a room that ended");
+    step(16);
+    CHECK(!atomic_load(&awake), "the update still has something to do");
+}
+
+int main(void) {
+#ifdef _WIN32
+    void *at = VirtualAlloc((void *)(uintptr_t)MOD_MAIN_BASE, GUEST_BYTES, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+#else
+    void *at = mmap((void *)(uintptr_t)MOD_MAIN_BASE, GUEST_BYTES, PROT_READ | PROT_WRITE,
+                    MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
+#endif
+    if (at != (void *)(uintptr_t)MOD_MAIN_BASE) {
+        printf("no memory at the game's address\n");
+        return 2;
+    }
+    game_setup();
+    if (!coop_game_register("test")) return 2;
+    CHECK(answer_rows == 7, "%d answer rows", answer_rows);
+    no_room();
+    story_members();
+    host_of_three();
+    joining();
+    publishing();
+    failing();
+    too_much();
+    printf("coop_game_check: %d checks, %d failed\n", checks, failures);
+    return failures != 0;
+}
