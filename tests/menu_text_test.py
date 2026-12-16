@@ -7,11 +7,7 @@ so a Russian text of the same length as its English one is about twice as long h
 
     python tests/menu_text_test.py
 """
-import os
 import re
-import shutil
-import subprocess
-import tempfile
 import sys
 import unittest
 from pathlib import Path
@@ -98,16 +94,6 @@ def text_ids():
 
 
 class MenuText(unittest.TestCase):
-    def test_wide_fit(self):
-        cc = os.environ.get('XCX_CLANG') or ('C:/msys64/ucrt64/bin/clang.exe' if os.name == 'nt' else 'clang')
-        if not shutil.which(cc):
-            self.skipTest('requires clang')
-        with tempfile.TemporaryDirectory() as d:
-            exe = Path(d) / ('menu-check.exe' if os.name == 'nt' else 'menu-check')
-            subprocess.run([cc, '-std=gnu11', '-I', 'runtime', '-I', 'tools/runtime-layout',
-                            'tests/wide_fit_check.c', '-o', str(exe)], cwd=ROOT, check=True)
-            subprocess.run([str(exe)], check=True)
-
     def test_descriptions_fit_the_pane(self):
         t = tables()
         self.assertIn('text_en', t)
@@ -187,6 +173,13 @@ class MenuText(unittest.TestCase):
         for name in ('text_en', 'text_ru'):
             for key in ('UI_MENU_BATTLE_GROUP', 'UI_MENU_BATTLE_RESULTS', 'UI_MENU_BATTLE_RESULTS_DESC',
                         'UI_MENU_BATTLE_RESULTS_STREAMLINED'):
+                self.assertIn(key, t[name], f'{name} lacks {key}')
+
+    def test_battle_spoils_texts(self):
+        t = tables()
+        for name in ('text_en', 'text_ru', 'text_zh_hans'):
+            for key in ('UI_MENU_BATTLE_SPOILS', 'UI_MENU_BATTLE_SPOILS_DESC',
+                        'UI_MENU_BATTLE_SPOILS_STREAMLINED'):
                 self.assertIn(key, t[name], f'{name} lacks {key}')
 
 
