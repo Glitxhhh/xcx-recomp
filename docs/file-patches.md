@@ -33,6 +33,36 @@ game will read. On made-up files with 50 edits, `make` takes 0.8 s for a 2 MB fi
 about 100 bytes of memory per byte of the game's copy (260 MB for 2 MB); `check` takes 1.3-2.5 s and 7.5-17 s,
 holding up to about 85 bytes per byte (180 MB for 2 MB, 1 GB for 10 MB).
 
+## Numbers of the mod's own flags
+
+A script that tests or sets one of the mod's flags ([mod-state.md](mod-state.md)) needs the flag's number, and that
+number is handed out per installation ([mod-ids.md](mod-ids.md)): a number written into the script would be another
+mod's flag on some players' PCs. So the patch holds the flag's **name**, and the recomp puts the number in when the game
+opens the file.
+
+1. In the changed copy, use a number of your choice as a **mark** wherever the flag's number goes, one mark per flag,
+   for example `0xF1A60001`. Neither the game's copy nor the rest of yours may have that number anywhere, in either byte
+   order. A 4-byte mark is easy to find; nearly every 2-byte number turns up somewhere in a file of a few hundred KB, so
+   a large file may leave none free to mark a 2-byte number.
+2. Tell `make` which flag each mark stands for, by its name in the mod's `mod.json`:
+
+   ```
+   python tools/file_patch.py make tev025301.sb changed.sb tev025301.sb.xpatch F1A60001=@flag:pick-owed F1A60002=@flag:pick/mechanical
+   ```
+
+   It prints in how many places each number goes. A mark of 8 hex digits is a 4-byte number and one of 4 digits a 2-byte
+   number, in the byte order the file has it in. `make` refuses a mark that the game's copy has, that is given twice, that
+   is not in the changed copy, or that is there in both byte orders.
+3. Put `"requires": ["patch-names"]` in `mod.json` ([mod-state.md](mod-state.md), "Mods that need a capability"), so a
+   build that can't do this leaves the mod out and says why, instead of using the rest of it without the script.
+
+To look at the result, `apply` takes numbers for the names: `... apply tev025301.sb tev025301.sb.xpatch out.sb
+@flag:pick-owed=0xC000`. Without them it writes 0 there.
+
+Only the mod's own flags have a number here (`@flag:`). A patch that names a flag `mod.json` doesn't have is not used, as
+any patch that can't be. When the numbers change with the enabled mods, the next open of the file has the new ones (on
+Windows not while the game still has the file open from before: see "A patch that can't be used is tried once" below).
+
 ## Rules
 
 - **A patch is for one copy of a file.** It names the size and a hash (FNV-1a, 64 bits) of the game's copy it was made
@@ -55,7 +85,7 @@ holding up to about 85 bytes per byte (180 MB for 2 MB, 1 GB for 10 MB).
 - **When it applies.** A patch is read when the game opens its file. A mod turned on, off or updated while the game
   runs applies to the files the game opens after that, as a whole copy does; what it has already loaded stays until it
   loads the file again. A result already in `<profile>/file-patches/` with the size and hash the patch names is used as it
-  is, without writing it again; a missing or damaged one is made again.
+  is, without writing it again; a missing or damaged one is made again, as is one whose flags' numbers changed.
 - **Results stay until deleted.** `<profile>/file-patches/<mod id>/<path>` keeps the result of every patch used, also
   after its mod is removed or disabled. The folder can be deleted at any time, also while the game runs: the results
   still needed are made again when the game next opens their files. A write cut short (the game closed or crashed
@@ -64,23 +94,29 @@ holding up to about 85 bytes per byte (180 MB for 2 MB, 1 GB for 10 MB).
   patch of a format version the build doesn't know is refused and logged, and the copy below it is read.
 - **A patch that can't be used is tried once.** One that can't be read, is for a file the archive doesn't have, was
   made from another copy, is damaged or whose result can't be written (on Windows also a result whose full path passes
-  about 250 characters, or one the game still has open from before its mod was updated) is logged once, and the copy
-  below it is read until the mod list or the mod changes. A patch tried before the game's archive is readable, or
-  whose file the archive couldn't read or unpack at that moment (or with memory short), is tried again at the next
-  open.
+  about 250 characters, or one the game still has open from before its mod was updated or its flags' numbers changed)
+  is logged once, and the copy below it is read until the mod list or the mod changes. A patch tried before the game's
+  archive is readable, or whose file the archive couldn't read or unpack at that moment (or with memory short), is
+  tried again at the next open.
 
 ## Layout
 
-Little-endian: `XPAT`, u32 version (1), u32 size and u64 FNV-1a of the game's copy, u32 size and u64 FNV-1a of the
-result, then operations to the end of the file: `1` = copy (u32 offset, u32 length) from the game's copy; `2` = add
-(u32 length, then the bytes).
+Little-endian: `XPAT`, u32 version (1; 2 when it has an operation `3`), u32 size and u64 FNV-1a of the game's copy,
+u32 size of the result and a u64 FNV-1a hash, then operations to the end of the file: `1` = copy (u32 offset, u32
+length) from the game's copy; `2` = add (u32 length, then the bytes); `3` = the number of one of the mod's flags (u8
+width, 2 or 4; u8 byte order, 0 little- or 1 big-endian; u8 length, then the name with its `@flag:`, no control
+characters). The hash is that of the result; with operations `3`, that of those operations (whole, in their order)
+followed by the result with 0 for each number. Builds that only know version 1 refuse a version 2 patch; `make` writes
+version 1 whenever no name is used.
 
 ## Cost
 
 The first open of a patched file in a start reads the game's copy from the archive and checks its hash. Then, at the
 first start after a mod is installed or updated, the patch is put on it and the result written and flushed to disk:
-3.5 ms for a 100 KB file and 9-10 ms for a 2 MB one, measured on made-up files with the archive read left out. At later
-starts the result written before is read and checked instead: 0.4 ms and 5 ms. Later opens in the same start only
-check that the result is still there (a file-system lookup, about 0.07 ms, at the archive's claim and again at the
-open). A patch being made holds up only the thread opening that file: opens of other files on other threads go on. Files without a patch cost nothing when no enabled mod ships a patch, and one more map lookup when
-one does.
+3.5 ms for a 100 KB file and 9-10 ms for a 2 MB one, measured on made-up files with the archive read left out. At
+later starts the result written before is read and checked instead: 0.4 ms and 5 ms. Later opens in the same start
+only check that the result is still there (a file-system lookup, about 0.07 ms, at the archive's claim and again at
+the open). A patch with names is put on the game's copy at every start, since only that tells whether the result
+written before still has the right numbers; it is written again only when it doesn't. A patch being made holds up only
+the thread opening that file: opens of other files on other threads go on. Files without a patch cost nothing when no
+enabled mod ships a patch, and one more map lookup when one does.

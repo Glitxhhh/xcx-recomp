@@ -529,6 +529,12 @@ class ModStrict(unittest.TestCase):
         moved = raster(*((i, 4) for i in range(40, 60)))
         self.loads({'zone/zone0001.atr': moved})
         self.loads({'zone/zone0001.atr.xpatch': file_patch.make(theirs, moved)})
+        # a name's number before a region's cells doesn't end the look
+        marked = bytearray(mine)
+        at = marked.index(bytes([31]) * 20) - 16
+        marked[at:at + 4] = bytes.fromhex('F1A60001')
+        self.refused({'zone/zone0001.atr.xpatch': file_patch.make(theirs, bytes(marked), {'F1A60001': '@flag:a'})},
+                     'holds region 31 by number')
 
     def test_the_zone_table(self):
         self.refused({'gimmick/world_info.bin': zones(last=24)}, 'a row for region 24')
@@ -536,6 +542,10 @@ class ModStrict(unittest.TestCase):
         self.refused({'gimmick/world_info.bin.xpatch': file_patch.make(zones(), zones(rows=32))}, 'adds rows')
         # the same rows, a game row's region changed to a mod's: whole and patched
         self.refused({'gimmick/world_info.bin.xpatch': file_patch.make(zones(), zones(last=24))}, 'a row for region 24')
+        marked = bytearray(zones(last=24))
+        marked[4:8] = bytes.fromhex('F1A60001')
+        self.refused({'gimmick/world_info.bin.xpatch': file_patch.make(zones(), bytes(marked), {'F1A60001': '@flag:a'})},
+                     'a row for region 24')
         self.loads({'gimmick/world_info.bin.xpatch': file_patch.make(zones(), zones(last=90))})
         edited = bytearray(zones())
         edited[100:120] = b'gimmick/1501/other.x'
