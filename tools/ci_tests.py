@@ -31,6 +31,7 @@ WINDOWS = ('win32',)
 TESTS = [
     (['tests/pr_checks_test.py', '-v'], BOTH, [], 'tools/pr_checks.py on a scratch repository'),
     (['tests/hactool_log_test.py', '-v'], BOTH, [], "tools/extract.py's reading of hactool's merge log"),
+    (['tests/wide_fit_test.py', '-v'], BOTH, [], 'Ultrawide interface fit'),
     (['tests/spin_waits_test.py', '-v'], BOTH, [], 'tools/spin_waits.py on hand-assembled loops'),
     (['tests/installer_test.py', '-v'], BOTH, [], "the installer's bookkeeping with fake steps"),
     (['tests/installer_extracted_test.py', '-v'], BOTH, [], 'installer/extracted.py on synthetic files'),
