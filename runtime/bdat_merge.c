@@ -1553,6 +1553,16 @@ done:
     return ok;
 }
 
+// The name a key written by hand as "<the mod's id>/<name>" spells, in *of: 1 when it is one.
+static int spelled_name(const BdatInput *in, const JNode *kv, JNode *of) {
+    size_t idn = in && in->id ? strlen(in->id) : 0;
+    if (!idn || kv->type != J_STR || kv->len <= idn + 1 || kv->len - idn > 96 || memcmp(kv->s, in->id, idn) ||
+        kv->s[idn] != '/' || memchr(kv->s, 0, kv->len))
+        return 0;
+    *of = (JNode){.type = J_STR, .s = kv->s + idn + 1, .len = kv->len - idn - 1};
+    return 1;
+}
+
 // A JSON table of only some rows ({"patch": true, "rows": [...]}; docs/bdat-merge.md, "Tables of only some rows") put
 // on table b: a row with "$id" edits that row; a row with "$name" is added at the end as the row its mod.json names
 // so (its row id in *nm); a row without either edits the row whose key (the first column, a hash) it names, or else
@@ -1571,6 +1581,7 @@ static int patch_rows(const JNode *root, const Tab *b, const BdatInput *in, Name
     int first = bn->ngiven;
     uint32_t *slot = NULL, *added = NULL, nt = 0, nadd = 0;
     uint8_t *made = NULL;   // per added row: its key is made of its name
+    JNode *by_hand = NULL;   // per added row: the name its key written by hand spells (spelled_name), or zeros
     Src *from = NULL;
     Tab t = {0};
     int ok = 0, unique = 0;
@@ -1588,7 +1599,7 @@ static int patch_rows(const JNode *root, const Tab *b, const BdatInput *in, Name
     }
     uint32_t n = (uint32_t)rows->len;
     if (!(slot = malloc((b->rc ? b->rc : 1) * sizeof *slot)) || !(added = malloc(n * sizeof *added)) ||
-        !(made = calloc(n, 1)))
+        !(made = calloc(n, 1)) || !(by_hand = calloc(n, sizeof *by_hand)))
         goto oom;
     for (uint32_t r = 0; r < b->rc; r++) slot[r] = NONE;
     uint32_t by = found_by(b->name, NULL);
@@ -1770,6 +1781,7 @@ static int patch_rows(const JNode *root, const Tab *b, const BdatInput *in, Name
                          "its key is the one made of another added row's name");
                 goto done;
             }
+            if (has == KEY_CELL) spelled_name(in, kv, &by_hand[a]);
             if (a < nadd) {
                 at = added[a];
             } else {
@@ -1826,6 +1838,13 @@ static int patch_rows(const JNode *root, const Tab *b, const BdatInput *in, Name
             set_ival(rb.p + (size_t)at * rl + b->off[c], ctype(b, c), in->ids[named].number);
         }
     }
+    // a key by hand that is the one a name makes, "<the mod's id>/<name>", names its row too, unless a row has the
+    // name: such keys may repeat, so this never leaves a file out
+    for (uint32_t a = 0; a < nadd; a++) {
+        const JNode *of = &by_hand[a];
+        uint32_t h = of->len ? mm3((const uint8_t *)of->s, of->len) : 0;
+        if (of->len && !set_has(&names, h) && (!set_add(&names, h) || !given_put(bn, b->name, b->rc + a, of))) goto oom;
+    }
     if ((uint64_t)b->rc + nadd > 0xffffffu) {
         snprintf(why, cap, "too many rows");
         goto done;
@@ -1875,6 +1894,7 @@ done:
     free(slot);
     free(added);
     free(made);
+    free(by_hand);
     free(from);
     free(t.off);
     return ok;
@@ -4184,6 +4204,7 @@ static const uint32_t STRICT_REFS[][4] = {
 typedef struct {
     BdatGameFile game;
     void *ctx;
+    const char *id;     // the mod's id ("": not known, and its rows' keys are not looked at)
     char key[3][128];   // the data table files read for this check and their tables (f[i].t NULL: not readable)
     File f[3];
     int n;
@@ -4344,8 +4365,110 @@ static int strict_location(Strict *s, const char *file, const JNode *row, size_t
     return 1;
 }
 
+// The first column of the game's tables, the rows' key: "ID", or this one, whose name is not known, in 154 of the 858
+// tables (common.bdat and the English text). No table has another column by either name.
+#define KEY_COL 0xDBEA0DF4u    // "ID"
+#define KEY_COL2 0x8C7DD24Du
+
+// What a row of a table of the game's is told by, for strict_key: the table's keys in order, looked up once per file.
+typedef struct {
+    const char *file;         // the game's data table file
+    uint32_t name, spelled;   // the table's name; the one its file's name spells, when its 8 hex digits are a name too
+    const Tab *t;
+    Pair *keys;
+    int looked, unique;
+    const JNode *rows;        // the file's
+    Pair *labels;             // the hashes of its rows' labels in order, in a table of labels: made when first needed
+    uint32_t nlabels;
+} StrictKeys;
+
+static const Tab *strict_keys(Strict *s, StrictKeys *k) {
+    if (!k->looked++) {
+        if (!(k->t = game_table(s, k->file, k->name))) k->t = game_table(s, k->file, k->spelled);
+        if (k->t && (ctype(k->t, 0) != 9 || !(k->keys = sorted_keys(k->t, &k->unique)))) k->t = NULL;
+    }
+    return k->t;
+}
+
+// Whether other rows point at the rows of table, so a mod's row there needs a number: "$name", not "$key".
+static int pointed_at(uint32_t table) {
+    for (size_t i = 0; i < NUM_OF(ROW_REFS); i++)
+        if (ROW_REFS[i][0] == table) return 1;
+    for (size_t i = 0; i < NUM_OF(STRICT_REFS); i++)
+        if (STRICT_REFS[i][0] == table) return 1;
+    return table == FIELD_NAMES || table == VEIN || table == LOC_MENU;   // the last: its rows go with the locations'
+}
+
+// Row r of a table of only some rows put on the game's table in t: 1 with the line in s->why when it adds a row with a
+// key written by hand, which another mod may pick too. A key is fine that starts with the mod's own id and '/' (the one
+// made of a name), that is the hash of a text of the row (a label) or of the label of another row of the file (that
+// row, edited), that a row of the game's has (an edit), or in a table found by its key (KEY_TABLES) or whose keys
+// repeat (they tell no rows apart there). A row the mod's own whole copy of the file gives another key is not known
+// here. The game's file is read only when the row alone doesn't settle it, so never for a mod that writes names.
+static int strict_key(Strict *s, StrictKeys *t, const JNode *row, size_t r) {
+    if (!s->id[0] || jget(row, "$id", 3) || jget(row, "$of", 3) || in_list(KEY_TABLES, NUM_OF(KEY_TABLES), t->name))
+        return 0;
+    const JNode *kv = cell_of(row, KEY_COL);
+    uint32_t col = KEY_COL, k, by = found_by(t->name, NULL);
+    if (!kv) kv = cell_of(row, col = KEY_COL2);
+    if (!kv) return 0;
+    size_t idn = strlen(s->id);
+    if (kv->type == J_STR) {
+        if (kv->len > idn + 1 && !memcmp(kv->s, s->id, idn) && kv->s[idn] == '/') return 0;
+        k = hashname(kv->s, kv->len);
+    } else if (kv->type == J_NUM && kv->isint == 1 && kv->i >= 0 && kv->i <= 0xFFFFFFFFll) {
+        k = (uint32_t)kv->i;
+    } else {
+        return 0;   // the merge leaves it out
+    }
+    const JNode *l = by ? cell_of(row, by) : NULL;
+    if (l && l->type == J_STR && l->len && hashname(l->s, l->len) == k) return 0;
+    const Tab *g = strict_keys(s, t);
+    if (!g || !t->unique || cname(g, 0) != col || find_key(t->keys, g->rc, k) != NONE) return 0;
+    for (size_t i = 0; i < row->len; i++) {
+        const JNode *v = row->items[i];
+        if (v->type != J_STR || !v->len || row->keys[i][0] == '$' || hashname(v->s, v->len) != k) continue;
+        uint32_t h = hashname(row->keys[i], row->klen[i]), c = col_of(g, h);
+        if (c != NONE && c && IS_STR(ctype(g, c)) && cell_of(row, h) == v) return 0;   // of a column given twice, the last
+    }
+    if (by && !t->labels) {   // in order, not a Set: a file can write labels whose hashes all meet in one
+        if (!(t->labels = malloc(t->rows->len * sizeof *t->labels))) return 0;
+        for (size_t i = 0; i < t->rows->len; i++) {
+            const JNode *v = t->rows->items[i]->type == J_OBJ ? cell_of(t->rows->items[i], by) : NULL;
+            if (v && v->type == J_STR && v->len) t->labels[t->nlabels++] = (Pair){hashname(v->s, v->len), 0};
+        }
+        qsort(t->labels, t->nlabels, sizeof *t->labels, by_pair);
+    }
+    if (by && find_key(t->labels, t->nlabels, k) != NONE) return 0;
+    char shown[41] = "", of[128] = "";   // shown: printable ASCII, other bytes as '?', at most 40
+    size_t n = kv->type != J_STR ? 0 : kv->len > 40 ? 40 : kv->len, idl = 0;
+    int as_is = n && n == kv->len;
+    for (size_t i = 0; i < n; i++) {
+        int ok = kv->s[i] >= 0x20 && kv->s[i] < 0x7F && kv->s[i] != '"' && kv->s[i] != '\\';
+        shown[i] = kv->s[i] >= 0x20 && kv->s[i] < 0x7F ? kv->s[i] : '?';
+        as_is &= ok;
+    }
+    if (kv->type != J_STR) snprintf(shown, sizeof shown, "%u", k);
+    while (idl < n && strchr("abcdefghijklmnopqrstuvwxyz0123456789._-", shown[idl])) idl++;
+    // it reads as the key of a row of another mod's
+    if (as_is && shown[0] >= 'a' && shown[0] <= 'z' && idl + 1 < n && shown[idl] == '/')
+        snprintf(of, sizeof of, ", or \"$of\": \"%s\" for a row the mod %.*s adds", shown, (int)idl, shown);
+    int w = snprintf(s->why, s->cap, "row %zu: a key written by hand (\"%s\"); ", r, shown);
+    if (w < 0 || (size_t)w >= s->cap) return 1;
+    char *to = s->why + w;
+    size_t cap = s->cap - (size_t)w;
+    const char *label = by == H_NAME ? "name" : "unionID";
+    if (jget(row, "$name", 5) && !by) snprintf(to, cap, "leave it out, it is made of the row's \"$name\"");
+    else if (by && l && (l->type != J_STR || l->len))
+        snprintf(to, cap, "leave it out, it is made of the row's %s%s", label, of);
+    else if (by) snprintf(to, cap, "give the row its \"%s\" instead, the key is made of it%s", label, of);
+    else snprintf(to, cap, "write \"%s\": \"<name>\" instead%s", pointed_at(t->name) ? "$name" : "$key", of);
+    return 1;
+}
+
 // A mod's JSON table (stem: its file name without .json) of the game's file key.
-static int strict_json_table(Strict *s, const char *key, const char *stem, const JNode *root) {
+static int strict_json_table(Strict *s, const char *key, const char *stem, const JNode *root, StrictKeys *keys) {
+    *keys = (StrictKeys){0};
     const JNode *patch = jget(root, "patch", 5), *rows = jget(root, "rows", 4), *tn = jget(root, "table", 5);
     if (!rows || rows->type != J_ARR || (tn && tn->type != J_STR)) return 0;   // the merge leaves it out
     int only_some = patch && patch->type == J_TRUE, own = 0;
@@ -4377,6 +4500,9 @@ static int strict_json_table(Strict *s, const char *key, const char *stem, const
         snprintf(s->why, s->cap, STRICT_SET_TABLE);
         return 1;
     }
+    *keys = (StrictKeys){.file = key, .name = name, .spelled = spelled, .rows = rows};
+    // a table of only some rows with a "table" or a "schema" is the merge's to leave out
+    int keyed = only_some && !tn && !jget(root, "schema", 6) && name != BDAT_LOCATIONS;
     for (size_t r = 0; r < rows->len && !numbers; r++) numbers = jget(rows->items[r], "$id", 3) != NULL;
     if (numbers && !own) {
         g = game_table(s, key, name);
@@ -4405,6 +4531,7 @@ static int strict_json_table(Strict *s, const char *key, const char *stem, const
                               id && id->isint == 1 ? (uint32_t)id->i : (uint32_t)r, json_cell_of, row))
                 return 1;
         }
+        if (keyed && strict_key(s, keys, row, r)) return 1;
     }
     return 0;
 }
@@ -4487,10 +4614,10 @@ static int strict_location_records(Strict *s, const char *key, const JNode *root
     return 0;
 }
 
-int bdat_strict_file(const char *key, const uint8_t *data, size_t size, BdatGameFile game, void *ctx, char *why,
-                     size_t cap) {
+int bdat_strict_file(const char *key, const uint8_t *data, size_t size, const char *id, BdatGameFile game, void *ctx,
+                     char *why, size_t cap) {
     fam_make();
-    Strict s = {.game = game, .ctx = ctx, .why = why, .cap = cap};
+    Strict s = {.game = game, .ctx = ctx, .id = id ? id : "", .why = why, .cap = cap};
     size_t kl = strlen(key);
     int bad = 0, json = kl > 5 && !strcmp(key + kl - 5, ".json");
     if (!json) {
@@ -4507,7 +4634,10 @@ int bdat_strict_file(const char *key, const uint8_t *data, size_t size, BdatGame
             if (slash - key + 6 < (int)sizeof file && kl - (size_t)(slash - key) - 5 < sizeof stem) {
                 snprintf(file, sizeof file, "%.*s.bdat", (int)(slash - key), key);
                 snprintf(stem, sizeof stem, "%.*s", (int)(key + kl - 5 - slash - 1), slash + 1);
-                bad = strict_json_table(&s, file, stem, root);
+                StrictKeys keys;
+                bad = strict_json_table(&s, file, stem, root, &keys);
+                free(keys.keys);
+                free(keys.labels);
             }
         } else if (!strncmp(key, "gimmick/", 8) && strstr(key, "/arrangement_locationdata/")) {
             bad = strict_location_records(&s, key, root);
@@ -5166,6 +5296,54 @@ done:
     return ok;
 }
 
+// A far raster's manifest (zone/chart.json; runtime/far_zone.c, docs/region-paint.md "Past the world map"):
+// {"origin": [x0, z0], "cell": c, "size": [w, h]}, each key once and no other: origin in meters (cell (0, 0)'s corner),
+// c a whole number of meters 1..CHART_CELL_MAX, w and h 1..CHART_SIDE_MAX and at most CHART_CELLS_MAX in all (one byte
+// each).
+int bdat_chart_manifest(const uint8_t *json, size_t size, double origin[2], uint32_t *cell, uint32_t *width,
+                        uint32_t *height, char *why, size_t cap) {
+    Arena arena = {0};
+    int ok = 0;
+    if (size > CHART_MANIFEST_MAX || !utf8_ok(json, size)) {
+        snprintf(why, cap, "it is not a short JSON file");
+        return 0;
+    }
+    JParse jp = {(const char *)json, (const char *)json + size, 0, 0, &arena};
+    const JNode *root = jvalue(&jp);
+    jws(&jp);
+    if (!root || jp.p != jp.end || root->type != J_OBJ || root->len != 3) {
+        snprintf(why, cap, "it is not {\"origin\": [x, z], \"cell\": c, \"size\": [w, h]}");
+        goto done;
+    }
+    const JNode *o = jget(root, "origin", 6), *c = jget(root, "cell", 4), *s = jget(root, "size", 4);
+    uint32_t w = 0, h = 0, cl = 0;
+    if (!o || o->type != J_ARR || o->len != 2 || o->items[0]->type != J_NUM || o->items[1]->type != J_NUM ||
+        !c || !paint_uint(c, &cl) || cl < 1 || cl > CHART_CELL_MAX || !s || s->type != J_ARR || s->len != 2 ||
+        !paint_uint(s->items[0], &w) || !paint_uint(s->items[1], &h) || !w || !h || w > CHART_SIDE_MAX ||
+        h > CHART_SIDE_MAX) {
+        snprintf(why, cap, "it is not {\"origin\": [x, z], \"cell\": 1..%u, \"size\": [1..%u, 1..%u]}", CHART_CELL_MAX,
+                 CHART_SIDE_MAX, CHART_SIDE_MAX);
+        goto done;
+    }
+    if ((uint64_t)w * h > CHART_CELLS_MAX) {
+        snprintf(why, cap, "its %ux%u cells are more than %u", w, h, CHART_CELLS_MAX);
+        goto done;
+    }
+    for (int k = 0; k < 2; k++) {
+        const JNode *v = o->items[k];
+        origin[k] = v->d;   // set for every number; past 1e9 m (or inf) is no place in the world
+        if (!(origin[k] >= -1e9 && origin[k] <= 1e9)) {
+            snprintf(why, cap, "its origin is not a finite number of meters (up to 1e9)");
+            goto done;
+        }
+    }
+    *cell = cl, *width = w, *height = h;
+    ok = 1;
+done:
+    afree(&arena);
+    return ok;
+}
+
 // A mod's paint files in the order of their names, letter case aside (the folder's case differs between systems).
 static int paint_by_stem(const void *a, const void *b) {
     const unsigned char *x = (const unsigned char *)((const BdatJson *const *)a)[0]->stem,
@@ -5184,42 +5362,26 @@ static const char *one_line(char *line) {
     return line;
 }
 
-uint8_t *bdat_raster_combine(const BdatInput *base, const BdatInput *mods, int n, BdatRegionName names, void *nctx,
-                             size_t *out_n, BdatNote note, void *ctx, char *why, size_t cap) {
+int bdat_raster_layers(uint8_t *cells, uint32_t w, uint32_t h, const BdatInput *base, const BdatInput *mods, int n,
+                       BdatRegionName names, void *nctx, const char *what, BdatNote note, void *ctx) {
     const size_t head = BDAT_RASTER_HEAD;
-    uint32_t w = 0, h = 0;
-    if (base->size > head && !memcmp(base->data, "zatr", 4)) {
-        w = (uint32_t)base->data[20] | (uint32_t)base->data[21] << 8;
-        h = (uint32_t)base->data[22] | (uint32_t)base->data[23] << 8;
-    }
-    if (!w || !h || head + (size_t)w * h > base->size) {
-        snprintf(why, cap, "the game's raster is not one this reads");
-        return NULL;
-    }
-    if (n < 1 || n > MAX_MODS) {
-        snprintf(why, cap, "no mods, or more than %d", MAX_MODS);
-        return NULL;
-    }
-    uint8_t *out = malloc(base->size), *owner = calloc((size_t)w * h, 1);
-    if (!out || !owner) {
-        free(out);
-        free(owner);
-        snprintf(why, cap, "out of memory");
-        return NULL;
-    }
-    memcpy(out, base->data, base->size);
-    uint8_t *cells = out + head, *owned = owner;
-    const uint8_t *game = base->data + head;
+    if (n < 0 || n > MAX_MODS) return -1;
+    uint8_t *owned = calloc((size_t)w * h, 1);
+    if (!owned) return -1;
+    const uint8_t *game = base ? base->data + head : NULL;
     uint32_t lost[MAX_MODS] = {0}, outside[MAX_MODS] = {0};
     int used[MAX_MODS] = {0}, nused = 0;
     char line[600];
     for (int k = n - 1; k >= 0; k--) {   // lowest priority first: a higher mod's cell wins
         const BdatInput *m = &mods[k];
         uint8_t mark = (uint8_t)(k + 1);
-        if (m->data) {   // a whole copy: the cells it changes
+        if (m->data && !base) {   // a chart has no whole copies
+            snprintf(line, sizeof line, "left out: %s: a whole copy of a %s; not combined", m->name, what);
+            if (note) note(ctx, one_line(line));
+        } else if (m->data) {   // a whole copy: the cells it changes
             if (m->size != base->size || memcmp(m->data, base->data, head)) {
-                snprintf(line, sizeof line, "left out: %s: its raster is not the game's size or layout; not combined",
-                         m->name);
+                snprintf(line, sizeof line, "left out: %s: its %s is not the game's size or layout; not combined",
+                         m->name, what);
                 if (note) note(ctx, one_line(line));
             } else {
                 used[k] = 1;
@@ -5239,11 +5401,11 @@ uint8_t *bdat_raster_combine(const BdatInput *base, const BdatInput *mods, int n
             }
         }
         // its paint files, in name order (a later one paints over an earlier one of the same mod)
-        const BdatJson *order[256];
+        const BdatJson *order[BDAT_RASTER_PAINT_MAX];
         int no = 0;
-        for (int x = 0; x < m->njson && no < 256; x++) order[no++] = &m->json[x];
-        if (m->njson > 256) {
-            snprintf(line, sizeof line, "left out: %s: paint files past its first 256", m->name);
+        for (int x = 0; x < m->njson && no < BDAT_RASTER_PAINT_MAX; x++) order[no++] = &m->json[x];
+        if (m->njson > BDAT_RASTER_PAINT_MAX) {
+            snprintf(line, sizeof line, "left out: %s: paint files past its first %d", m->name, BDAT_RASTER_PAINT_MAX);
             if (note) note(ctx, one_line(line));
         }
         qsort(order, (size_t)no, sizeof *order, paint_by_stem);
@@ -5266,20 +5428,51 @@ uint8_t *bdat_raster_combine(const BdatInput *base, const BdatInput *mods, int n
         if (owned[i]) won[owned[i] - 1]++;
     for (int k = 0; k < n; k++) {
         if (!used[k]) continue;
-        snprintf(line, sizeof line, "raster: %s: %u cell(s) painted", mods[k].name, won[k]);
+        snprintf(line, sizeof line, "%s: %s: %u cell(s) painted", what, mods[k].name, won[k]);
         if (note) note(ctx, one_line(line));
         if (outside[k]) {
-            snprintf(line, sizeof line, "left out: %s: %u run(s) or parts of runs past the raster's edge", mods[k].name,
-                     outside[k]);
+            snprintf(line, sizeof line, "left out: %s: %u run(s) or parts of runs past the %s's edge", mods[k].name,
+                     outside[k], what);
             if (note) note(ctx, one_line(line));
         }
         if (lost[k]) {
-            snprintf(line, sizeof line, "left out: %s: %u of its raster cells: a mod higher in priority paints them",
-                     mods[k].name, lost[k]);
+            snprintf(line, sizeof line, "left out: %s: %u of its %s cells: a mod higher in priority paints them",
+                     mods[k].name, lost[k], what);
             if (note) note(ctx, one_line(line));
         }
     }
-    free(owner);
+    free(owned);
+    return nused;
+}
+
+uint8_t *bdat_raster_combine(const BdatInput *base, const BdatInput *mods, int n, BdatRegionName names, void *nctx,
+                             size_t *out_n, BdatNote note, void *ctx, char *why, size_t cap) {
+    const size_t head = BDAT_RASTER_HEAD;
+    uint32_t w = 0, h = 0;
+    if (base->size > head && !memcmp(base->data, "zatr", 4)) {
+        w = (uint32_t)base->data[20] | (uint32_t)base->data[21] << 8;
+        h = (uint32_t)base->data[22] | (uint32_t)base->data[23] << 8;
+    }
+    if (!w || !h || head + (size_t)w * h > base->size) {
+        snprintf(why, cap, "the game's raster is not one this reads");
+        return NULL;
+    }
+    if (n < 1 || n > MAX_MODS) {
+        snprintf(why, cap, "no mods, or more than %d", MAX_MODS);
+        return NULL;
+    }
+    uint8_t *out = malloc(base->size);
+    if (!out) {
+        snprintf(why, cap, "out of memory");
+        return NULL;
+    }
+    memcpy(out, base->data, base->size);
+    int nused = bdat_raster_layers(out + head, w, h, base, mods, n, names, nctx, "raster", note, ctx);
+    if (nused < 0) {
+        free(out);
+        snprintf(why, cap, "out of memory");
+        return NULL;
+    }
     if (!nused) {
         free(out);
         snprintf(why, cap, "no mod's raster or paint can be used");

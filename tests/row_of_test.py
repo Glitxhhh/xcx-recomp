@@ -200,6 +200,47 @@ class RowOf(unittest.TestCase):
                               {'owner': [row('p', POINTS, 5)]})
         self.assertEqual(t[POINTS].rows[-1], (mm3(b'mine'), b'mine', 2))
 
+    def test_a_row_whose_key_spells_a_name(self):
+        # "<mod id>/<name>" by hand, as a mod made for 0.2.0 may have it, is the key of that name
+        for fix in ('above', 'below'):
+            files = {'fix': {W: patch({'$of': 'owner/a/w', 'n': 2})},
+                     'owner': {W: patch({'ID': 'owner/a/w', 'n': 1}, {'ID': 'other', 'n': 3})}}
+            t, notes = self.merge(files if fix == 'above' else dict(reversed(files.items())))
+            self.assertEqual([r[1] for r in t[WEATHER].rows[5:]], [2, 3])
+        t, notes = self.merge({'fix': {W: patch({'$of': 'owner/other', 'n': 2})}, 'owner': files['owner']})
+        self.has(notes, 'left out: fix', 'no row that mod adds')
+        # also the key of a row with a name of its own, and one written as its hash too
+        own = {'FLD_NameCondition': patch({'$name': 'x', 'ID': 'owner/y', 'n': 1})}
+        for of in ('owner/x', 'owner/y'):
+            t, notes = self.merge({'fix': {'FLD_NameCondition': patch({'$of': of, 'n': 7})}, 'owner': own},
+                                  {'owner': [row('x', COND, 6)], 'fix': []})
+            self.assertIn((mm3(b'owner/y'), 7), t[COND].rows, notes)
+        rows = {'ID': '<%08X>' % mm3(b'owner/z'), 'n': 1}, {'ID': 'owner/z', 'n': 2}
+        for order in (rows, rows[::-1]):
+            t, notes = self.merge({'fix': {W: patch({'$of': 'owner/z', 'n': 7})}, 'owner': {W: patch(*order)}})
+            self.assertEqual([r[1] for r in t[WEATHER].rows[5:]], [7], notes)
+        # edited once more in its own file: one row still
+        t, notes = self.merge({'owner': {W: patch({'ID': 'owner/w', 'n': 1}, {'ID': 'owner/w', 'n': 4})},
+                               'fix': {'FLD_NameCondition': patch({'$id': 1, 'n': 1})}})
+        self.assertEqual([r[1] for r in t[WEATHER].rows[5:]], [4])
+
+    def test_keys_that_spell_one_name_never_leave_a_file_out(self):
+        fix = {'$id': 1, 'n': 1}
+        # keys may repeat here: both rows stay, and "$of" names the first
+        for rows in ([{'ID': 'owner/land', 'n': 6}, {'ID': 'owner/land', 'n': 7}],
+                     [{'$key': 'land', 'n': 6}, {'ID': 'owner/land', 'n': 7}]):
+            own = {'FLD_FormationList': patch(*rows)}
+            t, notes = self.merge({'owner': own, 'fix': {'FLD_NameCondition': patch(fix)}})
+            self.assertEqual([r[1] for r in t[rk.LANDING].rows[3:]], [6, 7], notes)
+            t, notes = self.merge({'owner': own, 'fix': {'FLD_FormationList': patch({'$of': 'owner/land', 'n': 9})}})
+            self.assertEqual([r[1] for r in t[rk.LANDING].rows[3:]], [9, 7], notes)
+        # a table of labels: the key by hand spells the name of a row with another label
+        rows = {'$name': 'x', 'name': 'ev7', 'n': 6}, {'ID': 'owner/x', 'name': 'ev8', 'n': 7}
+        for order in (rows, rows[::-1]):
+            t, notes = self.merge({'owner': {'%08X' % rk.EVENTS: patch(*order)}, 'fix': {'FLD_NameCondition': patch(fix)}},
+                                  {'owner': [row('x', rk.EVENTS, 6)], 'fix': []})
+            self.assertLessEqual({(b'ev7', 6), (b'ev8', 7)}, {r[1:] for r in t[rk.EVENTS].rows}, notes)
+
     def test_an_owner_with_many_rows_of_long_text(self):
         rows = [{'$key': 'k%d' % i, 'name': 'text %d ' % i + 'x' * 300, 'n': i} for i in range(400)]
         fix = [{'$of': 'owner/k%d' % i, 'name': 'new %d ' % i + 'y' * 400} for i in range(0, 400, 2)]
