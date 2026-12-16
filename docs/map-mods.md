@@ -39,6 +39,7 @@ A folder in the mod's `romfs/`, so it installs like any game-file mod ([installe
 | `fix <file> <at> <u16\|u32> <table> <entry> <recorded>` | inside `<file>` (an xbc1 chunk's unpacked bytes), the number of an entry, which the file holds as `<recorded>` |
 | `place wismhd group <entry> <prop> <x> <y> <z> <yaw> <scale> <base\|origin> [coli <name>]` | one of the game's own models (prop `<prop>` of prop group `<entry>`) drawn at a spot, turned and scaled, with its collision from the game's collision file `<name>` when given (see [Game models by reference](#game-models-by-reference)) |
 | `ground wismhd group <entry> <material> <file> <x> <y> <z>` | ground of the mod's own, the meshes of ground file `<file>`, drawn at a spot in a material of one of the game's prop groups (see [Drawn ground](#drawn-ground)) |
+| `sea wismhd <x0> <z0> <x1> <z1>` | sea of the mod's own: a rectangle added to the game's sea (see [Sea](#sea)) |
 | `grow winvhe grid 0 <cols> <rows>` | navmesh grid 0 as big as this, so navmesh tiles can sit past the game's grid (see [Navmesh grid](#navmesh-grid)) |
 | `made-from mapcoli/<name> <size> <xxh64>` | the game's collision file `map/mapcoli/<name>.wihkar` the bodies were made against |
 | `bodies mapcoli/<name> <file> <size>` | the collision bodies the mod adds to that file, and the game bodies it changes (see [Collision](#collision)) |
@@ -59,7 +60,8 @@ The tables, by the name the lines use:
 | wismhd | `texture`, `texture2`, `texture3` | the three global texture tables (mid chunk, mid size, full chunk, full size, flags); an `add` to `texture` adds the entry to all three; the third differs from the first two in a few entries |
 | wismhd | `placement` | prop placement chunks (offset, size) |
 | wismhd | `light` | lighting areas (56 bytes; chunk at 24) |
-| wismhd | `t10`, `t12`, `t25`, `t29`, `t36`, `t44`, `t46`, `t49` | tables whose contents are not known but for the box of `t10`'s entry 0 ([Land far from the middle](#land-far-from-the-middle)), named by the header words that hold their count |
+| wismhd | `t12` | the environment model: the sky's bodies and the sea (60 bytes, one entry; chunk at 52) |
+| wismhd | `t10`, `t25`, `t29`, `t36`, `t44`, `t46`, `t49` | tables whose contents are not known but for the box of `t10`'s entry 0 ([Land far from the middle](#land-far-from-the-middle)), named by the header words that hold their count |
 | winvhe | `tile` | navmesh tiles (16 bytes: 3, data offset, length, offset of the second part) |
 | winvhe | `grid`, `cells0`-`cells2` | the navmesh grids and their cells (u16, 1-based tile, 0 = no navmesh); grid 0 grows with a `grow` line |
 
@@ -271,6 +273,46 @@ than 16 sites leave the mod's pieces out, like any bad piece.
 A build that doesn't know the `ground` line leaves such a mod's pieces out (`unknown line "ground"` in the log and the
 Mods tab), collision and navmesh included; its other files load as before.
 
+## Sea
+
+The game's sea is one flat sheet at y -80 that ends about 21.5 km from the middle of the map. A `sea` line adds a
+rectangle to it, so land past that edge lies in water too:
+
+```
+sea wismhd 26000 -18600 56000 11400
+```
+
+- `<x0> <z0>` is the rectangle's low corner and `<x1> <z1>` its high one, in meters: sides of 100 m to 100 km, every
+  corner within 200 km of the middle of the map in x and in z, at most 16 lines a mod.
+- The water is the game's own: its height, waves, foam on the shore, color and light. The mod ships four numbers.
+- It is only drawn. The water the party can swim in ends about 10.5 km from the middle of the map; past that they fall
+  through the sea unless the mod adds [collision](#collision) for it. A body that points at the shape of the game's own sea
+  can be swum in; a flat shape of the mod's own can't.
+- A rectangle may not cover any of the game's own sea, an octagon: it ends about 21.5 km out in x and in z, and where x
+  and z (without their signs) add up to about 30.8 km across its corners. It may not cover another sea line's either;
+  sharing an edge is fine. A rectangle wholly past 21,720 m in x or in z, or past 30,820 m in the two together, is clear
+  of the game's sea.
+- Needs a `made-from wismhd` line, like any line that changes the map (`make` writes it).
+- Reach 14 km or more past the spots the party can stand on: the game's haze hides an edge that far off, from the shore and
+  from 1,200 m up.
+
+Keep sea lines in the text file given to `make --place`, with the ground and place lines; `combine` says which are made
+and why others are left out.
+
+What the game builds at the start, when an enabled mod has a sea line: the map has one environment model (entry 0 of
+`t12`: the sky's bodies and the sea), and its chunk is taken from the player's own map data, or from the piece of the
+mod whose change to that entry is used. The sheet's vertices and triangles are copied with the rectangles' grids (cells
+of at most 2 km) after the game's own, which stay as they are, and the new chunk is served in place of the old. The Mods
+tab names each:
+`<mod>: sea drawn from (<x0>, <z0>) to (<x1>, <z1>)`.
+
+A rectangle over the game's sea or over a line before it (the higher mod's, or the same mod's earlier line), or one past
+the 65,535 vertices the sheet can have with every mod's rectangles, is left out on its own with a line that says why, as
+are all of them when the environment model isn't one this build reads; the mod's other pieces stay. A line with a number
+out of range, or a 17th line, leaves the mod's pieces out, like any bad line. A build that doesn't know the `sea` line
+leaves such a mod's pieces out (`unknown line "sea"` in the log and the Mods tab), collision and navmesh included; its
+other files load as before.
+
 ## Collision
 
 A region's collision, `map/mapcoli/<name>.wihkar`, is a `1RAS` archive whose first entry is a Havok tagfile: the
@@ -454,6 +496,8 @@ with place lines of its own puts that line in with them and `ground.xgm` beside 
 - Added entries never clash: each table's added entries are numbered after the game's, the top mod's first. When a
   mod's numbers move because a higher mod added entries too, its chunks that hold them are served with the numbers
   fixed (the chunk is unpacked, patched and stored again).
+- Sea lines never clash on an entry: every used mod's rectangles go into the one sea, the top mod's first; one over
+  another that is already in is left out on its own.
 - Added collision bodies never clash: every used mod's bodies are in, the top mod's first. A game body two mods change
   is the higher mod's.
 - Only used mods decide: a mod left out for any reason is out before the mods below it are judged (its collision
@@ -543,12 +587,17 @@ the next start, and the Mods tab says so.
 - Drawn ground, per frame: that landmass filling the lower half of the view at 1440p on an RTX 4090, the game held at
   60 fps: GPU time 1.9-2.0 ms without it and 2.5-2.7 ms with it (medians of two runs each; single readings 1.9-2.6 and
   2.4-2.8). The render thread's recording did not change (1.0 to 1.1 ms).
+- Sea, at the start, when a used mod has a sea line: the environment model's chunk read and unpacked (1.8 MB to 4.5 MB,
+  about 17 ms) and built again with the rectangles in it (about 2 ms, for one rectangle or sixteen); 4.5 MB in memory
+  for the run.
+- Sea, per frame: the rectangles are in the draw the game makes for its own sea anyway. Water over most of a 1440p view on
+  an RTX 4090, the game held at 60 fps: GPU time 1.32-1.40 ms without it and 1.40-1.43 ms with it (two runs each).
 - Placed models' collision, at the start: each named collision file read once (7.5 MB for New LA's), its instances
   matched and the copies' shapes built into `ma00a_grd` (the 30-model outpost: 28 bodies, 20 compounds, 24 meshes,
   118 KB): the whole map pieces build went from 38 to 44 ms on a quiet test PC. Per frame, with the outpost around the
   leader at 1440p and 60 fps: no change in frame rate, frame time or GPU time.
-- Memory: the two headers (about 2.2 MB), the chunks whose numbers are fixed, the built collision files and the
-  sites' chunks.
+- Memory: the two headers (about 2.2 MB), the chunks whose numbers are fixed, the built collision files, the
+  sites' chunks and the sea's.
 
 ## Limits
 
@@ -578,8 +627,9 @@ the next start, and the Mods tab says so.
 - Drawn ground stays hidden in the material of some prop groups: those whose entry has an id at 36 or the flag 0x80000 at
   60 (groups 12, 28 and 30 tried; groups 2, 8, 21, 34, 37 and 38 showed it). Why is not traced; `props --materials`
   marks them.
-- The game draws no sea far outside the world grid (none at 40 km), so drawn land there shows the part of its coast
-  that lies under the sea.
+- The game's own sea ends about 21.5 km from the middle of the map. Land past it needs a [sea line](#sea), or its drawn
+  coast shows the part that lies under the sea. Sea lines are rectangles along x and z at the game's own height. No
+  edge of the game's sea runs exactly along x or z, so a rectangle beside it leaves a gap.
 - Two mods that change the same entry: the lower one's change is left out whole (no record-by-record merge of one
   placement chunk).
 - Collision as pieces covers added bodies and changed game bodies (moved, turned, pointed at a new shape or taken
