@@ -21,7 +21,7 @@ stays in the menu, grayed out with "Needs game version 2.0.0.". It works with ei
 With the window gone the game has no screen of its own that lists what a fight gave, so the list is drawn by the
 port as an overlay.
 
-![The panel low on the screen after a fight at Streamlined, with the items' icons and the game's numerals.](images/battle-spoils-panel.webp)
+![The panel after a fight at Streamlined: a key item in focus on its gold row, an Intergalactic item under it.](images/battle-spoils-panel.webp)
 
 A panel low in the middle of the picture, over play: it takes no input and the game goes on under it. Its header says
 how many items were taken and, when it applies, how many copies were sold and for how much, and how many key items there
@@ -45,6 +45,10 @@ with the window: you choose what to sell there. Nothing is lost.
 The numbers are in the game's own numeral font and the icons are the game's own: both are read from the player's game
 files when Battle spoils is set to Streamlined, and nothing of them ships with the port. If they can't be read, the
 panel uses the overlay's font and leaves the icons out.
+
+The panel's frame and its tags are pictures painted for the port in the game's style, built into it
+(`tools/ui_paint`). For trying new ones without a rebuild, the environment variable `XCX_UI_PIECES` names a folder
+whose PNG files are read instead of the built-in pieces of the same name.
 
 The panel is in the game's language: its words are the game's own, read from its text, but for "Sold", which is ours
 in the game's nine languages.

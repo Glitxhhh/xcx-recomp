@@ -7,9 +7,12 @@
 // the game's own numerals as a font of their own (ui/game_font.cpp; Roboto's digits when the game file can't be read).
 // Call after the atlas's main font (latin: its file, ranges: its ranges), last before the atlas is uploaded.
 void spoils_panel_font(ImFontAtlas *fa, float px, const void *latin, int latin_size, const ImWchar *ranges);
-// The game's item icons as a texture of the overlay's (ui/game_font.cpp): after ImGui's Vulkan back end is up, and down
-// after the queue is idle, before the back end goes.
-void spoils_panel_up(VkPhysicalDevice phys, VkDevice dev, VkQueue q, uint32_t queue_family);
+// Descriptor sets the panel's textures need (its frame's pieces, ui/ui_pieces.h); registers them, so call it before
+// ImGui's Vulkan back end is made and add the result to its DescriptorPoolSize.
+int spoils_panel_pool_need(void);
+// The game's item icons (ui/game_font.cpp) and the frame's pieces as textures of the overlay's: after ImGui's Vulkan
+// back end is up, and down after the queue is idle, before the back end goes. format: the one the overlay draws into.
+void spoils_panel_up(VkPhysicalDevice phys, VkDevice dev, VkQueue q, uint32_t queue_family, VkFormat format);
 void spoils_panel_down(VkDevice dev);
 bool spoils_panel_font_old(void);             // the game's names need characters the atlas was made without
 bool spoils_panel_live(void);                 // a list is up, or about to be
