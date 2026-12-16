@@ -54,6 +54,8 @@ TESTS = [
     (['tests/build_game_rules_test.py', '-v'], BOTH, [], "tools/build_game.py's rules that take many files"),
     (['tests/collect_sheets_test.py', '-v'], BOTH, [],
      "runtime/collect_sheets.c growing a picture sheet made in the test"),
+    (['tests/tutorials_test.py', '-v'], BOTH, [],
+     "runtime/tutorials.c: our rows in copies of made-up tip tables, the shown marks, the first opening, the pictures"),
     (['tests/cheats_clash_test.py', '-v'], BOTH, [], "tools/cheats.py's pairs of cheats that cannot act together"),
     (['tests/cheats_groups_test.py', '-v'], BOTH, [], "the Cheats tab's group rows against the built-in cheat list"),
     (['tests/cheats_pace_test.py', '-v'], BOTH, [], "tools/cheats.py's frame-rate step for caves that add a constant each run"),

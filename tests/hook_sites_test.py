@@ -29,6 +29,7 @@ import native_ui  # noqa: E402
 import regions  # noqa: E402
 import romfs_mods  # noqa: E402
 import session_test  # noqa: E402
+import tutorials  # noqa: E402
 
 BASE = 0x7000000000
 
@@ -146,6 +147,12 @@ class HookSites(unittest.TestCase):
     def test_session_test(self):
         self.check(session_test)
         self.mismatch(session_test)
+
+    def test_tutorials(self):
+        self.check(tutorials)
+        self.mismatch(tutorials)
+        self.refuses(tutorials, tutorials.WORDS)
+        self.assertIn(f'{tutorials.OPEN_LIST:#x}', hook_checks.refusal({tutorials.OPEN_LIST}))
 
     def test_session_test_patch_guard(self):
         # a patch on the session test's first instruction would drop the hook; one elsewhere is fine
