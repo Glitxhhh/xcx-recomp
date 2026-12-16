@@ -31,9 +31,11 @@ WINDOWS = ('win32',)
 TESTS = [
     (['tests/pr_checks_test.py', '-v'], BOTH, [], 'tools/pr_checks.py on a scratch repository'),
     (['tests/hactool_log_test.py', '-v'], BOTH, [], "tools/extract.py's reading of hactool's merge log"),
+    (['tests/wide_fit_test.py', '-v'], BOTH, [], 'Ultrawide interface fit'),
     (['tests/spin_waits_test.py', '-v'], BOTH, [], 'tools/spin_waits.py on hand-assembled loops'),
     (['tests/installer_test.py', '-v'], BOTH, [], "the installer's bookkeeping with fake steps"),
     (['tests/installer_extracted_test.py', '-v'], BOTH, [], 'installer/extracted.py on synthetic files'),
+    (['tests/fence_writeback_test.py', '-v'], BOTH, [], 'Fence writeback policy and render streak'),
     (['tests/installer_game_test.py', '-v'], BOTH, [], 'sorting game files by content, on synthetic NSPs'),
     (['tests/installer_nsz_test.py', '-v'], BOTH, [], 'NSZ back to NSP, on synthetic NCAs'),
     (['tests/installer_fsr4up_test.py', '-v'], BOTH, [r'the release toolchain', r'a shell script stands in',
@@ -125,8 +127,8 @@ LEFT_OUT = [
      'run by Data table merge tests'),
     ('tests/mods_archive_test.py, mods_library_test.py, mods_manager_test.py', BOTH, 'run by Mod manager tests'),
     ('tests/mod_status_test.py', BOTH, 'run by Mod manager tests'),
-    ('tests/day_length_test.py, battle_results_test.py, battle_music_test.py, region_book_test.py, '
-     'collect_regions_test.py, menu_text_test.py, ini_sections_test.py',
+    ('tests/day_length_test.py, battle_results_test.py, battle_spoils_test.py, battle_music_test.py, '
+     'region_book_test.py, collect_regions_test.py, menu_text_test.py, ini_sections_test.py',
      BOTH, 'run by Content guard'),
     ('tests/cfg_rows_test.py, changelog_test.py, dev_build_test.py, emit_cache_test.py, release_tools_test.py, '
      'run_game_test.py, run_suite_test.py, test_hooks_gate_test.py', BOTH, 'run by Content guard'),

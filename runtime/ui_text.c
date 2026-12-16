@@ -211,8 +211,10 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_PERF_LINE_FPS] = "%.0f fps",
     [UI_MENU_PICTURE_GROUP] = "Picture", [UI_MENU_OVERLAY_GROUP] = "Overlay", [UI_MENU_QUALITY_GROUP] = "Image quality",
     [UI_MENU_OUTPUT_RES] = "Game resolution",
-    [UI_MENU_OUTPUT_RES_DESC] = "The size the game draws its picture and interface in. Above 1920 x 1080 the game needs "
-                                "more video memory and GPU time.",
+    [UI_MENU_UI_FIT] = "Fit interface to widescreen",
+    [UI_MENU_UI_FIT_DESC] = "Keep the interface in proportion on screens wider than 16:9. Turn off to stretch it. The 3D view stays wide.",
+    [UI_MENU_OUTPUT_RES_DESC] = "Resolutions wider than 16:9 expand the 3D view. Higher resolutions use more video "
+                                "memory and GPU time.",
     [UI_MENU_RENDER_SCALE] = "3D render scale",
     [UI_MENU_RENDER_SCALE_DESC] = "Size of the 3D scene relative to the game resolution; the game's FSR scales it to "
                                   "that size. Game leaves it to the game's dynamic resolution; a percentage fixes it. "
@@ -405,6 +407,10 @@ static const char *const text_en[UI_TEXT_COUNT] = {
                                     "it. Original is the game's own: the window covers the EXP, or waits for every notice "
                                     "to finish. Takes effect at once.",
     [UI_MENU_BATTLE_RESULTS_STREAMLINED] = "Streamlined",
+    [UI_MENU_BATTLE_SPOILS] = "Battle spoils",
+    [UI_MENU_BATTLE_SPOILS_DESC] = "Streamlined takes everything without showing the Battle Spoils window and lists what "
+                                   "was taken in a short panel. Copies over 99 are sold, as in the game. Takes effect at once.",
+    [UI_MENU_BATTLE_SPOILS_STREAMLINED] = "Streamlined",
     [UI_MENU_TARGET_LINES] = "Target lines",
     [UI_MENU_TARGET_LINES_DESC] = "In a fight, an arc from each fighter to the one it is attacking: blue from your party, "
                                   "red from enemies, thicker from an enemy attacking you. Enemies on you shows only "
@@ -871,7 +877,9 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MENU_PICTURE_GROUP] = "Изображение", [UI_MENU_OVERLAY_GROUP] = "Индикатор",
     [UI_MENU_QUALITY_GROUP] = "Качество изображения",
     [UI_MENU_OUTPUT_RES] = "Разрешение игры",
-    [UI_MENU_OUTPUT_RES_DESC] = "Размер, в котором игра рисует картинку и интерфейс. Выше 1920 × 1080 игре нужно больше "
+    [UI_MENU_UI_FIT] = "Адаптировать интерфейс к широкому экрану",
+    [UI_MENU_UI_FIT_DESC] = "Сохранять пропорции интерфейса при формате шире 16:9. Если отключить, интерфейс растянется. Обзор останется широким.",
+    [UI_MENU_OUTPUT_RES_DESC] = "Форматы шире 16:9 расширяют обзор. Чем выше разрешение, тем больше требуется "
                                 "видеопамяти и времени GPU.",
     [UI_MENU_RENDER_SCALE] = "Масштаб 3D-отрисовки",
     [UI_MENU_RENDER_SCALE_DESC] = "Размер 3D-сцены относительно разрешения игры; FSR игры доводит её до него. «Как в "
@@ -1052,6 +1060,10 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
                                     "окно с добычей, а после его закрытия — сообщения о ранге, приёмах и навыках. «Как в "
                                     "игре»: окно перекрывает опыт или ждёт конца всех сообщений. Действует сразу.",
     [UI_MENU_BATTLE_RESULTS_STREAMLINED] = "По порядку",
+    [UI_MENU_BATTLE_SPOILS] = "Добыча после боя",
+    [UI_MENU_BATTLE_SPOILS_DESC] = "«Без окна»: забирает всё, не показывая окна с добычей, и коротко перечисляет добычу "
+                                   "на панели. Лишнее сверх 99 продаётся, как в игре. Действует сразу.",
+    [UI_MENU_BATTLE_SPOILS_STREAMLINED] = "Без окна",
     [UI_MENU_TARGET_LINES] = "Линии целей",
     [UI_MENU_TARGET_LINES_DESC] = "В бою дуга от каждого бойца к тому, кого он атакует: синяя от вашего отряда, "
                                   "красная от врагов, более толстая от врага, который атакует вас. «Враги на вас» "
@@ -1395,7 +1407,9 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_OVERLAY_GROUP] = "叠加层",
     [UI_MENU_QUALITY_GROUP] = "画质",
     [UI_MENU_OUTPUT_RES] = "游戏分辨率",
-    [UI_MENU_OUTPUT_RES_DESC] = "游戏绘制画面和界面的尺寸。高于 1920 x 1080 时，游戏需要更多显存和 GPU 时间。",
+    [UI_MENU_UI_FIT] = "适配超宽屏界面",
+    [UI_MENU_UI_FIT_DESC] = "在宽高比大于 16:9 时保持界面比例。关闭后界面会横向拉伸，不影响 3D 视野。",
+    [UI_MENU_OUTPUT_RES_DESC] = "宽高比大于 16:9 时，3D 视野会变宽。分辨率越高，占用的显存和 GPU 时间越多。",
     [UI_MENU_RENDER_SCALE] = "3D 渲染比例",
     [UI_MENU_RENDER_SCALE_DESC] = "3D 场景相对于游戏分辨率的尺寸，由游戏内 FSR 放大到该尺寸。游戏：交给游戏的动态分辨率决定；百分比：固定该比例。需要超采样时，把游戏分辨率设得高于窗口。重启后生效。",
     [UI_MENU_RENDER_SCALE_GAME] = "游戏（动态）",
@@ -1542,6 +1556,9 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_BATTLE_RESULTS] = "战斗结算",
     [UI_MENU_BATTLE_RESULTS_DESC] = "战斗结束时显示什么、何时显示。精简会先显示获得的经验值一秒，然后打开战利品窗口，关闭窗口后再显示等级提升、战技和技能的通知。原始为游戏自带：窗口会盖住经验值，或者等所有通知播完才出现。立即生效。",
     [UI_MENU_BATTLE_RESULTS_STREAMLINED] = "精简",
+    [UI_MENU_BATTLE_SPOILS] = "战利品",
+    [UI_MENU_BATTLE_SPOILS_DESC] = "精简会直接拿取全部战利品，不显示战利品窗口，并在一个小面板中简短列出拿到的物品。超过99个的部分会像游戏中一样卖出。立即生效。",
+    [UI_MENU_BATTLE_SPOILS_STREAMLINED] = "精简",
     [UI_MENU_TARGET_LINES] = "目标连线",
     [UI_MENU_TARGET_LINES_DESC] = "战斗中，从每个战斗者到其攻击对象画一条弧线：我方队伍为蓝色，敌人为红色，"
                                   "正在攻击你的敌人弧线更粗。“攻击你的敌人”只显示较粗的弧线，“仅敌人”不显示我方队伍的弧线。仅在你的角色战斗时显示，过场动画中隐藏。",
