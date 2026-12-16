@@ -1344,10 +1344,11 @@ static UiTextId cheat_note(const CheatRow &c) {
 }
 
 // Built-in cheats that set one thing to different values (tools/data/cheats/EC4ED46BBC4A9EBB.txt): each group is one
-// row, Off or one of its cheats, in place of a row per cheat. They change the same game code, so only one of them acts
-// at a time (tools/cheats.py clashes; the Movement Speed cheats are combined, and the fastest acts). The row switches
-// the cheats themselves, so cheats-enabled.txt keeps its lines. tests/cheats_groups_test.py checks the names against
-// the cheat list.
+// row, Off or one of its cheats, in place of a row per cheat. In most groups only one can act at a time, as they
+// change the same game code (tools/cheats.py clashes; the Movement Speed cheats are combined, and the fastest acts).
+// The Hovers keep the height they hold in one place, so with two of them on each press moves by both steps. The row
+// switches the cheats themselves, so cheats-enabled.txt keeps its lines. tests/cheats_groups_test.py checks the names
+// against the cheat list.
 struct CheatChoice { const char *cheat, *shown; };
 struct CheatGroup {
     const char *label;
@@ -1357,6 +1358,10 @@ struct CheatGroup {
 static const CheatGroup kCheatGroups[] = {
     {"Movement Speed", UI_CHEATS_GROUP_SPEED,
      {{"Movement Speed x2", "x2"}, {"Movement Speed x3", "x3"}, {"Movement Speed x4", "x4"}}},
+    {"Hover on ZL, B Up, X Down", UI_CHEATS_GROUP_HOVER,
+     {{"Hover on ZL, B Up, X Down (on foot and Skell)", "20 m (and Skell)"},
+      {"Hover on ZL, B Up, X Down (on foot)", "20 m Steps"},
+      {"Hover in 0.5 m Steps on ZL, B Up, X Down (on foot)", "0.5 m Steps"}}},
     {"Soul Voice Prompts", UI_CHEATS_GROUP_SOUL_VOICE,
      {{"Slow Soul Voice Prompts", "Slow"}, {"Slower Soul Voice Prompts", "Slower"}}},
     {"Affinity", UI_CHEATS_GROUP_AFFINITY,
@@ -1454,9 +1459,10 @@ static const char *mark_how(void) {
     return buf;
 }
 
-// The row of group g: Off, or the choice that is on. More than one can be on only where the cheats combine
-// (Movement Speed: the fastest acts, the last of the list), so the last one on is shown, and a pick switches the others
-// off. Clashing cheats are down to one at load already (cheats.c settle_clashes).
+// The row of group g: Off, or the choice that is on. More than one can be on only where the cheats don't clash:
+// Movement Speed (combined: the fastest acts, the last of the list) and Hover (their steps add up). The last one on
+// is shown, and a pick switches the others off. Clashing cheats are down to one at load already (cheats.c
+// settle_clashes).
 static void cheat_group_row(int g, const CheatGroupRows &gr) {
     const CheatGroup &grp = kCheatGroups[g];
     const char *names[CHEAT_GROUP_MAX + 1];

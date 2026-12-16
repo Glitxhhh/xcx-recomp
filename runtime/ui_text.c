@@ -142,8 +142,8 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_CHEATS_CLASH_MORE] = ", and %d more",
     [UI_CHEATS_GROUP_CLASH] = "\n\nOther cheats change the same game code: %s. Picking a value here switches them off, "
                               "and switching one of them on sets this row to Off.",
-    [UI_CHEATS_GROUP_NOTE] = "\n\nThese cheats change the same game code, so only one of them can act: pick one, or Off "
-                             "for none. The choice applies at once and stays after a restart.",
+    [UI_CHEATS_GROUP_NOTE] = "\n\nOnly one of these cheats can be picked at a time, or Off for none. The choice applies "
+                             "at once and stays after a restart.",
     [UI_CHEATS_GROUP_NOW] = "\n\nCheat on: %s",
     [UI_CHEATS_SESSION_MARK] = "until restart",
     [UI_CHEATS_MARK_PAD] = "%s or a right-click",
@@ -162,6 +162,10 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_NATIVE_JOIN_CODE_PROMPT] = "Join code",
     [UI_NATIVE_IN_SQUAD_LABEL] = "In squad",
     [UI_CHEATS_GROUP_SPEED] = "Moves this many times as fast.",
+    [UI_CHEATS_GROUP_HOVER] = "Hold ZL to stay at the current height; while holding it, B goes up and X goes down. "
+                              "The 20 m values are the console cheats: each press moves 20 m. 0.5 m Steps is for "
+                              "ledges, caves and rooms, on foot: each press moves half a meter, and holding B or X "
+                              "keeps moving slowly.",
     [UI_CHEATS_GROUP_SOUL_VOICE] = "Gives more time to answer a Soul Voice prompt.",
     [UI_CHEATS_GROUP_AFFINITY] = "Raises affinity by this much each time it goes up.",
     [UI_CHEATS_GROUP_CLASS_EXP] = "Multiplies the class rank EXP the party earns.",
@@ -816,9 +820,8 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_CHEATS_CLASH_MORE] = " и ещё %d",
     [UI_CHEATS_GROUP_CLASH] = "\n\nТот же код игры меняют и другие читы: %s. Выбор значения здесь выключает их, а "
                               "включение одного из них ставит здесь «Выкл.».",
-    [UI_CHEATS_GROUP_NOTE] = "\n\nЭти читы меняют один и тот же код игры, поэтому действовать может только один: "
-                             "выберите один или «Выкл.», чтобы отключить все. Выбор действует сразу и сохраняется "
-                             "после перезапуска.",
+    [UI_CHEATS_GROUP_NOTE] = "\n\nИз этих читов можно выбрать только один или «Выкл.», чтобы отключить все. Выбор "
+                             "действует сразу и сохраняется после перезапуска.",
     [UI_CHEATS_GROUP_NOW] = "\n\nВключён чит: %s",
     [UI_CHEATS_SESSION_MARK] = "до перезапуска",
     [UI_CHEATS_MARK_PAD] = "%s или правый щелчок",
@@ -837,6 +840,10 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_NATIVE_JOIN_CODE_PROMPT] = "Код для входа",
     [UI_NATIVE_IN_SQUAD_LABEL] = "Отряд",
     [UI_CHEATS_GROUP_SPEED] = "Движение во столько раз быстрее.",
+    [UI_CHEATS_GROUP_HOVER] = "Удерживайте ZL, чтобы оставаться на текущей высоте; при этом B — вверх, X — вниз. "
+                              "Значения 20 m — читы с консоли: каждое нажатие сдвигает на 20 м. 0.5 m Steps — для "
+                              "уступов, пещер и помещений, пешком: каждое нажатие сдвигает на полметра, а удержание "
+                              "B или X медленно продолжает движение.",
     [UI_CHEATS_GROUP_SOUL_VOICE] = "Даёт больше времени на ответ на призыв Soul Voice.",
     [UI_CHEATS_GROUP_AFFINITY] = "Каждый раз, когда симпатия (Affinity) растёт, она растёт на это значение.",
     [UI_CHEATS_GROUP_CLASS_EXP] = "Умножает опыт ранга класса, который получает отряд.",
@@ -2057,7 +2064,7 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_CHEATS_CLASH_NOTE] = "\n\n此金手指与%s只能开启其中一个：它们修改同一段游戏代码，其余的不会生效。开启此项会将它们关闭。",
     [UI_CHEATS_CLASH_MORE] = "，以及另外%d个",
     [UI_CHEATS_GROUP_CLASH] = "\n\n其他金手指也修改同一段游戏代码：%s。在此选择一项会将它们关闭；开启其中任意一个时，此项会变为“关”。",
-    [UI_CHEATS_GROUP_NOTE] = "\n\n这些金手指修改同一段游戏代码，因此只能有一个生效：选择其一，或选择“关”全部关闭。切换立即生效，重启后仍保持。",
+    [UI_CHEATS_GROUP_NOTE] = "\n\n这些金手指一次只能选择一个，选择“关”则全部关闭。切换立即生效，重启后仍保持。",
     [UI_CHEATS_GROUP_NOW] = "\n\n已开启的金手指：%s",
     [UI_CHEATS_SESSION_MARK] = "重启前有效",
     [UI_CHEATS_MARK_PAD] = "%s或右键单击",
@@ -2073,6 +2080,8 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_NATIVE_JOIN_CODE_PROMPT] = "加入代码",
     [UI_NATIVE_IN_SQUAD_LABEL] = "在队伍中",
     [UI_CHEATS_GROUP_SPEED] = "移动速度变为这个倍数。",
+    [UI_CHEATS_GROUP_HOVER] = "按住 ZL 停留在当前高度；按住时，B 上升，X 下降。20 m 的选项是主机版金手指：每按一次移动 20 米。"
+                              "0.5 m Steps 适合步行时的平台边缘、洞穴和室内：每按一次移动半米，按住 B 或 X 则持续缓慢移动。",
     [UI_CHEATS_GROUP_SOUL_VOICE] = "延长回应灵魂之声（Soul Voice）提示的时间。",
     [UI_CHEATS_GROUP_AFFINITY] = "每次好感度上升时，上升这个数值。",
     [UI_CHEATS_GROUP_CLASS_EXP] = "队伍获得的职业等级经验值乘以此倍数。",
