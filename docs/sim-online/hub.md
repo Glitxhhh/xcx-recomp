@@ -48,10 +48,11 @@ for as long (`hold_ms`). In a room with another free seat a joiner gets that one
 
 **Provisional seats.** With `confirm_seats` set, a joiner's seat is provisional until the caller confirms it
 (`coop_hub_seat`), which the `dtls` backend does when the joiner's pair link with the creator is up. Until then the
-joiner exchanges datagrams with the creator and nobody else, only the creator has heard of it, and it gets no
-datagram sent to all. A seat not confirmed within `seat_ms` is taken back and is free at once; so is one whose game
-says `END` or is kicked while it waits. A backend whose hub cannot see the pair link (`relay`) leaves `confirm_seats`
-off, and a joiner is seated by its `HELLO`.
+joiner exchanges datagrams with the creator and nobody else, only the creator has heard of it, and it gets no datagram
+sent to all. A seat not confirmed within `seat_ms` is taken back and is free at once; so is one whose game says `END`
+or is kicked while it waits, and one whose pair link showed another secret (`coop_hub_refuse`, reason `REFUSED`). A
+backend whose hub cannot see the pair link (`relay`) leaves `confirm_seats` off, and a joiner is seated by its
+`HELLO`.
 
 What that gives, and what it does not:
 
@@ -141,13 +142,13 @@ The hub trusts the address a datagram came from and the token, and nothing else.
 - **The address is the sender.** On `loopback` `from` is the peer itself. On a network the backend sets `challenge`,
   which proves a joiner's address before it gets a seat; after that the token speaks for the member.
 - **A limit on joining.** Cookies stop made-up addresses, not real sockets that say `HELLO` again and again. `dtls`
-  (hub in the creator's game, `confirm_seats` on) limits how often one network address may take a provisional seat,
-  for example a growing wait after each seat it had taken back. `relay` seats on `HELLO` with no pair link to
+  (hub in the creator's game, `confirm_seats` on) limits how often one network address may take a provisional seat
+  with a growing wait after each one that did not become a member. `relay` seats on `HELLO` with no pair link to
   wait for, so there the coordinator's admission is the only gate: the room id is the secret, and the coordinator
   limits `HELLO`s per address before they reach the hub. The hub's address is opaque to it (address and port), so it
   cannot do either.
-- **One thread.** The hub has no lock: `coop_hub_seat` and `coop_hub_close` run on the hub's thread like
-  `coop_hub_receive` and `coop_hub_tick`. The datagram `send` is handed is valid only during the call, and `send`
+- **One call at a time.** The hub has no lock: all its functions run on one thread, or under a lock of the caller's
+  (the `dtls` backend has one). The datagram `send` is handed is valid only during the call, and `send`
   does not call back into the hub; a `loopback` that delivers at once queues instead.
 - **Random numbers.** `token` and the room's generation come from the OS's random source (`BCryptGenRandom`,
   `getrandom`). Tokens, and the key of the cookies, are only as good as that.

@@ -199,6 +199,13 @@ int coop_hub_seat(CoopHub *hub, unsigned peer, uint64_t now_ms) {
     return 1;
 }
 
+int coop_hub_refuse(CoopHub *hub, unsigned peer, uint64_t now_ms) {
+    if (peer < 1 || peer > COOP_MAX_PEERS || hub->seat[peer - 1].state != COOP_HUB_SEAT_PROVISIONAL) return 0;
+    say_end(hub, hub->seat[peer - 1].address, peer, COOP_HUB_REFUSED);
+    leave(hub, peer - 1, COOP_HUB_REFUSED, 0, now_ms);
+    return 1;
+}
+
 // A CONTROL datagram. `s` is the seat bound to its address, or NULL.
 static void control(CoopHub *hub, CoopHubSeat *s, uint64_t from, const CoopWireHeader *h, const uint8_t *body,
                     size_t size, uint64_t now) {

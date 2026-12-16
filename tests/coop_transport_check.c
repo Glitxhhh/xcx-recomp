@@ -1,6 +1,6 @@
-// The co-op transport on the loopback backend (runtime/coop_transport.c, docs/sim-online/transport.md): real sockets
-// on 127.0.0.1 and real threads, four games in one process. tests/coop_transport_test.py builds and runs it with the
-// platform file of the system it runs on.
+// The co-op transport (runtime/coop_transport.c, docs/sim-online/transport.md) on the backend its argument names,
+// `loopback` or `dtls`: real sockets on 127.0.0.1 and real threads, four games in one process.
+// tests/coop_transport_test.py builds and runs it with the platform file of the system it runs on.
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -97,10 +97,11 @@ static int tagged(const Game *g, uint32_t tag) {
 // Polls every game until done() says so. 0 when it never did.
 static Game games[GAMES + 2];
 static void fake_pump(void);
+static void relay_pump(void);
 static int until(int (*done)(void)) {
     uint64_t t0 = plat_now_ms();
     for (;;) {
-        fake_pump();
+        fake_pump(), relay_pump();
         for (int i = 0; i < GAMES + 2; i++) poll(&games[i]);
         if (done()) return 1;
         if (plat_now_ms() - t0 > WAIT) return 0;
@@ -111,15 +112,18 @@ static int until(int (*done)(void)) {
 static void quiet(uint32_t ms) {
     uint64_t t0 = plat_now_ms();
     while (plat_now_ms() - t0 < ms) {
-        fake_pump();
+        fake_pump(), relay_pump();
         for (int i = 0; i < GAMES + 2; i++) poll(&games[i]);
         plat_sleep_ms(2);
     }
 }
 
-static unsigned port;
+static unsigned port, backend = COOP_TP_LOOPBACK;
+static const char secret[] = "7Q2M9XKD";
+#define ROOM .backend = (uint8_t)backend, .ip4 = PLAT_UDP_LOCALHOST, .secret = secret, .secret_size = sizeof secret - 1
+
 static CoopTp *join_room(void) {
-    return coop_tp_open(&(CoopTpConfig){.backend = COOP_TP_LOOPBACK, .port = (uint16_t)port, .alive_ms = 100,
+    return coop_tp_open(&(CoopTpConfig){ROOM, .port = (uint16_t)port, .alive_ms = 100,
                                         .loss_ms = 1500});
 }
 
@@ -455,7 +459,7 @@ static void test_fake_hub(void) {
 
 static void test_room(void) {
     // Four games: the first creates the room on a port the OS picks, three join it.
-    games[0].tp = coop_tp_open(&(CoopTpConfig){.backend = COOP_TP_LOOPBACK, .create = 1, .capacity = 4,
+    games[0].tp = coop_tp_open(&(CoopTpConfig){ROOM, .create = 1, .capacity = 4,
                                                .alive_ms = 100, .loss_ms = 1500, .hold_ms = 300});
     CHECK(games[0].tp, "the creator's transport opened");
     if (!games[0].tp) return;
@@ -496,8 +500,8 @@ static int game_of(unsigned peer) {
 static void test_messages(void) {
     // Every size class from every member to every other: one byte, the longest that fits one datagram, the first
     // that is split, the game's packet capacity, the longest message.
-    static const size_t sizes[] = {1, COOP_TP_DATAGRAM - COOP_WIRE_HEADER, COOP_TP_DATAGRAM - COOP_WIRE_HEADER + 1,
-                                   COOP_TP_PACKET, COOP_WIRE_MESSAGE_MAX};
+    size_t whole = (backend == COOP_TP_DTLS ? COOP_LINK_MESSAGE : COOP_TP_DATAGRAM) - COOP_WIRE_HEADER;
+    const size_t sizes[] = {1, whole, whole + 1, COOP_TP_PACKET, COOP_WIRE_MESSAGE_MAX};
     uint32_t tag = 1;
     for (unsigned from = 1; from <= 4; from++)
         for (unsigned to = 1; to <= 4; to++)
@@ -703,6 +707,7 @@ static void test_overflow(void) {
     // the news about the room is kept.
     CoopTp *sleeper = games[2].tp;
     unsigned to = coop_tp_self(sleeper);
+    int joins = count(&games[2], COOP_TP_PEER_JOINED, 0);
     games[2].tp = NULL;
     for (int i = 0; i < COOP_TP_QUEUE + 200; i++) {
         coop_tp_send(games[1].tp, to, COOP_WIRE_STATE, message(3500, 32), 32);
@@ -712,7 +717,7 @@ static void test_overflow(void) {
     CHECK(wait_event(3, COOP_TP_JOINED, 0, 1), "a new game joined");
     quiet(300);
     games[2].tp = sleeper;
-    CHECK(wait_event(2, COOP_TP_PEER_JOINED, coop_tp_self(games[3].tp), 3), "the sleeper still hears of the join");
+    CHECK(wait_event(2, COOP_TP_PEER_JOINED, 0, joins + 1), "the sleeper still hears of the join");
     CHECK(coop_tp_overflowed(sleeper) > 0, "and what it lost is counted");
     CHECK(tagged(&games[2], 3500) <= COOP_TP_QUEUE, "at most a queue of messages was kept");
 }
@@ -735,14 +740,14 @@ static void test_end(void) {
     for (int i = 0; i < GAMES + 2; i++) games[i].n = 0;
 
     // The port is free again, and a room's next session opens with the generation it is given.
-    games[0].tp = coop_tp_open(&(CoopTpConfig){.backend = COOP_TP_LOOPBACK, .create = 1, .capacity = 2,
+    games[0].tp = coop_tp_open(&(CoopTpConfig){ROOM, .create = 1, .capacity = 2,
                                                .port = (uint16_t)port, .generation_set = 1, .generation = 0x8001,
                                                .alive_ms = 100, .loss_ms = 600});
     CHECK(games[0].tp, "a second room opens on the same port");
     if (!games[0].tp) return;
-    CHECK(!coop_tp_open(&(CoopTpConfig){.backend = COOP_TP_LOOPBACK, .create = 1, .capacity = 2,
+    CHECK(!coop_tp_open(&(CoopTpConfig){ROOM, .create = 1, .capacity = 2,
                                         .port = (uint16_t)port}), "and a third on that port does not");
-    games[1].tp = coop_tp_open(&(CoopTpConfig){.backend = COOP_TP_LOOPBACK, .port = (uint16_t)port, .alive_ms = 100,
+    games[1].tp = coop_tp_open(&(CoopTpConfig){ROOM, .port = (uint16_t)port, .alive_ms = 100,
                                                .loss_ms = 600});
     CHECK(wait_event(1, COOP_TP_PEER_JOINED, 1, 1) && wait_event(0, COOP_TP_PEER_JOINED, 2, 1), "two games in it");
     CHECK(coop_tp_generation(games[0].tp) == 0x8001 && coop_tp_generation(games[1].tp) == 0x8001,
@@ -760,7 +765,7 @@ static void test_end(void) {
     games[0].tp = games[1].tp = NULL;
     for (int i = 0; i < GAMES + 2; i++) games[i].n = 0;
     uint64_t t0 = plat_now_ms();
-    games[1].tp = coop_tp_open(&(CoopTpConfig){.backend = COOP_TP_LOOPBACK, .port = (uint16_t)port, .alive_ms = 100,
+    games[1].tp = coop_tp_open(&(CoopTpConfig){ROOM, .port = (uint16_t)port, .alive_ms = 100,
                                                .loss_ms = 600});
     CHECK(wait_event(1, COOP_TP_ENDED, 0, 1) && last(&games[1], COOP_TP_ENDED)->reason == COOP_TP_NO_ANSWER,
           "a hub that never answers ends the room: no answer");
@@ -770,28 +775,510 @@ static void test_end(void) {
 
     // What open refuses.
     CHECK(!coop_tp_open(&(CoopTpConfig){.backend = 0, .create = 1, .capacity = 4}), "no backend");
-    CHECK(!coop_tp_open(&(CoopTpConfig){.backend = COOP_TP_LOOPBACK}), "joining needs a port");
-    CHECK(!coop_tp_open(&(CoopTpConfig){.backend = COOP_TP_LOOPBACK, .create = 1, .capacity = 1}), "a room of one");
-    CHECK(!coop_tp_open(&(CoopTpConfig){.backend = COOP_TP_LOOPBACK, .create = 1, .capacity = 5}), "a room of five");
-    CHECK(!coop_tp_open(&(CoopTpConfig){.backend = COOP_TP_LOOPBACK, .create = 1, .capacity = 2, .alive_ms = 600,
+    CHECK(!coop_tp_open(&(CoopTpConfig){ROOM}), "joining needs a port");
+    CHECK(!coop_tp_open(&(CoopTpConfig){ROOM, .create = 1, .capacity = 1}), "a room of one");
+    CHECK(!coop_tp_open(&(CoopTpConfig){ROOM, .create = 1, .capacity = 5}), "a room of five");
+    CHECK(!coop_tp_open(&(CoopTpConfig){ROOM, .create = 1, .capacity = 2, .alive_ms = 600,
                                         .loss_ms = 600}) &&
-              !coop_tp_open(&(CoopTpConfig){.backend = COOP_TP_LOOPBACK, .create = 1, .capacity = 2, .alive_ms = 10000}),
+              !coop_tp_open(&(CoopTpConfig){ROOM, .create = 1, .capacity = 2, .alive_ms = 10000}),
           "a keep-alive no faster than the loss time");
     coop_tp_close(NULL);
 }
 
-int main(void) {
+// ---- the dtls backend: what stands between two computers is a relay, a joiner's `port` points at it
+
+enum { RELAYS = 2, KEPT = 4096 };
+
+typedef struct {
+    PlatUdp *near, *far;            // the joiner's side, the hub's side
+    uint64_t joiner;
+    int drop;                       // of 100 datagrams, lost; as many again are sent twice, and held back
+    int change;                     // of 100 datagrams, one byte is another
+    int cut;                        // all lost
+    unsigned cut_between;           // LINK datagrams from or to this peer are lost
+    int readable;                   // datagrams that held a run of message() bytes
+    uint8_t held[2][COOP_TP_DATAGRAM];
+    size_t held_size[2];
+    // What went by towards the joiner [0] and the hub [1], to be said again.
+    uint8_t (*kept)[COOP_TP_DATAGRAM];
+    uint16_t kept_size[KEPT];
+    uint8_t kept_way[KEPT];
+    int n;
+} Relay;
+
+static Relay relays[RELAYS];
+static uint32_t dice_state = 0x2545f491u;       // main: another start with an argument
+static int dice(int n) {
+    dice_state ^= dice_state << 13, dice_state ^= dice_state >> 17, dice_state ^= dice_state << 5;
+    return (int)(dice_state % (unsigned)n);
+}
+
+static void relay_out(Relay *r, int way, const uint8_t *d, size_t n) {
+    if (way) plat_udp_send(r->far, plat_udp_address(PLAT_UDP_LOCALHOST, (uint16_t)port), d, n);
+    else if (r->joiner) plat_udp_send(r->near, r->joiner, d, n);
+}
+
+// Whether the bytes hold 24 in a row of some message(): its bytes 2 on go up by 7 for 256 bytes.
+static int readable(const uint8_t *d, size_t n) {
+    unsigned run = 0;
+    for (size_t i = 1; i < n; i++) {
+        run = (uint8_t)(d[i] - d[i - 1]) == 7 ? run + 1 : 0;
+        if (run == 24) return 1;
+    }
+    return 0;
+}
+
+static void relay_one(Relay *r, int way, uint8_t *d, size_t n) {
+    CoopWireHeader h;
+    const uint8_t *body;
+    size_t size;
+    r->readable += readable(d, n);
+    if (r->cut) return;
+    if (r->cut_between && coop_wire_get(d, n, &h, &body, &size) && h.kind == COOP_WIRE_LINK &&
+        (h.src == r->cut_between || h.dst == r->cut_between))
+        return;
+    if (r->kept && r->n < KEPT) {
+        memcpy(r->kept[r->n], d, n);
+        r->kept_size[r->n] = (uint16_t)n, r->kept_way[r->n++] = (uint8_t)way;
+    }
+    if (dice(100) < r->change) d[dice((int)n)] ^= (uint8_t)(1 + dice(255));
+    if (r->drop) {
+        if (dice(100) < r->drop) return;
+        if (dice(100) < r->drop) relay_out(r, way, d, n);
+        if (dice(100) < r->drop && !r->held_size[way]) {
+            memcpy(r->held[way], d, n), r->held_size[way] = n;      // comes after the next one
+            return;
+        }
+    }
+    relay_out(r, way, d, n);
+    if (r->held_size[way]) relay_out(r, way, r->held[way], r->held_size[way]), r->held_size[way] = 0;
+}
+
+static void relay_pump(void) {
+    uint8_t in[COOP_TP_DATAGRAM];
+    uint64_t from;
+    for (int i = 0; i < RELAYS; i++) {
+        Relay *r = &relays[i];
+        if (!r->near) continue;
+        for (int n; (n = plat_udp_recv(r->near, &from, in, sizeof in, 0)) > 0;)
+            r->joiner = from, relay_one(r, 1, in, (size_t)n);
+        for (int n; (n = plat_udp_recv(r->far, &from, in, sizeof in, 0)) > 0;) relay_one(r, 0, in, (size_t)n);
+    }
+}
+
+static void relay_open(int i) {
+    relays[i].near = plat_udp_open(PLAT_UDP_LOCALHOST, 0, COOP_TP_SOCKET_BUFFER);
+    relays[i].far = plat_udp_open(PLAT_UDP_LOCALHOST, 0, COOP_TP_SOCKET_BUFFER);
+    CHECK(relays[i].near && relays[i].far, "relay %d's sockets opened", i);
+}
+
+static void relay_close(int i) {
+    plat_udp_close(relays[i].near), plat_udp_close(relays[i].far);
+    free(relays[i].kept);
+    relays[i] = (Relay){0};
+}
+
+static CoopTp *join_through(int relay, const char *with) {
+    return coop_tp_open(&(CoopTpConfig){.backend = COOP_TP_DTLS, .ip4 = PLAT_UDP_LOCALHOST, .secret = with,
+                                        .secret_size = strlen(with),
+                                        .port = (uint16_t)plat_udp_port(relays[relay].near),
+                                        .alive_ms = 100, .loss_ms = relays[relay].drop ? 10000 : 3000});
+}
+
+static void open_room(uint32_t loss_ms) {
+    for (int i = 0; i < GAMES + 2; i++) games[i].n = 0;
+    games[0].tp = coop_tp_open(&(CoopTpConfig){ROOM, .create = 1, .capacity = 4, .alive_ms = 100, .loss_ms = loss_ms,
+                                               .hold_ms = 300});
+    CHECK(games[0].tp, "a room opened");
+    port = coop_tp_port(games[0].tp);
+}
+
+static void close_room(void) {
+    for (int i = GAMES + 1; i >= 0; i--) {
+        coop_tp_close(games[i].tp);
+        games[i].tp = NULL, games[i].n = 0;
+    }
+    for (int i = 0; i < RELAYS; i++) relay_close(i);
+}
+
+static void test_secret(void) {
+    open_room(1500);
+    relay_open(0);
+    // Another secret. The joiner hears it, the room never hears of the joiner, and the seat is free again.
+    for (int i = 0; i < 3; i++) {
+        games[1].n = 0;
+        games[1].tp = join_through(0, i == 1 ? "7Q2M9XKE" : i == 2 ? "7Q2M9XK" : "x");
+        CHECK(wait_event(1, COOP_TP_ENDED, 0, 1) && last(&games[1], COOP_TP_ENDED)->reason == COOP_HUB_REFUSED &&
+                  games[1].n == 1, "another secret is refused, and that is all its game hears (%d)",
+              games[1].n ? games[1].log[0].reason : -1);
+        coop_tp_close(games[1].tp);
+        games[1].tp = NULL, games[1].n = 0;
+    }
+    quiet(100);
+    CHECK(games[0].n == 1, "the room never heard of a refused game");
+
+    // After three failures the address is not heard for a second; then the right secret gets in.
+    uint64_t t0 = plat_now_ms();
+    games[1].tp = join_through(0, secret);
+    CHECK(wait_event(1, COOP_TP_PEER_JOINED, 1, 1) && wait_event(0, COOP_TP_PEER_JOINED, 0, 1),
+          "the right secret gets in");
+    unsigned waited = (unsigned)(plat_now_ms() - t0);
+    CHECK(waited >= 500 && waited < 2800, "after the wait its address had earned (%u ms)", waited);
+    CHECK(games[1].log[0].type == COOP_TP_JOINED && games[1].n == 2, "JOINED first, then the creator");
+    coop_tp_close(games[1].tp);
+    games[1].tp = NULL, games[1].n = 0;
+    CHECK(wait_event(0, COOP_TP_PEER_LEFT, 0, 1) && last(&games[0], COOP_TP_PEER_LEFT)->reason == COOP_HUB_LEFT,
+          "its END went through the link");
+    t0 = plat_now_ms();
+    quiet(350);                                         // the held seat
+    games[1].tp = join_through(0, secret);
+    CHECK(wait_event(1, COOP_TP_PEER_JOINED, 1, 1) && plat_now_ms() - t0 < 1000, "and the next join does not wait");
+    close_room();
+}
+
+// ---- a member of a dtls room that is no transport: it has the secret, and says what a transport never says
+
+typedef struct {
+    Bare b;
+    uint64_t cookie;
+    CoopLink *link;
+    uint8_t inside[COOP_LINK_MESSAGE];
+} BareLink;
+
+static void bare_link_out(void *context, const uint8_t *datagram, size_t size) {
+    BareLink *m = context;
+    bare_send(&m->b, (CoopWireHeader){.kind = COOP_WIRE_LINK, .src = (uint8_t)m->b.self, .dst = 1,
+                                      .generation = m->b.generation}, datagram, size);
+}
+
+// HELLO, CHALLENGE, HELLO, WELCOME: a provisional seat.
+static int bare_seat(BareLink *m) {
+    uint8_t hello[COOP_HUB_HELLO_SIZE] = {COOP_HUB_HELLO}, in[COOP_TP_DATAGRAM];
+    uint64_t from, t0 = plat_now_ms();
+    m->b.socket = plat_udp_open(PLAT_UDP_LOCALHOST, 0, 0);
+    put64(hello + COOP_HUB_HELLO_NONCE, 0x1234567890abcdefull);
+    while (m->b.socket && plat_now_ms() - t0 < WAIT) {
+        bare_send(&m->b, (CoopWireHeader){.kind = COOP_WIRE_CONTROL}, hello, sizeof hello);
+        int n = plat_udp_recv(m->b.socket, &from, in, sizeof in, 100);
+        CoopWireHeader h;
+        const uint8_t *body;
+        size_t size;
+        if (n <= 0 || !coop_wire_get(in, (size_t)n, &h, &body, &size) || h.kind != COOP_WIRE_CONTROL) continue;
+        if (body[0] == COOP_HUB_CHALLENGE) memcpy(hello + COOP_HUB_HELLO_COOKIE, body + COOP_HUB_CHALLENGE_COOKIE, 8);
+        if (body[0] == COOP_HUB_WELCOME && size == COOP_HUB_WELCOME_SIZE) {
+            m->b.self = body[COOP_HUB_WELCOME_PEER], m->b.generation = h.generation;
+            m->b.token = get64(body + COOP_HUB_WELCOME_TOKEN);
+            CHECK(!(body[COOP_HUB_WELCOME_ROSTER] >> (m->b.self - 1) & 1), "WELCOME does not list a seat that waits");
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int bare_link_up(BareLink *m) {
+    CoopLinkConfig c = {.self = (uint8_t)m->b.self, .peer = 1, .generation = m->b.generation, .secret = secret,
+                        .secret_size = sizeof secret - 1, .send = bare_link_out, .random = plat_random, .context = m};
+    uint64_t t0 = plat_now_ms(), from;
+    uint8_t in[COOP_TP_DATAGRAM];
+    m->link = coop_link_open(&c, t0);
+    while (m->link && coop_link_state(m->link) == COOP_LINK_CONNECTING && plat_now_ms() - t0 < WAIT) {
+        CoopWireHeader h;
+        const uint8_t *body;
+        size_t size;
+        int n = plat_udp_recv(m->b.socket, &from, in, sizeof in, 10);
+        if (n > 0 && coop_wire_get(in, (size_t)n, &h, &body, &size) && h.kind == COOP_WIRE_LINK)
+            coop_link_receive(m->link, body, size, plat_now_ms(), m->inside);
+        coop_link_tick(m->link, plat_now_ms());
+    }
+    return m->link && coop_link_state(m->link) == COOP_LINK_UP;
+}
+
+static void bare_say(BareLink *m, CoopWireHeader h, const uint8_t *body, size_t size) {
+    uint8_t out[COOP_LINK_MESSAGE];
+    h.version = COOP_WIRE_VERSION, h.parts = 1;
+    coop_wire_put(&h, out);
+    memcpy(out + COOP_WIRE_HEADER, body, size);
+    CHECK(coop_link_send(m->link, out, COOP_WIRE_HEADER + size), "the bare member's link took a datagram");
+}
+
+static void bare_link_alive(BareLink *m) {
+    uint8_t alive[COOP_HUB_ALIVE_SIZE] = {COOP_HUB_ALIVE};
+    put64(alive + 1, m->b.token);
+    bare_say(m, (CoopWireHeader){.kind = COOP_WIRE_CONTROL, .src = (uint8_t)m->b.self, .generation = m->b.generation},
+             alive, sizeof alive);
+}
+
+static void test_liar(void) {
+    open_room(1500);
+    games[1].tp = join_room();
+    CHECK(wait_event(1, COOP_TP_PEER_JOINED, 1, 1) && wait_event(0, COOP_TP_PEER_JOINED, 2, 1), "two games");
+
+    // A seat without a link: nobody hears of it, nothing it says openly counts, and it is free again after loss_ms.
+    BareLink m = {0};
+    CHECK(bare_seat(&m) && m.b.self == 3, "a bare socket gets a seat that waits");
+    CoopWireHeader open = {.kind = COOP_WIRE_CARRIER, .src = 3, .dst = 1, .generation = m.b.generation};
+    bare_send(&m.b, open, message(5000, 64), 64);
+    open.dst = 2, bare_send(&m.b, open, message(5000, 64), 64);
+    open.kind = COOP_WIRE_STATE, open.dst = 0, bare_send(&m.b, open, message(5000, 64), 64);
+    bare_alive(&m.b);
+    quiet(2000);
+    CHECK(count(&games[0], COOP_TP_PEER_JOINED, 0) == 1 && count(&games[1], COOP_TP_PEER_JOINED, 0) == 1 &&
+              !tagged(&games[0], 5000) && !tagged(&games[1], 5000), "the room heard nothing of it");
+    plat_udp_close(m.b.socket);
+
+    // With the secret it is a member. It is heard as itself and as nobody else.
+    m = (BareLink){0};
+    CHECK(bare_seat(&m) && m.b.self == 3 && bare_link_up(&m), "the seat is free again, and a link makes a member");
+    CHECK(wait_event(0, COOP_TP_PEER_JOINED, 3, 1), "which the creator hears of");
+    CoopWireHeader h = {.kind = COOP_WIRE_CARRIER, .src = 3, .dst = 1, .generation = m.b.generation};
+    CoopWireHeader x = h;
+    x.src = 2, bare_say(&m, x, message(5001, 64), 64);                                  // as another member
+    x = h, x.generation++, bare_say(&m, x, message(5001, 64), 64);
+    x = h, x.dst = 2, bare_say(&m, x, message(5001, 64), 64);
+    x = h, x.dst = 0, bare_say(&m, x, message(5001, 64), 64);                           // CARRIER to all
+    bare_send(&m.b, h, message(5001, 64), 64);                                          // openly
+    coop_link_send(m.link, "short", 5);
+    uint8_t end[COOP_HUB_END_SIZE] = {COOP_HUB_END};
+    x = (CoopWireHeader){.kind = COOP_WIRE_CONTROL, .src = 2, .generation = m.b.generation};
+    bare_say(&m, x, end, sizeof end);                                                   // game 1's goodbye, not its own
+    put64(end + 1, m.b.token), end[COOP_HUB_END_REASON] = COOP_HUB_LEFT;
+    x.src = 3, bare_send(&m.b, x, end, sizeof end);                                     // its own, but openly
+    bare_say(&m, h, message(5002, 64), 64);
+    CHECK(wait_tag(0, 5002, 1) && last(&games[0], COOP_TP_MESSAGE)->peer == 3, "its own word arrives as its own");
+    for (int i = 0; i < 20; i++) bare_link_alive(&m), quiet(100);
+    CHECK(!tagged(&games[0], 5001) && !tagged(&games[1], 5001), "nothing it said in another's name arrived");
+    CHECK(!count(&games[0], COOP_TP_PEER_LEFT, 0), "and nobody left for what it said");
+    CHECK(!count(&games[1], COOP_TP_PEER_JOINED, 3), "game 1 does not hear of a member it has no link with");
+    bare_say(&m, x, end, sizeof end);
+    CHECK(wait_event(0, COOP_TP_PEER_LEFT, 3, 1) && last(&games[0], COOP_TP_PEER_LEFT)->reason == COOP_HUB_LEFT,
+          "its goodbye through the link is taken");
+    coop_link_close(m.link);
+    plat_udp_close(m.b.socket);
+    close_room();
+}
+
+// Someone on the way who reads, repeats, changes and makes up datagrams.
+static void test_on_the_way(void) {
+    open_room(3000);
+    relay_open(0);
+    Relay *r = &relays[0];
+    r->kept = malloc(KEPT * sizeof *r->kept);
+    games[1].tp = join_through(0, secret);
+    CHECK(wait_event(1, COOP_TP_PEER_JOINED, 1, 1) && wait_event(0, COOP_TP_PEER_JOINED, 2, 1), "joined by a relay");
+    for (uint32_t i = 0; i < 100; i++) {
+        coop_tp_send(games[0].tp, 2, COOP_WIRE_CARRIER, message(6000 + i, 1400), 1400);
+        coop_tp_send(games[1].tp, 1, COOP_WIRE_STATE, message(6100 + i, 300), 300);
+        coop_tp_send(games[1].tp, 0, COOP_WIRE_STATE, message(6200 + i, 300), 300);
+        quiet(2);
+    }
+    CHECK(wait_tag(1, 6099, 1) && wait_tag(0, 6299, 1), "messages both ways");
+    CHECK(r->n > 400 && !r->readable, "what goes by shows no message (%d datagrams, %d readable)", r->n, r->readable);
+    CHECK(readable(message(6000, 64), 64), "which the check would see");
+
+    // Every datagram of the session again, to whom it went and to whom it did not; also cut short and changed.
+    int before[2] = {count(&games[0], COOP_TP_MESSAGE, 0), count(&games[1], COOP_TP_MESSAGE, 0)}, n = r->n;
+    for (int i = 0; i < n; i++) {
+        uint8_t d[COOP_TP_DATAGRAM];
+        size_t size = r->kept_size[i];
+        memcpy(d, r->kept[i], size);
+        relay_out(r, r->kept_way[i], d, size);
+        relay_out(r, !r->kept_way[i], d, size);
+        relay_out(r, r->kept_way[i], d, (size_t)dice((int)size));
+        d[dice((int)size)] ^= (uint8_t)(1 + dice(255));
+        relay_out(r, r->kept_way[i], d, size);
+        if (i % 16 == 15) quiet(2);
+    }
+    // Made-up words of the hub to the joiner and of the joiner to the hub, with everything right that can be read on
+    // the way: the ids, the generation, and the token, which WELCOME carried openly.
+    uint64_t token = 0;
+    for (int i = 0; i < n; i++)
+        if (!r->kept_way[i] && r->kept_size[i] == COOP_WIRE_HEADER + COOP_HUB_WELCOME_SIZE &&
+            r->kept[i][COOP_WIRE_HEADER] == COOP_HUB_WELCOME)
+            token = get64(r->kept[i] + COOP_WIRE_HEADER + COOP_HUB_WELCOME_TOKEN);
+    CHECK(token, "the token was read on the way");
+    for (unsigned dst = 0; dst < 3; dst += 2) {
+        uint8_t d[COOP_WIRE_HEADER + 64] = {0}, *body = d + COOP_WIRE_HEADER;
+        CoopWireHeader h = {.version = COOP_WIRE_VERSION, .kind = COOP_WIRE_CONTROL, .dst = (uint8_t)dst, .parts = 1,
+                            .generation = (uint16_t)coop_tp_generation(games[0].tp)};
+        coop_wire_put(&h, d);
+        body[0] = COOP_HUB_END, body[1] = COOP_HUB_CLOSED;
+        relay_out(r, 0, d, COOP_WIRE_HEADER + COOP_HUB_ENDED_SIZE);
+        memcpy(body, (uint8_t[]){COOP_HUB_PEER_LEFT, 1, COOP_HUB_LEFT, 2, 1}, 5);
+        relay_out(r, 0, d, COOP_WIRE_HEADER + COOP_HUB_PEER_LEFT_SIZE);
+        memcpy(body, (uint8_t[]){COOP_HUB_ALIVE, 1, 1, 0, 1, 0, 0, 0}, 8);
+        relay_out(r, 0, d, COOP_WIRE_HEADER + COOP_HUB_ALIVE_ANSWER_SIZE);
+        h.kind = COOP_WIRE_STATE, h.src = 1, coop_wire_put(&h, d);
+        memcpy(body, message(6500, 48), 48);
+        relay_out(r, 0, d, COOP_WIRE_HEADER + 48);
+        h.src = 2, h.dst = dst ? 1 : 0, coop_wire_put(&h, d);
+        relay_out(r, 1, d, COOP_WIRE_HEADER + 48);
+        h.kind = COOP_WIRE_CONTROL, h.dst = 0, coop_wire_put(&h, d);
+        body[0] = COOP_HUB_END, put64(body + 1, token), body[COOP_HUB_END_REASON] = COOP_HUB_LEFT;
+        relay_out(r, 1, d, COOP_WIRE_HEADER + COOP_HUB_END_SIZE);
+    }
+    quiet(500);
+    CHECK(count(&games[0], COOP_TP_MESSAGE, 0) == before[0] && count(&games[1], COOP_TP_MESSAGE, 0) == before[1],
+          "nothing repeated, changed or made up arrived");
+    for (int i = 0; i < 2; i++)
+        CHECK(!count(&games[i], COOP_TP_ENDED, 0) && !count(&games[i], COOP_TP_PEER_LEFT, 0), "game %d stays", i);
+    coop_tp_send(games[0].tp, 2, COOP_WIRE_CARRIER, message(6600, 1400), 1400);
+    coop_tp_send(games[1].tp, 1, COOP_WIRE_CARRIER, message(6601, 1400), 1400);
+    CHECK(wait_tag(1, 6600, 1) && wait_tag(0, 6601, 1), "and the two still hear each other");
+    close_room();
+}
+
+static int again[2];                    // joins through relay 0 and 1 that got no answer and were begun again
+static int three_joined(void) {
+    return coop_tp_roster(games[0].tp) == 7 && coop_tp_roster(games[1].tp) == 7 && coop_tp_roster(games[2].tp) == 7;
+}
+
+// As a player does: a join that got no answer is begun again. So is one told FULL, which is what the hub answers while
+// the try before it, from the same address, still has its seat.
+static int three_or_again(void) {
+    for (int i = 0; i < 2; i++) {
+        const Seen *end = last(&games[1 + i], COOP_TP_ENDED);
+        if (!end || (end->reason != COOP_TP_NO_ANSWER && end->reason != COOP_TP_FULL)) continue;
+        coop_tp_close(games[1 + i].tp);
+        games[1 + i].n = 0, again[i]++;
+        games[1 + i].tp = join_through(i, secret);
+    }
+    return three_joined();
+}
+
+static void test_bad_network(void) {
+    // Two joiners, each behind a network that loses, repeats and reorders, and once they are in the room changes bytes
+    // too (a byte changed in the key exchange looks like another secret, and ends that try). What arrives arrived whole
+    // and once.
+    int joined = 0, sent = 0, arrived = 0;
+    again[0] = again[1] = 0;
+    for (int round = 0; round < 6; round++) {
+        open_room(10000);
+        relay_open(0), relay_open(1);
+        relays[0].drop = relays[1].drop = 2 + 2 * round;
+        games[1].tp = join_through(0, secret);
+        games[2].tp = join_through(1, secret);
+        int ok = 0;
+        for (int tries = 0; tries < 4 && !ok; tries++) ok = until(three_or_again);
+        CHECK(ok, "three games found each other at %d%%", relays[0].drop);
+        if (!ok)
+            for (int g = 0; g < 3; g++)
+                printf("game %d: roster %x, ended %d\n", g, coop_tp_roster(games[g].tp),
+                       last(&games[g], COOP_TP_ENDED) ? last(&games[g], COOP_TP_ENDED)->reason : -1);
+        joined += ok;
+        if (ok) {
+            relays[0].change = relays[1].change = relays[0].drop;
+            for (uint32_t i = 0; i < 200; i++) {
+                for (int g = 0; g < 3; g++) {
+                    unsigned to = coop_tp_self(games[(g + 1) % 3].tp);
+                    sent += coop_tp_send(games[g].tp, to, COOP_WIRE_CARRIER, message(7000 + i, 1400), 1400);
+                }
+                quiet(2);
+            }
+            quiet(100);
+            for (int g = 0; g < 3; g++) {
+                for (uint32_t i = 0; i < 200; i++) {
+                    CHECK(tagged(&games[g], 7000 + i) <= 1, "a message arrives once at most");
+                    arrived += tagged(&games[g], 7000 + i);
+                }
+                CHECK(!tagged(&games[g], 0xffffffffu), "and as it was sent");
+                CHECK(!count(&games[g], COOP_TP_ENDED, 0), "game %d is still in the room", g);
+            }
+        }
+        close_room();
+    }
+    printf("bad networks: %d of 6 rooms (%d joins begun again), %d of %d packets arrived\n", joined,
+           again[0] + again[1], arrived, sent);
+    CHECK(arrived > sent / 3, "a good part arrives");
+}
+
+static int apart(void) {
+    unsigned a = coop_tp_self(games[1].tp), b = coop_tp_self(games[2].tp);
+    return !(coop_tp_roster(games[1].tp) >> (b - 1) & 1) && !(coop_tp_roster(games[2].tp) >> (a - 1) & 1);
+}
+
+static void test_cut(void) {
+    // The way between two joiners is cut and the one to the hub is not: each hears that the other is lost, stays, and
+    // hears of it again once the way is there.
+    open_room(1200);
+    relay_open(0), relay_open(1);
+    for (int i = 0; i < 2; i++)
+        games[1 + i].tp = coop_tp_open(&(CoopTpConfig){ROOM, .port = (uint16_t)plat_udp_port(relays[i].near),
+                                                       .alive_ms = 100, .loss_ms = 1200});
+    CHECK(until(three_joined), "three games, two of them by relays");
+    unsigned other = coop_tp_self(games[2].tp);
+    relays[0].cut_between = other;
+    CHECK(until(apart), "two members that cannot hear each other are told so");
+    CHECK(last(&games[1], COOP_TP_PEER_LEFT)->reason == COOP_HUB_LOST &&
+              last(&games[2], COOP_TP_PEER_LEFT)->reason == COOP_HUB_LOST, "with the reason: lost");
+    quiet(2500);                                        // links begun anew fail too
+    CHECK(coop_tp_roster(games[0].tp) == 7 && !count(&games[0], COOP_TP_PEER_LEFT, 0), "the creator has both");
+    relays[0].cut_between = 0;
+    CHECK(until(three_joined), "and they find each other again");
+    coop_tp_send(games[1].tp, other, COOP_WIRE_CARRIER, message(8000, 1400), 1400);
+    CHECK(wait_tag(2, 8000, 1), "and hear each other");
+
+    // A joiner whose way is cut altogether: it ends with no answer, the others lose it.
+    unsigned gone = coop_tp_self(games[1].tp);
+    relays[0].cut = 1;
+    CHECK(wait_event(1, COOP_TP_ENDED, 0, 1) && last(&games[1], COOP_TP_ENDED)->reason == COOP_TP_NO_ANSWER,
+          "a joiner that is cut off ends: no answer");
+    CHECK(wait_event(0, COOP_TP_PEER_LEFT, gone, 1) && wait_event(2, COOP_TP_PEER_LEFT, gone, 2), "the others lose it");
+
+    // The creator closes: the one that is left hears it through its link.
+    coop_tp_close(games[0].tp);
+    games[0].tp = NULL;
+    CHECK(wait_event(2, COOP_TP_ENDED, 0, 1) && last(&games[2], COOP_TP_ENDED)->reason == COOP_HUB_CLOSED,
+          "the room's end is heard through a relay");
+    close_room();
+
+    // What open refuses on this backend.
+    CHECK(!coop_tp_open(&(CoopTpConfig){.backend = COOP_TP_DTLS, .create = 1, .capacity = 2}), "no secret");
+    CHECK(!coop_tp_open(&(CoopTpConfig){.backend = COOP_TP_DTLS, .secret = secret, .create = 1, .capacity = 2,
+                                        .secret_size = COOP_LINK_SECRET_MAX + 1}),
+          "a secret too long");
+    CHECK(!coop_tp_open(&(CoopTpConfig){.backend = COOP_TP_DTLS, .secret = "x", .secret_size = 1, .port = 1}),
+          "joining needs an address");
+}
+
+// Every network of this computer, as a room for other computers is opened.
+static void test_every_network(void) {
+    games[0].tp = coop_tp_open(&(CoopTpConfig){.backend = COOP_TP_DTLS, .secret = secret, .secret_size = 8,
+                                               .create = 1, .capacity = 2, .alive_ms = 100, .loss_ms = 1500});
+    CHECK(games[0].tp, "a room on every network opened");
+    port = coop_tp_port(games[0].tp);
+    games[1].tp = join_room();
+    CHECK(wait_event(1, COOP_TP_PEER_JOINED, 1, 1) && wait_event(0, COOP_TP_PEER_JOINED, 2, 1), "and is joined");
+    close_room();
+}
+
+static void game_leaves(void) {
+    coop_tp_close(games[3].tp);
+    games[3].tp = NULL, games[3].n = 0;
+    quiet(500);
+}
+
+int main(int argc, char **argv) {
     setvbuf(stdout, NULL, _IONBF, 0);
+    int dtls = argc > 1 && !strcmp(argv[1], "dtls");
+    if (dtls) backend = COOP_TP_DTLS;
+    if (argc > 2) dice_state += (uint32_t)atoi(argv[2]) * 7919u;
     test_room();
     if (!failures) test_messages();
     if (!failures) test_budget();
-    if (!failures) test_hub_checks();
+    if (!failures && !dtls) test_hub_checks();
+    if (!failures && dtls) game_leaves();
     if (!failures) test_loading_game();
     if (!failures) test_overflow();
     if (!failures) test_end();
-    if (!failures) test_fake_hub();
+    if (!failures && !dtls) test_fake_hub();
+    if (!failures && dtls) test_every_network();
+    if (!failures && dtls) test_secret();
+    if (!failures && dtls) test_liar();
+    if (!failures && dtls) test_on_the_way();
+    if (!failures && dtls) test_bad_network();
+    if (!failures && dtls) test_cut();
     plat_udp_close(fake.socket);
     for (int i = 0; i < GAMES + 2; i++) coop_tp_close(games[i].tp);
-    printf("coop_transport_check: %d checks, %d failures\n", checks, failures);
+    printf("coop_transport_check %s: %d checks, %d failures\n", dtls ? "dtls" : "loopback", checks, failures);
     return failures != 0;
 }

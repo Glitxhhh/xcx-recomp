@@ -24,7 +24,7 @@ The functions take a handle because a test runs four transports in one process; 
 | Event | Meaning |
 |---|---|
 | `COOP_TP_JOINED` | this game has its seat: its peer id and the creator's (the room's generation is `coop_tp_generation` from then on). The first event, unless the join fails: then `ENDED` (`FULL`, `NO_ANSWER`, or the hub's reason) is the only one |
-| `COOP_TP_PEER_JOINED` | another member, by peer id. The members that were there before this game follow its `JOINED` |
+| `COOP_TP_PEER_JOINED` | another member, by peer id. The members that were there before this game follow its `JOINED`; on `dtls` each once the link with it is up |
 | `COOP_TP_PEER_LEFT` | a member left, with the hub's reason (left, lost, kicked); 0 when the hub's notice was lost and the keep-alive's answer showed it |
 | `COOP_TP_MESSAGE` | a whole message: sender, kind, bytes, and whether it was sent to all |
 | `COOP_TP_ENDED` | the room is over for this game, with the reason. It comes after everything received before the end; nothing follows it, and the poll that reports it returns |
@@ -49,8 +49,9 @@ state message that must arrive is repeated by the adapter (issue #396).
 So a game that is loading, and polls nothing for a while, stays in the room, and the hub in it keeps forwarding
 between the others. The test holds the creator's game still for twice the loss time while two others exchange packets.
 
-The hub has no lock and needs none: after `coop_tp_open` only the hub's thread touches it. The creator's own game
-talks to its hub the way every other does, through its socket.
+On `loopback` only the hub's thread touches the hub after `coop_tp_open`. On `dtls` the creator's transport thread does
+too (it confirms seats and hands in what came through the links), so each call is made under a lock the game's thread
+never takes. The creator's own game talks to its hub the way every other does, through its socket.
 
 Between the transport's thread and the game's is one queue of 3,072 entries (received datagrams and room events,
 about 3.7 MB), under one lock that is held only to move an entry. 3,072 is what the three other members can send one
@@ -120,8 +121,9 @@ Three numbers, all settings next to each other in `coop_transport.h`:
 | `COOP_TP_QUEUE` | 3,072 | entries between the transport's thread and the game's: one pass from every other member |
 | `COOP_TP_SOCKET_BUFFER` | 3,686,400 | bytes asked of the OS for each socket's receive and send buffer: the same pass |
 
-A message of up to 1,184 bytes is one datagram; a full game packet of 1,400 is two. The sender splits
-(`coop_wire_split`), the hub forwards the parts as ordinary datagrams, the receiver joins (`coop_wire_join`).
+A message of up to 1,184 bytes is one datagram (1,139 on `dtls`); a full game packet of 1,400 is two on both. The
+sender splits (`coop_wire_split`), the hub forwards the parts as ordinary datagrams, the receiver joins
+(`coop_wire_join`).
 
 The sender keeps one sequence and one split id **per destination**, "to all" being a destination of its own, and
 continues the sequence from the number `coop_wire_split` reports. The receiver keeps two joiners per member: one for
@@ -166,12 +168,71 @@ bound to 127.0.0.1, so nothing off the computer reaches them.
 
 The sockets are `plat_udp_*` in `runtime/platform/udp.c`, one file for Windows and Linux.
 
+## The `dtls` backend
+
+UDP between computers. Every pair of members has an encrypted link ([link.md](link.md)) that both prove the room's
+secret for, and everything between them goes through it. The hub is the same one, in the creator's game, and is the
+only address a joiner has to reach: it forwards what it cannot read, except to and from the creator.
+
+The config adds `secret`, the same at every member, and `ip4`: to create, the address the hub listens on (0: every
+network of the computer), to join, the address it is at.
+
+**A datagram.** What the network carries is a `LINK` datagram: the 16-byte header for the hub, then one record of the
+pair's link. Inside is a whole co-op datagram as `loopback` sends it, with its own header. The receiver takes the
+sender from the link, and drops a datagram whose inner header names another sender, another generation or another
+destination. So the hub can drop or delay what it forwards, and change nothing. A message to all is sent once per
+member, because no key is shared by more than two.
+
+**Joining.**
+
+| | Goes | How |
+|---|---|---|
+| `HELLO`, `CHALLENGE`, `HELLO`, `WELCOME` | joiner and hub | openly. The seat is provisional: the joiner reaches the creator and nobody else |
+| the link's exchange | joiner and creator | `LINK` datagrams through the hub |
+| link up: the creator confirms the seat (`coop_hub_seat`) | the hub tells every member | through the links |
+| `ALIVE` and its answer | joiner and hub | through the link with the creator. The answer has the roster and every seating number; now the game hears `JOINED` |
+| links with the other members | each pair | through the hub; each end tells its game `PEER_JOINED` when its link is up |
+
+**Control messages** between a joiner and the hub go through the joiner's link with the creator, whose game hands them
+to the hub beside it and sends the hub's answers back the same way. So the token, which `WELCOME` carried openly,
+is worth nothing to somebody who read it. Openly the hub takes from the network only `HELLO`, and `END` from a seat
+that waits; a joiner takes only the answers to `HELLO`, and `END` until its link is up. A member whose link with the
+creator is gone therefore cannot hear `NOT_MEMBER`, and ends with `NO_ANSWER` after `loss_ms`.
+
+**A refused secret** ends the join with `COOP_HUB_REFUSED`; the seat is free at once and no other member heard of it.
+The creator then does not hear that IPv4 address for 250 ms, twice as long after each further joiner from it that got
+no link up, 32 seconds at most, until one does. The last 64 addresses are remembered. Players behind one router share
+an address and so share the wait. This limits guessing the secret; it is no protection against a flood.
+
+**Links that fail.** Each end says one byte through each link every `alive_ms`. A link silent for `loss_ms` is
+`PEER_LEFT` (lost) for the game and is begun again for as long as the hub lists the member, so two members that could
+not reach each other for a while find each other again, with the same peer ids. A link that breaks off is begun again
+half a second after it was begun.
+
+**Losses while joining.** A step of the exchange that is lost is repeated after 0.5, 1, 2 and 4 seconds, so a network
+that loses much makes joining slow. Measured on simulated networks that lose the given share of datagrams, send as many
+twice and hold as many back, 40 rooms of three each: 0.7 s on average until everyone had everyone at 2%, 1.5 s at 6%,
+3.7 s at 12%. With `loss_ms` at 10 s no join at 10% or less ran out of time.
+
+**What it does not do.**
+
+- The hub's header is readable on the way: peer ids, the generation, the sizes and times of datagrams.
+- Somebody who can send from a member's or the hub's address can keep a join from succeeding, and somebody on the way
+  can drop everything. They cannot read, change or add to what members say.
+- A member that has the secret is trusted with what any member can do. There is no kick yet.
+- No router is asked to open a port. The creator's port has to be reachable from the joiners.
+- Two computers have not been tried yet, and no frame rate was measured. The tests run on one computer.
+
+**Cost.** The exchange takes about 3 ms of each end's processor time, on the transport's thread; the game's thread
+waits for none of it (its longest poll in the test went from 4.2 ms to 0.6 ms when the two stopped sharing a lock).
+Sending a full datagram costs the game's thread 1.5 µs more than `loopback` ([link.md](link.md)).
+
 ## What is not here yet
 
 - The game does not call it. The backend object the game talks to (capacity, send, the packet count per pass) is
   connected in the adapter's pull requests.
-- `dtls` and `relay`. They add a backend below the same five functions: pair links ([link.md](link.md), written and
-  not connected yet), `challenge`, provisional seats.
+- The invite, which carries the address and the secret, and the settings that open a `dtls` room.
+- `relay`, another backend below the same five functions.
 - A kick. The hub has it; the transport gets a call for it when the session layer has a use.
 - A measured loss time and datagram size. 10 s and 1,200 are the plan's starting values.
 
@@ -185,6 +246,14 @@ bare socket and seen not to arrive; the separate counters for "to all" at the se
 leaves, one that falls silent, a hub that closes and one that never answers; a game that does not poll while it
 loads; a queue that overflows; a second room on the same port with a given generation; a full budget of full packets
 in one pass.
+
+All but the bare sockets' part runs on both backends. `dtls` has its own in their place: another secret, which its
+game hears and the room does not, and the wait after it; a seat that never gets a link; a member with the secret that
+speaks in another's name, in another generation, to another destination and openly; a relay on the way that looks for
+readable messages, sends every datagram of a session again in both directions, cut short and changed, and makes up
+the hub's and the joiner's words with the right ids, generation and token; six rooms of three over networks that lose,
+repeat and reorder 2 to 12% of the datagrams, where every message arrives as it was sent and at most once; a cut
+between two joiners that ends, and one that does not; a room on every network of the computer.
 
 A second bare socket plays the hub for one joiner, to test what the hub would otherwise do first: `CHALLENGE` and the
 cookie; a `WELCOME` with a creator or seat that is none; the `ALIVE` answer making up for notices that were never

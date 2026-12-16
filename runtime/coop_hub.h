@@ -97,6 +97,7 @@ enum {
     COOP_HUB_CLOSED = 4,        // the room ended: its creator left, or coop_hub_close
     COOP_HUB_NOT_MEMBER = 5,    // the answer to ALIVE from an address that holds no seat
     COOP_HUB_NOT_SEATED = 6,    // a provisional seat was not confirmed within seat_ms
+    COOP_HUB_REFUSED = 7,       // the joiner holds another secret than the room's creator
 };
 
 // Why a datagram was dropped; the index of CoopHub.dropped.
@@ -185,6 +186,10 @@ void coop_hub_tick(CoopHub *hub, uint64_t now_ms);
 // Confirms a provisional seat: every member, the joiner included, is told PEER_JOINED. 0 when that peer id holds no
 // provisional seat.
 int coop_hub_seat(CoopHub *hub, unsigned peer, uint64_t now_ms);
+
+// Takes a provisional seat back before seat_ms is over, when the pair link showed that the joiner holds another secret:
+// its game is told END (REFUSED) and the seat is free at once. 0 as above.
+int coop_hub_refuse(CoopHub *hub, unsigned peer, uint64_t now_ms);
 
 // Ends the room: every member is told END with this reason, and every later datagram is dropped.
 void coop_hub_close(CoopHub *hub, unsigned reason);

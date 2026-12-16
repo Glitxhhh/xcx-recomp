@@ -455,6 +455,8 @@ static void provisional(void) {
     clear();
     CHECK(!coop_hub_seat(&hub, 1, now) && !coop_hub_seat(&hub, 3, now) && !coop_hub_seat(&hub, 9, now));
     CHECK(coop_hub_seat(&hub, 2, now) && !coop_hub_seat(&hub, 2, now));
+    CHECK(!coop_hub_refuse(&hub, 0, now) && !coop_hub_refuse(&hub, 1, now) && !coop_hub_refuse(&hub, 2, now) &&
+          !coop_hub_refuse(&hub, 3, now) && !coop_hub_refuse(&hub, 9, now));     // only a seat that waits
     heard(0, COOP_HUB_PEER_JOINED, (uint8_t[]){2, 0x3, 1, 1}, 4);
     heard(1, COOP_HUB_PEER_JOINED, (uint8_t[]){2, 0x3, 1, 1}, 4);
     clear();

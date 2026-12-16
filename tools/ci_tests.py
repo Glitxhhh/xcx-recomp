@@ -94,11 +94,11 @@ TESTS = [
     (['tests/coop_wire_test.py', '-v'], BOTH, [], "the co-op datagram's header, and splitting and joining messages"),
     (['tests/coop_hub_test.py', '-v'], BOTH, [], "the co-op hub: a room's members and the forwarding between them"),
     (['tests/coop_transport_test.py', '-v'], BOTH, [],
-     'the co-op transport on loopback: four games join, send, split, leave; the budget; the hub on its own thread'),
+     'the co-op transport, plain and encrypted: four games join, send, split, leave; the budget; forged traffic'),
     (['tests/coop_link_test.py', '-v'], BOTH, [],
      'the encrypted link between two co-op members: secrets, altered and repeated datagrams, bad networks'),
     (['tests/coop_session_test.py', '-v'], BOTH, [],
-     'the co-op session and roster on a fake transport, then on loopback: join late, drop, a second generation'),
+     'the co-op session and roster on a fake transport, then on the real ones: join late, drop, a second generation'),
     (['tests/coop_addon_test.py', '-v'], BOTH, [],
      'the built-in co-op add-on: a room from the Create and Join cards and from the settings, on loopback'),
     (['tests/sim_online_hooks_test.py'], BOTH, [], "simulated online's patch sites and text rows clear of the "

@@ -1,6 +1,7 @@
 // The co-op transport: one game's end of a room (docs/sim-online/transport.md). It joins the room at the hub, sends
 // and receives whole messages for the layers above, and tells them who is in the room. Below it are the datagram
-// (coop_wire.h), the hub (coop_hub.h) and a backend that moves datagrams; `loopback` is the one backend so far.
+// (coop_wire.h), the hub (coop_hub.h) and a backend that moves datagrams: `loopback` between games on one computer,
+// `dtls` between computers, where every pair of members has an encrypted link (coop_link.h).
 //
 // The plan's names (issue #396) and these: tp_open, tp_send, tp_budget, tp_poll, tp_close are coop_tp_open and so on,
 // with a handle, since a test runs several transports in one process.
@@ -16,9 +17,12 @@
 #include <stdint.h>
 
 #include "coop_hub.h"
+#include "coop_link.h"
 
 enum {
     COOP_TP_LOOPBACK = 1,   // UDP on 127.0.0.1, unencrypted: games on one computer
+    COOP_TP_DTLS = 2,       // UDP between computers; members prove the room's secret and everything between them is
+                            // encrypted
 };
 
 enum {
@@ -42,12 +46,17 @@ enum {
 };
 
 typedef struct {
-    uint8_t backend;        // COOP_TP_LOOPBACK
+    uint8_t backend;        // COOP_TP_LOOPBACK or COOP_TP_DTLS
     uint8_t create;         // 1: create the room and run its hub; 0: join the room at `port`
     uint8_t capacity;       // create: seats, 2 to COOP_MAX_PEERS
     uint8_t generation_set; // create: 1 to open the room as `generation` (a room's next session); 0 picks at random
     uint16_t generation;
-    uint16_t port;          // the hub's port on this computer; create with 0 lets the OS pick (coop_tp_port)
+    uint16_t port;          // the hub's port; create with 0 lets the OS pick (coop_tp_port)
+    // dtls only. `ip4` is an IPv4 address in host order: to create, the one the hub listens on, 0 for every network of
+    // this computer; to join, the one the hub is at.
+    uint32_t ip4;
+    const void *secret;     // the room's secret, the same at every member: 1 to COOP_LINK_SECRET_MAX bytes, copied by
+    size_t secret_size;     // coop_tp_open
     uint32_t alive_ms;      // the keep-alive's period; 0: 1,000. Less than loss_ms
     uint32_t loss_ms;       // silence after which a member, or the hub, is given up; 0: 10,000
     uint32_t hold_ms;       // create: how long a left seat stays taken; 0: 5,000 (the hub's "no hold" is not offered)
@@ -56,7 +65,7 @@ typedef struct {
 enum {
     COOP_TP_JOINED = 1,     // this game has its seat: `peer` is its peer id, `creator` the room's creator. The first
                             // event, unless the join fails: then COOP_TP_ENDED is the only one
-    COOP_TP_PEER_JOINED,    // another member: `peer`
+    COOP_TP_PEER_JOINED,    // another member: `peer`. On dtls once the link with it is up
     COOP_TP_PEER_LEFT,      // `peer` left: `reason` (a COOP_HUB_ reason; 0 when the hub's notice was lost)
     COOP_TP_ENDED,          // the room is over for this game: `reason`. Nothing follows, and the poll that reports
                             // it returns; close the transport after that poll, not from the callback
