@@ -248,6 +248,8 @@
  "mods.pick": "Select a mod to see what it does.",
  "mods.by": "By {author}",
  "mods.lua_restart": "Lua mods apply the next time the game starts.",
+"mods.builtin_note": "Comes with XCX Recomp: it can be turned off, but not removed (it can't be downloaded again).",
+"mods.builtin": "{mod} comes with XCX Recomp: it can be turned off, but not removed.",
  "mods.loading": "Reading the mod library...",
  "mods.installing": "Installing {name}...",
  "mods.downloading": "Downloading: {done} of {total} MB",
