@@ -46,6 +46,7 @@ Each page covers one group of settings in the F1 menu: what each option does and
 
 | Page | What it covers |
 |---|---|
+| [Ultrawide](ultrawide.md) | game resolution, interface proportions and picture shape |
 | [World detail](world-detail.md) | how far out grass, objects and crowds appear |
 | [Day and night](day-and-night.md) | how long a day lasts, dawn and dusk, how dark the night gets |
 | [Effects](effects.md) | ambient occlusion, bloom, rain on the camera, depth of field |

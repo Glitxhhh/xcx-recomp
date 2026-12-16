@@ -283,6 +283,7 @@ typedef enum {
     UI_NATIVE_JOIN_CODE_PROMPT,
     // The in-squad details screen's timer label when the add-on sends none (it must fit the label's 13 bytes)
     UI_NATIVE_IN_SQUAD_LABEL,
+    UI_MENU_UI_FIT, UI_MENU_UI_FIT_DESC,
     UI_TEXT_COUNT
 } UiTextId;
 

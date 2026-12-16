@@ -567,7 +567,8 @@ static void list_gpus(VkInstance inst) {
 static const int kWindowSizes[][2] = {{1280, 720}, {1366, 768}, {1600, 900}, {1920, 1080}, {2560, 1440}, {3200, 1800},
                                       {3840, 2160}};
 static const int kOutputSizes[][2] = {{1280, 720}, {1600, 900}, {1920, 1080}, {2560, 1440}, {3200, 1800}, {3840, 2160}};
-static const int kWideSizes[][2] = {{2560, 1080}, {3440, 1440}, {3840, 1080}, {5120, 1440}, {5160, 2160}};
+static const int kWideSizes[][2] = {{2560, 1080}, {3440, 1440}, {3840, 1080}, {3840, 1600},
+                                    {5120, 1440}, {5120, 2160}, {5160, 2160}, {7680, 2160}};
 enum { MAX_SIZES = sizeof kWindowSizes / sizeof *kWindowSizes + sizeof kWideSizes / sizeof *kWideSizes + 2 };
 
 // Within 2%: 2560x1080 and 3440x1440 are both sold as 21:9.
@@ -731,6 +732,7 @@ static void tab_display(float scale) {
     opt_choice("XCX_FULLSCREEN", UI_MENU_FULLSCREEN, mode, 3, UI_MENU_FULLSCREEN_DESC);
     row_window_size();
     row_output_res();
+    opt_toggle("XCX_UI_FIT", UI_MENU_UI_FIT, UI_MENU_UI_FIT_DESC);
     static const UiTextId present[] = {UI_MENU_PRESENT_MAILBOX, UI_MENU_PRESENT_VSYNC, UI_MENU_PRESENT_IMMEDIATE};
     opt_choice("XCX_VK_PRESENT", UI_MENU_PRESENT, present, 3, UI_MENU_PRESENT_DESC, present_note());
     row_fps_limit();   // under Presentation: VSync and the limit decide the frame rate together
