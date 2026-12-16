@@ -20,7 +20,7 @@ The release notes of each version, newest first. Built by `tools/gather_changelo
 - Better frame rate on AMD RX 9000 (RDNA 4) cards, above all in New Los Angeles: the fix for black grass flicker now applies only around grass (#521, by TechnoOerba)
 
 **Frame rate and pacing**
-- A Performance overlay scale slider on the Display tab (by GJJS)
+- A Performance overlay scale slider on the Display tab (#162, by GJJS)
 - On the Steam Deck, GPU frame prep and the recorder thread are on by default, so the Deck holds its 40 fps limit; a Recorder thread setting on the Advanced tab (#365, by TechnoOerba)
 - In a field talk, the text fills in and the speaker's hand gestures play at the console's pace above 30 fps (#380, by TechnoOerba)
 - The map screen pans at the console's speed above 30 fps (#400, by TechnoOerba)
@@ -31,7 +31,7 @@ The release notes of each version, newest first. Built by `tools/gather_changelo
 
 **Game and menus**
 - 30 manual save slots as pages on the Save and Load screens, with a name for each page (#204, by WarpedEdge)
-- Continue on the title screen loads the newest save, also from a later page
+- Continue on the title screen loads the newest save, also from a later page (#204, by WarpedEdge)
 - Simplified Chinese for the F1 menu, and Chinese cheat names are readable (#320, by Zey0829)
 - The Advanced tab's Graphics pipeline library row shows Automatic where the driver decides, instead of On while it was off (#323, by TechnoOerba)
 - A Battle results setting on the Game tab: Streamlined shows the EXP for a second, then the loot window, then the Rank Up, Art and Skill notices (#348, by TechnoOerba)
@@ -107,12 +107,12 @@ The release notes of each version, newest first. Built by `tools/gather_changelo
 
 **Setup and install**
 - Setup prepares the shaders for your graphics card, now (the default), while you play, or not at all, and refuses to while the game is running (#290, by TechnoOerba)
-- RecompLauncher asks for prod.keys as a file for this game, the form its newer versions expect (by Xarishark)
+- RecompLauncher asks for prod.keys as a file for this game, the form its newer versions expect (#350, by Xarishark)
 - Under RecompLauncher, Setup keeps setup.json (the last install it ran) in the launcher's data folder for the game, so moving, backing up or uninstalling the game takes it along (#351, by Xarishark)
 - Setup asks to close the game before it changes a folder whose game is running, instead of building for minutes first and leaving a temporary file beside the game (#360, by TechnoOerba)
 - Setup gets AMD FSR 4 for AMD Radeon graphics cards (a new box, on by default): it downloads AMD's libraries on Windows and builds them on Linux (#343, by JulienLEUILLIER)
 - AMD FSR 4 as an Upscaling choice in RecompLauncher, for Radeon RX 9000, 7000 and 6000 cards (#343, by JulienLEUILLIER)
-- On Linux, Setup builds AMD FSR 4 from the fsr4up-vk source it carries, so it downloads only AMD's library (by JulienLEUILLIER)
+- On Linux, Setup builds AMD FSR 4 from the fsr4up-vk source it carries, so it downloads only AMD's library (#503, by JulienLEUILLIER)
 
 **Internal**
 - A PR checks workflow builds both release packages, runs the game-free tests and checks each change mechanically on every pull request (#292, by TechnoOerba)
@@ -136,10 +136,10 @@ The release notes of each version, newest first. Built by `tools/gather_changelo
 - The DLSS code is split into a shared temporal-upscaler layer and an NGX backend, so a second upscaler can be added beside it (#343, by JulienLEUILLIER)
 - docs/mod-enemies.md says which rows a mod adds for an enemy of its own, listed under its region in the Enemy Index, and when spawn groups spawn (#334, by TechnoOerba)
 - A developer tool, tools/beard_mod.py, builds the facial hair head mod with the same mustache and beard styles on every male creator face (#417, by WarpedEdge)
-- Development builds made with gen.py --avatar-hair-hook list every hairstyle of the avatar's gender on every face of the character creator (by WarpedEdge)
-- Development builds made with gen.py --avatar-hair-hook give the character creator's Mustache and Beard grids one item per style of the facial hair head mod; in builds without the hooks the game draws its own heads instead of that mod's (by WarpedEdge)
-- Development builds made with gen.py --avatar-hair-hook also list the other gender's hairstyles on every face of the character creator, with their own icons, and fit them to the head (by WarpedEdge)
-- Development builds made with gen.py --avatar-hair-hook show the Mustache and Beard picked in the character creator on the player's own avatar in the field; other models keep the game's facial hair (by WarpedEdge)
+- Development builds made with gen.py --avatar-hair-hook list every hairstyle of the avatar's gender on every face of the character creator (#418, by WarpedEdge)
+- Development builds made with gen.py --avatar-hair-hook give the character creator's Mustache and Beard grids one item per style of the facial hair head mod; in builds without the hooks the game draws its own heads instead of that mod's (#425, by WarpedEdge)
+- Development builds made with gen.py --avatar-hair-hook also list the other gender's hairstyles on every face of the character creator, with their own icons, and fit them to the head (#426, by WarpedEdge)
+- Development builds made with gen.py --avatar-hair-hook show the Mustache and Beard picked in the character creator on the player's own avatar in the field; other models keep the game's facial hair (#427, by WarpedEdge)
 - The Linux release build accepts the Tcl source archive GitHub regenerated, so the Linux checks pass again (#431, by TechnoOerba)
 - The Linux release build takes Tcl/Tk from their source release tarballs, whose checksums do not change, and unpacks a toolchain archive again when its pin changes (#433, by TechnoOerba)
 - Test hooks: dev state and grant lines for a whole save's state: fuel, gear, story scenes, the chapter card (#438, by TechnoOerba)
