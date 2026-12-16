@@ -847,12 +847,19 @@ static int test_mirror(const GfxBackend *b, uint8_t *guest, int *bytes) {
     CHECK(xf_submit(b, stream, p), "fence_wait of the third mirror submission timed out");
     for (int i = 0; i < 0x800; i++) CHECK(m[0x4000 + i] == 0x11, "CPU byte %#x beside a fill is %02x", i, m[0x4000 + i]);
     for (int i = 0; i < 0x800; i++) CHECK(m[0x4800 + i] == 0x77, "fill byte %#x is %02x", i, m[0x4800 + i]);
+    vk_mem_coverage_probe();
     b->pool_fini(&pool);
     *bytes = 4096 + 0x1000 + 4096 + 0x1000;
     return 0;
 }
 
 int probe_vkexec(void) {
+    CHECK(vk_large_block(0, 1) == LOW_HEAP_BLOCK && vk_large_block(64, 1) == (64ull << 20) &&
+          vk_large_block(1025, 1) == LOW_HEAP_BLOCK, "low memory block default and override");
+    CHECK(vk_large_block(0, 0) == (256ull << 20) && vk_large_block(-1, 0) == vk_large_block(0, 0) &&
+          vk_large_block(1025, 0) == vk_large_block(0, 0), "large heap block default and invalid values");
+    CHECK(vk_large_block(1, 0) == (1ull << 20) && vk_large_block(64, 0) == (64ull << 20) &&
+          vk_large_block(1024, 0) == (1ull << 30), "large heap block sizes in MiB");
     vk_hdr_off();   // the present checks read 8-bit swapchain pixels
     layouts_equal = 0;
     main_tid = plat_thread_id();
