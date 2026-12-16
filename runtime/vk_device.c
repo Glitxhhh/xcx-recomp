@@ -7,6 +7,7 @@
 #include <string.h>
 
 #include "cfg.h"
+#include "low_memory.h"
 #include "host.h"
 #include "vk.h"
 #include "vk_upscale.h"
@@ -406,7 +407,7 @@ static int create_device(void) {
     g_vk.min_imported_host_alignment = (uint32_t)emh.minImportedHostPointerAlignment;
     vk_caps_init(&g_vk);
 
-    g_vk.heap_block = vk_large_block(cfg_int("XCX_VMA_BLOCK_MIB"));
+    g_vk.heap_block = vk_large_block(cfg_int("XCX_VMA_BLOCK_MIB"), cfg_low_memory());
     rt_log("vk: preferred large heap block %llu MiB", (unsigned long long)(g_vk.heap_block >> 20));
     VmaAllocatorCreateInfo ai = {.physicalDevice = g_vk.phys, .device = g_vk.device, .instance = g_vk.instance,
                                  .preferredLargeHeapBlockSize = g_vk.heap_block,

@@ -6,6 +6,7 @@
 #pragma clang diagnostic ignored "-Wnullability-completeness"
 #include "vk_mem_alloc.h"
 #pragma clang diagnostic pop
+#include "low_memory.h"
 #include "nvn_obj.h"   // pool_t, tex_t, view_t, samp_par, NVNcopyRegion (memory and textures block)
 #include "gfx.h"       // GfxShader, GfxShaderRes, GfxShaderAnswers (pipelines block)
 
@@ -70,8 +71,9 @@ int vk_caps_gpl(const VkPhysicalDeviceGraphicsPipelineLibraryFeaturesEXT *f,
                 const VkPhysicalDeviceGraphicsPipelineLibraryPropertiesEXT *p);
 void vk_caps_init(VkCtx *c);                          // after it: pretend limits, fallbacks, the boot report
 
-static inline VkDeviceSize vk_large_block(int mib) {
-    return (VkDeviceSize)(mib > 0 && mib <= 1024 ? mib : 256) << 20;
+static inline VkDeviceSize vk_large_block(int mib, int low_memory) {
+    if (mib > 0 && mib <= 1024) return (VkDeviceSize)mib << 20;
+    return low_memory ? LOW_HEAP_BLOCK : 256ull << 20;
 }
 
 VkCtx *vk_ctx(void);                        // NULL until vk_init() succeeded
