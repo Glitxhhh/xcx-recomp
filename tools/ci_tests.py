@@ -145,6 +145,7 @@ LEFT_OUT = [
     ('tests/map_place_test.py', BOTH, 'run by Map pieces tests'),
     ('tests/map_place_coli_test.py', BOTH, 'run by Map pieces tests'),
     ('tests/havok_writer_test.py', BOTH, 'run by Map pieces tests'),
+    ('tests/ground_builder_test.py', BOTH, 'run by Map pieces tests'),
     ('tests/thread_stack_test.py, creator_layout_test.py, crash_watch_test.py', BOTH, 'run by Data table merge tests'),
     ('tests/state_log_test.py', BOTH, 'run by Content guard'),
     ('tests/ap_stub_test.py', BOTH, 'run by Mod manager tests'),

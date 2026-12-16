@@ -58,7 +58,7 @@ The tables, by the name the lines use:
 | wismhd | `texture`, `texture2`, `texture3` | the three global texture tables (mid chunk, mid size, full chunk, full size, flags); an `add` to `texture` adds the entry to all three; the third differs from the first two in a few entries |
 | wismhd | `placement` | prop placement chunks (offset, size) |
 | wismhd | `light` | lighting areas (56 bytes; chunk at 24) |
-| wismhd | `t10`, `t12`, `t25`, `t29`, `t36`, `t44`, `t46`, `t49` | tables whose contents are not known, named by the header words that hold their count |
+| wismhd | `t10`, `t12`, `t25`, `t29`, `t36`, `t44`, `t46`, `t49` | tables whose contents are not known but for the box of `t10`'s entry 0 ([Land far from the middle](#land-far-from-the-middle)), named by the header words that hold their count |
 | winvhe | `tile` | navmesh tiles (16 bytes: 3, data offset, length, offset of the second part) |
 | winvhe | `grid`, `cells0`-`cells2` | the navmesh grids and their cells (u16, 1-based tile, 0 = no navmesh); grid 0 grows with a `grow` line |
 
@@ -280,6 +280,107 @@ mesh shapes only. What the check doesn't judge: the shapes' bytes other than the
 sections and trees: the mod's own geometry) and the bytes of version 3 runs. `make` prints the same line for each collision file it writes, judged on the written
 file.
 
+### Ground from a heightfield
+
+`tools/ground_builder.py` makes both halves of walkable land from one heightfield of the mod's own: the collision the
+party stands on and the navmesh tiles enemies walk. A heightfield is a `.npz` file with `h` (float32, square, meters
+over the sea, rows along the field's y), `cell` (meters), `x0` and `y0` (the first texel's corner) and optionally
+`anchors` (`[n, 4]`: x, y, radius, 0, named `a0`, `a1`, ...). Ground is where the height is above 0; heights are
+sampled bilinearly between texel centers.
+
+```
+python tools/ground_builder.py build OUT --field land.npz --game GAME --chart CX,CZ,C [options]
+python tools/ground_builder.py check OUT
+```
+
+`GAME` holds the player's `ma9990.winvhe`, `ma9990.winvda` and the collision file the bodies go in (`--coli`, default
+`ma00a_grd`), as for `map_pieces.py`. The field goes into the world with `--chart CX,CZ,C` (turned C degrees and
+mirrored, its origin at CX, CZ) or, for a part of it, `--window FX0,FY0,FX1,FY1 --at X,Z` (that window's center at X, Z;
+`--turn` sets C, 0 without it). `--chart` here is the field's placement, not the region chart of
+[region-paint.md](region-paint.md#past-the-world-map), whose `origin` is a corner. `build` writes `OUT/ma9990.pieces`
+through `map_pieces.py make`; copy it to `<mod>/romfs/map/ma9990.pieces`.
+
+- **Collision:** a right-triangulated irregular network over the field's corners, within `--tol` meters of the field
+  at each corner, cut into square blocks that each become one static body written by `havok_mesh.py` and
+  `havok_tag.py`. Each body's mesh is local to the body, so land 40 km out keeps the same precision as land at home.
+- **Navmesh:** 300 m tiles from a 4.69 m lattice shared by every tile, so neighboring tiles meet without gaps; flat
+  parts merged into convex polygons of up to 6 vertices; slopes steeper than `--max-slope` left out as walls; both
+  layers. Where the block meets the game's tiles (inside the world grid), `--zip` is required: it makes the outermost
+  tiles plain sea squares, so the game's neighboring sea tiles link to them unchanged. Land past the world grid takes a
+  bigger `--grid`: the header's grid 0 is grown to that size and the new cells get tile entries, so `make` writes the
+  `grow` line ([Navmesh grid](#navmesh-grid)). Land past about 10.5 km from the middle of the map also needs the map's
+  first area made bigger ([Land far from the middle](#land-far-from-the-middle)); the build says so.
+- **Changes at anchors:** door spots, pad heights and volumes, and each change's key points in game coordinates go in
+  `OUT/report.json`.
+
+| Option | Default | What it does |
+|---|---|---|
+| `--coli NAME` | `ma00a_grd` | the collision file the bodies go in |
+| `--tol M`, `--fine-tol M` | 0.5, 0.15 | collision height error at the field's corners; the second within an anchor's radius + 150 m (and the navmesh's within its radius + 50 m) |
+| `--body-cells N` | 128 | a body's block side in field cells (a power of 2) |
+| `--max-leg-cells N` | 8 | the longest triangle hypotenuse, as \|dx\| + \|dy\| in field cells |
+| `--nav-tol M` | 0.5 | navmesh height error |
+| `--max-slope S` | 0.6 | the steepest walkable slope (rise over run) |
+| `--min-piece-m2 A` | 2000 | navmesh pieces smaller than this are dropped (rock tops, slivers) |
+| `--nav-margin N` | 2 | tiles added round the placed field's bounding box |
+| `--sea-tiles N` | 1 | without `--zip`: tiles of sea kept beyond the ground |
+| `--grid X0,Z0,COLS,ROWS` | `-12000,-12000,81,81` | grid 0, grown to COLS x ROWS (up to 255 x 255); the corner stays |
+| `--zip` | off | answer the game's sea tiles round the block (required where the block meets them) |
+| `--detail ANCHOR[:FACTOR,TOL,SQUARE]` | 8, 0.05, 32 | a SQUARE-cell square at the anchor as a body of its own, on a lattice FACTOR times finer, within TOL; the navmesh there at full detail (FACTOR and SQUARE powers of 2) |
+| `--carve ANCHOR:LENGTH,WIDTH,DEPTH,CHAMBER[,BEARING]` | | a corridor falling DEPTH m into the ground to a square chamber at the anchor; BEARING (degrees, field plane) defaults to toward the field's origin |
+| `--pad ANCHOR:RADIUS,RIM[,HEIGHT]` | | a level disk blended into the ground over RIM m, at HEIGHT or at the mean of the ground under it |
+| `--ramp ANCHOR:BEARING,WIDTH,SLOPE[,SHOULDER]` | | a road from the pad at ANCHOR down or up to the ground, with SHOULDER m (8) of blend each side |
+| `--path NAME:FX,FY:FX,FY` | | a test path in field meters for `check` |
+
+Pads come first, then ramps from their pads, then slots, whatever the order of the options. The options, the field and
+the place of the land are checked before the build starts. A build then removes the last build's files from OUT (its
+pieces, `nav`, `mapcoli` and `report.json`), so one that stops leaves nothing to ship; one build at a time per OUT.
+
+`check` (`tools/ground_check.py`) reads the build back and ends with exit code 1 on any problem: a shape that doesn't
+decode with the game's slot orders, a tile that fails the navmesh tile checks (`tools/navmesh_tiles.py`: vertex counts,
+winding, convexity, links answered inside and between tiles), no walkable ground or no navmesh on it, heights of the
+walkable ground (slopes up to 1 in the collision) or the navmesh away from the field (more than 1 % of them off by over
+four times the build's tolerance and 0.25 m, both from the field's height there and from the range of its heights at the
+corners of the lattice cell), or a `--path` with no way between its ends. It prints each path's length beside the
+straight line, for you to judge. It reads OUT's files, the field and the game's collision file the build named;
+`map_pieces.py verify` checks the pieces themselves.
+
+The cost: the bodies go into `ma00a_grd` by default, the sea-wide collision file the game keeps loaded all over Mira, so
+their shapes (about 80 bytes a triangle) are memory wherever the player is. Measured with a 20 km landmass of 196
+bodies, 586,567 triangles (46 MB of shapes) and 1,685 tiles installed, the player 40 km away from it on Mira: 150 MB
+more RAM, at most 0.3 ms more GPU time a frame (5.84-5.86 ms against 5.60-5.77), no change in frame rate or frame time
+(1440p, RTX 4090, held at 60 fps), and the map pieces built in 0.17 s at the start. A tile is about 46 KB; tiles cost
+what any mod's tiles cost to open (Cost below). A build holds the whole navmesh block in memory: a 20 km field, turned
+so its block spans some 27 km, took about 3.5 minutes and 4.4 GB at its peak (collision 42 s and 1.1 GB of that); a
+field of a few kilometers needs a few hundred megabytes.
+
+### Land far from the middle
+
+The game keeps collision only inside the map's first area: entry 0 of the header's `t10` table, whose first six floats
+are its box (max x, y, z, then min), 10 km each way from the middle of the map. From about 10.5 km out the party stands
+on a mod's ground for half a second and falls through it. A mod with land out there makes that box bigger, in a copy of
+`ma9990.wismhd`:
+
+```python
+import os, struct
+os.makedirs('edits/no-chunks', exist_ok=True)
+h = bytearray(open('game/ma9990.wismhd', 'rb').read())
+at = struct.unpack_from('<I', h, 44)[0]                         # the t10 table
+struct.pack_into('<6f', h, at, *[60000.0] * 3, *[-60000.0] * 3)   # 60 km each way
+open('edits/ma9990.wismhd', 'wb').write(h)
+```
+
+Then `make` with that header, the empty folder `edits/no-chunks` (no map chunk is new) and the builder's own files
+writes all of the mod's pieces at once, the area's six `set wismhd t10 0` lines included; `GAME` needs `ma9990.wismhd`
+and `ma9990.wismda` too. Do it again after each build, which writes the pieces without them.
+
+```
+python tools/map_pieces.py make <mod>/romfs/map/ma9990.pieces --game GAME --map edits/ma9990.wismhd edits/no-chunks --nav OUT/nav/ma9990.winvhe OUT/nav/chunks --coli OUT/mapcoli/ma00a_grd.wihkar
+```
+
+The world's region map ends 10 km from the middle too, and land past it counts as the region at the map's edge. A mod
+gives its land regions of its own with a chart ([region-paint.md](region-paint.md#past-the-world-map)).
+
 ## Combining
 
 - The mods are taken in priority order (the F1 Mods tab's Mod priority, `romfs-enabled.txt`, top line first).
@@ -401,6 +502,8 @@ the next start, and the Mods tab says so.
 - Collision as pieces covers added bodies and changed game bodies (moved, turned, pointed at a new shape or taken
   away), not edits of the game's own shape data: such an edit ships as a whole file, which then loads only while no used mod adds or changes bodies in that
   file.
+- Collision ends about 10.5 km from the middle of the map until a mod makes the map's first area bigger ([Land far from
+  the middle](#land-far-from-the-middle)). Two mods that set it to different sizes: the higher one's counts.
 - Only navmesh grid 0 grows, east and south (its corner at (-12 km, -12 km) stays), up to 255 x 255 cells. The new
   cells have no long-range entries: the game's own grid never has a tile without one, and what those entries are for
   is not traced.
