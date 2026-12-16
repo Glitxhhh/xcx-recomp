@@ -36,7 +36,7 @@ enum {
     LIST = 0x1b5dc, LIST_SIZE = 8,
 };
 
-enum { STATIONS = COOP_MAX_PEERS, BUILD_MS = 5000 };
+enum { STATIONS = COOP_MAX_PEERS, BUILD_MS = 5000, LOOKS_SIZE = 0x348 };
 
 enum {
     AWAY,           // no entry
@@ -63,7 +63,7 @@ typedef struct {
 
 // Guest-visible memory for the calls.
 typedef struct {
-    uint8_t descriptor[0x60], data[DATA_SIZE];
+    uint8_t descriptor[0x60], data[DATA_SIZE], looks[LOOKS_SIZE];
     CoopPair out;
     uint64_t heap[2];
     float place[3];
@@ -79,6 +79,7 @@ static struct {
     CoopPair object;
     uint32_t handle;                    // the character the object is tied to; 0: none
     int made;                           // its network part was made here
+    int dressed;                        // the game builds the character again with other gear
 } own;
 static uint32_t world;                  // counts the characters this game's player has had
 
@@ -288,19 +289,26 @@ static void step(Cpu *c, unsigned station) {
         } else if (coop_u8(p->object.object, OBJECT_ASKED) != p->asked || build(c, p)) {
             // After a read the game asks for the character itself when the player's looks have changed: one request is
             // enough, two would build the character twice at once.
+            p->asked = coop_u8(p->object.object, OBJECT_ASKED);
             p->world = world;
             state_set(p, BUILDING);
         }
         break;
     case BUILDING:
     case SHOWN:
+        if (coop_u8(p->object.object, OBJECT_ASKED) != p->asked) {
+            // The player's looks have changed: the game takes this character out and builds the player again.
+            p->asked = coop_u8(p->object.object, OBJECT_ASKED);
+            p->leaving[0] = handle;
+            rt_log("coop: the player of station %u looks different", station);
+        }
         if (p->object.object && coop_u64(actor, ACTOR_HOLDER) == p->object.object) {
             p->world = world;
             if (p->state == BUILDING) {
                 rt_log("coop: the player of station %u stands in party entry %u", station, p->entry);
                 state_set(p, SHOWN);
             }
-        } else if (handle || p->world != world) {
+        } else if ((handle && handle != p->leaving[0]) || p->world != world) {
             // the game built its party again: somebody else is in the entry, or nobody
             rt_log("coop: the player of station %u is built again", station);
             p->leaving[0] = 0;
@@ -326,6 +334,10 @@ int rt_coop_player_read(Cpu *c) {
         p->asked = coop_u8(object, OBJECT_ASKED);
     }
     if (p->object.object != object || p->state < READY) return 1;
+    // Somebody else stands in the entry, or nobody any more: a change of scene here. A character built for new looks now
+    // would leave that one behind; step() clears the entry and builds the player from the object as it then is.
+    uint32_t handle = entry_handle(p->entry);
+    if ((handle || p->state == SHOWN) && coop_u64(coop_actor(handle), ACTOR_HOLDER) != object) return 1;
     entry_tell(c, p);
     return 0;
 }
@@ -397,6 +409,25 @@ int coop_players_leave(Cpu *c, unsigned station, uint64_t actor, int attached, i
 }
 
 // ---- this game's player
+// The game builds the player's character again when the gear changes. In a mission it then gives the object the
+// player's data from the save (main+0x462c80), and the other games build the player again from them. Outside of one it
+// leaves that out, so it is done here, once the new character is there. Not after a change of scene: the others would
+// build the player again for nothing.
+void rt_coop_player_dressed(Cpu *c) {
+    if (atomic_load_explicit(&on, memory_order_acquire) && thread == plat_thread_id() && !(uint8_t)c->x[0])
+        own.dressed = 1;
+}
+static void looks_tell(Cpu *c) {
+    memset(scratch->looks, 0, sizeof scratch->looks);
+    coop_call(c, COOP_MAIN(0xd5dc), coop_address(scratch->looks), 0, 0, 0, 0);
+    coop_call(c, COOP_MAIN(0x34a700), coop_address(scratch->looks), 0, 0, 0, 0);
+    scratch->out = own.object;
+    coop_call(c, COOP_MAIN(0x449710), coop_u64(controller, CONTROLLER_INTERFACE), 3, coop_address(&scratch->out),
+              coop_address(scratch->looks), 0);
+    scratch->out = (CoopPair){0, 0};
+    rt_log("coop: this game's player looks different: the others are told");
+}
+
 static int own_make(Cpu *c, uint64_t actor) {
     uint64_t interface = coop_u64(controller, CONTROLLER_INTERFACE), out = coop_address(&scratch->out);
     float place[3], sine, cosine;
@@ -447,7 +478,9 @@ static int own_tie(Cpu *c, uint64_t actor, uint32_t handle) {
     if (own.handle) {                   // another character: the others get the whole object once more
         uint32_t none = 0;
         memcpy((void *)(uintptr_t)(own.object.object + OBJECT_POSTED), &none, sizeof none);
+        if (own.dressed) looks_tell(c);
     }
+    own.dressed = 0;
     own.handle = handle;
     world++;
     return 1;

@@ -34,5 +34,7 @@ unsigned coop_players_shown(void);      // the stations whose player stands in t
 int rt_coop_player_read(Cpu *c);
 // Before the game queues a record for the other games: 1 to leave it out.
 int rt_coop_record_queue(Cpu *c);
+// Before the game builds a party member again because its gear changed.
+void rt_coop_player_dressed(Cpu *c);
 
 #endif

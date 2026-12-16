@@ -19,6 +19,11 @@ sends the whole object each time.
 After a change of scene the player has another character. The same object is tied to the new one, and the others get
 the whole object once more.
 
+A change of gear, fashion gear too, also makes the game build the character again (main+0x12bae0, where a hook takes
+note of it). In a mission the game then gives the object the player's data from the save (main+0x462c80); outside of one
+it leaves that out, so the same is done here, with the game's functions (main+0xd5dc, 0x34a700, 0x449710), once the new
+character is there. Nothing is sent after a mere change of scene, when the looks are the same.
+
 ## Another player
 
 | Step | What happens |
@@ -36,6 +41,11 @@ next read does it.
 The game also asks for the character by itself when the looks that came with a read are new. One request is enough: two
 would build the character twice at once, and the second build can find the first one's files being released. So ours is
 left out when the game has asked.
+
+When a player who is already there changes gear, the game takes the character out and builds it again from the new data
+by itself; the party entry stays as it is meanwhile. If this game is in a change of scene just then, its step after the
+read is left out, because the character the game has put into the entry for its own party would stay behind. The
+player is then built from the object as it is afterwards.
 
 When a station leaves, the game itself removes the character and the Skell in the party entry with the number of that
 station's player (main+0x44661c). In a mission that entry is the player's; here it is usually a story member's, so that
@@ -66,7 +76,7 @@ loaded are not loaded ahead: the game does that when it loads a mission.
 
 `tests/coop_game_test.py`, with stand-ins for the game's functions: three other players beside two story members and an
 empty entry, who stands in which entry, the save's party list when the game overwrites it, one player leaving while the
-others stay, the records and the heading of a member that returns, a character the game asked for by itself, a change
-of scene, the records that stay here, an end outside the world and one at the title, and that nothing stays allocated.
+others stay, the records and the heading of a member that returns, a character the game asked for by itself, other
+gear on either side, a change of scene, the records that stay here, an end outside the world and one at the title, and that nothing stays allocated.
 
 It does not show that the game builds and moves the characters. That needs two copies of the game.

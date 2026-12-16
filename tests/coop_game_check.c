@@ -272,7 +272,7 @@ static struct {
     unsigned rows;                  // of actors so far; 16 is the first
     struct { uint32_t handle, weapon[2]; int in; } going[16];
     struct { unsigned entry; uint64_t object; int in; } coming[16];
-    int built, returned, updates, unregistered, parts, own_made;
+    int built, returned, updates, unregistered, parts, own_made, told_looks;
     float yaw;
     uint32_t none;                  // a build was asked for with no place for it
 } party;
@@ -392,6 +392,14 @@ static int party_call(Cpu *c, uint64_t fn, const uint64_t *a, uint64_t x8, uint6
         if (control) control_release(c, control, 1);
         return 1;
     }
+    case 0xd5dc: memset((void *)(uintptr_t)a[0], 0, 0x348); return 1;
+    case 0x34a700: memcpy((void *)(uintptr_t)a[0], (void *)(uintptr_t)GAME(SAVE_AT + 0xf8), 0x348); return 1;
+    case 0x449710:
+        CHECK(a[0] == GAME(INTERFACE_AT) && a[1] == 3 && get64(a[2]) == object_at(OWN_OBJECT) &&
+              get64(a[2] + 8) == object_at(OWN_OBJECT) - 0x20, "the player's looks went to another object");
+        CHECK(!memcmp((void *)(uintptr_t)a[3], (void *)(uintptr_t)GAME(SAVE_AT + 0xf8), 0x348), "other looks");
+        party.told_looks++;
+        return 1;
     case 0x43e140: party.updates++; return 1;
     case 0x43e4c0: put8(a[0] + 0x1d8, (uint8_t)a[1]); return 1;
     case 0x43e380: party.unregistered++; return 1;
@@ -977,6 +985,56 @@ static void one_request(void) {         // the game asks for the character itsel
     CHECK(!rt_coop_record_queue(&queue) && queue.x[0] == 9 && !read_player(2), "a hook answered after the session");
 }
 
+static void other_looks(void) {
+    party_reset(0);
+    players_room(1);
+    uint64_t o = arrives(2);
+    for (int i = 0; i < 12; i++) read_player(2), steps(1);
+    CHECK(party.built == 1 && coop_players_shown() == 4, "%s", logged);
+
+    // this game's player: another character after a change of scene, then other gear, then another scene
+    Cpu dress = {0};
+    own_player(), steps(40);
+    CHECK(!party.told_looks, "looks were told after a change of scene");
+    put8(GAME(SAVE_AT + 0x200), 7);
+    dress.x[0] = 1, rt_coop_player_dressed(&dress);     // a story member's gear
+    own_player(), steps(40);
+    CHECK(!party.told_looks, "a story member's gear was told as the player's");
+    dress.x[0] = 0, rt_coop_player_dressed(&dress);
+    steps(2);
+    CHECK(!party.told_looks, "told before the character was built again");
+    own_player(), steps(40);
+    CHECK(party.told_looks == 1 && log_has("the others are told"), "told %d times", party.told_looks);
+    own_player(), steps(40);
+    CHECK(party.told_looks == 1, "told %d times", party.told_looks);
+
+    // the other player: the game takes the character out, whose object goes first, and builds it again, all by itself
+    for (int i = 0; i < 4; i++) read_player(2), steps(1);
+    uint32_t old = in_entry(3);
+    put8(data_at(3) + 0x100, 55), put8(o + 0x1a5d, (uint8_t)(get8(o + 0x1a5d) + 1));
+    steps(1);
+    put64(coop_actor(old) + 0x1c8, 0), put64(coop_actor(old) + 0x1d0, 0);
+    steps(2);
+    go(old);
+    for (int i = 0; i < 6; i++) read_player(2), steps(1);
+    CHECK(get8(data_at(3) + 0x100) == 55, "the player's new data were cleared");
+    come(3, o);
+    for (int i = 0; i < 10; i++) read_player(2), steps(1);
+    CHECK(party.built == 1 && coop_players_shown() == 4 && holder(3) == o && in_entry(3) != old,
+          "after other looks: %d built: %s", party.built, logged);
+
+    // new looks while this game builds its party again: the game's own step waits until the entry is ready
+    put32(entry_at(3) + 0xc, 0);
+    CHECK(read_player(2), "a character for new looks was asked for into an empty world");
+    place(3, 0);
+    CHECK(read_player(2), "a character for new looks was asked for where somebody else stands");
+    for (int i = 0; i < 40; i++) read_player(2), steps(1);
+    CHECK(party.built == 2 && holder(3) == o && !read_player(2), "after it: %d built: %s", party.built, logged);
+    coop_game_room(0, 0);
+    steps(15);
+    CHECK(log_has("has ended after"), "%s", logged);
+}
+
 static void interrupted(void) {
     // the room ends while this game's player is away from the world for good: the record is put back, nobody is built
     uint8_t data[0x748];
@@ -1032,6 +1090,7 @@ int main(void) {
     failing();
     too_much();
     three_players();
+    other_looks();
     one_request();
     interrupted();
     printf("coop_game_check: %d checks, %d failed\n", checks, failures);
