@@ -12,6 +12,9 @@
 #include "vk.h"
 #include "vk_upscale.h"
 #include "platform/platform.h"
+#ifdef _WIN32
+#include "vk_commit_probe.h"
+#endif
 
 static VkCtx g_vk;
 static int g_ready;
@@ -567,6 +570,14 @@ int probe_vkdevice(void) {
            c->has_conditional_rendering, c->has_transform_feedback, c->has_provoking_vertex, c->has_robustness2,
            c->has_device_fault, c->has_memory_budget, c->has_buffer_device_address, c->has_fragment_shader_interlock,
            c->validation);
+#ifdef _WIN32
+    if (c->props.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU && c->has_memory_budget)
+        probe_device_commit(c->phys, c->device, &c->mem_props);
+    else
+        puts("probe-vkdevice: commit unavailable (need a discrete GPU with VK_EXT_memory_budget)");
+#else
+    puts("probe-vkdevice: commit unavailable (Windows private byte count required)");
+#endif
     vk_shutdown();
     printf("probe-vkdevice: %s (validation errors %ld)\n", g_errors_total ? "FAILED" : "passed", g_errors_total);
     return g_errors_total ? 1 : 0;
