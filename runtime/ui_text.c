@@ -42,7 +42,7 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_MODS_STATE_UPDATE] = "Update available",
     [UI_MODS_NEEDS] = "On, not loaded: needs %s",
     [UI_MODS_NEEDS_BAD] = "On, not loaded: the requires list in its mod.json is not a list of names",
-    [UI_MODS_NUMBERED] = "On, not loaded: it numbers what it adds instead of naming it. %s",
+    [UI_MODS_NUMBERED] = "On, not loaded: what it adds must go by name alone. %s",
     [UI_MODS_STATE_PARTS] = "%d of %d parts on",
     [UI_MODS_HIDDEN] = "%d more mods are not listed here: the list holds %d. XCX Setup's Mods window lists them all.",
     [UI_MODS_BY] = "by %s",
@@ -262,7 +262,8 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_MENU_AO_DESC] = "The soft shading where surfaces meet: in corners, under ledges, in grass and leaves. Original "
                         "is the game's (soft halos). Light is sharper, in creases only; Medium adds broad shade under "
                         "bushes and foliage; Strong deepens it at full size, at some GPU cost. "
-                        "Screen-space rays trace visible surfaces only and can cost more GPU time. Applies at once.",
+                        "Screen-space rays give sharper shadows where objects touch the ground. The shade is lighter "
+                        "than Medium and costs slightly more GPU time. Applies at once.",
     [UI_MENU_AO_ORIGINAL] = "Original", [UI_MENU_AO_LIGHT] = "Light", [UI_MENU_AO_MEDIUM] = "Medium", [UI_MENU_AO_STRONG] = "Strong",
     [UI_MENU_AO_RAY] = "Screen-space rays",
     [UI_MENU_BLOOM] = "Bloom",
@@ -340,6 +341,8 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_MENU_HDR_GAMMA_22] = "2.2 gamma",
     [UI_MENU_HDR_GAMMA_SRGB] = "sRGB",
 
+    [UI_MENU_FRAME_QUEUE] = "Frame queue",
+    [UI_MENU_FRAME_QUEUE_DESC] = "Let the game start the next frame sooner. This can smooth frame pacing at the limit but may add up to one frame of input lag. Takes effect immediately.",
     [UI_MENU_FPS_LIMIT] = "Frame rate limit",
     [UI_MENU_FPS_LIMIT_DESC] = "The most frames per second the game draws; the game's clock follows it. Above 60 is "
                                "experimental.",
@@ -410,6 +413,11 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_MENU_TARGET_LINES_ALL] = "All",
 
     [UI_MENU_VOLUME] = "Volume", [UI_MENU_VOLUME_DESC] = "Master volume of the game.",
+    [UI_MENU_SPEAKER_SETUP] = "Speaker setup",
+    [UI_MENU_SPEAKER_SETUP_DESC] = "How many speakers the game mixes for. 5.1 gives it six channels, as a console connected "
+                                   "to a home theater system gets; for headphones and stereo speakers, keep Stereo. "
+                                   "Automatic follows the system's speaker setup: 5.1 when it has six or more channels.",
+    [UI_MENU_SPEAKER_STEREO] = "Stereo", [UI_MENU_SPEAKER_51] = "5.1",
 
     [UI_MENU_MOTION] = "Motion controls", [UI_MENU_MOTION_DESC] = "Aiming with the controller's gyroscope.",
     [UI_MENU_RUMBLE_STRENGTH] = "Vibration strength",
@@ -518,6 +526,8 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_MENU_ASYNC_PREEMPT] = "Virtual core preemption",
     [UI_MENU_ASYNC_PREEMPT_DESC] = "Lets a game thread interrupt another one on the same virtual core.",
     [UI_MENU_PREEMPT_OFF] = "Off", [UI_MENU_PREEMPT_ON] = "On", [UI_MENU_PREEMPT_INHERIT] = "Inheritance only",
+    [UI_MENU_LOW_MEMORY] = "Low memory",
+    [UI_MENU_LOW_MEMORY_DESC] = "Use less memory with smaller graphics buffers and fewer shader workers. This may cause more stutter and longer load times.",
     [UI_MENU_REPLAY_ASYNC] = "GPU frame prep on its own thread",
     [UI_MENU_REPLAY_ASYNC_DESC] = "Prepares frames for the GPU on a separate thread instead of the game thread. Adds up to one frame of latency.",
     [UI_MENU_VK_RECORDER] = "Recorder thread",
@@ -606,9 +616,9 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_MENU_VK_DYN_A2C_DESC] = "Forces dynamic alpha to coverage on or off. Default: off on AMD's driver for RDNA 2 and "
                                 "older, which applies alpha to coverage while it is set off, on elsewhere.",
     [UI_MENU_VK_DRAW_BARRIER] = "Barrier between draws",
-    [UI_MENU_VK_DRAW_BARRIER_DESC] = "In the scene's G-buffer pass, a draw whose shaders change starts a new pass and waits "
-                                     "for the draws before it. Stops grass flickering black on RDNA 4 (RX 9000) cards, where "
-                                     "it is on by default.",
+    [UI_MENU_VK_DRAW_BARRIER_DESC] = "In the scene's G-buffer pass, where a grass draw meets a draw with other shaders, a new "
+                                     "pass starts and waits for the draws before it. Stops grass flickering black on RDNA 4 "
+                                     "(RX 9000) cards, where it is on by default.",
     [UI_MENU_VK_SUBGROUP_PIN] = "Pin subgroup size", [UI_MENU_VK_SUBGROUP_PIN_DESC] = "Fixes the shader subgroup size.",
     [UI_MENU_TRACE] = "Performance log", [UI_MENU_TRACE_DESC] = "Writes frame timings to a file.",
     [UI_MENU_FLIGHT] = "Flight recorder",
@@ -679,7 +689,7 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MODS_STATE_UPDATE] = "Есть обновление",
     [UI_MODS_NEEDS] = "Включён, не загружен: нужно %s",
     [UI_MODS_NEEDS_BAD] = "Включён, не загружен: список requires в его mod.json не является списком имён",
-    [UI_MODS_NUMBERED] = "Включён, не загружен: даёт добавленному номера, а не имена. %s",
+    [UI_MODS_NUMBERED] = "Включён, не загружен: добавленное им можно задавать только именами. %s",
     [UI_MODS_STATE_PARTS] = "Включено частей: %d из %d",
     [UI_MODS_HIDDEN] = "Ещё %d модов здесь не показаны: список вмещает %d. В окне «Моды» XCX Setup видны все.",
     [UI_MODS_BY] = "автор: %s",
@@ -900,7 +910,8 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MENU_AO] = "Затенение (AO)",
     [UI_MENU_AO_DESC] = "Тени там, где сходятся поверхности: в углах, в траве и листве. «Как в игре» — с "
                         "ореолами. «Слабое» — чётче, только в складках; «Среднее» — ещё и тень под кустами; «Сильное» — "
-                        "глубже, в полном разрешении, дороже для GPU. Лучи учитывают только видимые поверхности и могут повысить нагрузку на GPU. Применяется сразу.",
+                        "глубже, в полном разрешении, дороже для GPU. Экранные лучи дают чёткую тень у земли. "
+                        "Тени светлее, чем при среднем уровне, а нагрузка на GPU чуть выше. Применяется сразу.",
     [UI_MENU_AO_ORIGINAL] = "Как в игре", [UI_MENU_AO_LIGHT] = "Слабое", [UI_MENU_AO_MEDIUM] = "Среднее", [UI_MENU_AO_STRONG] = "Сильное",
     [UI_MENU_AO_RAY] = "Экранные лучи",
     [UI_MENU_BLOOM] = "Свечение (bloom)",
@@ -974,6 +985,8 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MENU_HDR_GAMMA_22] = "Гамма 2.2",
     [UI_MENU_HDR_GAMMA_SRGB] = "sRGB",
 
+    [UI_MENU_FRAME_QUEUE] = "Очередь кадров",
+    [UI_MENU_FRAME_QUEUE_DESC] = "Начинать следующий кадр раньше. При ограничении частоты вывод может стать плавнее, но дополнительная задержка ввода может составить до одного кадра. Действует сразу.",
     [UI_MENU_FPS_LIMIT] = "Ограничение частоты кадров",
     [UI_MENU_FPS_LIMIT_DESC] = "Наибольшее число кадров в секунду; часы игры идут по нему. Выше 60 — экспериментальный "
                                "режим.",
@@ -1040,6 +1053,12 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MENU_TARGET_LINES_ALL] = "Все",
 
     [UI_MENU_VOLUME] = "Громкость", [UI_MENU_VOLUME_DESC] = "Общая громкость игры.",
+    [UI_MENU_SPEAKER_SETUP] = "Акустика",
+    [UI_MENU_SPEAKER_SETUP_DESC] = "Под сколько колонок игра сводит звук. 5.1 даёт ей шесть каналов, как консоли, "
+                                   "подключённой к домашнему кинотеатру; для наушников и стереоколонок оставьте «Стерео». "
+                                   "«Автоматически» следует настройке колонок в системе: 5.1, если в ней шесть каналов "
+                                   "или больше.",
+    [UI_MENU_SPEAKER_STEREO] = "Стерео", [UI_MENU_SPEAKER_51] = "5.1",
 
     [UI_MENU_MOTION] = "Управление движением", [UI_MENU_MOTION_DESC] = "Прицеливание гироскопом контроллера.",
     [UI_MENU_RUMBLE_STRENGTH] = "Сила вибрации",
@@ -1149,6 +1168,8 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MENU_ASYNC_PREEMPT] = "Вытеснение на виртуальных ядрах",
     [UI_MENU_ASYNC_PREEMPT_DESC] = "Позволяет потоку игры прервать другой поток на том же виртуальном ядре.",
     [UI_MENU_PREEMPT_OFF] = "Выкл.", [UI_MENU_PREEMPT_ON] = "Вкл.", [UI_MENU_PREEMPT_INHERIT] = "Только наследование",
+    [UI_MENU_LOW_MEMORY] = "Экономия памяти",
+    [UI_MENU_LOW_MEMORY_DESC] = "Снижает расход памяти за счёт меньших графических буферов и числа потоков шейдеров. Возможны более частые рывки и долгая загрузка.",
     [UI_MENU_REPLAY_ASYNC] = "Подготовка кадра для GPU в отдельном потоке",
     [UI_MENU_REPLAY_ASYNC_DESC] = "Кадр для GPU готовится в отдельном потоке, а не в потоке игры. Добавляет до одного кадра задержки.",
     [UI_MENU_VK_RECORDER] = "Поток записи команд",
@@ -1237,9 +1258,9 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
                                 "выключен на драйвере AMD для RDNA 2 и более старых GPU, который применяет alpha to "
                                 "coverage, даже когда он выключен, и включён на остальных.",
     [UI_MENU_VK_DRAW_BARRIER] = "Барьер между отрисовками",
-    [UI_MENU_VK_DRAW_BARRIER_DESC] = "В проходе G-буфера сцены отрисовка со сменой шейдеров начинает новый проход и ждёт "
-                                     "завершения предыдущих. Убирает чёрное мерцание травы на картах RDNA 4 (RX 9000), где "
-                                     "включено по умолчанию.",
+    [UI_MENU_VK_DRAW_BARRIER_DESC] = "В проходе G-буфера сцены там, где отрисовка травы соседствует с отрисовкой с другими "
+                                     "шейдерами, начинается новый проход, который ждёт завершения предыдущих. Убирает "
+                                     "чёрное мерцание травы на картах RDNA 4 (RX 9000), где включено по умолчанию.",
     [UI_MENU_VK_SUBGROUP_PIN] = "Фиксировать размер подгруппы",
     [UI_MENU_VK_SUBGROUP_PIN_DESC] = "Фиксирует размер подгруппы шейдера.",
     [UI_MENU_TRACE] = "Журнал производительности", [UI_MENU_TRACE_DESC] = "Пишет время кадров в файл.",
@@ -1386,7 +1407,7 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_RAIN_DROPLETS] = "镜头雨滴",
     [UI_MENU_RAIN_DROPLETS_DESC] = "下雨时游戏会在镜头前画圆形雨滴。它们跟随视角，落到远处平台上时会变成大块斑点。关闭可隐藏雨滴；下落的雨和身边地面的水花保留。立即生效。",
     [UI_MENU_AO] = "环境光遮蔽",
-    [UI_MENU_AO_DESC] = "表面相接处的柔和阴影：墙角、檐下、草丛和树叶间。原始为游戏自带（柔和光晕）。轻更锐利，只出现在缝隙；中在灌木和植被下加宽阴影；强在全尺寸下加深，会消耗一些 GPU。屏幕空间射线只检测可见表面，可能增加 GPU 负载。立即生效。",
+    [UI_MENU_AO_DESC] = "表面相接处的柔和阴影：墙角、檐下、草丛和树叶间。原始为游戏自带（柔和光晕）。轻更锐利，只出现在缝隙；中在灌木和植被下加宽阴影；强在全尺寸下加深，会消耗一些 GPU。屏幕空间射线使物体接触地面处的阴影更清晰，阴影比中档浅，GPU 开销略高。立即生效。",
     [UI_MENU_AO_ORIGINAL] = "原始",
     [UI_MENU_AO_LIGHT] = "轻",
     [UI_MENU_AO_MEDIUM] = "中",
@@ -1449,6 +1470,8 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_HDR_GAMMA_DESC] = "游戏的 SDR 颜色转换为亮度的方式。2.2 伽马与 SDR 显示器的显示一致；sRGB 会提亮暗部，画面显得发灰。",
     [UI_MENU_HDR_GAMMA_22] = "2.2 伽马",
     [UI_MENU_HDR_GAMMA_SRGB] = "sRGB",
+    [UI_MENU_FRAME_QUEUE] = "帧队列",
+    [UI_MENU_FRAME_QUEUE_DESC] = "提前开始下一帧。限制帧率时画面可能更流畅，但输入延迟最多可能增加一帧。立即生效。",
     [UI_MENU_FPS_LIMIT] = "帧率上限",
     [UI_MENU_FPS_LIMIT_DESC] = "游戏每秒最多绘制的帧数，游戏时钟也随它变化。高于 60 为实验性。",
     [UI_MENU_FPS_30] = "30 FPS",
@@ -1523,6 +1546,10 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_SIM_ACTIVITY_OFF] = "在线模式已关闭。", [UI_MENU_SIM_COOP_NOTE] = "联机模式下只有真实玩家。",
     [UI_MENU_VOLUME] = "音量",
     [UI_MENU_VOLUME_DESC] = "游戏的主音量。",
+    [UI_MENU_SPEAKER_SETUP] = "扬声器配置",
+    // No "5.1" in this text: the pane wraps after an ASCII period, and CJK text has no other break before it.
+    [UI_MENU_SPEAKER_SETUP_DESC] = "游戏按多少个扬声器混音。六声道环绕声相当于主机连接家庭影院；使用耳机或立体声音箱时请保持立体声。自动：跟随系统的扬声器设置，六声道或更多时使用环绕声。",
+    [UI_MENU_SPEAKER_STEREO] = "立体声", [UI_MENU_SPEAKER_51] = "5.1",
     [UI_MENU_MOTION] = "体感控制",
     [UI_MENU_MOTION_DESC] = "用控制器的陀螺仪瞄准。",
     [UI_MENU_RUMBLE_STRENGTH] = "振动强度",
@@ -1682,6 +1709,8 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_PREEMPT_OFF] = "关",
     [UI_MENU_PREEMPT_ON] = "开",
     [UI_MENU_PREEMPT_INHERIT] = "仅继承",
+    [UI_MENU_LOW_MEMORY] = "低内存模式",
+    [UI_MENU_LOW_MEMORY_DESC] = "缩小图形缓冲区并减少着色器线程以节省内存。可能会增加卡顿并延长加载时间。",
     [UI_MENU_REPLAY_ASYNC] = "GPU 帧准备独立线程",
     [UI_MENU_REPLAY_ASYNC_DESC] = "由独立线程而非游戏线程为 GPU 准备帧。最多增加一帧延迟。",
     [UI_MENU_VK_RECORDER] = "命令录制线程",
@@ -1774,7 +1803,7 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_VK_DYN_A2C] = "动态 Alpha 转覆盖",
     [UI_MENU_VK_DYN_A2C_DESC] = "强制开启动态 Alpha 转覆盖。默认：AMD RDNA 2 及更早架构的驱动上为关（该驱动在关闭时仍会应用），其他平台为开。",
     [UI_MENU_VK_DRAW_BARRIER] = "绘制间屏障",
-    [UI_MENU_VK_DRAW_BARRIER_DESC] = "在场景的 G 缓冲通道中，着色器发生变化的绘制会开启新的通道，并等待之前的绘制完成。可消除 "
+    [UI_MENU_VK_DRAW_BARRIER_DESC] = "在场景的 G 缓冲通道中，草地绘制与使用其他着色器的绘制相邻处会开启新的通道，并等待之前的绘制完成。可消除 "
                                      "RDNA 4（RX 9000）显卡上草地闪黑的问题，这些显卡默认开启。",
     [UI_MENU_VK_SUBGROUP_PIN] = "固定子组大小",
     [UI_MENU_VK_SUBGROUP_PIN_DESC] = "固定着色器子组大小。",
@@ -1866,7 +1895,7 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MODS_STATE_UPDATE] = "有可用更新",
     [UI_MODS_NEEDS] = "已开启，未加载：需要 %s",
     [UI_MODS_NEEDS_BAD] = "已开启，未加载：其 mod.json 中的 requires 不是名称列表",
-    [UI_MODS_NUMBERED] = "已开启，未加载：它为新增内容写了编号，而不是名称。%s",
+    [UI_MODS_NUMBERED] = "已开启，未加载：它新增的内容只能用名称标识。%s",
     [UI_MODS_BY] = "作者：%s",
     [UI_MODS_SOURCE] = "安装会从作者页面下载 %.1f MB（%s），并与模组库校验。",
     [UI_MODS_KIND_ROMFS] = "游戏文件。切换后作用于游戏接下来加载的内容（新区域、菜单、进入视野的模型）；修改数据表的模组需重启后生效。使用模组保存的存档，在移除该模组后可能丢失其添加的任务或物品。",

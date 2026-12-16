@@ -30,8 +30,9 @@ The soft shading where surfaces meet: in corners, under ledges, between grass cl
 - **Medium:** a 4 m radius on half the samples and 1 m on the rest: broad shade under bushes and foliage, with the
   creases kept.
 - **Strong:** the 4 m radius on every sample, at the full scene size instead of half: the deepest shade.
-- **Screen-space rays** (`ao = ray`) trace contact shade up to two metres from visible surfaces. The GPU cost
-  depends on the scene. Hidden or off-screen objects cannot cast shade, and thin leaves may flicker as the camera moves.
+- **Screen-space rays** (`ao = ray`) give sharper shadows where objects meet the ground and lighter shade
+  than Medium. In a grass field on an RTX 4090 at 2560x1440 they cost about 0.13 ms more per frame than Medium.
+  Hidden or off-screen objects cannot cast shade, and thin leaves may flicker as the camera moves.
   This runs on Vulkan compute shaders without requiring hardware ray queries.
 
 ![A grassy scene with the game's own ambient occlusion.](images/effects-ao-original.webp)
@@ -206,6 +207,7 @@ against the default on the same save:
 | Setting | GPU time per frame |
 |---|---|
 | Ambient occlusion Light, Medium | +0.13 ms (3.52 → 3.65 ms) |
+| Ambient occlusion Screen-space rays (grass field, compared with Medium) | +0.13 ms (2.73 → 2.86 ms) |
 | Ambient occlusion Strong | +0.62 ms (3.52 → 4.14 ms, about +18 %) |
 | Depth of field Horizon, Vista | +0.11 to +0.12 ms (3.11 → 3.22-3.23 ms) |
 | Depth of field Portrait | +0.17 ms (3.11 → 3.28 ms) |

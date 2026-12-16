@@ -9,9 +9,9 @@
 // (fragment slot 7, normalised coordinates, linear filter) and lets it darken the ambient light. Few taps and a blur
 // that crosses edges give the soft dark halos around characters and grass and the shimmer at a distance.
 //
-// Ray traces six directions through visible depth at half size and uses the same blur and lighting path as Medium.
-// Light, Medium and Strong put our own occlusion in its place. The game's occlusion draw and its two blurs are skipped
-// then (vk_exec_draw.c recognises them by their guest code), and the box draw still runs on top:
+// Light, Medium, Strong and Screen-space rays replace the game's occlusion. Screen-space rays trace six directions
+// through visible depth at half size and share Medium's blur and lighting. vk_exec_draw.c recognises the game's
+// occlusion draw and both blurs by their guest code and skips them. The box draw still runs on top:
 // 1. shaders/ao_main.comp: 16 taps on a spiral disc from the scene depth, normal-oriented, a radius in metres (Light: a
 //    short one, creases; Medium: the odd taps wide, the even ones short, broad shade and creases both; Strong: wide).
 // 2. shaders/ao_blur.comp twice: a depth-aware blur across and down, so occlusion does not bleed over edges.
@@ -58,6 +58,7 @@ static const char *const MODE_NAME[] = {"original", "light", "medium", "strong",
 typedef struct { float radius, radius2, strength, max_px; } Look;
 static const Look LOOK_LIGHT = {1.0f, 0.0f, 8.0f, 96.0f};
 static const Look LOOK_MEDIUM = {1.0f, 4.0f, 8.0f, 256.0f};
+// Rays use only radius and max_px. The spiral sampling angle bias and strength are ignored.
 static const Look LOOK_RAY = {2.0f, 0.0f, 1.0f, 144.0f};
 static const Look LOOK_STRONG = {4.0f, 0.0f, 8.0f, 256.0f};
 #define FADE_START 800.0f    // metres: the occlusion starts to fade out (the game's ends at about 1.2 km)
