@@ -33,8 +33,6 @@ class CoopGame(unittest.TestCase):
             self.skipTest('no clang')
         work = ROOT / 'build' / 'test' / 'coop_game'
         work.mkdir(parents=True, exist_ok=True)
-        # the generated layout, with the modules where the check puts its memory
-        (work / 'layout.h').write_text('#define MOD_MAIN_BASE 0x7000000000ull\n#define MOD_SDK_BASE 0x7005000000ull\n')
         exe = work / ('coop_game_check.exe' if os.name == 'nt' else 'coop_game_check')
         env = dict(os.environ)
         if os.name == 'nt':
@@ -43,8 +41,10 @@ class CoopGame(unittest.TestCase):
         # the check includes coop_game.c and coop_provider.c itself
         sources = [ROOT / 'tests' / 'coop_game_check.c', rt / 'coop_topic.c', rt / 'coop_start.c', rt / 'coop_guest.c']
         for opt in ('-O0', '-O2'):
-            subprocess.run([cc, opt, '-std=gnu11', '-D_GNU_SOURCE', '-Wall', '-Wno-unused-function', '-I', str(work),
-                            '-I', str(rt), *map(str, sources), '-o', str(exe)], check=True, env=env, cwd=ROOT)
+            # the layout the release build of the runtime has: an address it doesn't know fails here too
+            subprocess.run([cc, opt, '-std=gnu11', '-D_GNU_SOURCE', '-Wall', '-Wno-unused-function',
+                            '-I', str(ROOT / 'tools' / 'runtime-layout'), '-I', str(rt), *map(str, sources),
+                            *([] if os.name == 'nt' else ['-lm']), '-o', str(exe)], check=True, env=env, cwd=ROOT)
             r = subprocess.run([str(exe)], capture_output=True, text=True, env=env, timeout=120)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             print(opt, r.stdout.splitlines()[-1])

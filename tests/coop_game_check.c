@@ -97,6 +97,10 @@ uint64_t hostfn_register(const char *name, GuestFn fn) {
     return FN_BASE + 16 * fn_count++;
 }
 
+// ---- the loader: the modules are main, subsdk0 and sdk
+static const RtLoaded sdk = {.name = "sdk", .base = 0x7005000000ull};
+const RtLoaded *ldr_module(int i) { return i == 2 ? &sdk : NULL; }
+
 // ---- the answer table: the rows are asked by hand
 static int answer_rows;
 static int (*story_member)(Cpu *c, uint32_t site);
@@ -272,7 +276,7 @@ uint64_t rt_call(Cpu *c, uint64_t fn, int n, ...) {
         fns[(fn - FN_BASE) / 16](c);
         return c->x[0];
     }
-    if (fn == MOD_SDK_BASE + 0x5b7970) {
+    if (fn == sdk.base + 0x5b7970) {
         control_release(c, a[0], 0);
         return 0;
     }
