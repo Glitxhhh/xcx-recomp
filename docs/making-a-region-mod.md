@@ -329,7 +329,8 @@ $ python tools/region_paint.py info ashen-shoal/romfs/zone/zone0001/shoal.json
 ```
 
 The file holds runs of `[row, col, len, region]`, the region by its name. How mods combine, the cell rule and the
-report: [region-paint.md](region-paint.md).
+report: [region-paint.md](region-paint.md). Land more than 10 km from Mira's origin is past the region map: paint it
+on a chart of the mod's own ([region-paint.md](region-paint.md#past-the-world-map)).
 
 ## 5. The land
 
@@ -826,10 +827,11 @@ What to look at after a start:
 
 ## My mod was left out, why
 
-**The whole mod.** A mod that gives something it adds a number is not loaded at all: another mod could have picked the
-same one, and half a region is worse than none. Its row in the Mods tab is gray and says `On, not loaded: it numbers
-what it adds instead of naming it.`, then one of the lines below; the log has the same line. A line about a file starts
-with the file's path. Only the first such file is named, with how many more there are, so look again after a fix.
+**The whole mod.** A mod that gives something it adds a number, or a new row a key written by hand, is not loaded at
+all: another mod could have picked the same one, and half a region is worse than none. Its row in the Mods tab is gray
+and says `On, not loaded: what it adds must go by name alone.`, then one of the lines below; the log has the same line.
+A line about a file starts with the file's path. Only the first such file is named, with how many more there are, so
+look again after a fix.
 
 | The line | What to do |
 |---|---|
@@ -850,6 +852,7 @@ with the file's path. Only the first such file is named, with how many more ther
 | `its table is named by a region set's number; write "table": "Litemlist@set:<name>"` | Name the item list after the set (step 6). |
 | `row 0: a new location with its label written by hand ("my_crest"); give the row "$name": "<name>" and "@label:<name>" as its name, leave its key out, and declare that name in mod.json's "rows"` | A location's label is made from its name (step 7). |
 | `record 1: a new location with its label written by hand ("my_crest"); write "@label:<name>" and declare the row of that name in mod.json's "rows"` | The same, in the location's box (step 7). Records count from 1. |
+| `row 0: a key written by hand ("weather"); write "$key": "<name>" instead` (or `"$name"`, `"$of"` or `leave it out`) | The row has the table's first column (`ID`, or `<8C7DD24D>`), which two mods can fill alike. Write what the line says in its place (step 2); `"$of"` is for a row another mod adds ([mod-ids.md](mod-ids.md), "Rows of another mod"). |
 | `adds table 1A2B3C4D in a whole copy; ship the table as JSON` or `adds row 24 of table 1A2B3C4D by number; add rows as JSON, with "patch": true and "$name"` | Ship JSON tables, not a whole `.bdat` file. |
 
 A gray row that says `On, not loaded: needs ...` is something else: the mod's `mod.json` has a `requires` list, and this

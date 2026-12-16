@@ -237,7 +237,7 @@ class Guide(unittest.TestCase):
         self.the_guide_has('The line', said)
         # the Mods tab's own words before the line, from its source
         tab = (ROOT / 'runtime/ui_text.c').read_text(encoding='utf-8')
-        for line in ('On, not loaded: it numbers what it adds instead of naming it.', 'On, not loaded: needs '):
+        for line in ('On, not loaded: what it adds must go by name alone.', 'On, not loaded: needs '):
             self.assertIn('"' + line, tab)
             self.assertIn(line, re.sub(r'\s+', ' ', GUIDE))
 

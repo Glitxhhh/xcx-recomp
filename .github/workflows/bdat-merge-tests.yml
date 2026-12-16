@@ -1,12 +1,13 @@
 # The data table merge's tests on Linux and Windows: the writer's round trip and the merge rules of docs/bdat-merge.md
 # (tests/bdat_merge_test.py, through tests/bdat_merge_check.c built from runtime/bdat_merge.c and gimk_merge.c), the
-# world raster's paint files of docs/region-paint.md (tests/region_paint_test.py, through the same driver), a zone's
+# world raster's paint files of docs/region-paint.md (tests/region_paint_test.py, through the same driver) and the
+# charts past it (tests/far_zone_test.py, runtime/far_zone.c with the rest stubbed out), a zone's
 # placement files combined (tests/gimk_merge_test.py), and the F1 Mods tab's
 # Mod priority section drawn headless (tests/mods_priority_test.py), romfs_mods.c's "what changed since start-up"
 # (tests/romfs_mods_test.py), the numbers handed out to content mods (tests/mod_ids_test.py), the keys of the
-# rows they add (tests/row_keys_test.py) and the check that none numbers what it adds itself
-# (tests/mod_strict_test.py), the region mod the guide builds, through that check and the merges
-# (tests/region_guide_test.py), mods' file patches
+# rows they add (tests/row_keys_test.py), the rows of other mods they change (tests/row_of_test.py) and the check that
+# none numbers what it adds itself (tests/mod_strict_test.py), the region mod the guide builds, through that check and
+# the merges (tests/region_guide_test.py), mods' file patches
 # (tests/file_patch_test.py through tests/file_patch_check.c and tests/file_patch_serve_check.c), the threads' minimum
 # stack (tests/thread_stack_test.py), the creator layout edit on made-up files (tests/creator_layout_test.py), the
 # freeze report's platform side (tests/crash_watch_test.py), then a compile of the merge's game side
@@ -63,10 +64,12 @@ jobs:
           "$XCX_CLANG" --version
           python tests/bdat_merge_test.py -v
           python tests/region_paint_test.py -v
+          python tests/far_zone_test.py -v
           python tests/mods_priority_test.py -v
           python tests/romfs_mods_test.py -v
           python tests/mod_ids_test.py -v
           python tests/row_keys_test.py -v
+          python tests/row_of_test.py -v
           python tests/mod_strict_test.py -v
           # the mod docs/making-a-region-mod.md builds, taken from the guide, through that check and the merges
           python tests/region_guide_test.py -v

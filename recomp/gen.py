@@ -56,8 +56,10 @@ import mod_menu  # noqa: E402
 import appendage  # noqa: E402
 import save_pages  # noqa: E402
 import battle_results  # noqa: E402
+import battle_spoils  # noqa: E402
 import battle_music  # noqa: E402
 import dev_warp  # noqa: E402
+import grass_empty  # noqa: E402
 import render_lists  # noqa: E402
 import enemy_index  # noqa: E402
 import layout_files  # noqa: E402
@@ -258,12 +260,14 @@ class Emitter:
         self.avatar_beard = avatar_hair_hook and avatar_beard.verified(mod)
         self.mod = mod
         self.battle_results = battle_results.verified(mod)
+        self.battle_spoils = battle_spoils.verified(mod)
         self.battle_music = battle_music.verified(mod)
         self.appendage = appendage.verified(mod)
         self.save_pages = save_pages.verified(mod)
         self.file_cancel = file_cancel.verified(mod)
         self.load_menu = load_menu.verified(mod)
         self.dev_warp = dev_warp.verified(mod)
+        self.grass_empty = grass_empty.verified(mod)
         self.render_lists = render_lists.verified(mod)
         self.layout_files = layout_files.verified(mod)
         self.enemy_index = enemy_index.verified(mod)
@@ -459,6 +463,10 @@ class Emitter:
                 raise ValueError('Mod menu: selection function contract changed')
             labels.add(mod_menu.HANDLED)
             succ[(mod_menu.SITE - entry) // 4].append((mod_menu.HANDLED - entry) // 4)
+        for site, target in grass_empty.edges(mod, entry, end) if self.grass_empty else ():
+            labels.add(target)   # the hooks' jumps (recomp/grass_empty.py): labels to land on, edges for the planners
+            if succ is not None:
+                succ[(site - entry) // 4].append((target - entry) // 4)
         fp = self.flag_plan(insns, entry, end, tables, succ) if local else None
         if fp and fp.used:
             self.stats['local_flag_functions'] += 1
@@ -492,6 +500,8 @@ class Emitter:
                 raise ValueError(f'Save pages: hook site {entry:#x} is in a function with an unresolved jump')
             if self.battle_results and battle_results.entry(mod, entry):
                 raise ValueError(f'Battle results: hook site {entry:#x} is in a function with an unresolved jump')
+            if self.battle_spoils and battle_spoils.entry(mod, entry):
+                raise ValueError(f'Battle spoils: hook site {entry:#x} is in a function with an unresolved jump')
             if self.battle_music and battle_music.entry(mod, entry):
                 raise ValueError(f'Battle music: hook site {entry:#x} is in a function with an unresolved jump')
             if self.file_cancel and file_cancel.entry(mod, entry):
@@ -528,6 +538,8 @@ class Emitter:
             redispatch = f'{MUSTTAIL} rt_dispatch(c);'
             out = [f'void {fname(entry)}(Cpu *c) {{', f'    FN_ENTER({hx(entry)});']
             if self.battle_results and (hook := battle_results.entry(mod, entry)):
+                out.append('    ' + hook)
+            if self.battle_spoils and (hook := battle_spoils.entry(mod, entry)):
                 out.append('    ' + hook)
             if self.battle_music and (hook := battle_music.entry(mod, entry)):
                 out.append('    ' + hook)
@@ -686,6 +698,8 @@ class Emitter:
                     emit(i, '    ' + hook)
                 if self.avatar_beard and (hook := avatar_beard.after(mod, a)):
                     emit(i, '    ' + hook)
+                if self.grass_empty and (hook := grass_empty.after(mod, a)):
+                    emit(i, '    ' + hook)
             elif k == 'trap':
                 emit(i, f'    {spill}{fx(i, ins.code)}')
             elif k in ('b', 'bcond'):
@@ -768,6 +782,8 @@ def chunk_text(name, number, emitter, fns):
         hook_header += '#include "avatar_hair.h"\n'
     if any('avatar_beard_' in s for s in body):
         hook_header += '#include "avatar_beard.h"\n'
+    if any('grass_empty_' in s for s in body):
+        hook_header += '#include "grass_empty.h"\n'
     return (header(f'{name} chunk {number:04d}') + '#include "cpu.h"\n#include "simd.h"\n' + hook_header + '\n' + protos + '\n'
             + '\n\n'.join(body) + '\n')
 
@@ -1054,6 +1070,7 @@ def main():
     file_cancel.validate_patches(table)
     load_menu.validate_patches(table)
     dev_warp.validate_patches(table)
+    grass_empty.validate_patches(table)
     mod_state.validate_patches(table)
     romfs_mods.validate_patches(table)
     render_lists.validate_patches(table)

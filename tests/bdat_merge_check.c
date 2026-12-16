@@ -3,7 +3,8 @@
 //   bdat_merge_check rewrite FILE...                rebuild every table, print how many differ from the file's own
 //   bdat_merge_check merge BASE OUT MOD...            merge (mods highest priority first), print the notes and counts
 //                                                     --loose=NAME: NAME has no mod.json; --id=NAME:ID: the id in it
-//                                                     when it isn't NAME
+//                                                     when it isn't NAME; --english=NAME:TABLE: its TABLE.json is an
+//                                                     English one standing in for another language's
 //   bdat_merge_check gimk GAME OUT MOD...             a zone's placement files: each mod's JSON records put on its
 //                                                     copy (or the game's), then combined (runtime/gimk_merge.c)
 //   bdat_merge_check paint BASE OUT [@NAME=N...] MOD...   the world raster: mods' whole copies (name=file.atr) and
@@ -13,6 +14,8 @@
 //   bdat_merge_check ends BASE TABLES MOD...          where tables end (bdat_merge_row_ends): TABLES as hex hashes
 //                                                     joined by ',', MOD as for merge; --declares=NAME:HEX leaves
 //                                                     that mod's copy of that table out; prints "end <hex> <row id>"
+//   bdat_merge_check chart FILE                       a chart manifest (zone/chart.json, bdat_chart_manifest): prints
+//                                                     "chart X0 Z0 CELL W H" or "unmergeable <why>" (exit 2)
 // Exit status: 0 done, 2 the files can't be merged (the reason printed), 1 a usage or I/O error.
 #include <stdio.h>
 #include <stdlib.h>
@@ -196,7 +199,9 @@ int main(int argc, char **argv) {
                 continue;
             }
             // ends' --declares and a mod with no mod.json: read below, once the mods are known
-            if (!strncmp(p, "--declares=", 11) || !strncmp(p, "--loose=", 8) || !strncmp(p, "--id=", 5)) continue;
+            if (!strncmp(p, "--declares=", 11) || !strncmp(p, "--loose=", 8) || !strncmp(p, "--id=", 5) ||
+                !strncmp(p, "--english=", 10))
+                continue;
             if (!eq) return 1;
             char *name = malloc((size_t)(eq - p) + 1);
             memcpy(name, p, (size_t)(eq - p));
@@ -220,7 +225,7 @@ int main(int argc, char **argv) {
                 char *stem = malloc(strlen(file) - 4);
                 memcpy(stem, file, strlen(file) - 5);
                 stem[strlen(file) - 5] = 0;
-                json[k][mods[k].njson++] = (BdatJson){stem, data, sz};
+                json[k][mods[k].njson++] = (BdatJson){stem, data, sz, 0};
             } else {
                 mods[k].data = data;
                 mods[k].size = sz;
@@ -230,6 +235,14 @@ int main(int argc, char **argv) {
         for (int a = 4; a < argc; a++)   // --loose=MOD: one with no mod.json
             for (int k = 0; k < n; k++)
                 if (!strncmp(argv[a], "--loose=", 8) && !strcmp(argv[a] + 8, mods[k].name)) mods[k].loose = 1;
+        for (int a = 4; a < argc; a++) {   // --english=MOD:TABLE: its TABLE.json is an English one standing in
+            const char *colon = strncmp(argv[a], "--english=", 10) ? NULL : strchr(argv[a] + 10, ':');
+            for (int k = 0; colon && k < n; k++)
+                for (int x = 0; x < mods[k].njson; x++)
+                    if (strlen(mods[k].name) == (size_t)(colon - argv[a] - 10) &&
+                        !memcmp(mods[k].name, argv[a] + 10, strlen(mods[k].name)) && !strcmp(json[k][x].stem, colon + 1))
+                        json[k][x].english = 1;
+        }
         for (int a = 4; a < argc; a++) {   // --id=MOD:ID: its mod.json's id, where it isn't its name ("": none)
             const char *colon = strncmp(argv[a], "--id=", 5) ? NULL : strchr(argv[a] + 5, ':');
             for (int k = 0; colon && k < n; k++)
@@ -324,7 +337,7 @@ int main(int argc, char **argv) {
                 char *stem = malloc(strlen(file) - 4);
                 memcpy(stem, file, strlen(file) - 5);
                 stem[strlen(file) - 5] = 0;
-                json[k][mods[k].njson++] = (BdatJson){stem, data, sz};
+                json[k][mods[k].njson++] = (BdatJson){stem, data, sz, 0};
             } else {
                 mods[k].data = data;
                 mods[k].size = sz;
@@ -346,6 +359,21 @@ int main(int argc, char **argv) {
         printf("done\n");
         return 0;
     }
-    fprintf(stderr, "usage: bdat_merge_check rewrite FILE... | merge BASE OUT MOD... | paint BASE OUT MOD...\n");
+    if (argc == 3 && !strcmp(argv[1], "chart")) {
+        size_t n;
+        uint8_t *data = slurp(argv[2], &n);
+        double o[2];
+        uint32_t cell, w, h;
+        char why[300];
+        if (!data) return 1;
+        if (!bdat_chart_manifest(data, n, o, &cell, &w, &h, why, sizeof why)) {
+            printf("unmergeable %s\n", why);
+            return 2;
+        }
+        printf("chart %g %g %u %u %u\n", o[0], o[1], cell, w, h);
+        return 0;
+    }
+    fprintf(stderr, "usage: bdat_merge_check rewrite FILE... | merge BASE OUT MOD... | paint BASE OUT MOD... | "
+                    "chart FILE\n");
     return 1;
 }
