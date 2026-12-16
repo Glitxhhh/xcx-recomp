@@ -206,10 +206,12 @@ void vk_mem_dirty_submit(void);                   // vk_sync_submit, under its l
 // vk_sync.c records the copies the mirrors' first accesses queued (vk_mem_mirror_pending) into a prologue command
 // buffer with vk_mem_mirror_prologue and submits it right before each part.
 extern int vk_mirror_on;
-void vk_mem_use(VkMemSpan *sp);
-void vk_mem_pick(VkMemSpan *sp);
-#define VK_MEM_USE(sp) do { if (vk_mirror_on && (sp).pool) vk_mem_use(&(sp)); } while (0)
-#define VK_MEM_PICK(sp) do { if (vk_mirror_on && (sp).pool) vk_mem_pick(&(sp)); } while (0)
+void vk_mem_use(VkMemSpan *sp, uint64_t bytes, int remainder);
+void vk_mem_pick(VkMemSpan *sp, uint64_t bytes);
+#define VK_MEM_USE(sp, bytes, remainder) do { \
+    if (vk_mirror_on && (sp).pool) vk_mem_use(&(sp), (bytes), (remainder)); \
+} while (0)
+#define VK_MEM_PICK(sp, bytes) do { if (vk_mirror_on && (sp).pool) vk_mem_pick(&(sp), (bytes)); } while (0)
 void vk_mem_gpu_wrote(const VkMemSpan *sp, uint64_t size);
 // Uniform blocks as of the submit call (vk_usnap.c): vk_exec_record copies the uniform ranges a submission binds before
 // it records, ubo bindings take the copy (0: not copied, bind memory), GPU writes of the replay drop the copies they touch.
@@ -245,6 +247,7 @@ void vk_mem_mirror_prologue(VkCommandBuffer cb, uint64_t fence);   // fence: the
 void vk_mem_shadow_sync(void);
 void vk_mem_gpu_pending(uint64_t addr, uint64_t size);
 void vk_gpu_written(uint64_t addr, uint64_t size);
+void vk_mem_coverage_probe(void);   // report live mirrors after the transfer probe
 int vk_mem_mirror_probe(uint64_t addr);   // --probe-vkexec: the pool at addr gets its mirror as on a first buffer use;
                                           // 1 when it has one
 void vk_mem_class_log(const VkPhysicalDeviceProperties *p, const VkPhysicalDeviceMemoryProperties *m);   // once

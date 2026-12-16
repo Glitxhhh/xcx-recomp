@@ -98,6 +98,8 @@ TESTS = [
     (['tests/sim_online_hooks_test.py'], BOTH, [], "simulated online's patch sites and text rows clear of the "
      "native screen hooks (#419-#422)"),
     (['tests/sim_online_session_test.py', '-v'], BOTH, [], "the squad session, simulated and an add-on's at once"),
+    (['tests/mirror_coverage_test.py', '-v'], BOTH, [],
+     'Distinct mirror regions and conservative buffer ranges'),
     (['tests/sim_online_saves_test.py', '-v'], BOTH, [], 'simulated online writes its own files only, none in saves'),
     (['tests/vk_commit_probe_test.py', '-v'], BOTH, [r'^Vulkan headers unavailable$'],
      'Host commit readings around a Vulkan allocation'),
