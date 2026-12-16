@@ -6,6 +6,7 @@
 #pragma clang diagnostic ignored "-Wnullability-completeness"
 #include "vk_mem_alloc.h"
 #pragma clang diagnostic pop
+#include "low_memory.h"
 #include "nvn_obj.h"   // pool_t, tex_t, view_t, samp_par, NVNcopyRegion (memory and textures block)
 #include "gfx.h"       // GfxShader, GfxShaderRes, GfxShaderAnswers (pipelines block)
 
@@ -44,6 +45,7 @@ typedef struct VkCtx {
     int feedback;                           // VK_FEEDBACK_*
     uint32_t min_imported_host_alignment;   // VK_EXT_external_memory_host
     int device_index;                       // index in vkEnumeratePhysicalDevices
+    VkDeviceSize heap_block;                // preferred block size for heaps over 1 GiB, shared with vk_headroom.c
     uint64_t vram_limit;                    // XCX_VRAM_LIMIT: bytes VMA may allocate from heap vram_limit_heap, 0 none
     uint32_t vram_limit_heap;               //   (vk_device.c vram_limit)
 } VkCtx;
@@ -68,6 +70,11 @@ void vk_caps_features(VkPhysicalDeviceFeatures *f);   // before vkCreateDevice (
 int vk_caps_gpl(const VkPhysicalDeviceGraphicsPipelineLibraryFeaturesEXT *f,
                 const VkPhysicalDeviceGraphicsPipelineLibraryPropertiesEXT *p);
 void vk_caps_init(VkCtx *c);                          // after it: pretend limits, fallbacks, the boot report
+
+static inline VkDeviceSize vk_large_block(int mib, int low_memory) {
+    if (mib > 0 && mib <= 1024) return (VkDeviceSize)mib << 20;
+    return low_memory ? LOW_HEAP_BLOCK : 256ull << 20;
+}
 
 VkCtx *vk_ctx(void);                        // NULL until vk_init() succeeded
 int vk_init(void);                          // idempotent; 1 on success, 0 on failure (reason logged with rt_log)

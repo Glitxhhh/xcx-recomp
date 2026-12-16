@@ -267,7 +267,7 @@
 # Low memory (restart): smaller Vulkan blocks (16 MiB), upload blocks (4 MiB) and a 16 MiB budget
 # for released textures with their own storage. Defaults to one shader worker per stage and no spare VRAM
 # blocks. Explicit worker and vram_headroom settings win. May increase shader loading time and stutter.
-# Low memory supplies defaults for vma_block_mib (16), tex_released_mib (16) and tex_vram_pressure (75%).
+# Low memory supplies defaults for tex_released_mib (16) and tex_vram_pressure (75%).
 # Explicit values, including zero, take precedence when those settings are available.
 # low_memory = 0
 # The keys of this section and of [diagnostics] are for testing and troubleshooting, and take effect at the next start.
@@ -323,6 +323,10 @@
 # imported into Vulkan), mirror (pools used as buffers get a copy in video memory) or verify (mirror plus a check of
 # every copy; slow).
 # memory = auto
+# Preferred Vulkan allocation block for heaps over 1 GiB, in MiB (1 to 1024). Restart required.
+# 0 selects 16 MiB with low memory on and 256 MiB with it off. A value from 1 to 1024 overrides either default.
+# Smaller blocks can save memory but may cause more hitches.
+# vma_block_mib = 0
 # A new texture created over a live texture's memory starts with that content instead of empty.
 # tex_alias = 1
 # Host zstd decoder in place of the game's (0 = the game's), and a check that decodes every call both ways and logs
