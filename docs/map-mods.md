@@ -297,7 +297,8 @@ sea wismhd 26000 -18600 56000 11400
   from 1,200 m up.
 
 Keep sea lines in the text file given to `make --place`, with the ground and place lines; `combine` says which are made
-and why others are left out.
+and why others are left out, and [`tools/ground_builder.py --sea`](#ground-from-a-heightfield) writes one round its
+land.
 
 What the game builds at the start, when an enabled mod has a sea line: the map has one environment model (entry 0 of
 `t12`: the sky's bodies and the sea), and its chunk is taken from the player's own map data, or from the piece of the
@@ -414,6 +415,8 @@ mirrored, its origin at CX, CZ) or, for a part of it, `--window FX0,FY0,FX1,FY1 
   ([Drawn ground](#drawn-ground)), one tile per collision body (a body with too many triangles for one tile
   gives more), so what is seen is what is walked on. Its texture coordinates follow the game's x and z, so the texture
   runs on from tile to tile. The edge of the land goes at most 40 m under the sea. `GAME` needs `ma9990.wismhd` too.
+- **Sea** (`--sea`): the `sea` line ([Sea](#sea)) of a rectangle round the land, for land past the edge of the game's own
+  sea. `GAME` needs `ma9990.wismhd` too.
 - **Changes at anchors:** door spots, pad heights and volumes, and each change's key points in game coordinates go in
   `OUT/report.json`.
 
@@ -435,7 +438,8 @@ mirrored, its origin at CX, CZ) or, for a part of it, `--window FX0,FY0,FX1,FY1 
 | `--pad ANCHOR:RADIUS,RIM[,HEIGHT]` | | a level disk blended into the ground over RIM m, at HEIGHT or at the mean of the ground under it |
 | `--ramp ANCHOR:BEARING,WIDTH,SLOPE[,SHOULDER]` | | a road from the pad at ANCHOR down or up to the ground, with SHOULDER m (8) of blend each side |
 | `--draw GROUP:MATERIAL[,UV,DISTANCE]` | off; 100, 8000 | also draw the ground, in that material of the game's prop group: UV meters per repeat of the texture, drawn to DISTANCE m |
-| `--shelf WIDTH,DEPTH` | off | with `--draw`: also draw sea floor round the land, falling DEPTH m (1 to 1,000) over WIDTH m (up to 5,000), for a coast the game draws water over; leave it off where it draws none, as 40 km out |
+| `--shelf WIDTH,DEPTH` | off | with `--draw`: also draw sea floor round the land, falling DEPTH m (1 to 1,000) over WIDTH m (up to 5,000), for a coast with water over it: the game's sea, or one of `--sea` |
+| `--sea REACH` | off | also draw sea round the land, REACH m past it each way (up to 50,000); refused where that meets the game's own sea or comes too near it. The reach is the same on every side: for land too near the game's sea for that, write the line by hand |
 | `--path NAME:FX,FY:FX,FY` | | a test path in field meters for `check` |
 
 Pads come first, then ramps from their pads, then slots, whatever the order of the options. The options, the field and
@@ -485,8 +489,9 @@ and `ma9990.wismda` too. Do it again after each build, which writes the pieces w
 python tools/map_pieces.py make <mod>/romfs/map/ma9990.pieces --game GAME --map edits/ma9990.wismhd edits/no-chunks --nav OUT/nav/ma9990.winvhe OUT/nav/chunks --coli OUT/mapcoli/ma00a_grd.wihkar
 ```
 
-A build with `--draw` also needs `--place OUT/draw/lines.txt` there, its ground's line. `--place` takes one file: a mod
-with place lines of its own puts that line in with them and `ground.xgm` beside the file.
+A build with `--draw` or `--sea` also needs `--place OUT/draw/lines.txt` there, the lines of its ground and sea.
+`--place` takes one file: a mod with place lines of its own puts those lines in with them and `ground.xgm` beside the
+file.
 
 ## Combining
 
