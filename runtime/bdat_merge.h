@@ -36,6 +36,9 @@ typedef struct {
     int nrefs;
     char label[16];         // BDAT_ID_ROW of BDAT_LOCATIONS: the location's label (bdat_label_of); "" for other names
     uint8_t label_taken;    // another location of an enabled mod has that label's key: every "@label:" of it is refused
+    // BDAT_ID_FLAG: its mod.json "answer" (NULL or "": none). A cell "@setting:<field>[=<option>]" is the flag whose
+    // answer is that text (docs/mod-settings.md, "Conditions that follow a setting")
+    const char *answer;
 } BdatId;
 
 // 1 for a name ("@label:<name>") that stands for a location: a declared row of BDAT_LOCATIONS.
@@ -110,7 +113,7 @@ typedef const uint8_t *(*BdatGameFile)(void *ctx, const char *key, size_t *n);
 int bdat_strict_file(const char *key, const uint8_t *data, size_t size, const char *id, BdatGameFile game, void *ctx,
                      char *why, size_t cap);
 
-// For tests/bdat_merge_check.c: mod's entries of an ids file ({mod: [{kind, name, local, number, table, refs}]}, as
+// For tests/bdat_merge_check.c: mod's entries of an ids file ({mod: [{kind, name, local, number, table, refs, answer}]}, as
 // the check command line takes it) as one malloc'd block (free it); NULL when it has none or can't be read.
 BdatId *bdat_merge_ids_from_json(const uint8_t *data, size_t size, const char *mod, int *n);
 

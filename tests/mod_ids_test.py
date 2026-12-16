@@ -216,6 +216,27 @@ class ModIds(unittest.TestCase):
         self.assertIn(mm3(b'SEG_TerminalZone30'), t)
         self.assertEqual(t[mm3(b'SEG_TerminalZone30')].rows[0][1:], (30, 0xC123))
 
+    @needs_c
+    def test_a_setting_cell_is_the_flag_its_mod_json_answers_with_that_setting(self):
+        # docs/mod-settings.md, "Conditions that follow a setting": "@setting:<field>[=<option>]" in a cell is the
+        # number of the flag declared with that "answer"; none declared leaves the table out, saying which to declare
+        new = Table(mm3(b'SEG_TerminalZone26'), [(0x1B, 9), (H_ZONE, 1), (0x1C, 2)],
+                    [(0x99990002, 24, 0), (0x99990003, 24, 0)])
+        jsons = {'hexes': json_of(new, {(0, 2): '@setting:al=meets', (1, 2): '@setting:extra'},
+                                  table='SEG_TerminalZone26')}
+        ids = {'n': [{'kind': 'flag', 'name': 'al-meets', 'number': 0xC123, 'answer': '@setting:al=meets'},
+                     {'kind': 'flag', 'name': 'extra', 'number': 0xC124, 'answer': '@setting:extra'},
+                     {'kind': 'flag', 'name': 'plain', 'number': 0xC125}]}
+        t, notes = self.merge(game(), [('n', None, jsons)], ids)
+        self.assertEqual([r[2] for r in t[mm3(b'SEG_TerminalZone26')].rows], [0xC123, 0xC124])
+        self.assertFalse([n for n in notes if 'left out' in n], notes)
+        jsons = {'hexes': json_of(new, {(0, 2): '@setting:al=absent', (1, 2): '@flag:plain'},
+                                  table='SEG_TerminalZone26')}
+        t, notes = self.merge(game(), [('n', None, jsons)], ids)
+        self.has(notes, 'left out', 'names @setting:al=absent, but no flag its mod.json declares has that answer',
+                 '"answer": "@setting:al=absent"')
+        self.assertNotIn(mm3(b'SEG_TerminalZone26'), t)
+
     def test_tables_named_after_region_sets_of_one_name(self):
         # two mods, each with the item list of a set it calls "ashen" (the game reads Litemlist<number>): two tables
         item = Table(mm3(b'Litemlist1501'), [(0x1B, 9), (0x1C, 2)], [(0x99990002, 5)])

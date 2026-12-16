@@ -562,6 +562,9 @@ void rt_boot(void) {
     mod_capability_set("row-keys", 1);   // the keys of added rows made of names (docs/mod-ids.md, "Row keys")
     mod_capability_set("flag-answers", 1);   // flags the runtime answers, and options (docs/mod-flag-answers.md)
     mod_capability_set("settings-pages", 1);   // settings pages in mod.json, "@setting:" options (docs/mod-settings.md)
+    // flags answered by "@setting:", and "@setting:" in table cells (docs/mod-settings.md, "Conditions that follow a
+    // setting")
+    mod_capability_set("setting-flags", 1);
     // the capabilities registered so far (mod_capability_set), for XCX Setup's Mods window (mods/capabilities.txt)
     mod_capabilities_publish();
     dev_state_start();

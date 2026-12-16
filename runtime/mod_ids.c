@@ -705,7 +705,7 @@ BdatId *mod_ids_of(const char *mod, int *n) {
         size_t refs = 0, names = 0;
         for (int d = 0; d < ids_man[i].n; d++) {
             refs += (size_t)ids_man[i].decls[d].nrefs * 2;
-            names += strlen(ids_man[i].decls[d].name) + 1;
+            names += strlen(ids_man[i].decls[d].name) + 1 + strlen(ids_man[i].decls[d].answer) + 1;
         }
         size_t at_refs = (size_t)ids_man[i].n * sizeof *out, at_names = at_refs + refs * sizeof(uint32_t);
         uint8_t *blk = malloc(at_names + names);
@@ -720,10 +720,16 @@ BdatId *mod_ids_of(const char *mod, int *n) {
                 memcpy(np, e->name, ln);
                 memcpy(rp, e->refs, (size_t)e->nrefs * 2 * sizeof *rp);
                 out[(*n)++] = (BdatId){e->kind, e->has_local, np, e->local, ids_nums[i][d], e->table, rp, e->nrefs,
-                                       {0}, ids_taken[i][d]};
+                                       {0}, ids_taken[i][d], NULL};
                 if (bdat_is_location(e->kind, e->table))
                     bdat_label_of(ids_man[i].id, e->name, out[*n - 1].label);
                 np += ln;
+                if (e->answer[0]) {   // a cell "@setting:..." is the flag with that answer (bdat_merge.c resolve)
+                    size_t la = strlen(e->answer) + 1;
+                    memcpy(np, e->answer, la);
+                    out[*n - 1].answer = np;
+                    np += la;
+                }
                 rp += e->nrefs * 2;
             }
             if (!*n) {
