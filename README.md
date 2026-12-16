@@ -55,6 +55,13 @@ The [documentation](docs/README.md#settings) explains the settings in more detai
 
 How the game's file reads work, and the two bugs around them the recomp corrects: [File reads](docs/file-reads.md).
 
+## Low memory mode
+
+Enable **F1 → Advanced → Textures and memory → Low memory** and restart, or launch once with `--set low_memory=1`.
+This reduces Vulkan allocation and upload block sizes, limits the cache of released textures with their own
+storage to 16 MiB and uses one shader worker per stage by default. Explicit worker settings take priority.
+Loading can take longer and some scenes may stutter. Total memory still depends on the scene and driver.
+
 ## People
 
 <!-- people: written by tools/credits.py from runtime/credits.inc; edit that file, then run it with --write -->
@@ -81,6 +88,7 @@ How the game's file reads work, and the two bugs around them the recomp corrects
 - [h-a-forster](https://github.com/h-a-forster): A large CPU saving on Linux: each thread asks for its id once, not on every lock
 - [simonwjackson](https://github.com/simonwjackson): Linux builds from folders with special characters in their path
 - [ShannoonRuaaa](https://github.com/ShannoonRuaaa): Settings menu contributions
+- [HK47196](https://github.com/HK47196): Wayland HDR10 surface format fix
 
 Each setting in the F1 menu names who added it under its description; the Credits tab lists the people above, the authors whose mods the mod library lists, the projects below and the community cheat list's authors.
 

@@ -206,9 +206,11 @@ void vk_mem_dirty_submit(void);                   // vk_sync_submit, under its l
 // vk_sync.c records the copies the mirrors' first accesses queued (vk_mem_mirror_pending) into a prologue command
 // buffer with vk_mem_mirror_prologue and submits it right before each part.
 extern int vk_mirror_on;
-void vk_mem_use(VkMemSpan *sp, uint64_t bytes);
+void vk_mem_use(VkMemSpan *sp, uint64_t bytes, int remainder);
 void vk_mem_pick(VkMemSpan *sp, uint64_t bytes);
-#define VK_MEM_USE(sp, bytes) do { if (vk_mirror_on && (sp).pool) vk_mem_use(&(sp), (bytes)); } while (0)
+#define VK_MEM_USE(sp, bytes, remainder) do { \
+    if (vk_mirror_on && (sp).pool) vk_mem_use(&(sp), (bytes), (remainder)); \
+} while (0)
 #define VK_MEM_PICK(sp, bytes) do { if (vk_mirror_on && (sp).pool) vk_mem_pick(&(sp), (bytes)); } while (0)
 void vk_mem_gpu_wrote(const VkMemSpan *sp, uint64_t size);
 // Uniform blocks as of the submit call (vk_usnap.c): vk_exec_record copies the uniform ranges a submission binds before

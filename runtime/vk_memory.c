@@ -15,6 +15,7 @@
 #include <string.h>
 
 #include "cfg.h"
+#include "low_memory.h"
 #include "mirror_coverage.h"
 #include "test_hooks.h"
 #include "gfx.h"
@@ -1837,31 +1838,35 @@ static void mirror_sync(PoolRec *r) {
 // The pool lock keeps the list and each counter alive. Only replay writes the map. A present
 // can sample its byte count while the next submission is being recorded.
 static void coverage_log(uint64_t frame) {
-    uint64_t covered = 0, total = 0;
+    uint64_t covered = 0, total = 0, remainder = 0;
     int missing = 0;
     plat_mutex_lock_shared(&pool_lock);
     for (int i = 0; i < nm; i++) {
         PoolRec *r = mlist[i];
         if (!r->coverage) { missing++; continue; }
         uint64_t n = r->import_hi - r->import_lo;
+        uint64_t tail = __atomic_load_n(&r->coverage->remainder, __ATOMIC_ACQUIRE);
+        remainder += tail;
         uint64_t used = __atomic_load_n(&r->coverage->covered, __ATOMIC_RELAXED);
         total += n;
         covered += used;
         if (n >= (64ull << 20))
-            rt_log("mem: coverage frame %llu: mirror %d: %llu of %llu KiB", (unsigned long long)frame, i,
-                   (unsigned long long)(used >> 10), (unsigned long long)(n >> 10));
+            rt_log("mem: coverage frame %llu: mirror %d: %llu of %llu KiB (%llu KiB from remainders)", (unsigned long long)frame, i,
+                   (unsigned long long)(used >> 10), (unsigned long long)(n >> 10), (unsigned long long)(tail >> 10));
     }
     plat_mutex_unlock_shared(&pool_lock);
-    rt_log("mem: coverage frame %llu: total %llu of %llu KiB, %d unmeasured", (unsigned long long)frame,
-           (unsigned long long)(covered >> 10), (unsigned long long)(total >> 10), missing);
+    rt_log("mem: coverage frame %llu: total %llu of %llu KiB (%llu KiB from remainders), %d unmeasured",
+           (unsigned long long)frame,
+           (unsigned long long)(covered >> 10), (unsigned long long)(total >> 10),
+           (unsigned long long)(remainder >> 10), missing);
 }
 
-void vk_mem_use(VkMemSpan *sp, uint64_t bytes) {
+void vk_mem_use(VkMemSpan *sp, uint64_t bytes, int remainder) {
     PoolRec *r = sp->pool;
     if (r->mstate == MS_NONE) mirror_create(r);
     if (r->mstate != MS_ON) return;
     if (r->acc_sub != msub) mirror_sync(r);
-    if (r->coverage) mirror_coverage_mark(r->coverage, r->import_hi - r->import_lo, sp->offset, bytes);
+    if (r->coverage) mirror_coverage_mark(r->coverage, r->import_hi - r->import_lo, sp->offset, bytes, remainder);
     sp->buffer = r->mbuf;
 }
 
@@ -1869,7 +1874,7 @@ void vk_mem_pick(VkMemSpan *sp, uint64_t bytes) {
     PoolRec *r = sp->pool;
     if (!r || r->mstate != MS_ON) return;
     if (r->acc_sub != msub) mirror_sync(r);
-    if (r->coverage) mirror_coverage_mark(r->coverage, r->import_hi - r->import_lo, sp->offset, bytes);
+    if (r->coverage) mirror_coverage_mark(r->coverage, r->import_hi - r->import_lo, sp->offset, bytes, 0);
     sp->buffer = r->mbuf;
 }
 
@@ -1881,7 +1886,7 @@ int vk_mem_mirror_probe(uint64_t addr) {
     VkMemSpan sp;
     if (!vk_mirror_on || !vk_mem_resolve(addr, 1, &sp) || !sp.pool) return 0;
     mepoch = vk_texture_epoch();
-    vk_mem_use(&sp, 0);   // The probe only creates the mirror here.
+    vk_mem_use(&sp, 0, 0);   // The probe only creates the mirror here.
     return ((PoolRec *)sp.pool)->mstate == MS_ON;
 }
 
@@ -2532,7 +2537,7 @@ void vk_upload_end(void) { plat_rmutex_unlock(&cmd_lock); }
 // the headroom thread (vk_headroom.c) or a burst of uploads held every staging allocation of the render thread: one
 // took 47-50 ms, for a few bytes, in the first frame after a save load. Larger buffers than a block go to the default
 // pool.
-#define STG_BLOCK (64ull << 20)
+static VkDeviceSize stg_block;   // published with stg_pool_tried
 #define STG_MIN_BLOCKS 2
 static VmaPool stg_pool;
 static int stg_pool_tried;
@@ -2548,18 +2553,19 @@ void *vk_staging(VkDeviceSize size, VkBuffer *buf, VmaAllocation *alloc) {
         plat_rmutex_lock(&cmd_lock);
         if (!stg_pool_tried) {
             uint32_t type;
-            VmaPoolCreateInfo pi = {.blockSize = STG_BLOCK, .minBlockCount = STG_MIN_BLOCKS};
+            stg_block = cfg_low_memory() ? LOW_UPLOAD_BLOCK : 64ull << 20;
+            VmaPoolCreateInfo pi = {.blockSize = stg_block, .minBlockCount = STG_MIN_BLOCKS};
             if (vmaFindMemoryTypeIndexForBufferInfo(c->vma, &bi, &aci, &type) == VK_SUCCESS) {
                 pi.memoryTypeIndex = type;
                 if (vmaCreatePool(c->vma, &pi, &stg_pool) != VK_SUCCESS) stg_pool = NULL;
             }
             rt_log("vk: staging pool %s (%d blocks of %llu MiB kept)", stg_pool ? "created" : "unavailable: default pool",
-                   STG_MIN_BLOCKS, (unsigned long long)(STG_BLOCK >> 20));
+                   STG_MIN_BLOCKS, (unsigned long long)(stg_block >> 20));
             __atomic_store_n(&stg_pool_tried, 1, __ATOMIC_RELEASE);
         }
         plat_rmutex_unlock(&cmd_lock);
     }
-    if (stg_pool && bi.size <= STG_BLOCK / 2) aci.pool = stg_pool;
+    if (stg_pool && bi.size <= stg_block / 2) aci.pool = stg_pool;
     VmaAllocationInfo info;
     VkBuffer b;
     VmaAllocation a;

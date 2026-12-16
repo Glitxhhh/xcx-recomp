@@ -382,7 +382,9 @@ individual lines. Each number identifies a mirror only within that sample. The t
 counter allocation failed and reports how many were omitted. Import mode has no mirrors to measure.
 
 A region counts on its first binding, transfer, fill or dump read, up to the end of the aligned mirror.
-The indirect index count lives on the GPU, so an indirect draw counts the rest of its index buffer.
+The KiB from remainders are a subset of the total. They count regions first touched by an indirect index
+draw (the count lives on the GPU) or a binding without a size. These ranges extend to the end of the pool
+or the binding limit. Later explicit accesses do not change which range first covered a region.
 A released pool leaves the total. A new pool at the same address starts empty. This measures declared
 ranges. It cannot tell which bytes a shader read. Copies and allocation sizes stay the same.
 
