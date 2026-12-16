@@ -46,10 +46,12 @@ Each page covers one group of settings in the F1 menu: what each option does and
 
 | Page | What it covers |
 |---|---|
+| [Ultrawide](ultrawide.md) | game resolution, interface proportions and picture shape |
 | [World detail](world-detail.md) | how far out grass, objects and crowds appear |
 | [Day and night](day-and-night.md) | how long a day lasts, dawn and dusk, how dark the night gets |
 | [Effects](effects.md) | ambient occlusion, bloom, rain on the camera, depth of field |
 | [Battle results](battle-results.md) | the EXP, the Battle Spoils window and the notices at the end of a fight |
+| [Battle spoils](battle-spoils.md) | taking a fight's loot without the Battle Spoils window |
 | [Target lines](target-lines.md) | arcs from each fighter to its target |
 | [Battle music](battle-music.md) | keeping the field music playing through ordinary fights |
 | [Surround sound](surround-sound.md) | stereo or 5.1 speakers |
@@ -94,13 +96,16 @@ Mods that add new content to the game: regions, enemies, collectibles and more. 
 | [Map mods in pieces](map-mods.md) | changing the world map without shipping the whole map |
 | [Placement files](placement-files.md) | letting several mods place things in the same zone |
 | [Custom enemies](mod-enemies.md) | new kinds of enemies, where they spawn and their Enemy Index entries |
+| [Enemy Index stages](enemy-index-stages.md) | Enemy Index entries that fill in as you defeat an enemy, as in the original release |
 | [Mod state](mod-state.md) | how a mod remembers events, discoveries and collectibles in your save |
 | [Answered flags and options](mod-flag-answers.md) | flags a built-in feature answers or hears, and the numbers a mod gives a feature in `mod.json` |
 | [Settings pages](mod-settings.md) | a settings page for your mod in F1 > Mods, from `mod.json` or Lua: sections, descriptions, translations |
 | [Collectopedia pictures](collectopedia-pictures.md) | giving each new collectible its own picture |
 | [Mod IDs](mod-ids.md) | how IDs are assigned so mods don't clash |
+| [All or nothing](mod-all-or-nothing.md) | a mod used whole or not at all, and only on the game versions it names |
 | [Merging data tables](bdat-merge.md) | what happens when several mods change the same game data |
 | [File patches](file-patches.md) | changing a game file without shipping a copy of it |
+| [Built-in mods](builtin-mods.md) | the mods that come with XCX Recomp, and how to make one |
 
 ## How it works
 

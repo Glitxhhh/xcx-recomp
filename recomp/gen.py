@@ -56,9 +56,11 @@ import mod_menu  # noqa: E402
 import appendage  # noqa: E402
 import save_pages  # noqa: E402
 import battle_results  # noqa: E402
+import battle_spoils  # noqa: E402
 import battle_music  # noqa: E402
 import dev_warp  # noqa: E402
 import render_lists  # noqa: E402
+import enemy_index  # noqa: E402
 import layout_files  # noqa: E402
 import file_cancel  # noqa: E402
 import load_menu  # noqa: E402
@@ -257,6 +259,7 @@ class Emitter:
         self.avatar_beard = avatar_hair_hook and avatar_beard.verified(mod)
         self.mod = mod
         self.battle_results = battle_results.verified(mod)
+        self.battle_spoils = battle_spoils.verified(mod)
         self.battle_music = battle_music.verified(mod)
         self.appendage = appendage.verified(mod)
         self.save_pages = save_pages.verified(mod)
@@ -265,6 +268,7 @@ class Emitter:
         self.dev_warp = dev_warp.verified(mod)
         self.render_lists = render_lists.verified(mod)
         self.layout_files = layout_files.verified(mod)
+        self.enemy_index = enemy_index.verified(mod)
         self.romfs_mods = romfs_mods.verified(mod)
         self.mod_state = mod_state.verified(mod)
         self.regions = regions.verified(mod)
@@ -490,6 +494,8 @@ class Emitter:
                 raise ValueError(f'Save pages: hook site {entry:#x} is in a function with an unresolved jump')
             if self.battle_results and battle_results.entry(mod, entry):
                 raise ValueError(f'Battle results: hook site {entry:#x} is in a function with an unresolved jump')
+            if self.battle_spoils and battle_spoils.entry(mod, entry):
+                raise ValueError(f'Battle spoils: hook site {entry:#x} is in a function with an unresolved jump')
             if self.battle_music and battle_music.entry(mod, entry):
                 raise ValueError(f'Battle music: hook site {entry:#x} is in a function with an unresolved jump')
             if self.file_cancel and file_cancel.entry(mod, entry):
@@ -526,6 +532,8 @@ class Emitter:
             redispatch = f'{MUSTTAIL} rt_dispatch(c);'
             out = [f'void {fname(entry)}(Cpu *c) {{', f'    FN_ENTER({hx(entry)});']
             if self.battle_results and (hook := battle_results.entry(mod, entry)):
+                out.append('    ' + hook)
+            if self.battle_spoils and (hook := battle_spoils.entry(mod, entry)):
                 out.append('    ' + hook)
             if self.battle_music and (hook := battle_music.entry(mod, entry)):
                 out.append('    ' + hook)
@@ -680,6 +688,8 @@ class Emitter:
                     emit(i, '    ' + hook)
                 if self.regions and (hook := regions.after(mod, a)):
                     emit(i, '    ' + hook)
+                if self.enemy_index and (hook := enemy_index.after(mod, a)):
+                    emit(i, '    ' + hook)
                 if self.avatar_beard and (hook := avatar_beard.after(mod, a)):
                     emit(i, '    ' + hook)
             elif k == 'trap':
@@ -756,6 +766,8 @@ def chunk_text(name, number, emitter, fns):
         hook_header += '#include "mod_state.h"\n'
     if any(re.search(r'\bregion_\w+\(', s) for s in body):
         hook_header += '#include "regions.h"\n'
+    if any('enemy_index_page(' in s for s in body):
+        hook_header += '#include "enemy_index.h"\n'
     if any('creator_ui_' in s for s in body):
         hook_header += '#include "creator_ui.h"\n'
     if any('avatar_hair_' in s for s in body):
@@ -1052,6 +1064,7 @@ def main():
     romfs_mods.validate_patches(table)
     render_lists.validate_patches(table)
     layout_files.validate_patches(table)
+    enemy_index.validate_patches(table)
     regions.validate_patches(table)
     session_test.validate_patches(table)
     native_ui.validate_patches(table)

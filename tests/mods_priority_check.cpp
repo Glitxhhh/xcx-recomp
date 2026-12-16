@@ -89,6 +89,8 @@ __attribute__((weak)) int romfs_mods_unmet(const char *id, char *why, size_t cap
     if (why && cap) snprintf(why, cap, "%s", unmet == 1 ? "globe" : unmet == ROMFS_MOD_NUMBERED ? "mod.json: the fix" : "");
     return unmet;
 }
+// The game version a mod made for other versions is compared with (runtime/mod_whole.c)
+__attribute__((weak)) const char *mod_whole_game_version(void) { return "2.0.0"; }
 __attribute__((weak)) int romfs_mods_auto_merge(void) { return test_auto; }
 __attribute__((weak)) void romfs_mods_set_auto_merge(int on) { test_auto = on; }
 __attribute__((weak)) int mod_ids_status(int, char *, size_t, int *) { return 0; }

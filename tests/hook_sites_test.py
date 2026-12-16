@@ -18,11 +18,13 @@ sys.path.insert(0, str(ROOT / 'recomp'))
 import avatar_beard  # noqa: E402
 import avatar_hair  # noqa: E402
 import battle_results  # noqa: E402
+import battle_spoils  # noqa: E402
 import battle_music  # noqa: E402
 import file_cancel  # noqa: E402
 import hook_checks  # noqa: E402
 import render_lists  # noqa: E402
 import mod_state  # noqa: E402
+import enemy_index  # noqa: E402
 import layout_files  # noqa: E402
 import native_ui  # noqa: E402
 import regions  # noqa: E402
@@ -77,7 +79,8 @@ class HookSites(unittest.TestCase):
         self.assertTrue(hooks.verified(mod))
         hooked = set()
         for a in addresses(hooks):
-            if hooks.entry(mod, BASE + a) or (hasattr(hooks, 'after') and hooks.after(mod, BASE + a)):
+            entry_hook = hasattr(hooks, 'entry') and hooks.entry(mod, BASE + a)
+            if entry_hook or (hasattr(hooks, 'after') and hooks.after(mod, BASE + a)):
                 hooked.add(a)
             if hasattr(hooks, 'call'):
                 w = hooks.WORDS.get(a)
@@ -121,6 +124,10 @@ class HookSites(unittest.TestCase):
     def test_battle_results(self):
         self.check(battle_results)
         self.mismatch(battle_results)
+
+    def test_battle_spoils(self):
+        self.check(battle_spoils)
+        self.mismatch(battle_spoils)
 
     def test_battle_music(self):
         self.check(battle_music)
@@ -242,6 +249,11 @@ class HookSites(unittest.TestCase):
         self.check(layout_files)
         self.mismatch(layout_files)
         self.refuses(layout_files, layout_files.HOOKS)
+
+    def test_enemy_index(self):
+        self.check(enemy_index)
+        self.mismatch(enemy_index)
+        self.refuses(enemy_index, enemy_index.WORDS)
 
 
 if __name__ == '__main__':
