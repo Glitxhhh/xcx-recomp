@@ -53,7 +53,7 @@ The release notes of each version, newest first. Built by `tools/gather_changelo
 - Data > Load in the in-game menu puts the party where the loaded save was made, not where the last fast travel landed (#305, by TechnoOerba)
 - Target lines: the arcs go behind the HUD, end at the chest of fighters of every size, enemies' are red and the thicker ones are on you, and your own shows from the moment you attack and ends at the body part you are going for (#471, by TechnoOerba)
 - EXP x0.5, x2 and x3 on the Cheats tab's EXP row, between x0 and x5 (#66, by TechnoOerba)
-- Ctrl+V pastes from the system clipboard in the recomp's text entry on Linux (by WarpedEdge)
+- Ctrl+V pastes from the system clipboard in the recomp's text entry on Linux (#476, by WarpedEdge)
 - Barracks customization (room colors, decals, pets, the console's camera) broken while in a simulated online squad (#523, by TechnoOerba)
 
 **Mods**
@@ -109,7 +109,7 @@ The release notes of each version, newest first. Built by `tools/gather_changelo
 - Setup prepares the shaders for your graphics card, now (the default), while you play, or not at all, and refuses to while the game is running (by TechnoOerba)
 - RecompLauncher asks for prod.keys as a file for this game, the form its newer versions expect (by Xarishark)
 - Under RecompLauncher, Setup keeps setup.json (the last install it ran) in the launcher's data folder for the game, so moving, backing up or uninstalling the game takes it along (#351, by Xarishark)
-- Setup asks to close the game before it changes a folder whose game is running, instead of building for minutes first and leaving a temporary file beside the game (by TechnoOerba)
+- Setup asks to close the game before it changes a folder whose game is running, instead of building for minutes first and leaving a temporary file beside the game (#360, by TechnoOerba)
 - Setup gets AMD FSR 4 for AMD Radeon graphics cards (a new box, on by default): it downloads AMD's libraries on Windows and builds them on Linux (#343, by JulienLEUILLIER)
 - AMD FSR 4 as an Upscaling choice in RecompLauncher, for Radeon RX 9000, 7000 and 6000 cards (#343, by JulienLEUILLIER)
 - On Linux, Setup builds AMD FSR 4 from the fsr4up-vk source it carries, so it downloads only AMD's library (by JulienLEUILLIER)
