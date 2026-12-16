@@ -35,6 +35,7 @@ TESTS = [
     (['tests/spin_waits_test.py', '-v'], BOTH, [], 'tools/spin_waits.py on hand-assembled loops'),
     (['tests/installer_test.py', '-v'], BOTH, [], "the installer's bookkeeping with fake steps"),
     (['tests/installer_extracted_test.py', '-v'], BOTH, [], 'installer/extracted.py on synthetic files'),
+    (['tests/fence_writeback_test.py', '-v'], BOTH, [], 'Fence writeback policy and render streak'),
     (['tests/installer_game_test.py', '-v'], BOTH, [], 'sorting game files by content, on synthetic NSPs'),
     (['tests/installer_nsz_test.py', '-v'], BOTH, [], 'NSZ back to NSP, on synthetic NCAs'),
     (['tests/installer_fsr4up_test.py', '-v'], BOTH, [r'the release toolchain', r'a shell script stands in',
