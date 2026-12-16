@@ -48,7 +48,7 @@ typedef enum {
     UI_MENU_WORLD_GROUP,      // group heading over the world detail rows of the Graphics tab
     UI_MENU_EFFECTS_GROUP,    // group heading over the effect rows of the Graphics tab
     UI_MENU_RAIN_DROPLETS, UI_MENU_RAIN_DROPLETS_DESC,
-    UI_MENU_AO, UI_MENU_AO_DESC, UI_MENU_AO_ORIGINAL, UI_MENU_AO_LIGHT, UI_MENU_AO_MEDIUM, UI_MENU_AO_STRONG,   // Effects: Ambient occlusion (Original / Light / Medium / Strong)
+    UI_MENU_AO, UI_MENU_AO_DESC, UI_MENU_AO_ORIGINAL, UI_MENU_AO_LIGHT, UI_MENU_AO_MEDIUM, UI_MENU_AO_STRONG, UI_MENU_AO_RAY,   // Effects: Ambient occlusion (Original / Light / Medium / Strong / Screen-space rays)
     UI_MENU_BLOOM, UI_MENU_BLOOM_DESC, UI_MENU_BLOOM_ORIGINAL, UI_MENU_BLOOM_SOFT, UI_MENU_BLOOM_STRONG, UI_MENU_BLOOM_INTENSE,   // Effects: Bloom (Off / Soft / Original / Strong / Intense)
     UI_MENU_BOKEH, UI_MENU_BOKEH_DESC, UI_MENU_BOKEH_HORIZON, UI_MENU_BOKEH_VISTA, UI_MENU_BOKEH_PORTRAIT,
     UI_MENU_BOKEH_SKY, UI_MENU_BOKEH_SKY_DESC, UI_MENU_BOKEH_SKY_SHARP, UI_MENU_BOKEH_SKY_SOFT,

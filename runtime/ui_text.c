@@ -261,8 +261,11 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_MENU_AO] = "Ambient occlusion",
     [UI_MENU_AO_DESC] = "The soft shading where surfaces meet: in corners, under ledges, in grass and leaves. Original "
                         "is the game's (soft halos). Light is sharper, in creases only; Medium adds broad shade under "
-                        "bushes and foliage; Strong deepens it at full size, at some GPU cost. Applies at once.",
+                        "bushes and foliage; Strong deepens it at full size, at some GPU cost. "
+                        "Screen-space rays give sharper shadows where objects touch the ground. The shade is lighter "
+                        "than Medium and costs slightly more GPU time. Applies at once.",
     [UI_MENU_AO_ORIGINAL] = "Original", [UI_MENU_AO_LIGHT] = "Light", [UI_MENU_AO_MEDIUM] = "Medium", [UI_MENU_AO_STRONG] = "Strong",
+    [UI_MENU_AO_RAY] = "Screen-space rays",
     [UI_MENU_BLOOM] = "Bloom",
     [UI_MENU_BLOOM_DESC] = "The glow around bright light: the sun, lamps, glowing parts. Original is the game's; Soft halves "
                            "the glow, for a clearer picture (above all with HDR on); Strong makes it half again as big, "
@@ -907,8 +910,10 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MENU_AO] = "Затенение (AO)",
     [UI_MENU_AO_DESC] = "Тени там, где сходятся поверхности: в углах, в траве и листве. «Как в игре» — с "
                         "ореолами. «Слабое» — чётче, только в складках; «Среднее» — ещё и тень под кустами; «Сильное» — "
-                        "глубже, в полном разрешении, дороже для GPU. Применяется сразу.",
+                        "глубже, в полном разрешении, дороже для GPU. Экранные лучи дают чёткую тень у земли. "
+                        "Тени светлее, чем при среднем уровне, а нагрузка на GPU чуть выше. Применяется сразу.",
     [UI_MENU_AO_ORIGINAL] = "Как в игре", [UI_MENU_AO_LIGHT] = "Слабое", [UI_MENU_AO_MEDIUM] = "Среднее", [UI_MENU_AO_STRONG] = "Сильное",
+    [UI_MENU_AO_RAY] = "Экранные лучи",
     [UI_MENU_BLOOM] = "Свечение (bloom)",
     [UI_MENU_BLOOM_DESC] = "Ореол вокруг ярких источников: солнца, фонарей, светящихся деталей. «Как в игре» — свечение "
                            "игры; «Мягкое» вдвое слабее, чище (особенно с HDR); «Сильное» в полтора раза ярче, "
@@ -1402,11 +1407,12 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_RAIN_DROPLETS] = "镜头雨滴",
     [UI_MENU_RAIN_DROPLETS_DESC] = "下雨时游戏会在镜头前画圆形雨滴。它们跟随视角，落到远处平台上时会变成大块斑点。关闭可隐藏雨滴；下落的雨和身边地面的水花保留。立即生效。",
     [UI_MENU_AO] = "环境光遮蔽",
-    [UI_MENU_AO_DESC] = "表面相接处的柔和阴影：墙角、檐下、草丛和树叶间。原始为游戏自带（柔和光晕）。轻更锐利，只出现在缝隙；中在灌木和植被下加宽阴影；强在全尺寸下加深，会消耗一些 GPU。立即生效。",
+    [UI_MENU_AO_DESC] = "表面相接处的柔和阴影：墙角、檐下、草丛和树叶间。原始为游戏自带（柔和光晕）。轻更锐利，只出现在缝隙；中在灌木和植被下加宽阴影；强在全尺寸下加深，会消耗一些 GPU。屏幕空间射线使物体接触地面处的阴影更清晰，阴影比中档浅，GPU 开销略高。立即生效。",
     [UI_MENU_AO_ORIGINAL] = "原始",
     [UI_MENU_AO_LIGHT] = "轻",
     [UI_MENU_AO_MEDIUM] = "中",
     [UI_MENU_AO_STRONG] = "强",
+    [UI_MENU_AO_RAY] = "屏幕空间射线",
     [UI_MENU_BLOOM] = "泛光",
     [UI_MENU_BLOOM_DESC] = "亮光周围的光晕：太阳、灯光、发光部件。原始为游戏自带；柔和把光晕减半，画面更清晰（开启 HDR 时尤其明显）；强把光晕再放大一半，极强放大一倍，更梦幻；关闭则移除。立即生效。",
     [UI_MENU_BLOOM_ORIGINAL] = "原始",

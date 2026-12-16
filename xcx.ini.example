@@ -98,8 +98,8 @@
 # the Commercial District at 4x, about 66 instead of 90 fps). Changes take effect at once.
 # crowd_distance = 1
 # Ambient occlusion, the soft shading where surfaces meet: original (the game's, with soft halos), light (sharper, in
-# creases only), medium (also broad shade under bushes and foliage) or strong (deeper, at the full scene size, at some
-# GPU cost). Changes take effect at once.
+# creases only), medium (broad shade under foliage), strong (deeper, at full size) or ray (sharp contact shade,
+# lighter than medium at slightly higher GPU cost). Hidden surfaces cannot cast rays. Changes take effect at once.
 # ao = original
 # Bloom, the glow around bright light, by amount: off, soft (half the game's), original, strong (1.5 times) or
 # intense (twice). Changes take effect at once.

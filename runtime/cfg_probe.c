@@ -222,6 +222,9 @@ int probe_cfg(void) {
     CHECK(m && EQ(m->def, "") && EQ(m->values, "ja|en") && m->live, "meta: voice_lang is automatic (unset) by default, ja|en, live");
     m = cfg_meta("DAY_LENGTH");   // day_length.c: 24 real minutes is the game's own day
     CHECK(m && EQ(m->def, "24") && EQ(m->values, "0..1440") && m->live, "meta: day_length is 24 by default, 0..1440, live");
+    m = cfg_meta("AO");
+    CHECK(m && EQ(m->def, "original") && EQ(m->values, "original|light|medium|strong|ray") && m->live,
+          "ambient occlusion keeps the original default and offers live screen-space rays");
     m = cfg_meta("DAWN_DUSK");   // dawn_dusk.c: original is the game's own light
     CHECK(m && EQ(m->def, "original") && EQ(m->values, "original|smoothed|extended") && m->live,
           "meta: dawn_dusk is original by default, original|smoothed|extended, live");
