@@ -56,6 +56,7 @@ Each page covers one group of settings in the F1 menu: what each option does and
 | [Battle music](battle-music.md) | keeping the field music playing through ordinary fights |
 | [Surround sound](surround-sound.md) | stereo or 5.1 speakers |
 | [Cheats](cheats.md) | the Cheats tab, with the built-in cheats and any your mods add |
+| [Menu style](menu-style.md) | the F1 menu in the look of the game's own menus, or its earlier look |
 | [Simulated online settings](sim-online/settings.md) | every Online mode setting |
 
 ## Playing
