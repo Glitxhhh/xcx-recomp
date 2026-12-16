@@ -27,7 +27,6 @@ unsigned coop_start_players(void);      // players in the controller's own list,
 void coop_start_end(Cpu *c);            // the game's own close; the provider is closed first
 // 1 once the game holds nothing of the session any more and our references are gone; 0: ask again.
 int coop_start_ended(Cpu *c);
-void coop_start_forget(void);           // gives the session up: what the game still holds stays allocated
 
 // The entry hooks (recomp/coop_hooks.py): 1 when the call was answered here.
 int rt_coop_start_host(Cpu *c);

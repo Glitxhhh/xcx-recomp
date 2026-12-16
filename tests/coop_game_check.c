@@ -32,7 +32,8 @@ static int failures, checks;
 // ---- the platform: one thread, and a clock this file moves
 static uint64_t clock_ms = 1000;
 uint64_t plat_now_ns(void) { return clock_ms * 1000000u; }
-uint32_t plat_thread_id(void) { return 7; }
+static uint32_t thread_id = 7;
+uint32_t plat_thread_id(void) { return thread_id; }
 static int locked;
 void plat_mutex_lock(PlatMutex *m) {
     (void)m;
@@ -578,6 +579,9 @@ static void publishing(void) {
     uint64_t properties = GAME(NOTES), out = GAME(NOTES + 0x100);
     put8(properties, 1), put8(properties + 1, 1), put8(properties + 2, 0);
     cpu.x[0] = get64(get64(GAME(SESSION + 0x108)) + 0x278), cpu.x[2] = properties, cpu.x[8] = out;
+    thread_id = 8;
+    CHECK(!rt_coop_topic_publish(&cpu), "a publication on another thread was answered");
+    thread_id = 7;
     CHECK(rt_coop_topic_publish(&cpu), "the publication was not answered");
     memset(&cpu, 0, sizeof cpu);
     uint64_t operation = get64(out), operation_status = get64(get64(operation) + 8 * 4);
@@ -644,7 +648,7 @@ static void failing(void) {
     CHECK(gave_up && log_has("the game closed it") && log_has("has ended after") && blocks == before,
           "closed by the game: %s", logged);
 
-    // the game keeps something of it: given up after ten seconds, and the next room works
+    // the game keeps something of it for longer than ten seconds: the hooks go on, and a new room waits for it
     game_reset();
     game.hold_session = 1;
     room_with_two();
@@ -652,29 +656,57 @@ static void failing(void) {
     coop_game_room(0, 0);
     steps(50);
     CHECK(!log_has("has ended after"), "ended while the game holds it");
-    room_with_two();
     steps(60);
-    CHECK(log_has("they stay until the game ends"), "%s", logged);
-    game.hold_session = 0;
-    game.told[0] = 0;
+    CHECK(log_has("still holds the ended play session") && !log_has("has ended after") && !gave_up, "%s", logged);
+    cpu.x[0] = 0;
+    CHECK(rt_coop_start_over(&cpu), "a late end without a world was told to it");
+    cpu.x[0] = 1;
+    rt_coop_start_left(&cpu);
+    CHECK(cpu.x[0] == 4, "a story member was found by a late end");
+    cpu.x[0] = GAME(NOTES), cpu.x[8] = 0;
+    uint64_t topic = get64(get64(get64(GAME(SESSION + 0x108)) + 0x278) + 0x1f8);
+    put64(GAME(NOTES), get64(topic + 0x10));
+    CHECK(rt_coop_topic_allocator(&cpu), "the topic went before the session");
+    memset(&cpu, 0, sizeof cpu);
+    room_with_two();
+    steps(5);
+    CHECK(game.starts == 1 && gave_up && strstr(gave_up, "the last play session"), "a room beside it: %s", logged);
+    coop_game_room(0, 0);
+    Cpu late = {0};
+    control_release(&late, game.operation.control, 0);      // the game lets go after all
+    control_release(&late, get64(GAME(SESSION + 0x110)), 1);
+    control_release(&late, game.backend, 0);
+    put64(GAME(SESSION - 0x18), get64(GAME(SESSION - 0x18)) - 1);
+    steps(3);
+    CHECK(log_has("has ended after") && blocks == before, "the late end: %s", logged);
+    game_reset();
+    room_with_two();
     steps(30);
-    CHECK(game.starts == 2 && told_is("ready +2 "), "the next room: %d '%s'", game.starts, game.told);
+    CHECK(game.starts == 1 && told_is("ready +2 "), "the next room: %d '%s'", game.starts, game.told);
     coop_game_room(0, 0);
     steps(3);
-    CHECK(strstr(game.told, "closed"), "the next room's end: '%s'", game.told);
+    CHECK(strstr(game.told, "closed") && blocks == before, "the next room's end: '%s'", game.told);
 }
 
 static void too_much(void) {
     game_reset();
     coop_game_room(1, 1);
     member(2, 1);
+    member(3, 1);
     for (int i = 0; i < INBOX_MAX + 50; i++) packet(2, 1, 8);
-    CHECK(waiting == INBOX_MAX && dropped == 50, "%u waiting, %u dropped", waiting, dropped);
+    CHECK(waiting[2] == INBOX_MAX && dropped == 50, "%u waiting, %u dropped", waiting[2], dropped);
+    uint8_t value[3] = {1, 0, 0};
+    for (uint32_t i = 1; i <= 40; i++) value[1] = i == 40, says(3, TYPE_TOPIC, i, value, sizeof value);
+    const Message *last = (const Message *)((char *)inbox_end - offsetof(Message, next));
+    CHECK(waiting[3] == 1 && dropped == 50 && last->station == 3 && sequence_of(last) == 40,
+          "the repeats of a value: %u waiting", waiting[3]);
+    packet(3, 1, 8);
+    CHECK(waiting[3] == 2 && dropped == 50, "another station has its own place");
     uint8_t bad[3] = {0, TYPE_STATUS, 0};
     coop_game_message(&members[2], COOP_WIRE_STATE, bad, sizeof bad);       // shorter than its header
     coop_game_message(&members[2], COOP_WIRE_LINK, bad, sizeof bad);
     coop_game_room(0, 0);
-    CHECK(!waiting && !inbox, "messages of a room that ended");
+    CHECK(!waiting[2] && !waiting[3] && !inbox, "messages of a room that ended");
     step(16);
     CHECK(!atomic_load(&awake), "the update still has something to do");
 }

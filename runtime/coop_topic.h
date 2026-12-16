@@ -6,7 +6,8 @@
 // Here the topic's service is this file: the game subscribes and publishes as it always does, the three values go to
 // the other members by the adapter, and what comes from them reaches the game through the callbacks it subscribed with.
 //
-// Same thread as the provider, except the three hooks, which any thread may enter.
+// Same thread as the provider: the online controller's. The game subscribes in a start and publishes in the
+// controller's update, so the three hooks answer on that thread only. The game's other topics pass, on any thread.
 #ifndef COOP_TOPIC_H
 #define COOP_TOPIC_H
 
@@ -30,7 +31,7 @@ void coop_topic_done(Cpu *c, int published);
 int coop_topic_receive(Cpu *c, const CoopTopicValue *value);
 // Ends the subscription: 1 when the game has nothing of it queued any more, 0 to ask again at the next update.
 int coop_topic_close(Cpu *c);
-void coop_topic_free(Cpu *c);           // after the close, or when the session is given up
+void coop_topic_free(Cpu *c);           // after the close, or when the session did not come to be
 
 // The game's three functions on a topic (recomp/coop_hooks.py): 1 when the topic is this one and was answered.
 int rt_coop_topic_allocator(Cpu *c);

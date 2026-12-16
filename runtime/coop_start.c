@@ -90,6 +90,9 @@ static int field_set(uint64_t object, unsigned offset, CoopPair pair) {
 
 // What both full-start functions (main+0x3bb5f0 as host, main+0x3bbe90 joining) do once the library gave them its
 // backend and its operation: the same steps with the same functions.
+//
+// A step that fails leaves what the steps before it made: the parts in the session go with it, and the rest is lost,
+// with the weak count on the backend, only when there is no kernel memory, where the game is about to end.
 static int build(Cpu *c, uint64_t session) {
     uint64_t context = coop_u64(coop_u64(session, SESSION_MANAGER), 0x18);
     s.task = coop_u64(session, SESSION_TASK);
@@ -262,8 +265,4 @@ int coop_start_ended(Cpu *c) {
     coop_shared_release(c, &s.operation);
     atomic_store(&s.on, 0);
     return 1;
-}
-void coop_start_forget(void) {
-    s.session = s.operation = (CoopPair){0, 0};
-    atomic_store(&s.on, 0);
 }
