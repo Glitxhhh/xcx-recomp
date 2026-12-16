@@ -341,6 +341,9 @@
 # 0 selects 16 MiB with low memory on and 256 MiB with it off. A value from 1 to 1024 overrides either default.
 # Smaller blocks can save memory but may cause more hitches.
 # vma_block_mib = 0
+# Drop released textures above this percentage of the GPU memory budget (1 to 100). Restart required.
+# 0 disables periodic budget checks. Cache size limits and allocation failure recovery still apply.
+# tex_vram_pressure = 90
 # A new texture created over a live texture's memory starts with that content instead of empty.
 # tex_alias = 1
 # Host zstd decoder in place of the game's (0 = the game's), and a check that decodes every call both ways and logs
