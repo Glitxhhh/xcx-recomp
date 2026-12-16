@@ -19,6 +19,7 @@
 #include <string.h>
 
 #include "cfg.h"
+#include "low_memory.h"
 #include "appendage_glyph.h"
 #include "inline_glyph.h"
 #include "input_glyphs.h"
@@ -101,7 +102,7 @@ static SampSlot *sslots;
 static int nsslots;
 static nvn_hmap samplers = {.klen = sizeof(samp_par)};
 static int nreleased;
-static uint64_t released_bytes;
+static uint64_t released_bytes;   // only dedicated or suballocated images, never shared pool storage
 static uint64_t own_bytes(const Tex *e);
 static Tex *rel_head, *rel_tail;   // released entries in release order (sweep_released drops from the head)
 static uint64_t n_uploads, n_reuploads;
@@ -520,12 +521,14 @@ static void own_remove(Tex *e) {
     plat_mutex_unlock(&owned_lock);
 }
 
+// Taking back a released texture by its key must recover the same pixels. A mirror can
+// reload from storage only if it contains the latest render. An unmirrored image returns empty.
+static int tex_reloadable(const Tex *e) {
+    return e->pub.mirrored && !e->pub.gpu_owned && !e->gpu_dirty;
+}
+
 static void rel_append(Tex *e) {
-    // Count only images the cache can safely discard. GPU-only content can still be needed
-    // through a descriptor alias. Bound images return no memory when removed.
-    VkCtx *ctx = vk_ctx();
-    int reloadable = e->pub.mirrored && !e->pub.gpu_owned && !e->gpu_dirty;
-    e->cached_bytes = ctx && ctx->released_limit && reloadable ? own_bytes(e) : 0;
+    e->cached_bytes = cfg_low_memory() && tex_reloadable(e) ? own_bytes(e) : 0;
     released_bytes += e->cached_bytes;
     e->rel_next = NULL;
     e->rel_prev = rel_tail;
@@ -626,13 +629,13 @@ static void sweep_released(void) {
     while (nreleased > RELEASED_MAX && rel_head) destroy_tex(rel_head);
     // Before this release the cache fit. If admitting the newest image would
     // evict a long run of small images under the texture lock, skip it instead.
-    VkCtx *ctx = vk_ctx();
-    if (ctx && ctx->released_limit && released_bytes > ctx->released_limit) {
-        uint64_t excess = released_bytes - ctx->released_limit;
+    if (released_bytes > LOW_RELEASED_BYTES) {
+        uint64_t excess = released_bytes - LOW_RELEASED_BYTES;
         enum { MAX_VICTIMS = 4 };
         Tex *victims[MAX_VICTIMS];
         unsigned n = 0;
-        for (Tex *e = rel_head; e && e != rel_tail && n < MAX_VICTIMS && excess; e = e->rel_next) {
+        Tex *e = rel_head;
+        for (unsigned i = 0; i < MAX_VICTIMS && e && e != rel_tail && excess; i++, e = e->rel_next) {
             if (!e->cached_bytes) continue;
             victims[n++] = e;
             excess = e->cached_bytes >= excess ? 0 : excess - e->cached_bytes;
@@ -2380,8 +2383,8 @@ void vk_texture_shutdown(void) {
     samplers = (nvn_hmap){.klen = sizeof(samp_par)};
     free(tslots), free(sslots);
     tslots = NULL, sslots = NULL, ntslots = nsslots = 0, nreleased = 0;
-    released_bytes = 0;
     rel_head = rel_tail = NULL;
+    released_bytes = 0;
     if (sinfo) memset(sinfo, 0, sizeof *sinfo << 20);   // no slot is registered: tokens 0
     unlock();
 }

@@ -44,7 +44,6 @@ typedef struct VkCtx {
     int feedback;                           // VK_FEEDBACK_*
     uint32_t min_imported_host_alignment;   // VK_EXT_external_memory_host
     int device_index;                       // index in vkEnumeratePhysicalDevices
-    uint64_t released_limit;                // bytes of reloadable released images, zero for no byte limit
     uint64_t vram_limit;                    // XCX_VRAM_LIMIT: bytes VMA may allocate from heap vram_limit_heap, 0 none
     uint32_t vram_limit_heap;               //   (vk_device.c vram_limit)
 } VkCtx;

@@ -116,43 +116,6 @@ static int test_present(const GfxBackend *b, uint8_t *guest, int *w_out, int *h_
     t.pool = &pool, t.off = 0, t.mem = pool.mem, t.serial = 1;
     const VkTexImage *img = vk_texture_get(&t);
     CHECK(img && img->format == VK_FORMAT_R8G8B8A8_UNORM, "vk_texture_get of an RGBA8 texture");
-    // With --set tex_released_mib=1 a 2 MiB image must be evicted and uploaded again on reuse.
-    if (vk_ctx()->released_limit == (1ull << 20)) {
-        pool_t cache = {.magic = NVN_POOL_MAGIC, .flags = 0x22, .mem = guest + 0x800000, .size = 0x400000,
-                        .game_mem = guest + 0x800000};
-        CHECK(b->pool_init(&cache), "texture cache pool");
-        tex_t large = t;
-        large.pool = &cache, large.mem = cache.mem, large.d.width = 1024, large.d.height = 512;
-        nvn_tex_layout(&large.d, &large.L);
-        CHECK(large.L.size <= cache.size, "cache test layout");
-        uint64_t before, after;
-        vk_texture_stats(&before, NULL, NULL);
-        // An oversized release must leave the previously cached image reusable.
-        tex_t small = large;
-        small.off = 0x300000, small.mem = cache.mem + small.off;
-        small.d.width = small.d.height = 128;
-        nvn_tex_layout(&small.d, &small.L);
-        CHECK(small.off + small.L.size <= cache.size, "small cache test layout");
-        CHECK(vk_texture_get(&small), "small cache image");
-        vk_upload_flush(1);
-        vk_texture_release(&small);
-        before++;
-        for (int i = 0; i < 2; i++) {
-            const VkTexImage *image = vk_texture_get(&large);
-            CHECK(image && image->mirrored, "cache test image");
-            vk_upload_flush(1);
-            vk_texture_stats(&after, NULL, NULL);
-            CHECK(after == before + 1, "large image cached while live");
-            vk_texture_release(&large);
-            vk_texture_stats(&after, NULL, NULL);
-            CHECK(after == before, "oversized released image evicted");
-        }
-        CHECK(vk_texture_get(&small), "reuse the small image");
-        vk_texture_stats(&after, NULL, NULL);
-        CHECK(after == before, "small image survived oversized releases");
-        b->pool_fini(&cache);
-        printf("probe-vkexec: released cache eviction and reuse passed\n");
-    }
     vk_texture_gpu_written(&t);   // the clear below is its content, not the storage
     const float rgba[4] = {0.2f, 0.4f, 0.6f, 1.0f};
     VkClearColorValue cv;
