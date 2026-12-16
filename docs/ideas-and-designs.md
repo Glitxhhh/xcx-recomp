@@ -13,8 +13,10 @@ Big features here have two homes, each for different people:
 They link to each other, and both stay open while the feature is being built. Neither copies the other: the pitch lives
 in the discussion, the plan and its status live in the issue.
 
-The [co-op plan (#396)](https://github.com/jmars125/xcx-recomp/issues/396) shows a design issue at work: a status table
-kept current, and contributors settling the design in the comments.
+Simulated online shows the pair at work: [the idea](https://github.com/jmars125/xcx-recomp/discussions/603) and
+[the design (#248)](https://github.com/jmars125/xcx-recomp/issues/248). The
+[co-op plan (#396)](https://github.com/jmars125/xcx-recomp/issues/396) shows contributors settling a design in the
+comments.
 
 ## Where do I go?
 
