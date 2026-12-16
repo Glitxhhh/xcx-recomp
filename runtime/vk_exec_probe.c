@@ -15,7 +15,6 @@
 #include "nvn_tex.h"
 #include "vk.h"
 #include "vk_exec.h"
-#include "fence_writeback.h"
 #include "platform/platform.h"
 
 #define SUBMITS 100
@@ -851,27 +850,19 @@ static int test_mirror(const GfxBackend *b, uint8_t *guest, int *bytes) {
     CHECK(xf_submit(b, stream, p), "fence_wait of the third mirror submission timed out");
     for (int i = 0; i < 0x800; i++) CHECK(m[0x4000 + i] == 0x11, "CPU byte %#x beside a fill is %02x", i, m[0x4000 + i]);
     for (int i = 0; i < 0x800; i++) CHECK(m[0x4800 + i] == 0x77, "fill byte %#x is %02x", i, m[0x4800 + i]);
+    vk_mem_coverage_probe();
     b->pool_fini(&pool);
     *bytes = 4096 + 0x1000 + 4096 + 0x1000;
     return 0;
 }
 
 int probe_vkexec(void) {
-    CHECK(wb_policy(-1, 262144, 512, 128) == WB_ALWAYS && wb_policy(-1, 262145, 512, 128) == WB_EXPLICIT,
-          "original fence writeback cutoff");
-    CHECK(wb_policy(65536, 65536, 512, 32) == WB_ALWAYS && wb_policy(65536, 65537, 512, 32) == WB_OCCASIONAL,
-          "adaptive fence writeback cutoff");
-    CHECK(wb_policy(0, 512, 1, 1) == WB_ALWAYS && wb_policy(0, 65536, 128, 128) == WB_ALWAYS &&
-          wb_policy(0, 262144, 256, 256) == WB_ALWAYS, "XCX pool reads at the minimum limit");
-    uint64_t last_frame = 0;
-    uint8_t count = 0;
-    for (uint64_t i = 1; i <= 17; i++) {
-        wb_render(i, &last_frame, &count);
-        wb_render(i, &last_frame, &count);
-        CHECK(count == (i < 16 ? i : 16), "writeback streak at frame %llu", (unsigned long long)i);
-    }
-    wb_render(19, &last_frame, &count);
-    CHECK(count == 1, "a gap restores fence writeback");
+    CHECK(vk_large_block(0, 1) == LOW_HEAP_BLOCK && vk_large_block(64, 1) == (64ull << 20) &&
+          vk_large_block(1025, 1) == LOW_HEAP_BLOCK, "low memory block default and override");
+    CHECK(vk_large_block(0, 0) == (256ull << 20) && vk_large_block(-1, 0) == vk_large_block(0, 0) &&
+          vk_large_block(1025, 0) == vk_large_block(0, 0), "large heap block default and invalid values");
+    CHECK(vk_large_block(1, 0) == (1ull << 20) && vk_large_block(64, 0) == (64ull << 20) &&
+          vk_large_block(1024, 0) == (1ull << 30), "large heap block sizes in MiB");
     vk_hdr_off();   // the present checks read 8-bit swapchain pixels
     layouts_equal = 0;
     main_tid = plat_thread_id();

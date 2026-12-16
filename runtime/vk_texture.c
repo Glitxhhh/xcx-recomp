@@ -993,7 +993,8 @@ static Tex *entry_of(const tex_t *t) {
         tex_gen_bump(k.addr);
     }
     if (e->released) {
-        e->wb_frame = e->wb_count = 0;
+        e->wb_frame = 0;
+        __atomic_store_n(&e->wb_count, 0, __ATOMIC_RELAXED);
         e->released = 0, nreleased--, rel_unlink(e), tex_gen_bump(k.addr);
     }
     e->t = *t;
@@ -1021,10 +1022,11 @@ const VkTexImage *vk_texture_get(const tex_t *t) {
     return e ? &e->pub : NULL;
 }
 
-// The submit thread checks immutable wb_mode even for continuous targets. After a gap the next
-// render may need a copy again. Only the replay thread updates the count, under the texture lock.
+// The submit thread reads the immutable policy and the replay thread's latest streak.
+// Only the streak is shared across updates. It does not publish the image contents.
 static int fence_copy(const Tex *e) {
-    return e->wb_mode == WB_ALWAYS || (e->wb_mode == WB_OCCASIONAL && e->wb_count < WB_CONTINUOUS);
+    return e->wb_mode == WB_ALWAYS || (e->wb_mode == WB_OCCASIONAL &&
+           __atomic_load_n(&e->wb_count, __ATOMIC_RELAXED) < WB_CONTINUOUS);
 }
 
 static int small_pending;
@@ -1101,8 +1103,10 @@ void vk_texture_gpu_written(const tex_t *t) {
             if (e->wb_mode == WB_OCCASIONAL) {
                 uint64_t frame = __atomic_load_n(&gfx_counters.frames, __ATOMIC_RELAXED) + 1;
                 int before = fence_copy(e);
-                wb_render(frame, &e->wb_frame, &e->wb_count);
-                if ((rt_trace & RT_TRACE_GFX) && (before != fence_copy(e) || e->wb_count == 1))
+                uint8_t count = __atomic_load_n(&e->wb_count, __ATOMIC_RELAXED);
+                wb_render(frame, &e->wb_frame, &count);
+                __atomic_store_n(&e->wb_count, count, __ATOMIC_RELAXED);
+                if ((rt_trace & RT_TRACE_GFX) && (before != fence_copy(e) || count == 1))
                     rt_log("vk: fence readback %s %ux%u fmt %#x, %llu bytes, frame %llu",
                            fence_copy(e) ? "eligible" : "deferred", e->t.d.width, e->t.d.height, e->t.d.format,
                            (unsigned long long)e->t.L.size, (unsigned long long)frame);
