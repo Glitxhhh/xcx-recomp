@@ -102,7 +102,7 @@ class GroundBuilderTest(unittest.TestCase):
         draw, tiles = map_pieces.read_ground('ground.xgm', blob)
         self.assertEqual((draw, len(tiles)), (8000.0, st['tiles']))
         out = []
-        for at, nv, va, ni, ia in tiles:
+        for at, nv, va, ni, ia, _ in tiles:
             v = np.frombuffer(blob, np.dtype([('p', '<f4', 3), ('uv', '<f4', 2), ('n', 'i1', 4), ('t', 'i1', 4)]), nv, va)
             p = v['p'].astype(np.float64) + at + spot
             for q, axis in ((0, 0), (1, 2)):           # a texture unit every 50 m of game x and z, whole repeats aside
