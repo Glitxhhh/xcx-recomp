@@ -129,6 +129,7 @@ LEFT_OUT = [
      'file_patch_test.py', BOTH,
      'run by Data table merge tests'),
     ('tests/mod_whole_test.py', BOTH, 'run by Data table merge tests'),
+    ('tests/far_zone_test.py', BOTH, 'run by Data table merge tests'),
     ('tests/mods_archive_test.py, mods_library_test.py, mods_manager_test.py', BOTH, 'run by Mod manager tests'),
     ('tests/day_length_test.py, battle_results_test.py, battle_spoils_test.py, battle_music_test.py, '
      'region_book_test.py, collect_regions_test.py, grass_empty_test.py, menu_text_test.py, ini_sections_test.py',
@@ -144,6 +145,9 @@ LEFT_OUT = [
     ('tests/map_place_test.py', BOTH, 'run by Map pieces tests'),
     ('tests/map_place_coli_test.py', BOTH, 'run by Map pieces tests'),
     ('tests/havok_writer_test.py', BOTH, 'run by Map pieces tests'),
+    ('tests/thread_stack_test.py, creator_layout_test.py, crash_watch_test.py', BOTH, 'run by Data table merge tests'),
+    ('tests/state_log_test.py', BOTH, 'run by Content guard'),
+    ('tests/ap_stub_test.py', BOTH, 'run by Mod manager tests'),
     ('tests/appendage_glyph_test.py', WINDOWS, 'its fixtures are POSIX only'),
     # Fail on the runners with master as it is; each goes back in with its fix.
     ('tests/excl_mt.py', BOTH, "fails on master: its ABA cases expect stx to fail after another thread wrote X->Y->X; "

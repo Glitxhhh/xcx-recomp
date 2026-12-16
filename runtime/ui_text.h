@@ -18,6 +18,8 @@ typedef enum {
     UI_MENU_TAB_DISPLAY, UI_MENU_TAB_GRAPHICS, UI_MENU_TAB_GAME, UI_MENU_TAB_SOUND, UI_MENU_TAB_CONTROLS,
     UI_MENU_TAB_ADVANCED,
     UI_MENU_CONTINUE, UI_MENU_QUIT,
+    UI_MENU_STYLE, UI_MENU_STYLE_DESC, UI_MENU_STYLE_GAME, UI_MENU_STYLE_CLASSIC,   // Menu style (Game tab)
+    UI_MENU_HINT_CHANGE, UI_MENU_HINT_BACK, UI_MENU_HINT_TABS,   // the F1 menu's button hints, after the game's
     UI_QUIT_CONFIRM, UI_QUIT_YES, UI_QUIT_NO,   // the Quit Game prompt (L+R+ZL+ZR held)
     UI_MENU_ON, UI_MENU_OFF, UI_MENU_AUTO, UI_MENU_DEFAULT_MARK,      // "default" beside the default value
     UI_MENU_AFTER_RESTART,    // note on a setting that is read at start

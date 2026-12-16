@@ -39,6 +39,8 @@ starts building an idea, the work is tracked in an issue or pull request linked 
 - One topic per pull request: it does one thing you can say in a sentence, and it can be tried or tested without the
   pieces that come after it (a test is enough for a piece with nothing to see).
 - A new feature is optional: for players who don't turn it on, the game stays as it was.
+- A fix and a new setting go in separate pull requests, so the fix can be copied into a patch of the last release
+  while the setting waits for the next minor ([docs/releasing.md](docs/releasing.md)).
 - Split larger work. For a large feature, first agree on the pieces and their order in an issue or a Discussion. Open
   the first piece before you build the later ones; draft pull requests are welcome.
 - Describe the problem, then what changed.
