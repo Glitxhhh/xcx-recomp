@@ -55,6 +55,7 @@ __attribute__((weak)) void romfs_mods_check_files(void) { test_file_checks++; }
 __attribute__((weak)) int map_overlay_state(void) { return 0; }
 __attribute__((weak)) int map_overlay_line(int, char *, size_t, int *) { return 0; }
 __attribute__((weak)) int map_overlay_changed(void) { return 0; }
+__attribute__((weak)) int mod_status_line(const char *, char *out, size_t cap) { if (cap) out[0] = 0; return 0; }   // no status lines here
 static int test_ahead, premerges;   // romfs_mods_premerge_state; calls of romfs_mods_premerge
 static const char *test_next[4];
 static int test_nnext;
