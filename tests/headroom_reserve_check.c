@@ -16,5 +16,19 @@ int main(void) {
     int actions[] = {HR_GROW, HR_KEEP, HR_DROP, HR_KEEP, HR_GROW};
     for (unsigned i = 0; i < sizeof samples / sizeof *samples; i++)
         assert(headroom_action(samples[i], reserve, block) == actions[i]);
+    // A device-only allocation may proceed despite low physical memory, but it still
+    // reduces commit for the next type. A shared allocation consumes both.
+    HeadroomBudget b = {reserve - 1, reserve + block};
+    assert(headroom_action(headroom_left(b, 0), reserve, block) == HR_DROP);
+    assert(headroom_action(headroom_left(b, 1), reserve, block) == HR_GROW);
+    headroom_charge(&b, 1, block);
+    assert(b.physical == reserve - 1 && b.commit == reserve);
+    assert(headroom_action(headroom_left(b, 1), reserve, block) == HR_KEEP);
+    b = (HeadroomBudget){reserve + block, reserve + 2 * block};
+    headroom_charge(&b, 0, block);
+    assert(b.physical == reserve && b.commit == reserve + block);
+    assert(headroom_left(b, 0) == reserve && headroom_left(b, 1) == reserve + block);
+    b = (HeadroomBudget){UINT64_MAX, 0};
+    assert(headroom_left(b, 0) == 0 && headroom_left(b, 1) == 0);
     return 0;
 }

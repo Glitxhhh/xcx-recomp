@@ -1920,8 +1920,9 @@ static uint64_t system_memory(uint64_t *total) {
     return avail;
 }
 
-uint64_t plat_memory_available(void) {
-    return system_memory(NULL) << 10;
+uint64_t plat_memory_available(uint64_t *commit) {
+    *commit = system_memory(NULL) << 10;
+    return *commit;
 }
 
 void plat_mem_info(float *used_mb, float *total_mb, float *proc_mb) {

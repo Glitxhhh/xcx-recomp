@@ -357,7 +357,8 @@
 # tex_vram_pressure = 90
 
 # System memory to leave available when preparing spare Vulkan blocks, in MiB (1 to 1048576).
-# Windows also checks available commit. Below the reserve the worker releases spare allocations.
+# On Windows, device-only blocks on discrete GPUs check commit. Other blocks also check free RAM.
+# A failed system reading or a balance below the reserve releases spare allocations.
 # This can cause more hitches. It has no effect with vram_headroom off and does not cap game memory.
 # 0 disables the system check. Restart required.
 # mem_reserve_mib = 0

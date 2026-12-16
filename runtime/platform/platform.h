@@ -499,8 +499,9 @@ void plat_cpu_load(PlatLoad *l, float *total_pct, float *proc_pct, float *temp_c
 // the desktop compositor's included), the same for this process's use alone (-1 where the system gives no share per
 // process), and the adapter's dedicated memory in use in MB. Any GPU vendor.
 void plat_gpu_load(PlatLoad *l, float *load_pct, float *game_pct, float *vram_used_mb);
-// Bytes available for optional allocations, zero on failure. Windows also limits this by available commit.
-uint64_t plat_memory_available(void);
+// Physical bytes available for optional allocations and remaining commit. Linux uses MemAvailable
+// for both. A failed reading gives zero for both so the worker releases its spares.
+uint64_t plat_memory_available(uint64_t *commit);
 // Physical memory in MB: in use and installed on the machine, and this process's working set.
 void plat_mem_info(float *used_mb, float *total_mb, float *proc_mb);
 // This process's memory in bytes: resident (the working set) and private (Windows: committed private bytes; Linux: the
