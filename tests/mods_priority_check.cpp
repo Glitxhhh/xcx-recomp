@@ -35,6 +35,10 @@ __attribute__((weak)) void modlib_set_enabled(const char *id, int on) {
     if (!on) snprintf(lib_off, sizeof lib_off, "%s", id);
 }
 __attribute__((weak)) void mod_ui_snapshot(ModSnapshot *out) { memset(out, 0, sizeof *out); }
+// settings pages (runtime/mod_data_pages.c, runtime/mod_page.c): none in this test
+__attribute__((weak)) int mod_data_page(const char *, ModView *) { return 0; }
+__attribute__((weak)) int mod_data_page_set(const char *, const char *, int, int) { return 0; }
+__attribute__((weak)) int mod_ui_text(const char *, const char *, const char *, char *, size_t) { return 0; }
 __attribute__((weak)) void mod_ui_interaction(int) {}
 __attribute__((weak)) int rt_mods_ui_submit(const ModAction *) { return 0; }
 __attribute__((weak)) int rt_mods_ui_intent(const struct ModIntent *) { return 0; }

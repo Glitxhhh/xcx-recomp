@@ -49,6 +49,7 @@
 // XCX_MOD_STATE=0 turns it all off (mod ids then reach the game's storage, as without this file).
 #include "mod_state.h"
 #include "mod_ids.h"
+#include "mod_settings.h"
 #include "cfg.h"
 #include "dispatch.h"
 #include "fs.h"
@@ -507,6 +508,28 @@ static int read_option_value(J *j, ModFeatureOption *o) {
     return j->bad ? -1 : 1;
 }
 
+// A settings page's field or option id: the rule of runtime/mod_page.c id_ok, which allows 64 bytes.
+static int page_id_ok(const char *s, int n) {
+    if (n <= 0 || n > 64 || s[0] < 'a' || s[0] > 'z') return 0;
+    for (int i = 0; i < n; i++)
+        if (!((s[i] >= 'a' && s[i] <= 'z') || (s[i] >= '0' && s[i] <= '9') || (s[i] && strchr("._-", s[i])))) return 0;
+    return 1;
+}
+// An option value "@setting:<field>" or "@setting:<field>=<option>": a field of the mod's own settings page, looked up
+// when the feature asks (mod_state_option). 1 read, -1 any other string (j->p is then past it).
+static int read_option_setting(J *j, ModFeatureOption *o, const char *folder) {
+    const char *s;
+    int n;
+    if (!jstr(j, &s, &n) || n <= 9 || memcmp(s, "@setting:", 9)) return -1;
+    s += 9, n -= 9;
+    int eq = 0;
+    while (eq < n && s[eq] != '=') eq++;
+    if (!page_id_ok(s, eq) || (eq < n && !page_id_ok(s + eq + 1, n - eq - 1)) || !jcopy(o->setting, sizeof o->setting, s, n) ||
+        !jcopy(o->page, sizeof o->page, folder, (int)strlen(folder))) return -1;
+    o->n = 1;
+    return 1;
+}
+
 // "options": {"<feature>": {"<key>": <value>, ...}, ...}: what the mod tunes in the features it names (read_manifest
 // keeps those of features it names). The feature checks the values itself; here only their shape. Options are only
 // tuning: one this build can't read is left out with a log line, and the rest of the file is read as usual. Only JSON
@@ -538,14 +561,16 @@ static void read_options(J *j, ModManifest *m, const char *folder) {
             snprintf(o.feature, sizeof o.feature, "%s", feature);
             int key_ok = plain(s, n) && jcopy(o.key, sizeof o.key, s, n);
             J at = *j;
-            int r = key_ok ? read_option_value(j, &o) : -1;
+            jws(j);
+            int r = !key_ok ? -1 : j->p < j->end && *j->p == '"' ? read_option_setting(j, &o, folder)
+                                                                  : read_option_value(j, &o);
             if (r < 0) {
                 *j = at;
                 jskip(j);
                 if (!j->bad)
                     say(m, "mods: %s/mod.json: option %s.%.*s left out: %s", folder, feature,
                         plain(s, n) ? (n < 32 ? n : 32) : 0, s,
-                        key_ok ? "not a number, a list of numbers or null" : "a key of at most 31 bytes without "
+                        key_ok ? "not a number, a list of numbers, null or \"@setting:<field>[=<option>]\"" : "a key of at most 31 bytes without "
                         "quotes, backslashes or control characters");
                 continue;
             }
@@ -2395,9 +2420,50 @@ int mod_state_feature(const char *feature, char *owner, size_t cap) {
     return m != NULL;
 }
 
+// An option naming a setting ("@setting:<field>[=<option>]"): its value now. A field alone gives a bool's 0 or 1, an
+// integer's value or an enum's option index; "=<option>" gives 1 when the field holds that option (true or false for a
+// bool), else 0. -1 (the feature's default) when the page or field is missing or doesn't fit, logged once.
+static ModSettingValue setting_value;   // runtime/mod_data_pages.c's mod_data_page_value, once installed
+void mod_state_setting_source(ModSettingValue value) { setting_value = value; }
+static int setting_option(const ModFeatureOption *o, double *v, int cap) {
+    char field[65], want[65] = "", opt[65];
+    const char *eq = strchr(o->setting, '=');
+    snprintf(field, sizeof field, "%.*s", eq ? (int)(eq - o->setting) : 64, o->setting);
+    if (eq) snprintf(want, sizeof want, "%s", eq + 1);
+    int type, value;
+    const char *why = NULL;
+    double got = 0;
+    if (!setting_value || !setting_value(o->page, field, &type, &value, opt, sizeof opt))
+        why = "its settings page has no such field";
+    else if (!eq) got = value;
+    else if (type == MOD_ENUM) got = !strcmp(opt, want);
+    else if (type == MOD_BOOL && (!strcmp(want, "true") || !strcmp(want, "false"))) got = value == !strcmp(want, "true");
+    else why = type == MOD_BOOL ? "a bool field takes =true or =false" : "an integer field takes no =<option>";
+    if (why) {
+        static char said[16][200];
+        static int nsaid;
+        char line[200];
+        snprintf(line, sizeof line, "%s/%s.%s", o->page, o->feature, o->key);
+        int seen = 0, last = 0;   // last: the 16th; none after it are logged
+        plat_mutex_lock(&lock);
+        for (int i = 0; i < nsaid && !seen; i++) seen = !strcmp(said[i], line);
+        if (!seen && nsaid < 16) snprintf(said[nsaid++], sizeof said[0], "%s", line), last = nsaid == 16;
+        else seen = 1;
+        plat_mutex_unlock(&lock);
+        if (!seen) rt_log("mods: %s/mod.json: option %s.%s (\"@setting:%s\") left out: %s", o->page, o->feature, o->key,
+                          o->setting, why);
+        if (last) rt_log("mods: options left out after this one are not logged");
+        return -1;
+    }
+    if (cap > 0) v[0] = got;
+    return 1;
+}
+
 int mod_state_option(const char *feature, const char *key, double *v, int cap) {
     if (!enabled() || !feature || !key) return -1;
     int got = -1;
+    ModFeatureOption setting;
+    setting.setting[0] = 0;
     plat_mutex_lock(&lock);
     init_once();
     const Mod *m = feature_mod(feature);   // the mod that owns the feature: its options, or none
@@ -2405,9 +2471,12 @@ int mod_state_option(const char *feature, const char *key, double *v, int cap) {
         const ModFeatureOption *o = &m->options[k];
         if (strcmp(o->feature, feature) || strcmp(o->key, key)) continue;
         got = o->n;
-        for (int x = 0; x < o->n && x < cap; x++) v[x] = o->v[x];
+        if (o->setting[0]) setting = *o;
+        else for (int x = 0; x < o->n && x < cap; x++) v[x] = o->v[x];
     }
     plat_mutex_unlock(&lock);
+    // looked up outside the state's lock: the page may read its mod.json the first time
+    if (setting.setting[0]) got = setting_option(&setting, v, cap);
     return got;
 }
 

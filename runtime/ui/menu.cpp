@@ -41,6 +41,7 @@ extern "C" {
 #include "mods.h"
 #include "mod_settings.h"
 #include "mod_menu.h"
+#include "mod_data_pages.h"
 #include "input.h"
 #include "input_map.h"
 #include "input_wsys.h"
@@ -2390,7 +2391,7 @@ static void layout_menu(uint32_t w, uint32_t h, float scale) {
         ImGui::EndTabBar();
     }
 
-    if(g_tab!=TAB_MODS)mod_ui_interaction(0);
+    if(g_tab!=TAB_MODS){mod_ui_interaction(0);mod_data_pages_flush();}
     // bottom row: the save status on the left, the two buttons on the right
     ImGui::Spacing();
     float y = ImGui::GetCursorPosY();
@@ -3767,7 +3768,7 @@ extern "C" int menu_overlay_frame(uint64_t frame, const MenuTarget *t, const cha
     if (!prep_active(&prep_pct)) prep_pct = -1;
     registered_route(open,text);
 
-    if(!open || text || g_failed_flag())mod_ui_interaction(0);
+    if(!open || text || g_failed_flag()){mod_ui_interaction(0);mod_data_pages_flush();}
     if (!open && !text) {
         if (g_save_pending) g_save_pending = opt_save_tick(1);   // closed: the last change goes to xcx.ini now
         if (g_test.at && !g_test.opened && frame >= g_test.at) {

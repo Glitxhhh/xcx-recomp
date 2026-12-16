@@ -561,6 +561,7 @@ void rt_boot(void) {
     achievements_start();
     mod_capability_set("row-keys", 1);   // the keys of added rows made of names (docs/mod-ids.md, "Row keys")
     mod_capability_set("flag-answers", 1);   // flags the runtime answers, and options (docs/mod-flag-answers.md)
+    mod_capability_set("settings-pages", 1);   // settings pages in mod.json, "@setting:" options (docs/mod-settings.md)
     // the capabilities registered so far (mod_capability_set), for XCX Setup's Mods window (mods/capabilities.txt)
     mod_capabilities_publish();
     dev_state_start();

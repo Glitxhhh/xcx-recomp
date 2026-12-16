@@ -53,6 +53,8 @@ class ModState(unittest.TestCase):
             stub = [f'-I{sdl}', str(sdl / 'sdl_stub.c')]
         subprocess.run([clang(), '-O1', '-Wall', '-Wextra', '-Werror=implicit-function-declaration', f'-I{rt}',
                         f'-I{rt / "platform"}', *stub, str(ROOT / 'tests/mod_state_check.c'), str(rt / 'collect_box.c'),
+                        # "@setting:" options read the mod's settings page (runtime/mod_data_pages.c)
+                        str(rt / 'mod_data_pages.c'), str(rt / 'mod_page.c'), str(rt / 'mod_settings.c'),
                         str(rt / f'platform/{plat}.c'), str(rt / 'platform/common.c'), *libs, '-o', str(cls.exe)],
                        check=True)
 
@@ -1475,7 +1477,7 @@ class RuntimeValues(ModState):
     def test_options_this_build_cant_read_are_left_out(self):
         # the rest of the file counts: the feature, the other options, its flags
         cases = [{'example.extra-rules': {'pace': bad, 'seed': 7}} for bad in
-                 ('fast', '@setting:pace', {'a': 1}, [1, 'x'], [[1]], True, float('nan'), float('inf'),
+                 ('fast', '@setting:Pace', '@setting:', '@setting:pace=', {'a': 1}, [1, 'x'], [[1]], True, float('nan'), float('inf'),
                   'LIT:1e400', 'LIT:-1e400', 'LIT:' + '1' * 80)]
         cases += [{'example.extra-rules': 3, 'Bad Id': {'pace': 1}}, {'example.extra-rules': {'k' * 32: 1, 'seed': 7}},
                   None, [], 5]
@@ -1493,6 +1495,43 @@ class RuntimeValues(ModState):
                              options)
             self.assertIn('left out', '\n'.join(out), options)
             self.assertEqual(self.state()['mods']['extras']['flags'], {'gate': 1}, options)
+
+    def test_options_from_the_mods_settings_page(self):
+        settings = Path(self.tmp.name) / 'mod-settings'
+        page = {'version': 2, 'id': 'options', 'title': 'Extras', 'fields': [
+            {'id': 'pace', 'type': 'enum', 'default': 'calm', 'label': 'Pace',
+             'options': [{'id': 'calm', 'label': 'Calm'}, {'id': 'brisk', 'label': 'Brisk'}, {'id': 'wild', 'label': 'Wild'}]},
+            {'id': 'caps', 'type': 'bool', 'default': True, 'label': 'Caps', 'applies': 'next-start'},
+            {'id': 'level', 'type': 'integer', 'min': 0, 'max': 99, 'default': 40, 'label': 'Level'},
+            {'id': 'l' * 63 + '2', 'type': 'integer', 'min': 0, 'max': 9, 'default': 5, 'label': 'Long id'}]}
+        opts = {'pace': '@setting:pace', 'brisk': '@setting:pace=brisk', 'caps': '@setting:caps',
+                'nocaps': '@setting:caps=false', 'level': '@setting:level', 'gone': '@setting:gone',
+                'bad': '@setting:level=x', 'badbool': '@setting:caps=yes', 'plain': 7,
+                'long': '@setting:' + 'l' * 63 + '2'}   # a field id at its longest (64 bytes), ending in a digit
+        self.mod('extras', {'id': 'extras', 'version': '1', 'features': ['example.extra-rules'],
+                            'options': {'example.extra-rules': opts}, 'settings': page})
+        keys = list(opts)
+        script = [f'option example.extra-rules {k}' for k in keys]
+        env = {'XCX_TEST_MOD_SETTINGS': str(settings)}
+        out = self.run_script(*script, env=env)
+        self.assertEqual(self.answers(out, 'option'), [['1', '0'], ['1', '0'], ['1', '1'], ['1', '0'], ['1', '40'],
+                                                       ['-1'], ['-1'], ['-1'], ['1', '7'], ['1', '5']])
+        text = '\n'.join(out)
+        self.assertIn('option example.extra-rules.gone ("@setting:gone") left out: its settings page has no such field',
+                      text)
+        self.assertIn('an integer field takes no =<option>', text)
+        self.assertIn('a bool field takes =true or =false', text)
+        self.assertEqual(text.count('example.extra-rules.gone'), 1)   # said once
+        # the values the Mods tab saved (mod-settings/<folder>.ini) are read at the next start
+        settings.mkdir(exist_ok=True)
+        (settings / 'extras.ini').write_text('version=1\npace=e:wild\ncaps=b:0\nlevel=i:7\n')
+        out = self.run_script(*script[:5], env=env)
+        self.assertEqual(self.answers(out, 'option'), [['1', '2'], ['1', '0'], ['1', '0'], ['1', '1'], ['1', '7']])
+        # a mod renamed by its mod.json ("id") still reads its folder's page
+        self.mod('extras', {'id': 'renamed', 'version': '1', 'features': ['example.extra-rules'],
+                            'options': {'example.extra-rules': opts}, 'settings': page})
+        out = self.run_script('option example.extra-rules level', env=env)
+        self.assertEqual(self.answers(out, 'option'), [['1', '7']])
 
     def test_an_option_of_16_numbers_and_a_key_given_twice(self):
         self.mod('extras', '{"id": "extras", "version": "1", "features": ["example.extra-rules"], "options": '

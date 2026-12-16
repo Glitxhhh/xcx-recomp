@@ -344,6 +344,12 @@ int main(int argc, char **argv) {
     snprintf(committed, sizeof committed, "%s", argv[1]);
     snprintf(working, sizeof working, "%s", argv[2]);
     map_guest();
+    if (getenv("XCX_TEST_MOD_SETTINGS")) {   // "@setting:" options: the mods' settings files (runtime/mod_settings.c)
+        extern void mod_settings_directory(const char *dir);
+        extern void mod_data_pages_install(void);
+        mod_settings_directory(getenv("XCX_TEST_MOD_SETTINGS"));
+        mod_data_pages_install();
+    }
     mod_state_set_save_dir(working);   // the game reads its save from the working copy
     char line[512];
     while (fgets(line, sizeof line, stdin)) {

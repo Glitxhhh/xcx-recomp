@@ -70,10 +70,14 @@ typedef struct {
 
 // One option a mod gives a feature it names ("options": {"<feature>": {"<key>": 0.85 | [..] | null}}): n numbers in
 // v (a single number is one; null is none, n = 0).
+// A value "@setting:<field>" or "@setting:<field>=<option>" names a field of the mod's own settings page instead
+// (runtime/mod_data_pages.h): setting holds "<field>" or "<field>=<option>", page the mod's folder, and the value is
+// looked up when the feature asks (mod_state_option).
 typedef struct {
     char feature[64], key[32];
     int n;
     double v[MOD_OPTION_VALUES];
+    char setting[132], page[65];
 } ModFeatureOption;
 #define MOD_MANIFEST_REGIONS 16   // regions a mod.json may name
 

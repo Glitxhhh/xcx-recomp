@@ -23,6 +23,40 @@ __attribute__((weak)) void modlib_remove(const char *) {}
 static char switched[65];   // the last modlib_set_enabled, as "<id> <on>"
 __attribute__((weak)) void modlib_set_enabled(const char *id, int on) { snprintf(switched, sizeof switched, "%s %d", id, on); }
 __attribute__((weak)) void mod_ui_snapshot(ModSnapshot *out) { memset(out, 0, sizeof *out); }
+// runtime/mod_data_pages.c: mod "paged" has a settings page of three rows (the second shown only on the list's
+// second option); runtime/mod_page.c's texts: none
+static char page_set[96];   // the last mod_data_page_set, as "<mod> <field> <value> <done>"
+static int page_sets, page_saves;   // how many calls, and how many of them finished a change (done)
+static int paged_level = 4;  // the "level" row's value, as mod_data_page_set left it
+static ModView paged_view() {
+    ModView v;
+    memset(&v, 0, sizeof v);
+    snprintf(v.id, sizeof v.id, "paged");
+    snprintf(v.title, sizeof v.title, "Paged options");
+    v.page_version = 2, v.field_count = 3, v.status = MOD_LOADED;
+    ModField *f = v.fields;
+    snprintf(f[0].id, sizeof f[0].id, "mode"), snprintf(f[0].label, sizeof f[0].label, "Mode");
+    f[0].type = MOD_ENUM, f[0].option_count = 2, f[0].maximum = 1;
+    snprintf(f[0].options[0].id, 65, "calm"), snprintf(f[0].options[0].label, 97, "Calm");
+    snprintf(f[0].options[1].id, 65, "loud"), snprintf(f[0].options[1].label, 97, "Loud");
+    snprintf(f[1].id, sizeof f[1].id, "extra"), snprintf(f[1].label, sizeof f[1].label, "Extra");
+    f[1].type = MOD_BOOL, f[1].maximum = 1, f[1].shown_field = 1, f[1].shown_value = 1;
+    snprintf(f[2].id, sizeof f[2].id, "level"), snprintf(f[2].label, sizeof f[2].label, "Level");
+    f[2].type = MOD_INTEGER, f[2].maximum = 9, f[2].value = paged_level, f[2].next_start = 1;
+    return v;
+}
+int mod_data_page(const char *id, ModView *out) {
+    if (strcmp(id, "paged")) return 0;
+    *out = paged_view();
+    return 1;
+}
+int mod_data_page_set(const char *id, const char *field, int value, int done) {
+    snprintf(page_set, sizeof page_set, "%s %s %d %d", id, field, value, done);
+    page_sets++, page_saves += done != 0;
+    if (!strcmp(field, "level")) paged_level = value;
+    return 1;
+}
+int mod_ui_text(const char *, const char *, const char *, char *, size_t) { return 0; }
 __attribute__((weak)) void mod_ui_interaction(int) {}
 __attribute__((weak)) int rt_mods_ui_submit(const ModAction *) { return 0; }
 __attribute__((weak)) int rt_mods_ui_intent(const struct ModIntent *) { return 0; }
@@ -336,6 +370,46 @@ int main() {
         line_shows &= lib_focus_line_bottom > 0 && lib_focus_line_bottom <= lib_box_bottom + 1;
     }
     verify(line_shows, "the d-pad down the list keeps each row's On / Off line in view");
+
+    // a mod with a settings page (runtime/mod_data_pages.c): its rows under the On box; Down from the On box goes to
+    // the page's first row (ImGui's own move would take the nearer list row in the next column), Down again to the
+    // next row shown, Up back; a mod that is off shows its page greyed
+    row("paged", "Paged", 1);
+    test_view.generation++;
+    frame();
+    for (int k = 0; k < 80 && strcmp(row_focused, "paged"); k++) step(ImGuiKey_GamepadDpadDown);
+    verify(!strcmp(row_focused, "paged"), "the d-pad reaches the mod with a settings page");
+    step(ImGuiKey_GamepadDpadRight);
+    verify(GImGui->NavId == lib_on_id, "Right goes to its On box");
+    auto widget = [&](const char *field) -> const ModsWidget * {
+        for (int i = 0; i < mods_widget_count; i++)
+            if (!strcmp(mods_widgets[i].mod, "paged") && !strcmp(mods_widgets[i].field, field)) return &mods_widgets[i];
+        return nullptr;
+    };
+    verify(widget("mode") && widget("level") && !widget("extra"), "the page's rows show, the hidden one left out");
+    step(ImGuiKey_GamepadDpadDown);
+    verify(widget("mode") && GImGui->NavId == widget("mode")->id, "Down from the On box goes to the page's first row");
+    step(ImGuiKey_GamepadDpadDown);
+    verify(widget("level") && GImGui->NavId == widget("level")->id, "Down again to the next row shown");
+    // the slider held (A), moved twice and let go (A): each move kept, one save at the end
+    page_sets = page_saves = 0;
+    step(ImGuiKey_GamepadFaceDown);
+    step(ImGuiKey_GamepadDpadRight);
+    step(ImGuiKey_GamepadDpadRight);
+    verify(page_sets == 2 && !page_saves && !strcmp(page_set, "paged level 6 0"), "a held slider's moves are kept, not saved");
+    step(ImGuiKey_GamepadFaceDown);
+    frame();
+    verify(page_sets == 3 && page_saves == 1 && !strcmp(page_set, "paged level 6 1"), "letting it go saves it once");
+    step(ImGuiKey_GamepadDpadUp);
+    step(ImGuiKey_GamepadDpadUp);
+    verify(GImGui->NavId == lib_on_id, "Up goes back to the On box");
+    verify(!widget("mode")->disabled, "a mod that is on: its rows can be changed");
+    test_view.rows[test_view.count - 1].enabled = 0;
+    test_view.generation++;
+    frame();
+    frame();
+    verify(widget("mode") && widget("mode")->disabled && widget("level")->disabled,
+           "a mod that is off: its page shows greyed");
 
     ImGui::DestroyContext();
     if (!failures) printf("ok %d\n", checks);
