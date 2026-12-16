@@ -305,6 +305,13 @@ static const char *const text_en[UI_TEXT_COUNT] = {
                            "per grass layer); higher values multiply them, so grass appears further away and its denser "
                            "layers fill in sooner. Applies at once.",
     [UI_MENU_GRASS_ORIGINAL] = "Original", [UI_MENU_GRASS_15] = "1.5x", [UI_MENU_GRASS_2] = "2x", [UI_MENU_GRASS_3] = "3x",
+    [UI_MENU_GRASS_FAR] = "Far grass",
+    [UI_MENU_GRASS_FAR_DESC] = "Full keeps grass at full density out to 30 m times Grass distance. Lighter keeps it full "
+                               "only within the game's own 30 m and thins it out further away, as the game does at "
+                               "Original: grass still reaches as far, and at 3x it needs about 40% less grass memory than Full. "
+                               "Applies at once.",
+    [UI_MENU_GRASS_FAR_FULL] = "Full", [UI_MENU_GRASS_FAR_LIGHTER] = "Lighter",
+    [UI_MENU_GRASS_FAR_ORIGINAL] = "Grass distance is Original.",
     [UI_MENU_OBJECT_LOD] = "Object detail range",
     [UI_MENU_OBJECT_LOD_DESC] = "How much further from the camera trees, bushes, rocks and other map objects switch to "
                                 "their detailed models. Original keeps the game's distances (under 5 to about 50 m, "
@@ -974,6 +981,13 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
                            "дальше, а плотные слои заполняются раньше. Применяется сразу.",
     [UI_MENU_GRASS_ORIGINAL] = "Как в игре", [UI_MENU_GRASS_15] = "1.5x", [UI_MENU_GRASS_2] = "2x",
     [UI_MENU_GRASS_3] = "3x",
+    [UI_MENU_GRASS_FAR] = "Дальняя трава",
+    [UI_MENU_GRASS_FAR_DESC] = "«Полная» держит траву полной густоты до 30 м × дальность травы. «Облегчённая» держит её "
+                               "полной только в игровых 30 м и дальше прореживает, как игра делает на «Как в игре»: "
+                               "трава видна так же далеко, а на 3x ей нужно примерно на 40% меньше памяти, чем с «Полной». "
+                               "Применяется сразу.",
+    [UI_MENU_GRASS_FAR_FULL] = "Полная", [UI_MENU_GRASS_FAR_LIGHTER] = "Облегчённая",
+    [UI_MENU_GRASS_FAR_ORIGINAL] = "Дальность травы: «Как в игре».",
     [UI_MENU_OBJECT_LOD] = "Дальность детализации объектов",
     [UI_MENU_OBJECT_LOD_DESC] = "Насколько дальше от камеры деревья, кусты и камни получают детальные модели. «Как в игре» — "
                                 "расстояния игры (до 50 м); шаг добавляет метры ко всем. Чем выше, тем больше нагрузка на процессор. "
@@ -1479,6 +1493,10 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_GRASS] = "草地距离",
     [UI_MENU_GRASS_DESC] = "草从多远开始加载并绘制。“原始”沿用游戏原有的范围（每层草 10 到 90 米）；数值越高范围越大，草更早出现在远处，更密的层也更快补全。立即生效。",
     [UI_MENU_GRASS_ORIGINAL] = "原始",
+    [UI_MENU_GRASS_FAR] = "远处草地",
+    [UI_MENU_GRASS_FAR_DESC] = "“完整”在 30 米 × 草地距离以内保持草的完整密度。“较稀”只在游戏原有的 30 米内保持完整密度，更远处逐渐变稀，与“原始”下游戏的做法相同：草依然显示得一样远，3 倍时所需的草地内存比“完整”约少 40%。立即生效。",
+    [UI_MENU_GRASS_FAR_FULL] = "完整", [UI_MENU_GRASS_FAR_LIGHTER] = "较稀",
+    [UI_MENU_GRASS_FAR_ORIGINAL] = "草地距离为“原始”。",
     [UI_MENU_GRASS_15] = "1.5 倍",
     [UI_MENU_GRASS_2] = "2 倍",
     [UI_MENU_GRASS_3] = "3 倍",

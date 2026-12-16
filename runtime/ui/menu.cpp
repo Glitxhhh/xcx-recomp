@@ -929,6 +929,12 @@ static void tab_graphics(float scale) {
     static const UiTextId grass[] = {UI_MENU_GRASS_ORIGINAL, UI_MENU_GRASS_15, UI_MENU_GRASS_2, UI_MENU_GRASS_3};
     if (!grass_ok) opt_disable_next(UI_MENU_NEEDS_GAME_200);
     opt_choice("XCX_GRASS_DISTANCE", UI_MENU_GRASS, grass, 4, UI_MENU_GRASS_DESC);
+    // Far grass (grass.c): the fine window at the game's 30 m instead of 30 m x Grass distance; greyed at Original,
+    // where both values are the same.
+    static const UiTextId grass_far[] = {UI_MENU_GRASS_FAR_FULL, UI_MENU_GRASS_FAR_LIGHTER};
+    if (!grass_ok) opt_disable_next(UI_MENU_NEEDS_GAME_200);
+    else if (!(rt_grass_scale() > 1.0f)) opt_disable_next(UI_MENU_GRASS_FAR_ORIGINAL);
+    opt_choice("XCX_GRASS_FAR", UI_MENU_GRASS_FAR, grass_far, 2, UI_MENU_GRASS_FAR_DESC);
     if (!objlod_ok) opt_disable_next(UI_MENU_NEEDS_GAME_200);
     row_object_lod();
     if (!crowd_ok) opt_disable_next(UI_MENU_NEEDS_GAME_200);
@@ -2531,11 +2537,14 @@ static bool perf_log_wanted(void) {
 static void perf_log_tag(char *out, size_t n) {
     const char *lod = cfg_value("XCX_OBJECT_LOD_RANGE"), *mode = cfg_value("XCX_OBJECT_LOD_MODE");
     const char *crowd = cfg_value("XCX_CROWD_DISTANCE"), *grass = cfg_value("XCX_GRASS_DISTANCE");
-    int at = snprintf(out, n, "lod=%s mode=%s crowd=%s grass=%s", lod && *lod ? lod : "0", mode && *mode ? mode : "auto",
-                      crowd && *crowd ? crowd : "1", grass && *grass ? grass : "1");
+    const char *far = cfg_value("XCX_GRASS_FAR");
+    int at = snprintf(out, n, "lod=%s mode=%s crowd=%s grass=%s grass_far=%s", lod && *lod ? lod : "0",
+                      mode && *mode ? mode : "auto", crowd && *crowd ? crowd : "1", grass && *grass ? grass : "1",
+                      far && *far ? far : "full");
     const char *step = rt_perf_step_setting();   // e.g. "XCX_REPLAY_ASYNC"
     if (step && at > 0 && (size_t)at < n && strcasecmp(step, "XCX_OBJECT_LOD_RANGE") && strcasecmp(step, "XCX_OBJECT_LOD_MODE") &&
-        strcasecmp(step, "XCX_CROWD_DISTANCE") && strcasecmp(step, "XCX_GRASS_DISTANCE")) {
+        strcasecmp(step, "XCX_CROWD_DISTANCE") && strcasecmp(step, "XCX_GRASS_DISTANCE") &&
+        strcasecmp(step, "XCX_GRASS_FAR")) {
         const char *v = cfg_value(step);
         char key[64];
         snprintf(key, sizeof key, "%s", step + 4);
