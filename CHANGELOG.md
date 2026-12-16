@@ -39,7 +39,7 @@ The release notes of each version, newest first. Built by `tools/gather_changelo
 - A Battle music setting on the Sound tab: the field's music plays on through ordinary fights, with battle themes kept for Tyrants, bosses and story fights (by TechnoOerba)
 - Cheats that cancel each other out (Damage Dealt x4 and One-Hit Kill, the EXP steps and others) are one choice in the Cheats tab: the built-in groups (Movement Speed, Damage Dealt, EXP and seven more) are one row each, Off or one value, and other cheats that clash switch each other off, with the description saying which (by TechnoOerba)
 - Hover, Change Item Quantity, the augment slot cheats and Custom Augments now work while Max Funds is on; the two Skell cheats use the same mechanism and are most likely fixed too (by code, not tested in game) (#243, by TechnoOerba)
-- With Online mode on Simulated, Connect to Server works offline, and Quick Assignment puts you in a squad, which stays empty for now (#248, by TechnoOerba)
+- With Online mode on Simulated, Connect to Server works offline, and Quick Assignment puts you in a squad (#248, by TechnoOerba)
 - A new Online mode setting on the Game tab chooses Off (the default), Simulated, Co-op or Hybrid (#248, by TechnoOerba)
 - Cheats tab: the X button (named as the controller shows it) or a right-click marks a cheat to stay on only until the game restarts, and Turn all off (press it twice) switches off every cheat in both lists (#399, by TechnoOerba)
 - The Russian menu shows the Button Icon Type and Button Appearance rows in Russian, and the Chinese menu shows the Mods tab's mod numbers and map pieces in Chinese (by TechnoOerba)
@@ -53,7 +53,7 @@ The release notes of each version, newest first. Built by `tools/gather_changelo
 - Data > Load in the in-game menu puts the party where the loaded save was made, not where the last fast travel landed (#305, by TechnoOerba)
 - Target lines: the arcs go behind the HUD, end at the chest of fighters of every size, enemies' are red and the thicker ones are on you, and your own shows from the moment you attack and ends at the body part you are going for (#471, by TechnoOerba)
 - EXP x0.5, x2 and x3 on the Cheats tab's EXP row, between x0 and x5 (#66, by TechnoOerba)
-- Ctrl+V pastes from the system clipboard in the recomp's text entry on Linux
+- Ctrl+V pastes from the system clipboard in the recomp's text entry on Linux (#476, by WarpedEdge)
 - Barracks customization (room colors, decals, pets, the console's camera) broken while in a simulated online squad (#523, by TechnoOerba)
 
 **Mods**
@@ -109,7 +109,7 @@ The release notes of each version, newest first. Built by `tools/gather_changelo
 - Setup prepares the shaders for your graphics card, now (the default), while you play, or not at all, and refuses to while the game is running (by TechnoOerba)
 - RecompLauncher asks for prod.keys as a file for this game, the form its newer versions expect (by Xarishark)
 - Under RecompLauncher, Setup keeps setup.json (the last install it ran) in the launcher's data folder for the game, so moving, backing up or uninstalling the game takes it along (#351, by Xarishark)
-- Setup asks to close the game before it changes a folder whose game is running, instead of building for minutes first and leaving a temporary file beside the game
+- Setup asks to close the game before it changes a folder whose game is running, instead of building for minutes first and leaving a temporary file beside the game (#360, by TechnoOerba)
 - Setup gets AMD FSR 4 for AMD Radeon graphics cards (a new box, on by default): it downloads AMD's libraries on Windows and builds them on Linux (#343, by JulienLEUILLIER)
 - AMD FSR 4 as an Upscaling choice in RecompLauncher, for Radeon RX 9000, 7000 and 6000 cards (#343, by JulienLEUILLIER)
 - On Linux, Setup builds AMD FSR 4 from the fsr4up-vk source it carries, so it downloads only AMD's library (by JulienLEUILLIER)
@@ -120,7 +120,7 @@ The release notes of each version, newest first. Built by `tools/gather_changelo
 - Test hooks pin the time of day and the weather (XCX_TIME_OF_DAY, XCX_WEATHER, plan lines time and weather), so picture tests see the same light and sky on every boot (by TechnoOerba)
 - Test hooks read the camera and the party leader and move the party with the game's own warp and fast travel (plan lines cam, pos, warp, jump, spot, spotsave, turn), so picture tests return to the same place and view on every boot (by TechnoOerba)
 - The installer catalog test reads its source files as UTF-8, so it passes on Windows without UTF-8 mode (by TechnoOerba)
-- The release notes list a pull request merged through a "Merge #N" pull request once, under its author (#358)
+- The release notes list a pull request merged through a "Merge #N" pull request once, under its author (#358, by TechnoOerba)
 - The mod state tests start a session again when Windows has put something at the guest addresses they map, so they no longer fail at random on the Windows runner (by TechnoOerba)
 - AGENTS.md now says game screens start with the game's own widgets, with overlays and ImGui only when a feature calls for them (#363, by WarpedEdge)
 - Test hooks find out what a draw is: the frame dump captures on demand (Ctrl+F12 or the plan line framedump, XCX_DUMP_HOTKEY) and lists each pipeline's draw counts and guest code hashes, XCX_DRAW_HIDE skips draws by shader or program hash, and XCX_DRAW_CALLERS tallies the game's draw calls by call site (by TechnoOerba)
