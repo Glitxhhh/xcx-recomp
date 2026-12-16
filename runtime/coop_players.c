@@ -172,6 +172,15 @@ static void list_keep(void) {
     }
 }
 
+// The game writes a save, by hand or by itself: perhaps after the Active Members screen closed and before the next
+// update here.
+void rt_coop_save(Cpu *c) {
+    (void)c;
+    if (!atomic_load_explicit(&on, memory_order_acquire)) return;
+    if (thread != plat_thread_id()) rt_log("coop: a save on another thread: the party list is as it was last kept");
+    else if (!party_gone()) list_keep();
+}
+
 // ---- the characters in an entry
 // Tells the character that stands in the entry to go, with the game's own removal. 0 when it cannot go yet.
 static int entry_clear(Cpu *c, Player *p) {
@@ -344,7 +353,8 @@ int rt_coop_player_read(Cpu *c) {
 
 // The records of category 1 are an online mission's own state, which its players share: flags, the clock, the weather
 // and the mission's progress. Here each player has a story of its own, so they stay in the game that made them. The
-// answer 0 is the one the game gives without a queue.
+// answer 0 is the one the game gives without a queue. The game queues records from many places; this only reads the record it
+// is given and keeps nothing, so it needs no check of the thread.
 int rt_coop_record_queue(Cpu *c) {
     uint32_t header = 0;
     if (!atomic_load_explicit(&on, memory_order_acquire) || !coop_read(c->x[3], &header, sizeof header) ||

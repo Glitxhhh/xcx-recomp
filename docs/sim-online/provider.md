@@ -44,15 +44,20 @@ is up.
 | the game does not build the session, or it is not up within 30 seconds | this game leaves the room, with the toast; the reason is in the log |
 | the game closes the session by itself | the same |
 
-After a close the game may still hold parts of the session for a moment. They are freed when it lets go of them. If it
-has not after ten seconds, they stay allocated until the game ends, a log line says so, and the next room can start.
+After a close the game may still hold parts of the session for a moment. They are freed when it lets go of them, and
+until then every hook goes on answering for the session, however long that takes: the game may end it as late as at the
+title. After ten seconds a log line says so, and a new room is left with the toast until the old session is gone.
+
+Messages the game cannot take yet, from a member it has not been shown, wait in memory: up to 512 for each station, so
+one station cannot use up another's place. Of a repeated session message only the latest waits.
 
 ## The session messages
 
 Beside its packets, the game's session has one message topic on the online service's messaging, with three settings of
 the session in it, and the session is not ready without it. `coop_topic.c` answers the topic's three functions for our
-session only. A value the game publishes goes to each member, again every 250 ms until that member has answered, and a
-member that comes later gets the value as it is then.
+session only, on the thread of the online controller, where the game subscribes and publishes. A value the game
+publishes goes to each member, again every 250 ms until that member has answered, and a member that comes later gets the
+value as it is then.
 
 ## The sites
 
@@ -98,9 +103,9 @@ has one call that returns at once. No site is in a path that runs per draw or pe
 ## What is tested
 
 `tests/coop_game_test.py` builds `tests/coop_game_check.c`: the files above with stand-ins for the game's functions and
-for the add-on, and up to three other members whose messages the test hands in. It covers the start's conditions as
-host and as joiner, stations that come, leave and come back, the order of packets, sends and budgets per station, the
-session messages with repeats and a late member, a start that is refused or never up, a session the game closes or
-does not let go of, the bound on waiting packets, and that what was allocated is freed.
+for the add-on, and up to three other members whose messages the test hands in. It covers the start's conditions as host
+and as joiner, stations that come, leave and come back, the order of packets, sends and budgets per station, the session
+messages with repeats and a late member, a start that is refused or never up, a session the game closes or does not let
+go of, the bound on each station's waiting packets, the hooks on another thread, and that what was allocated is freed.
 
 It does not show that the game accepts the session. That needs two copies of the game.

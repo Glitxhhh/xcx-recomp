@@ -42,7 +42,8 @@ typedef struct {
 } Scratch;
 
 static struct {
-    atomic_int on;                      // the hooks answer for this topic
+    atomic_int on;                      // the hooks answer for this topic, on this thread
+    uint32_t thread;
     CoopPair context, room, topic, cancel, publication;
     uint64_t subscriber, subscriber_control;
     Scratch *scratch;
@@ -102,6 +103,7 @@ CoopPair coop_topic_new(Cpu *c) {
     t.room = coop_shared_new(ROOM_BYTES, room_dispose);
     t.topic = coop_shared_new(TOPIC_BYTES, NULL);
     t.cancel = coop_shared_new(sizeof(uint64_t), NULL);
+    // out of kernel memory: the game is about to end, so what was made of the four stays
     if (!t.context.object || !t.room.object || !t.topic.object || !t.cancel.object) return (CoopPair){0, 0};
     keep->allocator = ALLOCATOR;
     write_u64(t.context.object + CONTEXT_ALLOCATOR, coop_address(&keep->allocator));
@@ -113,14 +115,15 @@ CoopPair coop_topic_new(Cpu *c) {
     write_u64(t.cancel.object, coop_address(cancel_vtable));
     keep->cancel = t.cancel;
     coop_shared_own(t.context);                         // the caller's, beside ours
+    t.thread = plat_thread_id();
     atomic_store(&t.on, 1);
     return t.context;
 }
 
+static int mine(void) { return atomic_load(&t.on) && t.thread == plat_thread_id(); }
+
 // Whether the game's topic object at `address` is of this service: it begins with a reference to the topic's part.
-static int ours(uint64_t address) {
-    return atomic_load(&t.on) && t.topic.object && coop_u64(address, 0) == t.topic.object;
-}
+static int ours(uint64_t address) { return mine() && t.topic.object && coop_u64(address, 0) == t.topic.object; }
 
 int rt_coop_topic_allocator(Cpu *c) {
     if (!ours(c->x[0])) return 0;
@@ -233,10 +236,8 @@ int coop_topic_receive(Cpu *c, const CoopTopicValue *value) {
 
 // publish(context, topic, properties), an operation returned at x8.
 int rt_coop_topic_publish(Cpu *c) {
-    if (!atomic_load(&t.on) || c->x[0] != t.context.object) return 0;
+    if (!mine() || c->x[0] != t.context.object) return 0;
     uint64_t out = c->x[8], properties = c->x[2];
-    Scratch *s = scratch();
-    (void)s;
     coop_topic_done(c, 0);      // a publication still under way is overtaken by this one
     CoopTopicValue value = {
         .can_join = (uint8_t)(coop_call(c, COOP_MAIN(0xca4f14), properties, COOP_MAIN(0x17cfc8a), 0, 0, 0) & 1),
