@@ -2,19 +2,22 @@
 
 The release notes of each version, newest first. Built by `tools/gather_changelog.py`.
 
-## 0.2.0 (2026-12-13)
+## 0.2.0 (2026-12-16)
 
 **Crashes**
 - The game closed without a message right after the New Game opening movie on PCs where Windows Exploit protection turns on Control Flow Guard for it (#310, by TechnoOerba)
 - A crash.txt for freezes and for runs that end without one (a fail-fast, or a window Windows closed as not responding); a run ended by another program, such as a launcher's Stop, gets a log line instead. New Freeze report setting in F1 > Advanced > Diagnostics (#310, by TechnoOerba)
 - A crash a few seconds after start, before the title screen, when the render thread starts slowly, as with V-Sync (fifo) on a display that takes a frame only a few times a second (by TechnoOerba)
 - The first menu page opened after a start sometimes never appeared, and the game had to be closed (by TechnoOerba)
+- The freeze report no longer writes a crash report while the text entry (the new-game name box, a save page's name) waits for the player (#492, by TechnoOerba)
+- Crash right after entering your name when starting a new game (#506, by TechnoOerba)
 
 **Graphics**
 - Grass no longer flickers black on AMD RX 9000 (RDNA 4) cards; the Barrier between draws setting on the Advanced tab turns the fix off or on (#220, by JulienLEUILLIER)
 - HDR no longer looks washed out next to SDR: shadows use the game's own 2.2 curve. New Shadow curve setting on the Display tab (#352, by JulienLEUILLIER)
 - AMD FSR 4 as an Upscaler choice on the Graphics tab, for Radeon RX 9000, 7000 and 6000 cards (#343, by JulienLEUILLIER)
 - Ultrawide: the title screen's dark lower-left corner and copyright line reach the screen's left edge, with no hard line across the scene (#357, by TechnoOerba)
+- Better frame rate on AMD RX 9000 (RDNA 4) cards, above all in New Los Angeles: the fix for black grass flicker now applies only around grass (#521, by TechnoOerba)
 
 **Frame rate and pacing**
 - A Performance overlay scale slider on the Display tab (by GJJS)
@@ -24,6 +27,7 @@ The release notes of each version, newest first. Built by `tools/gather_changelo
 - The character creator turns, moves and zooms the view at the console's speed above 30 fps (#376, by TechnoOerba)
 - The Moon Jump cheats no longer throw the player far into the air above 30 fps (#389, by TechnoOerba)
 - Cutscene talks no longer freeze on one line that pressing A can't move past when Cutscene frame rate is set to Limit or Mixed (#233, by TechnoOerba)
+- With Grass distance at 3, walking a long way through dense grass no longer slows the game down (#508, #220, by TechnoOerba)
 
 **Game and menus**
 - 30 manual save slots as pages on the Save and Load screens, with a name for each page (#204, by WarpedEdge)
@@ -50,6 +54,7 @@ The release notes of each version, newest first. Built by `tools/gather_changelo
 - Target lines: the arcs go behind the HUD, end at the chest of fighters of every size, enemies' are red and the thicker ones are on you, and your own shows from the moment you attack and ends at the body part you are going for (#471, by TechnoOerba)
 - EXP x0.5, x2 and x3 on the Cheats tab's EXP row, between x0 and x5 (#66, by TechnoOerba)
 - Ctrl+V pastes from the system clipboard in the recomp's text entry on Linux
+- Barracks customization (room colors, decals, pets, the console's camera) broken while in a simulated online squad (#523, by TechnoOerba)
 
 **Mods**
 - Data table mods can ship only the rows they add or change, and tables of their own, instead of whole game files (#334, by TechnoOerba)
@@ -106,6 +111,8 @@ The release notes of each version, newest first. Built by `tools/gather_changelo
 - Under RecompLauncher, Setup keeps setup.json (the last install it ran) in the launcher's data folder for the game, so moving, backing up or uninstalling the game takes it along (#351, by Xarishark)
 - Setup asks to close the game before it changes a folder whose game is running, instead of building for minutes first and leaving a temporary file beside the game
 - Setup gets AMD FSR 4 for AMD Radeon graphics cards (a new box, on by default): it downloads AMD's libraries on Windows and builds them on Linux (#343, by JulienLEUILLIER)
+- AMD FSR 4 as an Upscaling choice in RecompLauncher, for Radeon RX 9000, 7000 and 6000 cards (#343, by JulienLEUILLIER)
+- On Linux, Setup builds AMD FSR 4 from the fsr4up-vk source it carries, so it downloads only AMD's library (by JulienLEUILLIER)
 
 **Internal**
 - A PR checks workflow builds both release packages, runs the game-free tests and checks each change mechanically on every pull request (by TechnoOerba)
@@ -144,6 +151,8 @@ The release notes of each version, newest first. Built by `tools/gather_changelo
 - The region mod guide adds collection points as JSON records and an enemy of the region's own (#334, by TechnoOerba)
 - The runtime library builds on Windows into an output folder with a long path outside the checkout (by TechnoOerba)
 - The co-op transport: joining a room, messages split and joined, the packet budget, the hub on its own thread, and the loopback backend, with tests (#396, by m90403)
+- The region mod guide names everything its example adds, with row keys that start with the mod's id, and says which release and tools it needs (#334, by TechnoOerba)
+- The check that memory can be read no longer says yes to a range past the top of the address space, so a -1 pointer is refused instead of read (#527, by TechnoOerba)
 
 ## 0.1.23 (2026-12-03)
 
