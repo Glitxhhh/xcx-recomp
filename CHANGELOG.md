@@ -53,7 +53,7 @@ The release notes of each version, newest first. Built by `tools/gather_changelo
 - Data > Load in the in-game menu puts the party where the loaded save was made, not where the last fast travel landed (#305, by TechnoOerba)
 - Target lines: the arcs go behind the HUD, end at the chest of fighters of every size, enemies' are red and the thicker ones are on you, and your own shows from the moment you attack and ends at the body part you are going for (#471, by TechnoOerba)
 - EXP x0.5, x2 and x3 on the Cheats tab's EXP row, between x0 and x5 (#66, by TechnoOerba)
-- Ctrl+V pastes from the system clipboard in the recomp's text entry on Linux
+- Ctrl+V pastes from the system clipboard in the recomp's text entry on Linux (by WarpedEdge)
 - Barracks customization (room colors, decals, pets, the console's camera) broken while in a simulated online squad (#523, by TechnoOerba)
 
 **Mods**
