@@ -11,7 +11,9 @@
 #include "platform/platform.h"
 
 #define COOP_MAIN(offset) (MOD_MAIN_BASE + (uint64_t)(offset))
-#define COOP_SDK(offset) (MOD_SDK_BASE + (uint64_t)(offset))
+// The sdk module is the third. Its place depends on the size of the modules before it, which the release build of the
+// runtime doesn't know (tools/runtime-layout/layout.h).
+#define COOP_SDK(offset) (ldr_module(2)->base + (uint64_t)(offset))
 
 // A shared pointer as the game stores it: the object and its control block.
 typedef struct {
