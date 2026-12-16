@@ -281,6 +281,9 @@
 # A thread waiting for a virtual core interrupts the owner when it runs game code: 1 = on, 2 = priority inheritance
 # without the interrupt, 0 = off (the old scheduling).
 # async_preempt = 1
+# With async_preempt = 1, wait this many microseconds before the first interrupt attempt (10 to 1000).
+# Shorter delays can increase thread switches. The retry interval stays at one millisecond. Read at start.
+# ap_first_us = 250
 # Replay NVN submissions on their own thread, at most one frame behind the game (1 = on). Adds up to a frame of latency.
 # replay_async = 0
 # With replay_async = 1: the mirrored vertex and storage data of each frame is read as of the game's submit
