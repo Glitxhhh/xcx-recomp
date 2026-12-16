@@ -340,8 +340,9 @@ at start-up, with every other map mod's pieces ([map-mods.md](map-mods.md)). A r
 of this step.
 
 Walkable ground from a heightfield, its collision and navmesh tiles, comes from `tools/ground_builder.py` ([Ground from
-a heightfield](map-mods.md#ground-from-a-heightfield)), which makes the pieces itself (a mod that adds anything below
-gives the builder's `nav` and `mapcoli` files to one `make` with the rest, as [Land far from the
+a heightfield](map-mods.md#ground-from-a-heightfield)), which makes the pieces itself, and with `--draw` the ground the
+player sees (a mod that adds anything below gives the builder's `nav` and `mapcoli` files, and the line and file in its
+`draw` folder through `--place`, to one `make` with the rest, as [Land far from the
 middle](map-mods.md#land-far-from-the-middle) does; land past about 10.5 km needs what that section says). The terrain
 and props, and anything else, are made with your own tools, as an edited copy of the map header and of its data file
 with the new chunks appended past the game's data (or a folder of just those chunks), and edited collision files.
@@ -386,7 +387,7 @@ The numbers in it are entries of the game's map and offsets, which the tool writ
 Ashen Shoal because of its cells (step 4).
 
 A build that doesn't know a line of the mod's `pieces.txt` leaves out all of that mod's pieces, not just the line: a
-`grow` or `place` line, or a version 3 bodies file (`make` writes one when the mod changes a game body), needs a build
+`grow`, `place` or `ground` line, or a version 3 bodies file (`make` writes one when the mod changes a game body), needs a build
 that knows it. Ashen Shoal has none of them.
 
 **Collision from fields.** `tools/havok_mesh.py` and `tools/havok_tag.py` write collision bodies and mesh

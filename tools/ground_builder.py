@@ -1,11 +1,13 @@
-"""Ground from a heightfield: collision bodies and enemy navmesh tiles for land of our own, as map pieces.
+"""Ground from a heightfield: collision bodies, enemy navmesh tiles and drawn ground for land of our own, as map pieces.
 
 A heightfield of our own (heights over the sea on a square grid, plus where it is ground) becomes:
   - collision: an error-bounded triangle mesh (a right-triangulated irregular network over the grid's corners), cut into
     square blocks, each block one static body in a region collision file; shipped as `bodies-<name>.bin`;
   - navmesh: 300 m tiles of convex polygons (3-6 vertices) from the same kind of mesh at ~4.7 m, flat parts merged
-    into bigger polygons, walls (too steep) left out; both layers (A, B); shipped as tile pieces.
-Both are made through `tools/map_pieces.py make`, so the mod holds only our own records, shapes and tiles. Nothing of
+    into bigger polygons, walls (too steep) left out; both layers (A, B); shipped as tile pieces;
+  - with --draw, the ground the player sees: the collision's triangles in a ground file (map_pieces.write_ground), drawn
+    in a material of one of the game's prop groups by the pieces' ground line.
+All are made through `tools/map_pieces.py make`, so the mod holds only our own records, shapes and tiles. Nothing of
 the game's is copied: body and shape headers are written from our own field values (havok_tag.py, havok_mesh.py); the
 game's files are read at build time on the player's own machine for type numbers, the body array, the navmesh tile
 table and (zip) to check that the tiles round our land are plain sea squares, whose links our tiles answer.
@@ -15,7 +17,8 @@ table and (zip) to check that the tiles round our land are plain sea squares, wh
       FILE: a heightfield as .npz: h (float32 [rows, cols], meters over the sea, rows by y, square), cell (meters),
       x0, y0 (the first texel's corner in the field plane) and optionally anchors ([n, 4]: x, y, radius, 0; named a0,
       a1, ... for --carve and --detail).
-      GAME: the game's ma9990.winvhe, ma9990.winvda and map__mapcoli__<name>.wihkar (as for map_pieces.py).
+      GAME: the game's ma9990.winvhe, ma9990.winvda and map__mapcoli__<name>.wihkar (as for map_pieces.py), and for
+      --draw ma9990.wismhd.
   python tools/ground_builder.py check OUT   validate a build offline (shapes read back, tile links, heights, paths)
 
 Placement (field plane meters (fx, fy) -> game (x, z); game y = SEA_Y + height):
@@ -46,6 +49,7 @@ import map_pieces  # noqa: E402
 import navmesh_tiles as NT  # noqa: E402
 
 SEA_Y = -80.0
+DRAW_FILE = 'ground.xgm'           # the drawn ground's file in the pieces folder
 NAV_CELLS = 64                      # nav lattice cells a tile side (300 m / 64 = 4.69 m)
 AREA0 = 10000.0                     # the map's first area, each way from its middle (wismhd t10 entry 0)
 GRID0 = (-12000.0, -12000.0, 81, 81)   # the world grid: first tile corner x, z, cols, rows (a grow keeps the corner)
@@ -335,15 +339,17 @@ def anchor_mask(gx, gz, anchors_game, pad):
 
 # ---------------------------------------------------------------- collision
 
-def build_collision(F, P, window, a):
-    """Triangles (game space) of the ground in a field window, cut into blocks. Returns [(corner x, z, tris local)],
-    stats."""
+def ground_lattice(F, P, window, a, pad=0):
+    """The ground in a field window on its corner lattice, pad blocks of sea added on every side, and its triangles:
+    the mesh the party walks, which the drawn ground shares. Returns a Namespace: B (block side), i0, j0 (the lattice's
+    first field corner), nbx, nby (blocks), H (heights), GX, GZ (game x, z), force, squares (the detail squares), T (the
+    land triangles, detail squares left out)."""
     fx0, fy0, fx1, fy1 = window
     B = a.body_cells
-    i0 = int(math.floor((fx0 - F.x0) / F.cell))
-    j0 = int(math.floor((fy0 - F.y0) / F.cell))
-    ni = int(math.ceil((fx1 - F.x0) / F.cell)) - i0
-    nj = int(math.ceil((fy1 - F.y0) / F.cell)) - j0
+    i0 = int(math.floor((fx0 - F.x0) / F.cell)) - pad * B
+    j0 = int(math.floor((fy0 - F.y0) / F.cell)) - pad * B
+    ni = int(math.ceil((fx1 - F.x0) / F.cell)) - i0 + pad * B
+    nj = int(math.ceil((fy1 - F.y0) / F.cell)) - j0 + pad * B
     nbx, nby = -(-ni // B), -(-nj // B)
     I, J = np.meshgrid(np.arange(nbx * B + 1), np.arange(nby * B + 1))
     FX = F.x0 + (i0 + I) * F.cell
@@ -378,7 +384,41 @@ def build_collision(F, P, window, a):
         for xs, ys in ((ax, ay), (bx, by), (cx, cy)):
             inside &= (xs >= ci) & (xs <= ci + S) & (ys >= cj) & (ys <= cj + S)
         keep &= ~inside
-    T = T[:, keep]
+    return argparse.Namespace(B=B, i0=i0, j0=j0, nbx=nbx, nby=nby, H=H, GX=GX, GZ=GZ, force=force, squares=squares,
+                              T=T[:, keep])
+
+
+def detail_lattice(F, P, g, square, max_leg_cells):
+    """A detail square of lattice g on its own finer one: (its corner lattice's game x, its z, its heights, the land
+    triangles)."""
+    _, ci, cj, k, dtol, S = square
+    n = S * k
+    I2, J2 = np.meshgrid(np.arange(n + 1), np.arange(n + 1))
+    fx = F.x0 + (g.i0 + ci) * F.cell + I2 * (F.cell / k)
+    fy = F.y0 + (g.j0 + cj) * F.cell + J2 * (F.cell / k)
+    H2 = F.sample(fx, fy).astype(np.float32)
+    g2 = H2 > 0
+    steep = np.zeros(H2.shape, bool)
+    step = F.cell / k
+    dzs = np.abs(np.diff(H2, axis=0)) > step
+    dxs = np.abs(np.diff(H2, axis=1)) > step
+    steep[1:, :] |= dzs
+    steep[:-1, :] |= dzs
+    steep[:, 1:] |= dxs
+    steep[:, :-1] |= dxs
+    T2 = rtin(H2, np.full(H2.shape, 1.0 / dtol, np.float32), near(steep | edge_of(g2), 1), n,
+              max_leg_cells * k * 2, np.ones((1, 1), bool))
+    x2, y2 = T2[0::2], T2[1::2]
+    T2 = T2[:, H2[y2, x2].max(axis=0) > 0]
+    GX2, GZ2 = P.to_game(fx, fy)
+    return GX2, GZ2, H2, T2
+
+
+def build_collision(F, P, window, a):
+    """Triangles (game space) of the ground in a field window, cut into blocks. Returns [(corner x, z, tris local)],
+    stats."""
+    g = ground_lattice(F, P, window, a)
+    B, i0, j0, nbx, nby, H, GX, GZ, T = g.B, g.i0, g.j0, g.nbx, g.nby, g.H, g.GX, g.GZ, g.T
     ax, ay, bx, by, cx, cy = T
     blk = (ay // B) * nbx + (ax // B)          # a triangle lies in one block (the block squares are the top level)
     groups = collections.defaultdict(list)
@@ -403,27 +443,10 @@ def build_collision(F, P, window, a):
             tris.append(tuple(pts))
         bodies.append((ox, oz, tris))
     detail = []
-    for name, ci, cj, k, dtol, S in squares:
-        n = S * k
-        I2, J2 = np.meshgrid(np.arange(n + 1), np.arange(n + 1))
-        fx = F.x0 + (i0 + ci) * F.cell + I2 * (F.cell / k)
-        fy = F.y0 + (j0 + cj) * F.cell + J2 * (F.cell / k)
-        H2 = F.sample(fx, fy).astype(np.float32)
-        g2 = H2 > 0
-        steep = np.zeros(H2.shape, bool)
-        step = F.cell / k
-        dzs = np.abs(np.diff(H2, axis=0)) > step
-        dxs = np.abs(np.diff(H2, axis=1)) > step
-        steep[1:, :] |= dzs
-        steep[:-1, :] |= dzs
-        steep[:, 1:] |= dxs
-        steep[:, :-1] |= dxs
-        T2 = rtin(H2, np.full(H2.shape, 1.0 / dtol, np.float32), near(steep | edge_of(g2), 1), n,
-                  a.max_leg_cells * k * 2, np.ones((1, 1), bool))
-        x2, y2 = T2[0::2], T2[1::2]
-        T2 = T2[:, H2[y2, x2].max(axis=0) > 0]
-        GX2, GZ2 = P.to_game(fx, fy)
-        ox, oz = P.to_game(fx[0, 0], fy[0, 0])
+    for square in g.squares:
+        name, _, _, k, dtol, S = square
+        GX2, GZ2, H2, T2 = detail_lattice(F, P, g, square, a.max_leg_cells)
+        ox, oz = GX2[0, 0], GZ2[0, 0]
         ox, oz = float(round(ox)), float(round(oz))
         Y2 = SEA_Y + H2
         tris = []
@@ -439,6 +462,122 @@ def build_collision(F, P, window, a):
                        'triangles': len(tris)})
     return bodies, {'triangles': int(T.shape[1]) + sum(d['triangles'] for d in detail), 'bodies': len(bodies),
                     'lattice': [int(nbx * B), int(nby * B)], 'detail': detail}
+
+
+# ---------------------------------------------------------------- the drawn ground
+
+def sea_distance(ground, most):
+    """Distance in cells from each lattice point to the nearest ground point, exact up to most (farther: inf)."""
+    n = int(math.ceil(most))
+    cols = np.arange(ground.shape[1])
+    last = np.maximum.accumulate(np.where(ground, cols, -10 ** 6), axis=1)
+    nxt = np.minimum.accumulate(np.where(ground, cols, 10 ** 6)[:, ::-1], axis=1)[:, ::-1]
+    row = np.minimum(cols - last, nxt - cols).astype(np.float32) ** 2     # along the rows first
+    out = row.copy()
+    for k in range(1, n + 1):
+        np.minimum(out[k:], row[:-k] + k * k, out=out[k:])
+        np.minimum(out[:-k], row[k:] + k * k, out=out[:-k])
+    d = np.sqrt(out)
+    return np.where(d <= most, d, np.inf)
+
+
+def grid_normals(GX, GZ, H):
+    """Unit normals (up) of heights H over a lattice of game x, z (turned and mirrored as it may be)."""
+    hj, hi = np.gradient(H.astype(np.float64))
+    xj, xi = np.gradient(GX)
+    zj, zi = np.gradient(GZ)
+    det = xi * zj - xj * zi
+    hx = (hi * zj - hj * zi) / det
+    hz = (hj * xi - hi * xj) / det
+    n = np.stack([-hx, np.ones_like(hx), -hz], axis=-1)
+    return n / np.linalg.norm(n, axis=-1, keepdims=True)
+
+
+def s8(v):
+    return np.clip(np.rint(np.asarray(v) * 127), -127, 127).astype(np.int8)
+
+
+def draw_parts(T):
+    """Lattice triangles T in parts a drawn tile can hold, halved at the middle of their longer side until they do."""
+    if 3 * T.shape[1] <= map_pieces.GROUND_MAX_INDICES:     # (and so no more vertices than that)
+        return [T]
+    x, y = T[0] + T[2] + T[4], T[1] + T[3] + T[5]
+    c = x if np.ptp(x) >= np.ptp(y) else y
+    mid = np.median(c)
+    low = c < mid if (c < mid).any() else c <= mid
+    return draw_parts(T[:, low]) + draw_parts(T[:, ~low])
+
+
+def draw_tile(GX, GZ, H, N, T, origin, uv_m):
+    """One tile of a ground file from lattice triangles T: (origin, vertices, indices). Texture coordinates run with
+    the game's x and z, uv_m meters a unit, so tiles and grounds meet without a seam."""
+    corners = np.concatenate([T[[1, 0]], T[[3, 2]], T[[5, 4]]], axis=1)          # y, x: all a, then all b, then all c
+    ids = corners[0].astype(np.int64) * GX.shape[1] + corners[1]
+    used, inv = np.unique(ids, return_inverse=True)
+    j, i = used // GX.shape[1], used % GX.shape[1]
+    x, z, y, n = GX[j, i] - origin[0], GZ[j, i] - origin[2], H[j, i] + SEA_Y - origin[1], N[j, i]
+    tri = inv.reshape(3, -1)
+    pa, pb, pc = ((x[t], z[t]) for t in tri)
+    up = (pb[1] - pa[1]) * (pc[0] - pa[0]) - (pb[0] - pa[0]) * (pc[1] - pa[1])   # y of (b - a) x (c - a)
+    tri = np.where(up < 0, tri[[0, 2, 1]], tri)
+    t = np.stack([1 - n[:, 0] ** 2, -n[:, 0] * n[:, 1], -n[:, 0] * n[:, 2]], axis=-1)    # +x laid on the surface
+    t /= np.maximum(np.linalg.norm(t, axis=-1, keepdims=True), 1e-9)
+    v = np.zeros(len(used), np.dtype([('p', '<f4', 3), ('uv', '<f4', 2), ('n', 'i1', 4), ('t', 'i1', 4)]))
+    v['p'] = np.stack([x, y, z], axis=-1)
+    base = [math.floor(origin[0] / uv_m), math.floor(origin[2] / uv_m)]   # whole repeats off, for the float's sake
+    v['uv'] = np.stack([(x + origin[0]) / uv_m - base[0], (z + origin[2]) / uv_m - base[1]], axis=-1)
+    v['n'][:, :3] = s8(n)
+    v['t'][:, :3] = s8(t)
+    v['t'][:, 3] = 127
+    return origin, v.tobytes(), tri.T.astype('<u2').tobytes()
+
+
+def build_draw(F, P, window, a):
+    """The ground as a ground file draws it (map_pieces.write_ground): the collision's own triangles, and with --shelf,
+    round the land, a shelf of sea floor falling to its depth over its width (for a coast with water drawn over it).
+    Returns (file bytes, the spot the pieces line gives it, stats)."""
+    wide, deep = a.shelf_t
+    cells = wide / F.cell
+    g = ground_lattice(F, P, window, a, pad=int(math.ceil(cells / a.body_cells)) if wide else 0)
+    ground = g.H > 0
+    D = np.maximum(g.H, -deep)               # the field's own sea floor, no deeper than the shelf's
+    T = g.T
+    if wide:
+        d = sea_distance(ground, cells)
+        t = np.clip(d / cells, 0, 1)
+        D = np.where(ground, g.H, np.minimum(D, -deep * t * t * (3 - 2 * t))).astype(np.float32)
+        act = np.isfinite(d)
+        act = (act[:-1, :-1] | act[1:, :-1] | act[:-1, 1:] | act[1:, 1:]).reshape(g.nby, g.B, g.nbx, g.B).any(axis=(1, 3))
+        S = rtin(D, np.where(ground, 0, np.float32(1.0)), g.force, g.B, a.max_leg_cells * 2, act)
+        # the coast is at full detail in both meshes, so the land's triangles and these share its edges exactly
+        ys, xs = S[1::2], S[0::2]
+        S = S[:, ~ground[ys, xs].any(axis=0) & np.isfinite(d[ys, xs]).any(axis=0)]
+        shelf = S.shape[1]
+        T = np.concatenate([T, S], axis=1)
+    else:
+        shelf = 0
+    N = grid_normals(g.GX, g.GZ, D)
+    cx, cz = (float(round(v)) for v in P.to_game((window[0] + window[2]) / 2, (window[1] + window[3]) / 2))
+    blk = (np.minimum(np.minimum(T[1], T[3]), T[5]) // g.B) * g.nbx + np.minimum(np.minimum(T[0], T[2]), T[4]) // g.B
+    tiles = []
+    for b in np.unique(blk):
+        j, i = int(b) // g.nbx * g.B, int(b) % g.nbx * g.B
+        at = (float(round(float(g.GX[j, i]))), SEA_Y, float(round(float(g.GZ[j, i]))))
+        tiles += [draw_tile(g.GX, g.GZ, D, N, t, at, a.draw_t[2]) for t in draw_parts(T[:, blk == b])]
+    for square in g.squares:
+        GX2, GZ2, H2, T2 = detail_lattice(F, P, g, square, a.max_leg_cells)
+        if T2.shape[1]:
+            at = (float(round(float(GX2[0, 0]))), SEA_Y, float(round(float(GZ2[0, 0]))))
+            D2 = np.maximum(H2, -deep)
+            N2 = grid_normals(GX2, GZ2, D2)
+            tiles += [draw_tile(GX2, GZ2, D2, N2, t, at, a.draw_t[2]) for t in draw_parts(T2)]
+    if len(tiles) > map_pieces.GROUND_MAX_TILES:
+        raise SystemExit('%d drawn tiles (at most %d): use a bigger --body-cells' % (
+            len(tiles), map_pieces.GROUND_MAX_TILES))
+    spot = (cx, SEA_Y, cz)
+    blob = map_pieces.write_ground([(tuple(o[q] - spot[q] for q in range(3)), v, ix) for o, v, ix in tiles], a.draw_t[3])
+    return blob, spot, {'tiles': len(tiles), 'triangles': sum(len(t[2]) for t in tiles) // 6, 'shelf_triangles': shelf,
+                        'vertices': sum(len(t[1]) for t in tiles) // map_pieces.GROUND_VERT, 'bytes': len(blob)}
 
 
 # ---------------------------------------------------------------- navmesh
@@ -922,7 +1061,7 @@ def nav_header(game_h, dlen, parts, grid):
     return h, chunk, dlen
 
 
-def write_outputs(out, game, coli_name, bodies, parts, grid):
+def write_outputs(out, game, coli_name, bodies, parts, grid, draw=None):
     os.makedirs(out, exist_ok=True)
     res = {}
     # collision: the game's file + our bodies (map_pieces make turns the edit into bodies-<name>.bin)
@@ -952,15 +1091,25 @@ def write_outputs(out, game, coli_name, bodies, parts, grid):
     with open(os.path.join(nav_dir, 'ma9990.winvhe'), 'wb') as f:
         f.write(h)
     res['nav_bytes'] = len(chunk)
+    if draw:      # the ground file and its pieces line
+        blob, spot, (group, material, _, _) = draw
+        os.makedirs(os.path.join(out, 'draw'), exist_ok=True)
+        with open(os.path.join(out, 'draw', DRAW_FILE), 'wb') as f:
+            f.write(blob)
+        res['lines'] = os.path.join(out, 'draw', 'lines.txt')
+        with open(res['lines'], 'w', encoding='ascii', newline='\n') as f:
+            f.write('ground wismhd group %d %d %s %.1f %.1f %.1f\n' % (group, material, DRAW_FILE, *spot))
     return res
 
 
-def make_pieces(out, game, coli_name):
+def make_pieces(out, game, coli_name, lines=None):
     import subprocess
     pieces = os.path.join(out, 'ma9990.pieces')
     cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'map_pieces.py'), 'make', pieces,
            '--game', game, '--coli', os.path.join(out, 'mapcoli', coli_name + '.wihkar'),
            '--nav', os.path.join(out, 'nav', 'ma9990.winvhe'), os.path.join(out, 'nav', 'chunks')]
+    if lines:
+        cmd += ['--place', lines]
     r = subprocess.run(cmd, capture_output=True, text=True)
     if r.returncode:
         raise SystemExit('map_pieces make failed:\n' + r.stdout + r.stderr)
@@ -1014,6 +1163,12 @@ def parse_args(argv):
     b.add_argument('--ramp', action='append', default=[], metavar='ANCHOR:BEARING,WIDTH,SLOPE[,SHOULDER]',
                    help='a road from the pad at ANCHOR along a field-plane bearing (atan2(y, x), degrees) down or up '
                         'to the ground (Ramp); shoulders of SHOULDER m (8)')
+    b.add_argument('--draw', metavar='GROUP:MATERIAL[,UV,DISTANCE]',
+                   help="also draw the ground, in a material of one of the game's prop groups: UV meters a texture unit "
+                        '(100), drawn to DISTANCE m (8000)')
+    b.add_argument('--shelf', metavar='WIDTH,DEPTH',
+                   help='with --draw: also draw sea floor round the land, falling DEPTH m over WIDTH m (off: where the '
+                        "game draws no water, as 40 km out, the floor would show bare)")
     b.add_argument('--path', action='append', default=[], metavar='NAME:FX,FY:FX,FY',
                    help='a test path in field meters, checked offline (check) and kept in report.json')
     c = sub.add_parser('check')
@@ -1080,8 +1235,9 @@ def land_reach(F, P, window):
 
 def clear_build(out, coli):
     """Removes an earlier build's results from OUT, so a build that stops never leaves them to ship: the pieces folder's
-    pieces.txt first (without it the game reads none of the folder), then the pieces it names, then the navmesh and
-    collision files (also the last build's, when it went into another collision file than `coli`). Other files stay."""
+    pieces.txt first (without it the game reads none of the folder), then the pieces it names, then the navmesh, drawn
+    ground and collision files (also the last build's, when it went into another collision file than `coli`). Other
+    files stay."""
     pieces, nav, colis = os.path.join(out, 'ma9990.pieces'), os.path.join(out, 'nav'), {coli}
     try:
         with open(os.path.join(out, 'report.json')) as f:
@@ -1095,6 +1251,7 @@ def clear_build(out, coli):
     for path in [os.path.join(pieces, 'pieces.txt')] + [os.path.join(pieces, f) for f in sorted(named)] + \
             [os.path.join(out, 'mapcoli', f + '.wihkar') for f in sorted(colis)] + [os.path.join(nav, 'ma9990.winvhe')] + \
             [os.path.join(chunks, f) for f in (os.listdir(chunks) if os.path.isdir(chunks) else ())] + \
+            [os.path.join(out, 'draw', f) for f in (DRAW_FILE, 'lines.txt')] + \
             [os.path.join(out, f) for f in ('report.json', 'check.json')]:
         if os.path.isfile(path):
             os.remove(path)
@@ -1133,6 +1290,26 @@ def cmd_build(a):
             raise SystemExit('--detail %s: FACTOR a power of 2 up to 64, TOL 0.001 to 100, SQUARE a power of 2 from 2 to '
                              '1024' % spec)
         a.detail_t.append((nm, k, vals[1], sq))
+    a.draw_t, a.shelf_t = None, (0.0, 40.0)     # no shelf; the land's edge goes at most 40 m under the sea
+    if a.shelf is not None and a.draw is None:
+        raise SystemExit('--shelf %s: only with --draw' % a.shelf)
+    if a.draw is not None:
+        group, v = spec_values('--draw', a.draw, 'GROUP:MATERIAL[,UV,DISTANCE]', 1, 3)
+        v += [None, 100.0, 8000.0][len(v):]
+        lo, hi = map_pieces.GROUND_DRAW
+        if not (group.isascii() and group.isdigit() and 0 <= v[0] <= 0xffff and v[0] == int(v[0]) and
+                0.1 <= v[1] <= 1e5 and lo <= v[2] <= hi):
+            raise SystemExit('--draw %s: a prop group and a material number, UV 0.1 to 100000 m, DISTANCE %g to %g m' % (
+                a.draw, lo, hi))
+        a.draw_t = (int(group), int(v[0]), v[1], v[2])
+    if a.shelf is not None:
+        a.shelf_t = tuple(numbers('--shelf', a.shelf, 'WIDTH,DEPTH', 2))
+        within('--shelf %s: WIDTH' % a.shelf, a.shelf_t[0], 0.1, 5000)
+        within('--shelf %s: DEPTH' % a.shelf, a.shelf_t[1], 1, 1000)
+    if a.draw is not None:
+        n = map_pieces.table_at(map_pieces.readb(find_game(a.game, 'ma9990.wismhd')), 'group')[0]    # (make needs it too)
+        if a.draw_t[0] >= n:
+            raise SystemExit('--draw %s: the map has prop groups 0 to %d' % (a.draw, n - 1))
     F = load_field(a.field)
     for nm, *_ in a.detail_t:
         F.anchor(nm)
@@ -1153,15 +1330,21 @@ def cmd_build(a):
     nav_d = open(find_game(a.game, 'ma9990.winvda'), 'rb').read() if a.zip else None
     parts, nstats = build_nav(F, P, window, a, (nav_h, nav_d))
     del nav_d
+    draw = dstats = None
+    if a.draw_t:
+        blob, spot, dstats = build_draw(F, P, window, a)
+        draw = (blob, spot, a.draw_t)
     t2 = time.time()
-    res = write_outputs(a.out, a.game, a.coli, bodies, parts, a.grid_t)
-    pieces, log = make_pieces(a.out, a.game, a.coli)
+    res = write_outputs(a.out, a.game, a.coli, bodies, parts, a.grid_t, draw)
+    pieces, log = make_pieces(a.out, a.game, a.coli, res.get('lines'))
     t3 = time.time()
     report = {'field': os.path.basename(a.field), 'window': window, 'placement': {'A': P.A.tolist(), 't': P.t.tolist()},
               'collision': dict(cstats, seconds=round(t1 - t0, 1), shapes_bytes=res['shapes_bytes']),
               'nav': dict(nstats, bytes=res['nav_bytes']), 'pieces': pieces, 'coli': a.coli,
               'write_seconds': round(t3 - t2, 1),
               'args': {k: v for k, v in vars(a).items() if k not in ('cmd',)}}
+    if dstats:
+        report['draw'] = dstats
     report['carves'] = []      # each carve in field meters, and its key points in game x, z (y) as placed
     for c in F.carves:
         def g(p):
@@ -1201,7 +1384,7 @@ def cmd_build(a):
                                 [round(float(ends[1][0]), 1), round(float(ends[1][1]), 1)]))
     with open(os.path.join(a.out, 'report.json'), 'w') as f:
         json.dump(report, f, indent=1)
-    print(json.dumps({k: report[k] for k in ('collision', 'nav')}, indent=1))
+    print(json.dumps({k: report[k] for k in ('collision', 'nav', 'draw') if k in report}, indent=1))
     print(log.strip().splitlines()[-1] if log.strip() else '')
     if not nstats['polygons_land']:
         print('note: no navmesh on the land, so enemies can\'t walk there: it is all steeper than --max-slope or in pieces '

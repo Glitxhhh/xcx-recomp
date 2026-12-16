@@ -1,6 +1,7 @@
 """tools/ground_builder.py on a made-up heightfield (no game files): the collision mesh has no cracks and its shapes
 read back exactly with the game's slot orders, the navmesh tiles pass every structural check (vertex counts, winding,
-convexity, links answered inside and between tiles, tree coverage), and a wall makes the shortest path go round it.
+convexity, links answered inside and between tiles, tree coverage), a wall makes the shortest path go round it, and the
+drawn ground is the collision's own triangles, with and without a shelf of sea floor round it.
 
 python tests/ground_builder_test.py -v   (needs numpy)
 """
@@ -19,6 +20,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'
 import ground_builder as GB  # noqa: E402
 import ground_check as GC  # noqa: E402
 import havok_mesh  # noqa: E402
+import map_pieces  # noqa: E402
 import navmesh_tiles as NT  # noqa: E402
 
 
@@ -39,7 +41,7 @@ def made_up_field():
 def args(**kw):
     a = argparse.Namespace(tol=0.5, fine_tol=0.15, body_cells=64, max_leg_cells=8, nav_tol=0.5, max_slope=0.6,
                            min_piece_m2=2000.0, nav_margin=1, sea_tiles=1, zip=False, detail_t=[],
-                           grid_t=(-2100.0, -2100.0, 14, 14))
+                           grid_t=(-2100.0, -2100.0, 14, 14), draw_t=(1, 0, 50.0, 8000.0), shelf_t=(0.0, 40.0))
     for k, v in kw.items():
         setattr(a, k, v)
     return a
@@ -93,6 +95,90 @@ class GroundBuilderTest(unittest.TestCase):
             q = lambda t: tuple(sorted(tuple(round(c * 512) for c in p) for p in t))   # noqa: E731
             self.assertEqual(sorted(map(q, back)), sorted(map(q, (u for t in tris for u in havok_mesh._split(t)))))
             self.assertEqual(blob[24:29], bytes([7, 2, 4, 0, blob[28]]))
+
+    def drawn(self, a):
+        """The drawn ground's triangles in game space (corners to the centimeter), through the ground file."""
+        blob, spot, st = GB.build_draw(self.F, self.P, self.win, a)
+        draw, tiles = map_pieces.read_ground('ground.xgm', blob)
+        self.assertEqual((draw, len(tiles)), (8000.0, st['tiles']))
+        out = []
+        for at, nv, va, ni, ia in tiles:
+            v = np.frombuffer(blob, np.dtype([('p', '<f4', 3), ('uv', '<f4', 2), ('n', 'i1', 4), ('t', 'i1', 4)]), nv, va)
+            p = v['p'].astype(np.float64) + at + spot
+            for q, axis in ((0, 0), (1, 2)):           # a texture unit every 50 m of game x and z, whole repeats aside
+                off = v['uv'][:, q] - p[:, axis] / 50.0
+                self.assertLess(np.abs(off - np.round(off)).max(), 1e-3)
+                self.assertLess(np.ptp(np.round(off)), 1)
+            n, t = v['n'][:, :3] / 127.0, v['t'][:, :3] / 127.0
+            self.assertLess(np.abs(np.linalg.norm(n, axis=1) - 1).max(), 0.02)
+            self.assertLess(np.abs((n * t).sum(axis=1)).max(), 0.03)
+            self.assertGreater(v['n'][:, 1].min(), 0)
+            ix = np.frombuffer(blob, '<u2', ni, ia).reshape(-1, 3)
+            self.assertEqual(len(np.unique(ix)), nv)
+            a_, b_, c_ = p[ix[:, 0]], p[ix[:, 1]], p[ix[:, 2]]
+            self.assertGreater(np.cross(b_ - a_, c_ - a_)[:, 1].min(), 0)      # counter-clockwise from above
+            out += [tuple(map(tuple, np.round(tri, 2))) for tri in p[ix]]
+        self.assertEqual(len(out), st['triangles'])
+        return out, st
+
+    def no_cracks(self, tris):
+        edges, heights = collections.Counter(), {}
+        for t in tris:
+            for i in range(3):
+                edges[frozenset((t[i], t[(i + 1) % 3]))] += 1
+                self.assertEqual(heights.setdefault((t[i][0], t[i][2]), t[i][1]), t[i][1])    # one height a spot
+        self.assertLessEqual(max(edges.values()), 2)
+        V = np.array([(x, z) for x, z in heights])
+        for e in (e for e, k in edges.items() if k == 1):
+            (ax, _, az), (bx, _, bz) = e
+            d = np.array([bx - ax, bz - az])
+            w = V - (ax, az)
+            along = (w @ d) / (d @ d)
+            off = np.abs(w[:, 0] * d[1] - w[:, 1] * d[0]) / np.linalg.norm(d)
+            self.assertFalse(((along > 1e-4) & (along < 1 - 1e-4) & (off < 0.02)).any(), 'T-junction on %s' % (tuple(e),))
+
+    def test_drawn_ground(self):
+        bodies, _ = GB.build_collision(self.F, self.P, self.win, args())
+        q = lambda t: tuple(sorted(tuple(round(float(c), 1) for c in p) for p in t))   # noqa: E731
+        walked = collections.Counter(q([(p[0] + ox, p[1], p[2] + oz) for p in t]) for ox, oz, tris in bodies for t in tris)
+        land, st = self.drawn(args())
+        self.assertEqual(st['shelf_triangles'], 0)
+        self.no_cracks(land)
+        drawn = collections.Counter(q(t) for t in land)
+        self.assertEqual(sum(drawn.values()), sum(walked.values()))
+        # the same triangles: centers within a rounding step (a corner's decimeter may round either way)
+        mid = lambda c: np.array(sorted(tuple(np.mean(t, axis=0)) for t in c.elements()))   # noqa: E731
+        got, want = mid(drawn), mid(walked)
+        self.assertLess(np.abs(got.sum(axis=0) - want.sum(axis=0)).max() / len(want), 0.02)
+        near = [np.abs(want - m).max(axis=1).min() for m in got[::7]]
+        self.assertLess(max(near), 0.11)
+
+    def test_shelf(self):
+        land, _ = self.drawn(args())
+        tris, st = self.drawn(args(shelf_t=(100.0, 20.0)))
+        self.assertGreater(st['shelf_triangles'], 100)
+        self.assertEqual(len(tris), len(land) + st['shelf_triangles'])
+        self.no_cracks(tris)                                        # the shelf meets the land edge on edge
+        ys = [p[1] for t in tris for p in t]
+        self.assertGreaterEqual(min(ys), GB.SEA_Y - 20.01)
+
+    def test_draw_option_checks(self):
+        base = ['build', 'out', '--field', 'f', '--game', 'g', '--chart', '0,0,0']
+        for more, why in ((['--shelf', '400,40'], 'only with --draw'), (['--draw', 'x:1'], 'a prop group'),
+                          (['--draw='], '--draw'),
+                          (['--draw', '38:1,100,50'], 'a prop group'), (['--draw', '38:nan'], 'finite'),
+                          (['--draw', '38:inf'], 'finite'), (['--draw', '38:70000'], 'a prop group'),
+                          (['--draw', '\u00b2:1'], 'a prop group'), (['--draw', '38:1', '--shelf', '0,40'], 'WIDTH'),
+                          (['--draw', '38:1', '--shelf', 'a'], 'expected')):
+            with self.assertRaises(SystemExit) as e:
+                GB.main(base + more)
+            self.assertIn(why, str(e.exception))
+        with tempfile.TemporaryDirectory() as tmp:
+            with open(os.path.join(tmp, 'ma9990.wismhd'), 'wb') as f:
+                f.write(struct.pack('<60I', *[95 if k == 8 else 0 for k in range(60)]))
+            with self.assertRaises(SystemExit) as e:
+                GB.main(['build', 'out', '--field', 'f', '--game', tmp, '--chart', '0,0,0', '--draw', '95:1'])
+            self.assertIn('the map has prop groups 0 to 94', str(e.exception))
 
     def test_nav(self):
         parts, st = GB.build_nav(self.F, self.P, self.win, args(), None)
@@ -271,15 +357,17 @@ class GroundBuilderTest(unittest.TestCase):
                     f.write('{}')
             os.makedirs(os.path.join(d, 'nav', 'chunks'))
             os.makedirs(os.path.join(d, 'mapcoli'))
+            os.makedirs(os.path.join(d, 'draw'))
             with open(os.path.join(d, 'report.json'), 'w') as f:
                 f.write('{"coli": "ma02a_grd"}')           # the last build went into another collision file
-            made = ['nav/ma9990.winvhe', 'nav/chunks/chunk-8.bin', 'mapcoli/ma00a_grd.wihkar', 'mapcoli/ma02a_grd.wihkar']
+            made = ['nav/ma9990.winvhe', 'nav/chunks/chunk-8.bin', 'mapcoli/ma00a_grd.wihkar', 'mapcoli/ma02a_grd.wihkar',
+                    'draw/ground.xgm', 'draw/lines.txt']
             for name in made + ['mapcoli/mine.wihkar']:
                 open(os.path.join(d, name), 'w').close()
             GB.clear_build(d, 'ma00a_grd')
             self.assertEqual(os.listdir(pieces), ['mine.txt'])
             self.assertEqual([n for n in made if os.path.exists(os.path.join(d, n))], [])
-            self.assertEqual(sorted(os.listdir(d)), ['land.txt', 'ma9990.pieces', 'mapcoli', 'nav'])
+            self.assertEqual(sorted(os.listdir(d)), ['draw', 'land.txt', 'ma9990.pieces', 'mapcoli', 'nav'])
             self.assertTrue(os.path.exists(os.path.join(d, 'mapcoli', 'mine.wihkar')))
             GB.clear_build(d, 'ma00a_grd')      # and nothing to clear is fine
 
