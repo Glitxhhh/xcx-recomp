@@ -121,7 +121,7 @@ label share the key 0 (eleven of them, most NPC tables among them) do both rows 
 **What leaves the table out**, with a line that says why:
 
 - `"$key"` beside `"$id"`, `"$name"` or the key itself, or in a table of labels;
-- one name on two rows of a table;
+- one name on two rows of a table of only some rows, or two rows of a new table whose names make one key;
 - a name in a mod without a `mod.json`: it has no id to make keys of, and writes them by hand;
 - a name in `MNU_GuestNpc`, `EVT_sevwpn` or `EVT_cswpn`: the game finds their rows by the key, the name of a look or of
   a model a cutscene uses, so it is written by hand;
@@ -131,13 +131,59 @@ label share the key 0 (eleven of them, most NPC tables among them) do both rows 
 When the keys of two mods' `"$name"` or `"$key"` rows meet, the lower mod's row gets another key, with a caveat line,
 and both stay. Two mods' different labels that meet go by priority, as one label does.
 
-**A key written by hand** still works, and goes by priority: two mods that write the same one mean the same row. When a
-mod goes over to names, a row whose key was `<mod id>/<name>` of its new name keeps it. Any other gets a new key, and a
-mod that edits the row by the old key no longer finds it.
+**A key written by hand** goes by priority: two mods that write the same one mean the same row. So a mod with a
+`mod.json` whose added row has one isn't loaded ("Only names for what a mod adds" below), unless the key
+
+- starts with the mod's own id and `/`, written as text: the key `"$key"` makes, so a file written that way for 0.2.0
+  still loads (a location goes by its label all the same). The id is the `"id"` in `mod.json`, or the folder's name
+  where that gives none;
+- is the hash of a text of the same row (its label, for one), or of the label of another row of the file;
+- is that of a row the game has: the row is then that one, edited;
+- is in `MNU_GuestNpc`, `EVT_sevwpn` or `EVT_cswpn`, or in a table whose keys repeat (27 tables, the landing spots of
+  `FLD_FormationList` among them), where no row is taken for another by its key.
+
+A mod made from the region guide that came with 0.2.0 has keys of another form (`ashen_shoal_zone`): take them out, and
+name those rows with `"$name"` or `"$key"`. When a mod goes over to names, a row whose key was `<mod id>/<name>` of its
+new name keeps it. Any other gets a new key, and a mod that edits the row by the old key no longer finds it. A mod
+without a `mod.json` writes its keys by hand, as before. A patch that changes such a mod's rows by their keys has no
+names to call them by, so it ships without a `mod.json` too.
 
 Release 0.2.0 doesn't make keys: it leaves a table out when one of its rows has none, so half the mod would be missing.
 A mod that uses them says **`"requires": ["row-keys"]`** in its `mod.json` ([mod-state.md](mod-state.md), "Mods that
 need a capability"): 0.2.0 then doesn't load the mod at all, and the Mods tab says what it needs.
+
+### Rows of another mod
+
+A translation or a patch of another mod changes rows that mod adds. It names them as their mod does:
+**`"$of": "<mod id>/<name>"`**, with the `"id"` in that mod's `mod.json` and the row's `"$name"` or `"$key"` there. It
+is the spelling a region's `"after"` has.
+
+```json
+{ "patch": true, "rows": [
+  { "$of": "ashen-shoal/name/shoal", "name": "Le Haut-fond cendré" } ] }
+```
+
+- The row gets the cells given here and keeps its others; its key, its number and its label stay its mod's. Nothing is
+  added.
+- These cells win over the row's own mod **whatever the order of the two mods**. When two mods change one cell this way,
+  the higher one's value is used, with a priority line. (A higher mod without a `mod.json` that writes the key of a
+  `"$key"` row by hand still replaces that row whole, as before.)
+- `"@row:<name>"` and the like in these cells are names of the mod that writes them, as in all its files.
+- When that mod is off, or adds no row of that name to the table, the row is left out with a line and the rest of the
+  file is used. Each table changed this way gets a **patched** line in the report.
+- English rows standing in for another language ([bdat-merge.md](bdat-merge.md), "Text in every language") change only
+  rows that are English there too: a fix of a mod's English text leaves the mod's own French alone, and gives way to a
+  French translation by a third mod.
+- A build that doesn't know `"$of"` leaves the whole file out, 0.2.0 among them. Such a mod says
+  `"requires": ["row-keys"]` too ("Row keys" above), also when it adds no row of its own.
+
+The file is left out, with a line, for an `"$of"` that isn't an id, `/` and a name, names the mod's own row, has no
+cells, or stands in a table without `"patch": true`; for `"$id"`, `"$name"` or `"$key"` beside it; and for a cell in the
+key column, the label of a table of labels or the column of the row's own number.
+
+A row whose key is written by hand as `<mod id>/<name>` has that name too, unless another row of the table has it; of
+several with that key, the first. Any other row without a name, and a row of a table another mod makes itself, can't be
+named this way.
 
 ### Rows of the mod's own tables
 
@@ -240,6 +286,7 @@ whose requirements aren't met says that, and its files aren't read.
 | a whole `.gimk` file, or its `.xpatch`, in a region set's folder (`gimmick/@<set>/`) | its records as JSON ([placement-files.md](placement-files.md)) |
 | a set's item list named by its number (`Litemlist20005`) | `"table": "Litemlist@set:<name>"` |
 | a new location with its label written by hand: a row put on `FLD_Location` with `"$name"`, or with a key or a `name` the game's table lacks, whose `ID` or `name` is not `"@label:"`; a record of `arrangement_locationdata` with a label that is no location of the game's (in neither the game's file for that zone nor its `FLD_Location`) | for a row, `"$name": "<name>"` and `"@label:<name>"` as its `name`, with no key; for a record, `"@label:<name>"`; the row declared in `mod.json`'s `rows` ("Labels of new locations") |
+| a key written by hand on a row added to a table of the game's, but for the cases in "Row keys" | no key on a row with `"$name"` or a label; else `"$name"` where other rows point at it, `"$key": "<name>"` where nothing does; `"$of": "<mod id>/<name>"` for a row another mod adds |
 
 Numbers of things the game has are fine everywhere: rows edited by `"$id"` or left out of a whole copy, the game's
 regions, zones (their `gimmick/<zone>/` folders are below 20000), enemies, flags and items, a raster or zone table that
@@ -256,17 +303,18 @@ their names and their Enemy Index entries (`STRICT_REFS` and `ROW_REFS` there). 
 the story is, not a flag.) A number in a column not listed is not noticed, and stays what the mod wrote.
 
 The check reads the mod's data tables, paint files and records once when the enabled mods change (at start, or on the
-frame of a click in the Mods tab). A mod with only names costs about 2 ms with its map pieces. The game's own table
-file is read too when a mod has rows with a `"$id"`, numbers in a column that points at rows, or a whole copy (about
-10 ms for a whole `common.bdat`), and when a row of `FLD_Location` without `"$id"` or `"$name"` has a key or a
-`name` written by hand. A zone's location file of the game's is read when the mod's records for it have a label written
-by hand, and the game's `FLD_Location` when that file lacks it.
+frame of a click in the Mods tab). A mod with only names costs about 2 ms with its map pieces. The game's own table file
+is read too when a mod has rows with a `"$id"`, numbers in a column that points at rows, or a whole copy (about 10 ms
+for a whole `common.bdat`), and when a row of `FLD_Location` without `"$id"` or `"$name"` has a key or a `name` written
+by hand. The same goes for a row of any table with a key by hand that the row alone doesn't settle (for a text table,
+the language's file): about 1 ms for each such JSON file. A zone's location file of the game's is read when the mod's
+records for it have a label written by hand, and the game's `FLD_Location` when that file lacks it.
 Before the game has mounted its files such a mod can't be told yet: it is looked at again as soon as they are there,
 before any data table is served.
 
-**A mod without a `mod.json`** (one made before all this, or for other loaders) is never left out for its numbers. When
-it adds rows to the game's tables by number, the merge report and the Mods tab have a caveat saying how many and where:
-another such mod may add its own under the same numbers.
+**A mod without a `mod.json`** (one made before all this, or for other loaders) is never left out for its numbers or
+keys. When it adds rows to the game's tables by number, the merge report and the Mods tab have a caveat saying how many
+and where: another such mod may add its own under the same numbers.
 
 ## How numbers are given
 
@@ -345,13 +393,13 @@ Before anything is compared, in each mod's copy of each data table:
   copy of its region's last hexagon (the same cell and flags): it draws and opens with it, and the survey rate doesn't
   change. A row number far past a table's end means as many gap rows in every copy of it; past 1024 the merge report
   has a caveat line.
-- Only data tables, the world raster's paint files and placement records take names. A script, a model, a map file or
-  a whole placement file of a game zone (an added enemy in a spawn group) that holds such a number keeps it, and the
-  check for numbers doesn't look in them. The same holds for a label: a whole location file of a game zone with labels
-  of its own is not looked at (the location's row in `FLD_Location` is), nor is a spare row of the game's location
-  table given another label in a whole copy. A set's item list is told by its spelled name (`Litemlist20005`), not by
-  its hash as a file name.
-- XCX Setup's Mods window doesn't make this check: it shows a mod left out for its numbers as on.
+- Only data tables, the world raster's paint files and placement records take names. A script, a model, a map file or a
+  whole placement file of a game zone (an added enemy in a spawn group) that holds such a number keeps it, and the check
+  for numbers doesn't look in them. The same holds for a label: a whole location file of a game zone with labels of its
+  own is not looked at (the location's row in `FLD_Location` is), nor is a spare row of the game's given another key or
+  label in a whole copy. A set's item list is told by its spelled name (`Litemlist20005`), not by its hash as a file
+  name.
+- XCX Setup's Mods window doesn't make this check: it shows a mod left out for its numbers or keys as on.
 - A flag or row number in a column the check doesn't list is not noticed ("Only names for what a mod adds").
 - A mod without a `mod.json` may still number its region sets (`FLD_RegionSet<id>`, a `gimmick/<number>/` folder,
   [regions.md](regions.md)): such a set is never moved, and two such mods that pick the same number share it. What the

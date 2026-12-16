@@ -408,7 +408,7 @@ static void rebuild(const char *list) {
             if (mod_whole_reason(unmet, why, reason, sizeof reason)) {
                 rt_log("romfs mods: %s not applied: %s", line, reason);
             } else if (unmet == ROMFS_MOD_NUMBERED) {
-                rt_log("romfs mods: %s left out: a mod names what it adds, and this one gives it a number: %s", line, why);
+                rt_log("romfs mods: %s left out: what a mod adds must go by name alone: %s", line, why);
             } else if (unmet == 2) {
                 rt_log("romfs mods: %s left out: its mod.json's requires is not a list of names", line);
             } else if (unmet) {

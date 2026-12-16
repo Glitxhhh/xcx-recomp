@@ -158,8 +158,8 @@ static bool row_title(const char *label,bool selected) {
     return pressed;
 }
 
-// An enabled game-file mod left out (romfs_mods_unmet: as the file map decided), for its requirements or for a number
-// it gives something it adds: the line to show greyed, or NULL. Asked again when the mods change (a capability
+// An enabled game-file mod left out (romfs_mods_unmet: as the file map decided), for its requirements or for a
+// number or key it gives something it adds: the line to show greyed, or NULL. Asked again when the mods change (a capability
 // switched, a mod updated or turned on) and once a second.
 // *red: a mod that is all or nothing, or made for other game versions (runtime/mod_whole.c): the player's switch is
 // on and the mod does nothing, which a game update can bring about with no change of theirs, so it stands out.

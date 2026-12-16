@@ -47,8 +47,8 @@ int romfs_mods_enabled(char (*ids)[65], int cap);
 int romfs_mods_numbered(char (*ids)[65], int cap);
 // Whether the enabled mod id is left out, as the last rebuild of the file map decided: for its mod.json's requires
 // (mod_requires_unmet's answer: 1 with the missing names in why, 2 for a requires that is not a list of names), or
-// ROMFS_MOD_NUMBERED for a number it gives something it adds (mod_strict_refused; the file and the fix in why); 0
-// loaded. A mod that rebuild did not look at is asked now.
+// ROMFS_MOD_NUMBERED for something it adds by number or by a key written by hand (mod_strict_refused; the file and the
+// fix in why); 0 loaded. A mod that rebuild did not look at is asked now.
 #define ROMFS_MOD_NUMBERED 3
 // ROMFS_MOD_VERSION: its mod.json's game_versions doesn't name this game build; ROMFS_MOD_UNFIT: it is all or nothing
 // and a file of it doesn't fit the game's (runtime/mod_whole.c); the reason in why

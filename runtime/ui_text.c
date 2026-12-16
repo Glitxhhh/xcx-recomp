@@ -43,7 +43,7 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_MODS_STATE_UPDATE] = "Update available",
     [UI_MODS_NEEDS] = "On, not loaded: needs %s",
     [UI_MODS_NEEDS_BAD] = "On, not loaded: the requires list in its mod.json is not a list of names",
-    [UI_MODS_NUMBERED] = "On, not loaded: it numbers what it adds instead of naming it. %s",
+    [UI_MODS_NUMBERED] = "On, not loaded: what it adds must go by name alone. %s",
     // all or nothing (runtime/mod_whole.c): the first file that doesn't fit and why, in English as the merge says it
     [UI_MODS_NOT_APPLIED] = "On, not applied: all or nothing, and not all of it fits this game, so none of it is used. %s",
     [UI_MODS_WRONG_VERSION] = "On, not applied: made for game version %s; this game is %s",
@@ -621,9 +621,9 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_MENU_VK_DYN_A2C_DESC] = "Forces dynamic alpha to coverage on or off. Default: off on AMD's driver for RDNA 2 and "
                                 "older, which applies alpha to coverage while it is set off, on elsewhere.",
     [UI_MENU_VK_DRAW_BARRIER] = "Barrier between draws",
-    [UI_MENU_VK_DRAW_BARRIER_DESC] = "In the scene's G-buffer pass, a draw whose shaders change starts a new pass and waits "
-                                     "for the draws before it. Stops grass flickering black on RDNA 4 (RX 9000) cards, where "
-                                     "it is on by default.",
+    [UI_MENU_VK_DRAW_BARRIER_DESC] = "In the scene's G-buffer pass, where a grass draw meets a draw with other shaders, a new "
+                                     "pass starts and waits for the draws before it. Stops grass flickering black on RDNA 4 "
+                                     "(RX 9000) cards, where it is on by default.",
     [UI_MENU_VK_SUBGROUP_PIN] = "Pin subgroup size", [UI_MENU_VK_SUBGROUP_PIN_DESC] = "Fixes the shader subgroup size.",
     [UI_MENU_TRACE] = "Performance log", [UI_MENU_TRACE_DESC] = "Writes frame timings to a file.",
     [UI_MENU_FLIGHT] = "Flight recorder",
@@ -695,7 +695,7 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MODS_STATE_UPDATE] = "Есть обновление",
     [UI_MODS_NEEDS] = "Включён, не загружен: нужно %s",
     [UI_MODS_NEEDS_BAD] = "Включён, не загружен: список requires в его mod.json не является списком имён",
-    [UI_MODS_NUMBERED] = "Включён, не загружен: даёт добавленному номера, а не имена. %s",
+    [UI_MODS_NUMBERED] = "Включён, не загружен: добавленное им можно задавать только именами. %s",
     [UI_MODS_NOT_APPLIED] = "Включён, не применён: мод «всё или ничего», а к этой игре подходит не всё, поэтому не используется ничего. %s",
     [UI_MODS_WRONG_VERSION] = "Включён, не применён: сделан для версии игры %s, а у этой игры %s",
     [UI_MODS_VERSIONS_BAD] = "Включён, не применён: game_versions в его mod.json — не список версий",
@@ -1267,9 +1267,9 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
                                 "выключен на драйвере AMD для RDNA 2 и более старых GPU, который применяет alpha to "
                                 "coverage, даже когда он выключен, и включён на остальных.",
     [UI_MENU_VK_DRAW_BARRIER] = "Барьер между отрисовками",
-    [UI_MENU_VK_DRAW_BARRIER_DESC] = "В проходе G-буфера сцены отрисовка со сменой шейдеров начинает новый проход и ждёт "
-                                     "завершения предыдущих. Убирает чёрное мерцание травы на картах RDNA 4 (RX 9000), где "
-                                     "включено по умолчанию.",
+    [UI_MENU_VK_DRAW_BARRIER_DESC] = "В проходе G-буфера сцены там, где отрисовка травы соседствует с отрисовкой с другими "
+                                     "шейдерами, начинается новый проход, который ждёт завершения предыдущих. Убирает "
+                                     "чёрное мерцание травы на картах RDNA 4 (RX 9000), где включено по умолчанию.",
     [UI_MENU_VK_SUBGROUP_PIN] = "Фиксировать размер подгруппы",
     [UI_MENU_VK_SUBGROUP_PIN_DESC] = "Фиксирует размер подгруппы шейдера.",
     [UI_MENU_TRACE] = "Журнал производительности", [UI_MENU_TRACE_DESC] = "Пишет время кадров в файл.",
@@ -1811,7 +1811,7 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_VK_DYN_A2C] = "动态 Alpha 转覆盖",
     [UI_MENU_VK_DYN_A2C_DESC] = "强制开启动态 Alpha 转覆盖。默认：AMD RDNA 2 及更早架构的驱动上为关（该驱动在关闭时仍会应用），其他平台为开。",
     [UI_MENU_VK_DRAW_BARRIER] = "绘制间屏障",
-    [UI_MENU_VK_DRAW_BARRIER_DESC] = "在场景的 G 缓冲通道中，着色器发生变化的绘制会开启新的通道，并等待之前的绘制完成。可消除 "
+    [UI_MENU_VK_DRAW_BARRIER_DESC] = "在场景的 G 缓冲通道中，草地绘制与使用其他着色器的绘制相邻处会开启新的通道，并等待之前的绘制完成。可消除 "
                                      "RDNA 4（RX 9000）显卡上草地闪黑的问题，这些显卡默认开启。",
     [UI_MENU_VK_SUBGROUP_PIN] = "固定子组大小",
     [UI_MENU_VK_SUBGROUP_PIN_DESC] = "固定着色器子组大小。",
@@ -1904,7 +1904,7 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MODS_STATE_UPDATE] = "有可用更新",
     [UI_MODS_NEEDS] = "已开启，未加载：需要 %s",
     [UI_MODS_NEEDS_BAD] = "已开启，未加载：其 mod.json 中的 requires 不是名称列表",
-    [UI_MODS_NUMBERED] = "已开启，未加载：它为新增内容写了编号，而不是名称。%s",
+    [UI_MODS_NUMBERED] = "已开启，未加载：它新增的内容只能用名称标识。%s",
     [UI_MODS_NOT_APPLIED] = "已开启，未应用：此模组要求全部生效，但并非全部与此游戏相符，因此整个模组都未使用。%s",
     [UI_MODS_WRONG_VERSION] = "已开启，未应用：它为游戏版本 %s 制作，而此游戏为 %s",
     [UI_MODS_VERSIONS_BAD] = "已开启，未应用：其 mod.json 的 game_versions 不是版本列表",

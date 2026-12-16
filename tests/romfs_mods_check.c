@@ -587,7 +587,7 @@ int main(void) {
     verify(romfs_mods_priority(ids, ROMFS_MODS_MAX) == 2 && !strcmp(ids[0], "numbered"), "the list still holds it");
     verify(romfs_mods_unmet("numbered", why, sizeof why) == ROMFS_MOD_NUMBERED && strstr(why, "leave \"id\" out"),
            "the verdict with the fix");
-    verify(strstr(logged, "romfs mods: numbered left out: a mod names what it adds, and this one gives it a number: "
+    verify(strstr(logged, "romfs mods: numbered left out: what a mod adds must go by name alone: "
                           "mod.json: region \"isle\": leave \"id\" out") != NULL, "and the log says it");
     // all or nothing: a mod made for another game version, and one with a file that doesn't fit, are left out whole
     // with the reason; the file look happens at the rebuild, and a reader asking about a mod no rebuild judged only
