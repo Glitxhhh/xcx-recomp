@@ -29,7 +29,7 @@ uint64_t rt_call(Cpu *c, uint64_t fn, int n, ...) {
     return 0;
 }
 
-static void add(const char *name, int rarity, int key) { list_add(name, rarity, 0, 0, key); }
+static void add(const char *name, int rarity, int key) { list_add(name, rarity, 0, 0, key, 0); }
 static void want(const char *what, int i, const char *name, uint32_t n) {
     if (i >= n_list || strcmp(list[i].name, name) || list[i].n != n)
         fails++, printf("FAIL %s: line %d is %s x%u, wanted %s x%u\n", what, i, i < n_list ? list[i].name : "(none)",

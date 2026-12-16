@@ -21,14 +21,14 @@ stays in the menu, grayed out with "Needs game version 2.0.0.". It works with ei
 With the window gone the game has no screen of its own that lists what a fight gave, so the list is drawn by the
 port as an overlay.
 
-![The panel low on the screen after a fight at Streamlined, the play going on behind it.](images/battle-spoils-panel.webp)
+![The panel low on the screen after a fight at Streamlined, with the items' icons and the game's numerals.](images/battle-spoils-panel.webp)
 
 A panel low in the middle of the picture, over play: it takes no input and the game goes on under it. Its header says
 how many items were taken and, when it applies, how many copies were sold and for how much, and how many key items there
 were. Under it a reel of at most three rows steps through the loot one line at a time. Equal items share a line with a
 count.
 
-- **Rarity**: a bar before each name in the rarity's color, as in the game's window.
+- **Rarity**: a bar before each name in the rarity's color, and the item's icon, as in the game's window.
 - **Key items** come first, with a gold Important Item tag, then **Intergalactic items** (the top rarity) with a tag of
   their own. The reel holds on both twice as long.
 - **Copies sold** (an item already at 99) show Sold and the credits.
@@ -42,8 +42,12 @@ where it left off.
 When gear doesn't fit its list any more, the game's own "Your inventory is full" screen opens right after the fight, as
 with the window: you choose what to sell there. Nothing is lost.
 
-The panel is in the game's language: its words are the game's own, read from its text, but for "Sold", which is ours in
-the game's nine languages.
+The numbers are in the game's own numeral font and the icons are the game's own: both are read from the player's game
+files when Battle spoils is set to Streamlined, and nothing of them ships with the port. If they can't be read, the
+panel uses the overlay's font and leaves the icons out.
+
+The panel is in the game's language: its words are the game's own, read from its text, but for "Sold", which is ours
+in the game's nine languages.
 
 ## How it works
 
@@ -66,8 +70,9 @@ play over the field, and the character can move ([Battle results](battle-results
 
 At Original, nothing is loaded and each hook returns at once. At Streamlined the port reads the game's chest list once
 a frame (a few microseconds), and at a world load it reads the characters of the item names from the game's text for
-the overlay's font (in Japanese, Korean and Chinese the font is made again then, behind the load). The panel is drawn
-only while it is up.
+the overlay's font (in Japanese, Korean and Chinese the font is made again then, behind the load). Switching to
+Streamlined reads the game's numeral font and icon sheet once (about 10 and 2 ms). The panel is drawn only while it is
+up.
 
 ## Limits
 

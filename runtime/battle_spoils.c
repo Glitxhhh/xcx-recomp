@@ -68,7 +68,7 @@ void rt_battle_spoils_update(void) {
 }
 
 // What one fight gave, equal lines as one with a count: one line per item name and rarity.
-typedef struct { char name[96]; uint32_t n, word, price, sold, credits, ms; int rarity, key; } Line;
+typedef struct { char name[96]; uint32_t n, word, price, sold, credits, ms; int rarity, key, icon; } Line;
 static Line list[LINES];
 static int n_list, n_more;
 
@@ -218,7 +218,7 @@ int rt_spoils_list_view(RtSpoilsView *v, RtSpoilsLine *l, int max) {
             const Line *f = &shown[i];
             memcpy(l[i].name, f->name, sizeof l[i].name);
             l[i].count = f->n, l[i].sold = f->sold, l[i].credits = f->credits;
-            l[i].rarity = f->rarity, l[i].key = f->key, l[i].ms = f->ms;
+            l[i].rarity = f->rarity, l[i].key = f->key, l[i].icon = f->icon, l[i].ms = f->ms;
         }
     }
     unlock();
@@ -229,7 +229,7 @@ int rt_spoils_list_view(RtSpoilsView *v, RtSpoilsLine *l, int max) {
 // line for one of the first two.
 static int list_rank(int key, int rarity) { return key ? 0 : rarity >= LEGENDARY ? 1 : 2; }
 
-static void list_add(const char *name, int rarity, uint32_t word, uint32_t price, int key) {
+static void list_add(const char *name, int rarity, uint32_t word, uint32_t price, int key, int icon) {
     for (int i = 0; i < n_list; i++)
         if (list[i].rarity == rarity && !strncmp(list[i].name, name, sizeof list[i].name - 1)) {
             list[i].n++;
@@ -248,6 +248,7 @@ static void list_add(const char *name, int rarity, uint32_t word, uint32_t price
     list[at].word = word;
     list[at].price = price;
     list[at].key = key;
+    list[at].icon = icon;
     list[at].n = 1;
     n_list++;
 }
@@ -402,13 +403,14 @@ static void take(Cpu *c, uint64_t win) {
         uint32_t w = rd32(r + 0x80), kind = rd32(r + 0x28);
         // kind 1 and 2: a text table and its row; main+0x3de0e4 gives the string in the game's language
         uint64_t s = kind == 1 || kind == 2 ? rt_call(c, base + TEXT, 2, rd64(r), rd64(r + 8)) : 0;
+        // +0x64: its icon, a cell of the game's item icon sheet (main+0x549f4c picks it by the item's type and row)
         // +0x60: the rarity, 1 Common, 2 Rare, 3 Unique, 4 Prime (gear: by its number of battle traits, 0-3;
         // main+0x401fe8) or 5 Intergalactic (some Skell gear, by its table); the window's row picks its colored bar
         // "lay01".."lay05" by it
         uint32_t rare = rd32(r + 0x60);
         int key = (w >> 13 & 63) == PRECIOUS;   // type 29: precious (key) items
         if (s) glyphs_table(rd64(r));
-        if (s) list_add((const char *)s, rare >= 1 && rare <= 5 ? (int)rare : 1, w, rd32(r + 0x68), key);
+        if (s) list_add((const char *)s, rare >= 1 && rare <= 5 ? (int)rare : 1, w, rd32(r + 0x68), key, (int)(rd32(r + 0x64) & 0xffff));
     }
     // what the box holds before the hand-over: past 99 the game sells the copies
     uint64_t gd = rd64(base + G_DATA);

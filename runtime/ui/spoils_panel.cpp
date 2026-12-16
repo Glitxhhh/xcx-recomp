@@ -2,9 +2,12 @@
 // spoils_list.h). A title with the counts, under it a reel of up to three rows that steps through the loot one line at
 // a time under a cyan plate: a bar in the rarity's color, the name, the count, and at the right a chip on a key item or
 // an Intergalactic, or the credits for copies sold (over 99). It fades in and out where it stands and takes no input.
-// Its words are the game's own in the game's language. An overlay because, with the window gone, the game has no
-// screen of its own that lists what a fight gave. At Original no glyphs are asked for, so nothing is loaded here.
+// Its words are the game's own in the game's language, its numbers in the game's numeral font, and each name has the
+// item's category icon from the game's icon sheet, as the game's window shows them (both read from the player's game
+// files once Battle spoils is Streamlined; ui/game_font.cpp). An overlay because, with the window gone, the game has
+// no screen of its own that lists what a fight gave. At Original nothing is read or loaded here.
 #include "ui/spoils_panel.h"
+#include "ui/game_font.h"
 #include "imgui_internal.h"
 #include <math.h>
 #include <stdio.h>
@@ -16,16 +19,51 @@ extern "C" {
 #include "platform/platform.h"
 #include "spoils_list.h"
 void rt_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+int rt_battle_spoils_on(void);
 void gfx_fit_rect(int cw, int ch, int dw, int dh, int out[4]);
 }
 
 static uint32_t g_font_gen;   // rt_spoils_list_glyphs as of the atlas
+static ImFont *g_numerals;    // the game's numeral font in the atlas, NULL when it couldn't be read
 
-bool spoils_panel_font_old(void) { return g_font_gen != rt_spoils_list_glyphs(NULL); }
+// The game's numerals and icons are read once Battle spoils is Streamlined: at Original nothing is read or loaded.
+static bool g_font_on, g_icons;   // the atlas has the numerals; the icon sheet is up
+static VkPhysicalDevice g_phys;
+static VkDevice g_dev;
+static VkQueue g_queue;
+static uint32_t g_family;
+
+bool spoils_panel_font_old(void) {
+    return g_font_gen != rt_spoils_list_glyphs(NULL) || (rt_battle_spoils_on() && (!g_font_on || (g_dev && !g_icons)));
+}
 bool spoils_panel_live(void) { return rt_spoils_list_live(); }
 
 // The overlay's own font for what it has (the French oe), then the language's system font.
-void spoils_panel_font(ImFontAtlas *fa, float px, const void *latin, int latin_size) {
+static void names_font(ImFontAtlas *fa, float px, const void *latin, int latin_size);
+
+void spoils_panel_font(ImFontAtlas *fa, float px, const void *latin, int latin_size, const ImWchar *ranges) {
+    names_font(fa, px, latin, latin_size);
+    g_font_on = rt_battle_spoils_on();
+    g_numerals = g_font_on ? game_font_add(fa, px, latin, latin_size, ranges) : NULL;
+    if (g_numerals) {
+        fa->Build();
+        game_font_bake(fa);   // the game's glyphs into the alpha pixels before the upload converts them
+    }
+    if (g_font_on && g_dev && !g_icons) g_icons = true, game_icons_up(g_phys, g_dev, g_queue, g_family);
+}
+
+// Only kept here: the icons go up with the font made once Battle spoils is Streamlined (spoils_panel_font).
+void spoils_panel_up(VkPhysicalDevice phys, VkDevice dev, VkQueue q, uint32_t queue_family) {
+    g_phys = phys, g_dev = dev, g_queue = q, g_family = queue_family, g_icons = false;
+    if (rt_battle_spoils_on()) g_icons = true, game_icons_up(phys, dev, q, queue_family);
+}
+
+void spoils_panel_down(VkDevice dev) {
+    if (g_icons) game_icons_down(dev);
+    g_icons = false, g_dev = VK_NULL_HANDLE;
+}
+
+static void names_font(ImFontAtlas *fa, float px, const void *latin, int latin_size) {
     static uint32_t bits[SPOILS_GLYPH_WORDS];
     g_font_gen = rt_spoils_list_glyphs(bits);
     if (!g_font_gen) return;
@@ -110,15 +148,21 @@ void spoils_panel_draw(int width, int height, bool behind) {
     const float x0 = roundf(fit[0] + 0.5f * fit[2] - 424 * s), x1 = x0 + 848 * s;
     const float y1 = roundf(fit[1] + 896 * s), ry = y1 - (rows * 48 + 8) * s, y0 = ry - 54 * s;
     ImDrawList *dl = behind ? ImGui::GetBackgroundDrawList() : ImGui::GetForegroundDrawList();
-    ImFont *f = ImGui::GetFont();
+    ImFont *f = ImGui::GetFont(), *nf = g_numerals ? g_numerals : f;
     auto C = [&](ImU32 c, float al) { return (c & ~IM_COL32_A_MASK) | (ImU32)(255 * clamp01(al * a)) << IM_COL32_A_SHIFT; };
     // text with its middle at y, from x on or (right) up to it; returns its width
-    auto text = [&](float x, float y, float size, ImU32 c, float al, const char *str, bool right) {
-        const ImVec2 z = f->CalcTextSizeA(size * s, FLT_MAX, 0, str);
+    auto text_in = [&](ImFont *ff, float x, float y, float size, ImU32 c, float al, const char *str, bool right) {
+        const ImVec2 z = ff->CalcTextSizeA(size * s, FLT_MAX, 0, str);
         const ImVec2 at(right ? x - z.x : x, y - z.y * 0.5f);
-        dl->AddText(f, size * s, ImVec2(at.x + px, at.y + px), C(IM_COL32_BLACK, al * 0.6f), str);
-        dl->AddText(f, size * s, at, C(c, al), str);
+        dl->AddText(ff, size * s, ImVec2(at.x + px, at.y + px), C(IM_COL32_BLACK, al * 0.6f), str);
+        dl->AddText(ff, size * s, at, C(c, al), str);
         return z.x;
+    };
+    auto text = [&](float x, float y, float size, ImU32 c, float al, const char *str, bool right) {
+        return text_in(f, x, y, size, c, al, str, right);
+    };
+    auto number = [&](float x, float y, float size, ImU32 c, float al, const char *str, bool right) {
+        return text_in(nf, x, y, size, c, al, str, right);
     };
     const ImU32 white = IM_COL32(226, 236, 246, 255), label = IM_COL32(150, 232, 240, 255), line = IM_COL32(150, 176, 200, 255),
                 gold = IM_COL32(252, 198, 50, 255), credits = IM_COL32(255, 228, 160, 255);
@@ -140,12 +184,12 @@ void spoils_panel_draw(int width, int height, bool behind) {
     if (v.keys) lab[n] = word(f, SPOILS_KEYS), snprintf(val[n++], sizeof val[0], "%u", v.keys);
     float wide = 0;
     for (int i = 0; i < n; i++)
-        wide += f->CalcTextSizeA(22 * s, FLT_MAX, 0, lab[i]).x + f->CalcTextSizeA(24 * s, FLT_MAX, 0, val[i]).x + 36 * s;
+        wide += f->CalcTextSizeA(22 * s, FLT_MAX, 0, lab[i]).x + nf->CalcTextSizeA(24 * s, FLT_MAX, 0, val[i]).x + 36 * s;
     // too wide in some languages: the sold copies go, each line of them says so too
     if (n == 3 && wide > x1 - x0 - tw - 44 * s) lab[1] = lab[2], memcpy(val[1], val[2], sizeof val[1]), n--;
     float x = x1 - 20 * s;
     for (int i = n - 1; i >= 0; i--) {
-        x -= text(x, hy, 24, white, 1, val[i], true) + 8 * s;
+        x -= number(x, hy, 24, white, 1, val[i], true) + 8 * s;
         x -= text(x, hy, 22, label, 1, lab[i], true) + 28 * s;
     }
 
@@ -160,10 +204,14 @@ void spoils_panel_draw(int width, int height, bool behind) {
         const float al = (fabsf(i - p) < 0.5f ? 1.0f : 0.62f) * (1 - off), y = ry + (i - top + 0.5f) * 48 * s;
         const ImU32 rc = rarity[(l.rarity < 1 ? 1 : l.rarity > 5 ? 5 : l.rarity) - 1];
         dl->AddRectFilled(ImVec2(x0 + 24 * s, y - 15 * s), ImVec2(x0 + 32 * s, y + 15 * s), C(rc, al));
-        const float nw = text(x0 + 44 * s, y, 25, white, al, l.name, false);
+        float tx = x0 + 44 * s;   // the icon (the sheet's 36 x 36 cell at 30 px, white like the game's), then the name
+        if (game_icon_draw(dl, GAME_SHEET_ITEMS, l.icon, ImVec2(tx, y - 15 * s), ImVec2(tx + 30 * s, y + 15 * s),
+                           C(white, al)))
+            tx += 40 * s;
+        const float nw = text(tx, y, 25, white, al, l.name, false);
         char b[48];
         const unsigned kept = l.count - (l.sold < l.count ? l.sold : l.count);
-        if (kept > 1) snprintf(b, sizeof b, "\xC3\x97%u", kept), text(x0 + 60 * s + nw, y, 25, white, al, b, false);
+        if (kept > 1) snprintf(b, sizeof b, "\xC3\x97%u", kept), number(tx + 16 * s + nw, y, 25, white, al, b, false);
         const float rx = x1 - 24 * s;
         if (l.key || (l.rarity >= 5 && !l.sold)) {   // the chip
             const char *w = word(f, l.key ? SPOILS_KEY : SPOILS_LEGENDARY);
@@ -173,7 +221,7 @@ void spoils_panel_draw(int width, int height, bool behind) {
             text(rx - 10 * s, y, 19, l.key ? gold : rc, al, w, true);
         } else if (l.sold) {
             snprintf(b, sizeof b, "+%u", l.credits);
-            const float cw = text(rx, y, 22, credits, al, b, true);
+            const float cw = number(rx, y, 22, credits, al, b, true);
             snprintf(b, sizeof b, "%s %u", word(f, SPOILS_SOLD), l.sold);
             text(rx - cw - 14 * s, y, 20, IM_COL32(237, 160, 159, 255), al, b, true);
         }
