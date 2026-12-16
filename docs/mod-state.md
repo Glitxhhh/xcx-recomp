@@ -39,6 +39,8 @@ still there when they are turned on again.
   name, so a later version of the mod keeps the player's progress as long as the names stay. `mod.json` may also name
   new rows and FrontierNav sites (`rows`, `sites`, [mod-ids.md](mod-ids.md)), and a region of the game's it takes over
   (`"game": 20`). `requires` names what the build must have for the mod to load ("Mods that need a capability" below).
+  `all_or_nothing` and `game_versions` make the mod load whole or not at all, and only on the game builds it names
+  ([mod-all-or-nothing.md](mod-all-or-nothing.md)).
   `id` defaults to the folder's name; like folder ids it is lower case letters, digits, `.`, `_` and `-`, at most 63
   bytes. Names are at most 95 bytes, with no quote, backslash or control character (UTF-8 is fine). `regions` lists
   the map regions that are the mod's own land (see "Leaving a mod's land"), up to 16, by the numbers they were given; a

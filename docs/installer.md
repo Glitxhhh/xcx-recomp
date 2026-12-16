@@ -175,6 +175,8 @@ what is in `mods/`:
   window's State column says so in the F1 Mods tab's words, from what the game wrote at its last start
   (`mods/capabilities.txt`), or says what the mod needs when that file is missing or older than the game: [mod-state.md](mod-state.md),
   "Mods that need a capability".
+- An enabled mod that is all or nothing and doesn't fit the game, or is made for another game version, shows "On, not
+  applied at the last start" with the game's reason, from `mods/mod-status.txt`: [mod-all-or-nothing.md](mod-all-or-nothing.md).
 - When two game-file mods have the same file, the one higher in `mods/romfs-enabled.txt` wins; a mod turned on goes
   to the top, and the F1 Mods tab's **Mod priority** list moves mods up and down. Data tables (`bdat/*.bdat`) that several
   of them have are merged instead (`runtime/bdat_merge.c`), table by table and row by row against the game's own
