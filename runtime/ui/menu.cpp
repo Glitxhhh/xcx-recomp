@@ -2405,7 +2405,11 @@ static void layout_menu(uint32_t w, uint32_t h, float scale) {
     if (ImGui::Button(cont, ImVec2(bw, 0))) set_open(0);
     ImGui::SameLine();
     if (ImGui::Button(quit, ImVec2(bw, 0))) gfx_window_request_close();
-    bool was_modal = g_modal || binds_modal() || popup_was_open;
+    // A list that B shuts (a settings page's choice, ui/mods_page.cpp) is closed by ImGui's NewFrame before the menu
+    // looks, so a popup open at the end of the last frame counts too: the press shuts the list and leaves the menu open.
+    static bool popup_open_last;
+    bool was_modal = g_modal || binds_modal() || popup_was_open || popup_open_last;
+    popup_open_last = ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId);
     if (g_tab != TAB_ADVANCED) g_modal = false;
     if (!was_modal && (ImGui::IsKeyPressed(ImGuiKey_Escape, false) || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false)))
         set_open(0);
