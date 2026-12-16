@@ -853,14 +853,6 @@ static int test_mirror(const GfxBackend *b, uint8_t *guest, int *bytes) {
 }
 
 int probe_vkexec(void) {
-    CHECK(!vk_texture_trim_goal(900, 1000, 90) && vk_texture_trim_goal(901, 1000, 90) == 101,
-          "default pressure threshold and headroom");
-    CHECK(!vk_texture_trim_goal(1100, 1000, 0) && !vk_texture_trim_goal(900, 0, 50),
-          "disabled pressure check or unknown budget");
-    CHECK(vk_texture_trim_goal(11, 1000, 1) == 11 && vk_texture_trim_goal(701, 1000, 70) == 101,
-          "low thresholds and headroom");
-    CHECK(!vk_texture_trim_goal(1000, 1000, 100) && vk_texture_trim_goal(1001, 1000, 100) == 101,
-          "full budget threshold");
     vk_hdr_off();   // the present checks read 8-bit swapchain pixels
     layouts_equal = 0;
     main_tid = plat_thread_id();

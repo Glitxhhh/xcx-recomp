@@ -19,6 +19,7 @@
 #include <string.h>
 
 #include "cfg.h"
+#include "low_memory.h"
 #include "appendage_glyph.h"
 #include "inline_glyph.h"
 #include "input_glyphs.h"
@@ -28,6 +29,7 @@
 #include "nvn_hmap.h"
 #include "nvn_tex.h"
 #include "tex.h"
+#include "tex_trim.h"
 #include "vk.h"
 #include "vk_exec.h"
 #include "platform/platform.h"
@@ -49,6 +51,7 @@ typedef struct Tex {
     uint32_t wgen;                // page generation of the last upload check
     uint32_t checked;             // submit_epoch of the last check from a draw binding
     int uploaded, released;
+    uint64_t cached_bytes;
     uint32_t n_up;                // uploads of this entry (vk_texture_debug)
     int last_ch;                  // last vk_mem_changed result of make_fresh: 1 written, 0 clean, -1 not tracked
     struct Tex *next_at;          // other entries at the same storage address
@@ -100,6 +103,8 @@ static SampSlot *sslots;
 static int nsslots;
 static nvn_hmap samplers = {.klen = sizeof(samp_par)};
 static int nreleased;
+static uint64_t released_bytes;   // only dedicated or suballocated images, never shared pool storage
+static uint64_t own_bytes(const Tex *e);
 static Tex *rel_head, *rel_tail;   // released entries in release order (sweep_released drops from the head)
 static uint64_t n_uploads, n_reuploads;
 static uint64_t trim_released(int all);
@@ -517,7 +522,15 @@ static void own_remove(Tex *e) {
     plat_mutex_unlock(&owned_lock);
 }
 
+// Taking back a released texture by its key must recover the same pixels. A mirror can
+// reload from storage only if it contains the latest render. An unmirrored image returns empty.
+static int tex_reloadable(const Tex *e) {
+    return e->pub.mirrored && !e->pub.gpu_owned && !e->gpu_dirty;
+}
+
 static void rel_append(Tex *e) {
+    e->cached_bytes = cfg_low_memory() ? own_bytes(e) : 0;
+    released_bytes += e->cached_bytes;
     e->rel_next = NULL;
     e->rel_prev = rel_tail;
     if (rel_tail) rel_tail->rel_next = e;
@@ -526,6 +539,7 @@ static void rel_append(Tex *e) {
 }
 
 static void rel_unlink(Tex *e) {
+    released_bytes -= e->cached_bytes;
     if (e->rel_prev) e->rel_prev->rel_next = e->rel_next;
     else rel_head = e->rel_next;
     if (e->rel_next) e->rel_next->rel_prev = e->rel_prev;
@@ -578,11 +592,6 @@ static uint64_t own_bytes(const Tex *e) {
     return ai.size;
 }
 
-uint64_t vk_texture_trim_goal(uint64_t used, uint64_t budget, unsigned pressure) {
-    if (!pressure || !budget || used <= budget / 100 * pressure) return 0;
-    return used - budget / 100 * (pressure > 10 ? pressure - 10 : 0);
-}
-
 static uint64_t trim_released(int all) {
     VkCtx *ctx = vk_ctx();
     uint64_t used, budget, goal = 0;
@@ -599,9 +608,8 @@ static uint64_t trim_released(int all) {
     lock();   // recursive: the callers mostly hold it already
     for (Tex *e = rel_head, *nx; e && (all || dropped < goal); e = nx) {
         nx = e->rel_next;
-        // A lower threshold can run on every budget check. Keep GPU-only content that a later
-        // alias may still need. Retain the original emergency behavior on allocation failure.
-        if (!all && ctx->texture_pressure < 90 && (!e->pub.mirrored || e->pub.gpu_owned || e->gpu_dirty)) continue;
+        // Preserve the original eviction policy at 90% and on allocation failure.
+        if (!all && ctx->texture_pressure < 90 && !tex_reloadable(e)) continue;
         uint64_t b = own_bytes(e);
         if (!b) continue;   // bound to pool memory: dropping it frees nothing
         destroy_tex(e);
@@ -622,6 +630,11 @@ static uint64_t trim_released(int all) {
 
 static void sweep_released(void) {
     while (nreleased > RELEASED_MAX && rel_head) destroy_tex(rel_head);
+    // Drop only images that return memory. destroy_tex defers the free until GPU work retires.
+    for (Tex *e = rel_head, *next; e && released_bytes > LOW_RELEASED_BYTES; e = next) {
+        next = e->rel_next;
+        if (e->cached_bytes) destroy_tex(e);
+    }
     trim_released(0);
 }
 
@@ -2360,6 +2373,7 @@ void vk_texture_shutdown(void) {
     free(tslots), free(sslots);
     tslots = NULL, sslots = NULL, ntslots = nsslots = 0, nreleased = 0;
     rel_head = rel_tail = NULL;
+    released_bytes = 0;
     if (sinfo) memset(sinfo, 0, sizeof *sinfo << 20);   // no slot is registered: tokens 0
     unlock();
 }
