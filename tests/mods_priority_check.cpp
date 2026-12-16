@@ -127,6 +127,8 @@ const char *plat_ui_language(void) { return "en"; }
 int plat_font_path(const char *, char *, size_t) { return 0; }
 int64_t plat_file_size(const char *) { return -1; }
 }
+// option_rows.cpp's section heading, as the Classic menu style draws it (the page's layout is what this checks)
+void opt_section(const char *title) { ImGui::SeparatorText(title); }
 
 static int checks, failures;
 static void verify(bool yes, const char *what) {
@@ -452,7 +454,7 @@ int main() {
     strcpy(test_ids[3], "numbered");
     test_n = 4;
     refresh();
-    verify(find('L', "naming it. mod.json: the fix") == find('P', "Numbered mod") + 1,
+    verify(find('L', "name alone. mod.json: the fix") == find('P', "Numbered mod") + 1,
            "a mod left out for its numbers says which and what to write");
 
     ImGui::DestroyContext();
