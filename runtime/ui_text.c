@@ -261,8 +261,11 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_MENU_AO] = "Ambient occlusion",
     [UI_MENU_AO_DESC] = "The soft shading where surfaces meet: in corners, under ledges, in grass and leaves. Original "
                         "is the game's (soft halos). Light is sharper, in creases only; Medium adds broad shade under "
-                        "bushes and foliage; Strong deepens it at full size, at some GPU cost. Applies at once.",
+                        "bushes and foliage; Strong deepens it at full size, at some GPU cost. "
+                        "Screen-space rays give sharper shadows where objects touch the ground. The shade is lighter "
+                        "than Medium and costs slightly more GPU time. Applies at once.",
     [UI_MENU_AO_ORIGINAL] = "Original", [UI_MENU_AO_LIGHT] = "Light", [UI_MENU_AO_MEDIUM] = "Medium", [UI_MENU_AO_STRONG] = "Strong",
+    [UI_MENU_AO_RAY] = "Screen-space rays",
     [UI_MENU_BLOOM] = "Bloom",
     [UI_MENU_BLOOM_DESC] = "The glow around bright light: the sun, lamps, glowing parts. Original is the game's; Soft halves "
                            "the glow, for a clearer picture (above all with HDR on); Strong makes it half again as big, "
@@ -401,6 +404,10 @@ static const char *const text_en[UI_TEXT_COUNT] = {
                                     "it. Original is the game's own: the window covers the EXP, or waits for every notice "
                                     "to finish. Takes effect at once.",
     [UI_MENU_BATTLE_RESULTS_STREAMLINED] = "Streamlined",
+    [UI_MENU_BATTLE_SPOILS] = "Battle spoils",
+    [UI_MENU_BATTLE_SPOILS_DESC] = "Streamlined takes everything without showing the Battle Spoils window and lists what "
+                                   "was taken in a short panel. Copies over 99 are sold, as in the game. Takes effect at once.",
+    [UI_MENU_BATTLE_SPOILS_STREAMLINED] = "Streamlined",
     [UI_MENU_TARGET_LINES] = "Target lines",
     [UI_MENU_TARGET_LINES_DESC] = "In a fight, an arc from each fighter to the one it is attacking: blue from your party, "
                                   "red from enemies, thicker from an enemy attacking you. Enemies on you shows only "
@@ -439,6 +446,10 @@ static const char *const text_en[UI_TEXT_COUNT] = {
                                 "Automatic: Right on Nintendo pads, Bottom on the others (default).",
     [UI_MENU_PAD_LAYOUT_AUTO] = "Automatic", [UI_MENU_PAD_LAYOUT_NINTENDO] = "Right",
     [UI_MENU_PAD_LAYOUT_XBOX] = "Bottom", [UI_MENU_PAD_LAYOUT_IN_USE] = "in use: %s",
+    [UI_MENU_WALK_KEY] = "Walk key",
+    [UI_MENU_WALK_KEY_DESC] = "Hold this key to walk using the keyboard. Choose an unused key.",
+    [UI_MENU_WALK_SCALE] = "Walking speed",
+    [UI_MENU_WALK_SCALE_DESC] = "Keyboard movement multiplier while walking. The camera and gamepad are unaffected.",
     [UI_MENU_MOUSE_SENS] = "Mouse camera sensitivity",
     [UI_MENU_MOUSE_SENS_DESC] = "How fast the mouse turns the camera.",
     [UI_MENU_STICK_GROUP] = "Controller sticks",
@@ -520,6 +531,8 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_MENU_GROUP_SCHED] = "Scheduling", [UI_MENU_GROUP_SHADERS] = "Shaders and pipelines",
     [UI_MENU_GROUP_TEXMEM] = "Textures and memory", [UI_MENU_GROUP_FIXES] = "Render fixes",
     [UI_MENU_GROUP_VULKAN] = "Vulkan", [UI_MENU_GROUP_DIAG] = "Diagnostics",
+    [UI_MENU_AP_FIRST] = "First interrupt delay (us)",
+    [UI_MENU_AP_FIRST_DESC] = "How long a waiting thread spins before it tries to interrupt a busy virtual core, in microseconds. A shorter delay can increase thread switches.",
     [UI_MENU_ASYNC_PREEMPT] = "Virtual core preemption",
     [UI_MENU_ASYNC_PREEMPT_DESC] = "Lets a game thread interrupt another one on the same virtual core.",
     [UI_MENU_PREEMPT_OFF] = "Off", [UI_MENU_PREEMPT_ON] = "On", [UI_MENU_PREEMPT_INHERIT] = "Inheritance only",
@@ -909,8 +922,10 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MENU_AO] = "Затенение (AO)",
     [UI_MENU_AO_DESC] = "Тени там, где сходятся поверхности: в углах, в траве и листве. «Как в игре» — с "
                         "ореолами. «Слабое» — чётче, только в складках; «Среднее» — ещё и тень под кустами; «Сильное» — "
-                        "глубже, в полном разрешении, дороже для GPU. Применяется сразу.",
+                        "глубже, в полном разрешении, дороже для GPU. Экранные лучи дают чёткую тень у земли. "
+                        "Тени светлее, чем при среднем уровне, а нагрузка на GPU чуть выше. Применяется сразу.",
     [UI_MENU_AO_ORIGINAL] = "Как в игре", [UI_MENU_AO_LIGHT] = "Слабое", [UI_MENU_AO_MEDIUM] = "Среднее", [UI_MENU_AO_STRONG] = "Сильное",
+    [UI_MENU_AO_RAY] = "Экранные лучи",
     [UI_MENU_BLOOM] = "Свечение (bloom)",
     [UI_MENU_BLOOM_DESC] = "Ореол вокруг ярких источников: солнца, фонарей, светящихся деталей. «Как в игре» — свечение "
                            "игры; «Мягкое» вдвое слабее, чище (особенно с HDR); «Сильное» в полтора раза ярче, "
@@ -1041,6 +1056,10 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
                                     "окно с добычей, а после его закрытия — сообщения о ранге, приёмах и навыках. «Как в "
                                     "игре»: окно перекрывает опыт или ждёт конца всех сообщений. Действует сразу.",
     [UI_MENU_BATTLE_RESULTS_STREAMLINED] = "По порядку",
+    [UI_MENU_BATTLE_SPOILS] = "Добыча после боя",
+    [UI_MENU_BATTLE_SPOILS_DESC] = "«Без окна»: забирает всё, не показывая окна с добычей, и коротко перечисляет добычу "
+                                   "на панели. Лишнее сверх 99 продаётся, как в игре. Действует сразу.",
+    [UI_MENU_BATTLE_SPOILS_STREAMLINED] = "Без окна",
     [UI_MENU_TARGET_LINES] = "Линии целей",
     [UI_MENU_TARGET_LINES_DESC] = "В бою дуга от каждого бойца к тому, кого он атакует: синяя от вашего отряда, "
                                   "красная от врагов, более толстая от врага, который атакует вас. «Враги на вас» "
@@ -1080,6 +1099,10 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
                                 "Автоматически: правая для Nintendo, иначе нижняя (по умолчанию).",
     [UI_MENU_PAD_LAYOUT_AUTO] = "Автоматически", [UI_MENU_PAD_LAYOUT_NINTENDO] = "Правая",
     [UI_MENU_PAD_LAYOUT_XBOX] = "Нижняя", [UI_MENU_PAD_LAYOUT_IN_USE] = "сейчас: %s",
+    [UI_MENU_WALK_KEY] = "Клавиша ходьбы",
+    [UI_MENU_WALK_KEY_DESC] = "Удерживайте свободную клавишу для ходьбы.",
+    [UI_MENU_WALK_SCALE] = "Скорость ходьбы",
+    [UI_MENU_WALK_SCALE_DESC] = "Множитель движения с клавиатуры. Не влияет на камеру и геймпад.",
     [UI_MENU_MOUSE_SENS] = "Чувствительность мыши",
     [UI_MENU_MOUSE_SENS_DESC] = "Как быстро мышь поворачивает камеру.",
     [UI_MENU_STICK_GROUP] = "Стики контроллера",
@@ -1162,6 +1185,8 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MENU_GROUP_SCHED] = "Планирование", [UI_MENU_GROUP_SHADERS] = "Шейдеры и конвейеры",
     [UI_MENU_GROUP_TEXMEM] = "Текстуры и память", [UI_MENU_GROUP_FIXES] = "Исправления графики",
     [UI_MENU_GROUP_VULKAN] = "Vulkan", [UI_MENU_GROUP_DIAG] = "Диагностика",
+    [UI_MENU_AP_FIRST] = "Задержка прерывания (мкс)",
+    [UI_MENU_AP_FIRST_DESC] = "Сколько микросекунд поток ждёт перед первой попыткой прервать занятое виртуальное ядро. Короткая задержка может увеличить частоту переключения потоков.",
     [UI_MENU_ASYNC_PREEMPT] = "Вытеснение на виртуальных ядрах",
     [UI_MENU_ASYNC_PREEMPT_DESC] = "Позволяет потоку игры прервать другой поток на том же виртуальном ядре.",
     [UI_MENU_PREEMPT_OFF] = "Выкл.", [UI_MENU_PREEMPT_ON] = "Вкл.", [UI_MENU_PREEMPT_INHERIT] = "Только наследование",
@@ -1406,11 +1431,12 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_RAIN_DROPLETS] = "镜头雨滴",
     [UI_MENU_RAIN_DROPLETS_DESC] = "下雨时游戏会在镜头前画圆形雨滴。它们跟随视角，落到远处平台上时会变成大块斑点。关闭可隐藏雨滴；下落的雨和身边地面的水花保留。立即生效。",
     [UI_MENU_AO] = "环境光遮蔽",
-    [UI_MENU_AO_DESC] = "表面相接处的柔和阴影：墙角、檐下、草丛和树叶间。原始为游戏自带（柔和光晕）。轻更锐利，只出现在缝隙；中在灌木和植被下加宽阴影；强在全尺寸下加深，会消耗一些 GPU。立即生效。",
+    [UI_MENU_AO_DESC] = "表面相接处的柔和阴影：墙角、檐下、草丛和树叶间。原始为游戏自带（柔和光晕）。轻更锐利，只出现在缝隙；中在灌木和植被下加宽阴影；强在全尺寸下加深，会消耗一些 GPU。屏幕空间射线使物体接触地面处的阴影更清晰，阴影比中档浅，GPU 开销略高。立即生效。",
     [UI_MENU_AO_ORIGINAL] = "原始",
     [UI_MENU_AO_LIGHT] = "轻",
     [UI_MENU_AO_MEDIUM] = "中",
     [UI_MENU_AO_STRONG] = "强",
+    [UI_MENU_AO_RAY] = "屏幕空间射线",
     [UI_MENU_BLOOM] = "泛光",
     [UI_MENU_BLOOM_DESC] = "亮光周围的光晕：太阳、灯光、发光部件。原始为游戏自带；柔和把光晕减半，画面更清晰（开启 HDR 时尤其明显）；强把光晕再放大一半，极强放大一倍，更梦幻；关闭则移除。立即生效。",
     [UI_MENU_BLOOM_ORIGINAL] = "原始",
@@ -1526,6 +1552,9 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_BATTLE_RESULTS] = "战斗结算",
     [UI_MENU_BATTLE_RESULTS_DESC] = "战斗结束时显示什么、何时显示。精简会先显示获得的经验值一秒，然后打开战利品窗口，关闭窗口后再显示等级提升、战技和技能的通知。原始为游戏自带：窗口会盖住经验值，或者等所有通知播完才出现。立即生效。",
     [UI_MENU_BATTLE_RESULTS_STREAMLINED] = "精简",
+    [UI_MENU_BATTLE_SPOILS] = "战利品",
+    [UI_MENU_BATTLE_SPOILS_DESC] = "精简会直接拿取全部战利品，不显示战利品窗口，并在一个小面板中简短列出拿到的物品。超过99个的部分会像游戏中一样卖出。立即生效。",
+    [UI_MENU_BATTLE_SPOILS_STREAMLINED] = "精简",
     [UI_MENU_TARGET_LINES] = "目标连线",
     [UI_MENU_TARGET_LINES_DESC] = "战斗中，从每个战斗者到其攻击对象画一条弧线：我方队伍为蓝色，敌人为红色，"
                                   "正在攻击你的敌人弧线更粗。“攻击你的敌人”只显示较粗的弧线，“仅敌人”不显示我方队伍的弧线。仅在你的角色战斗时显示，过场动画中隐藏。",
@@ -1572,6 +1601,10 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_PAD_LAYOUT_NINTENDO] = "右侧",
     [UI_MENU_PAD_LAYOUT_XBOX] = "下方",
     [UI_MENU_PAD_LAYOUT_IN_USE] = "使用中：%s",
+    [UI_MENU_WALK_KEY] = "步行键",
+    [UI_MENU_WALK_KEY_DESC] = "按住此键步行。请选择未绑定的按键。",
+    [UI_MENU_WALK_SCALE] = "步行速度",
+    [UI_MENU_WALK_SCALE_DESC] = "步行时的键盘移动倍率。不影响镜头和手柄。",
     [UI_MENU_MOUSE_SENS] = "鼠标视角灵敏度",
     [UI_MENU_MOUSE_SENS_DESC] = "鼠标转动视角的快慢。",
     [UI_MENU_STICK_GROUP] = "摇杆",
@@ -1702,6 +1735,8 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_GROUP_FIXES] = "渲染修正",
     [UI_MENU_GROUP_VULKAN] = "Vulkan",
     [UI_MENU_GROUP_DIAG] = "诊断",
+    [UI_MENU_AP_FIRST] = "首次中断延迟（微秒）",
+    [UI_MENU_AP_FIRST_DESC] = "线程在首次尝试中断繁忙的虚拟核心前等待的时间。缩短延迟可能会增加线程切换次数。",
     [UI_MENU_ASYNC_PREEMPT] = "虚拟核心抢占",
     [UI_MENU_ASYNC_PREEMPT_DESC] = "允许同一虚拟核心上的一个游戏线程中断另一个线程。",
     [UI_MENU_PREEMPT_OFF] = "关",
