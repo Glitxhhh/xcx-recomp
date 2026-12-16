@@ -23,11 +23,14 @@ int rt_patch_set(const char *name) { (void)name; return -1; }
 int rt_patch_enabled(int set) { (void)set; return 0; }
 void rt_patch_switch(int set, int on) { (void)set, (void)on; }
 void *rt_patch_page(void) { return NULL; }
-int rt_world_loaded(void) { return 0; }
+static int world_loaded;
+int rt_world_loaded(void) { return world_loaded; }
 int test_key_set(const char *name) { (void)name; return 0; }
 const char *test_key(const char *name) { (void)name; return NULL; }
 void session_answers_log(void) {}
 void party_slots_reset(void) {}
+static int titles;       // times the co-op add-on was told of the return to the title
+void coop_addon_title(void) { titles++; }
 // The squad's BLADEs (sim_roster.c, sim_build.c, sim_looks.c): the Player List records, which the check never fills.
 int sim_roster_squad(const char **names, int *divs, int *ids, int cap) { (void)names, (void)divs, (void)ids, (void)cap; return 0; }
 void sim_roster_look_key(int id, uint64_t *key, int *sex_hint) { (void)id, *key = 0, *sex_hint = 0; }
@@ -45,6 +48,17 @@ static int fails;
 
 int main(void) {
     CHECK(online_session() == SESSION_NONE && !online_ext_on());
+
+    // The return to the title is told to the co-op add-on once.
+    sim_online_poll();
+    world_loaded = 1;
+    sim_online_poll();
+    sim_online_poll();
+    CHECK(!titles);
+    world_loaded = 0;
+    sim_online_poll();
+    sim_online_poll();
+    CHECK(titles == 1);
 
     // The add-on's session alone.
     online_ext_session(1);
