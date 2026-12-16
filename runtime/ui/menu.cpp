@@ -782,6 +782,7 @@ static void tab_display(float scale) {
     static const UiTextId present[] = {UI_MENU_PRESENT_MAILBOX, UI_MENU_PRESENT_VSYNC, UI_MENU_PRESENT_IMMEDIATE};
     opt_choice("XCX_VK_PRESENT", UI_MENU_PRESENT, present, 3, UI_MENU_PRESENT_DESC, present_note());
     row_fps_limit();   // under Presentation: VSync and the limit decide the frame rate together
+    opt_toggle("XCX_FRAME_QUEUE", UI_MENU_FRAME_QUEUE, UI_MENU_FRAME_QUEUE_DESC);
     static const UiTextId cut[] = {UI_MENU_CUTSCENE_30, UI_MENU_CUTSCENE_MIXED, UI_MENU_CUTSCENE_LIMIT};
     opt_choice("XCX_CUTSCENE_30", UI_MENU_CUTSCENE_FPS, cut, 3, UI_MENU_CUTSCENE_FPS_DESC);
     row_gpu();
@@ -1956,6 +1957,7 @@ static void tab_advanced(float scale) {
     bool ask_clear = shader_buttons();
 
     opt_group(UI_MENU_GROUP_TEXMEM);
+    opt_toggle("XCX_LOW_MEMORY", UI_MENU_LOW_MEMORY, UI_MENU_LOW_MEMORY_DESC);
     static const UiTextId astc[] = {UI_MENU_ASTC_AUTO, UI_MENU_ASTC_GPU, UI_MENU_ASTC_NATIVE, UI_MENU_ASTC_CPU};
     opt_choice("XCX_ASTC", UI_MENU_ASTC, astc, 4, UI_MENU_ASTC_DESC);
     static const UiTextId mem[] = {UI_MENU_MEMORY_AUTO, UI_MENU_MEMORY_IMPORT, UI_MENU_MEMORY_MIRROR,
@@ -2043,6 +2045,25 @@ static void tab_advanced(float scale) {
 static const UiTextId kTabNames[TAB_COUNT] = {UI_MENU_TAB_DISPLAY, UI_MENU_TAB_GRAPHICS, UI_MENU_TAB_GAME,
                                               UI_MENU_TAB_SOUND, UI_MENU_TAB_CONTROLS, UI_MENU_TAB_ADVANCED,
                                               UI_MENU_TAB_MODS, UI_MENU_TAB_CREDITS, UI_MENU_TAB_CHEATS};
+
+// The tabs in the order the bar shows them: the enum's order, except that Credits is always last, after the Cheats tab,
+// which shows only while cheats are on. Fills order and returns how many tabs show.
+static int tab_order(int order[TAB_COUNT]) {
+    int n = 0;
+    for (int k = 0; k < TAB_COUNT; k++)
+        if (k != TAB_CREDITS && k != TAB_CHEATS) order[n++] = k;
+    if (cfg_bool("XCX_CHEATS")) order[n++] = TAB_CHEATS;
+    order[n++] = TAB_CREDITS;
+    return n;
+}
+
+// The position of tab in the list tab_order filled; -1 when that tab doesn't show.
+static int tab_position(const int *order, int tabs, int tab) {
+    for (int i = 0; i < tabs; i++)
+        if (order[i] == tab) return i;
+    return -1;
+}
+
 static int g_tab;               // the tab shown
 static uint64_t g_registered_epoch;
 static char g_registered_owner[65];
@@ -2404,17 +2425,19 @@ static void menu_version(char *out, size_t n) {
     snprintf(out, n, menu_text(UI_MENU_VERSION), rt_port_version, game);
 }
 
-// The tabs shown (the Cheats tab is last and shows while cheats are on), and L / R (Q / E on the keyboard) stepping
-// through them; cheats turned off on their own tab go back to the switch. Nothing steps while a prompt or popup has
-// the input. Sets g_tab_request and the page that takes the cursor; returns how many tabs show.
-static int menu_tabs(bool popup_was_open) {
+// The tabs shown, in tab_order's order (Credits last, after the Cheats tab while cheats are on), and L / R (Q / E on
+// the keyboard) stepping through them; cheats turned off on their own tab go back to the switch. Nothing steps while a
+// prompt or popup has the input. Fills order, sets g_tab_request and the page that takes the cursor; returns how many
+// tabs show.
+static int menu_tabs(bool popup_was_open, int order[TAB_COUNT]) {
     int step = g_modal || binds_modal() || popup_was_open                                                     ? 0
              : ImGui::IsKeyPressed(ImGuiKey_GamepadR1, false) || ImGui::IsKeyPressed(ImGuiKey_E, false) ? 1
              : ImGui::IsKeyPressed(ImGuiKey_GamepadL1, false) || ImGui::IsKeyPressed(ImGuiKey_Q, false) ? -1
                                                                                                          : 0;
-    int tabs = cfg_bool("XCX_CHEATS") ? TAB_COUNT : TAB_CHEATS;
-    if (g_tab >= tabs) g_tab_request = TAB_GAME;
-    if (step) g_tab_request = (g_tab + step + tabs) % tabs;
+    int tabs = tab_order(order);
+    int pos = tab_position(order, tabs, g_tab);
+    if (pos < 0) g_tab_request = TAB_GAME;   // the open tab went away (cheats turned off on their own tab): back to the switch
+    else if (step) g_tab_request = order[(pos + step + tabs) % tabs];
     if (g_tab_request >= 0) g_focus_page = g_tab_request;   // the new page's first row takes the cursor
     return tabs;
 }
@@ -2454,12 +2477,14 @@ static void layout_menu_classic(uint32_t w, uint32_t h, float scale) {
     ImGui::TextDisabled("%s", version);
 
     bool popup_was_open=ImGui::IsPopupOpen(nullptr,ImGuiPopupFlags_AnyPopupId);
-    int tabs = menu_tabs(popup_was_open);
+    int order[TAB_COUNT];
+    int tabs = menu_tabs(popup_was_open, order);
 
     const ImGuiStyle &st = ImGui::GetStyle();
     float bottom = ImGui::GetFrameHeight() + st.ItemSpacing.y * 2;
     if (ImGui::BeginTabBar("##tabs", ImGuiTabBarFlags_NoTabListScrollingButtons)) {
-        for (int k = 0; k < tabs; k++) {
+        for (int i = 0; i < tabs; i++) {
+            int k = order[i];
             char label[128];
             snprintf(label, sizeof label, "  %s  ###tab%d", menu_text(kTabNames[k]), k);   // the id stays per language
             if (!ImGui::BeginTabItem(label, nullptr, g_tab_request == k ? ImGuiTabItemFlags_SetSelected : 0)) continue;
@@ -2524,7 +2549,7 @@ static float menu_frame(float scale) {
 // The tab band, after the game's map screen: the L / R buttons (Q / E on the keyboard) at its ends, the tabs spread
 // evenly between them, the selected one a slanted teal plate with a cyan underline. Each tab is a nav item: A or a click
 // opens it. A name too wide for its tab shrinks down to 75 % and is then cut.
-static void tab_band(int tabs, float scale) {
+static void tab_band(const int *order, int tabs, float scale) {
     ImDrawList *dl = ImGui::GetWindowDrawList();
     ImVec2 p = ImGui::GetCursorScreenPos();
     float bw = ImGui::GetContentRegionAvail().x, bh = roundf(42 * scale), cy = p.y + bh * 0.5f;
@@ -2538,8 +2563,9 @@ static void tab_band(int tabs, float scale) {
     float tw = fmaxf((x1 - x0) / tabs, 4 * s);   // a tab is never narrower than its slants (a very narrow window)
     ImFont *font = ImGui::GetFont();
     float fs0 = ImGui::GetFontSize() * 0.92f;
-    for (int k = 0; k < tabs; k++) {
-        ImVec2 a(roundf(x0 + tw * k), p.y), b(roundf(x0 + tw * (k + 1)), p.y + bh);
+    for (int i = 0; i < tabs; i++) {
+        int k = order[i];
+        ImVec2 a(roundf(x0 + tw * i), p.y), b(roundf(x0 + tw * (i + 1)), p.y + bh);
         const char *name = menu_text(kTabNames[k]);
         char label[128];   // the name as the item's label (test plans find a tab by it); the id stays per language
         snprintf(label, sizeof label, "%s###tab%d", name, k);
@@ -2609,14 +2635,15 @@ static void layout_menu(uint32_t w, uint32_t h, float scale) {
     ImGui::SetCursorPosY(title_h + roundf(16 * scale));
 
     bool popup_was_open=ImGui::IsPopupOpen(nullptr,ImGuiPopupFlags_AnyPopupId);
-    int tabs = menu_tabs(popup_was_open);
+    int order[TAB_COUNT];
+    int tabs = menu_tabs(popup_was_open, order);
     if (g_tab_request >= 0) {   // a tab chosen (L / R, or in the band last frame) opens now, if it shows (as in Classic)
-        if (g_tab_request < tabs) g_tab = g_tab_request;
+        if (tab_position(order, tabs, g_tab_request) >= 0) g_tab = g_tab_request;
         g_tab_request = -1;
     }
 
     float bottom = ImGui::GetFrameHeight() + st.ItemSpacing.y * 2 + roundf(4 * scale);   // with room above the footer line
-    tab_band(tabs, scale);   // a tab chosen there opens at the next frame (g_tab_request)
+    tab_band(order, tabs, scale);   // a tab chosen there opens at the next frame (g_tab_request)
     {
         int k = g_tab;
         bool focus_page = g_focus_page == k;
@@ -3852,7 +3879,8 @@ static void plan_frame(uint64_t frame) {
         case 'F': {   // focus <XCX_KEY>: the cursor on that row, scrolled into view (its description shows). The open tab
                       // first; a row it doesn't have is looked for on the next tabs in turn, so a plan written before a
                       // row moved to another tab still finds it
-            int tabs = cfg_bool("XCX_CHEATS") ? TAB_COUNT : TAB_CHEATS;
+            int order[TAB_COUNT];
+            int tabs = tab_order(order);
             if (!g_plan.ftries) {
                 g_plan.ftries = 1;
             } else if (!opt_focus_pending()) {   // drawn: the row has the cursor
@@ -3862,7 +3890,7 @@ static void plan_frame(uint64_t frame) {
                 g_plan.ftries = 0;
                 return;
             } else if (g_plan.ftries < tabs) {
-                g_tab_request = (g_tab + 1) % tabs;
+                g_tab_request = order[(tab_position(order, tabs, g_tab) + 1) % tabs];
                 g_plan.ftries++;
             } else {
                 rt_log("menu: test step %d/%d: focus %s: no tab has that row", plan_num(), g_plan.total, c.text);
