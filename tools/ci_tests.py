@@ -62,6 +62,7 @@ TESTS = [
     (['tests/cheats_groups_test.py', '-v'], BOTH, [], "the Cheats tab's group rows against the built-in cheat list"),
     (['tests/cheats_pace_test.py', '-v'], BOTH, [], "tools/cheats.py's frame-rate step for caves that add a constant each run"),
     (['tests/build_game_quoting_test.py', '-v'], LINUX, [], "tools/build_game.py's arguments through Ninja and /bin/sh"),
+    (['tests/build_game_lifted_ld_test.py', '-v'], LINUX, [], "tools/build_game.py's lifted.ld section isolation under ld.lld"),
     # By module name: tests/release has no __init__.py, so unittest discover refuses it as a start directory.
     (['-m', 'unittest', '-v', 'tests.release.test_mod_packaging'], BOTH, [],
      'the mod packaging of the release and the installer steps that use it'),
@@ -145,6 +146,7 @@ LEFT_OUT = [
     ('tests/map_place_test.py', BOTH, 'run by Map pieces tests'),
     ('tests/map_place_coli_test.py', BOTH, 'run by Map pieces tests'),
     ('tests/havok_writer_test.py', BOTH, 'run by Map pieces tests'),
+    ('tests/ground_builder_test.py', BOTH, 'run by Map pieces tests'),
     ('tests/thread_stack_test.py, creator_layout_test.py, crash_watch_test.py', BOTH, 'run by Data table merge tests'),
     ('tests/state_log_test.py', BOTH, 'run by Content guard'),
     ('tests/ap_stub_test.py', BOTH, 'run by Mod manager tests'),

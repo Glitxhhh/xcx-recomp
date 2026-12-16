@@ -1,11 +1,12 @@
 // Catalog of the text the host shows the player (ui_text.h). One array per catalog language, indexed by UiTextId: a new
 // string gets an id in ui_text.h and an entry in every language that has one (a missing entry falls back to English).
-// The software keyboard has every language; the menu has English, Russian and Simplified Chinese.
+// All languages have keyboard labels. Only rows with a menu title can be selected for the menu.
 #include <stdatomic.h>
 #include <string.h>
 
 #include "cfg.h"
 #include "ov.h"
+#include "locale_tag.h"
 #include "platform/platform.h"
 #include "ui_text.h"
 
@@ -15,7 +16,8 @@ typedef struct { const char *lang; const char *const *text; } Row;
 #define LANG_NAMES \
     [UI_MENU_LANGNAME_EN] = "English", [UI_MENU_LANGNAME_JA] = "日本語", [UI_MENU_LANGNAME_FR] = "Français", \
     [UI_MENU_LANGNAME_DE] = "Deutsch", [UI_MENU_LANGNAME_IT] = "Italiano", [UI_MENU_LANGNAME_ES] = "Español", \
-    [UI_MENU_LANGNAME_NL] = "Nederlands", [UI_MENU_LANGNAME_RU] = "Русский", \
+    [UI_MENU_LANGNAME_NL] = "Nederlands", [UI_MENU_LANGNAME_PT] = "Português", \
+    [UI_MENU_LANGNAME_RU] = "Русский", \
     [UI_MENU_LANGNAME_ZH_HANS] = "简体中文", [UI_MENU_LANGNAME_ZH_HANT] = "繁體中文", [UI_MENU_LANGNAME_KO] = "한국어"
 
 // SWKBD: TITLE, PROMPT, DEFAULT_NAME, OK, CANCEL, PAD_HINT. The default name is the player character's canonical one,
@@ -150,8 +152,8 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_CHEATS_CLASH_MORE] = ", and %d more",
     [UI_CHEATS_GROUP_CLASH] = "\n\nOther cheats change the same game code: %s. Picking a value here switches them off, "
                               "and switching one of them on sets this row to Off.",
-    [UI_CHEATS_GROUP_NOTE] = "\n\nThese cheats change the same game code, so only one of them can act: pick one, or Off "
-                             "for none. The choice applies at once and stays after a restart.",
+    [UI_CHEATS_GROUP_NOTE] = "\n\nOnly one of these cheats can be picked at a time, or Off for none. The choice applies "
+                             "at once and stays after a restart.",
     [UI_CHEATS_GROUP_NOW] = "\n\nCheat on: %s",
     [UI_CHEATS_SESSION_MARK] = "until restart",
     [UI_CHEATS_MARK_PAD] = "%s or a right-click",
@@ -170,6 +172,10 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_NATIVE_JOIN_CODE_PROMPT] = "Join code",
     [UI_NATIVE_IN_SQUAD_LABEL] = "In squad",
     [UI_CHEATS_GROUP_SPEED] = "Moves this many times as fast.",
+    [UI_CHEATS_GROUP_HOVER] = "Hold ZL to stay at the current height; while holding it, B goes up and X goes down. "
+                              "The 20 m values are the console cheats: each press moves 20 m. 0.5 m Steps is for "
+                              "ledges, caves and rooms, on foot: each press moves half a meter, and holding B or X "
+                              "keeps moving slowly.",
     [UI_CHEATS_GROUP_SOUL_VOICE] = "Gives more time to answer a Soul Voice prompt.",
     [UI_CHEATS_GROUP_AFFINITY] = "Raises affinity by this much each time it goes up.",
     [UI_CHEATS_GROUP_CLASS_EXP] = "Multiplies the class rank EXP the party earns.",
@@ -547,7 +553,7 @@ static const char *const text_en[UI_TEXT_COUNT] = {
 
     [UI_MENU_LANG_GROUP] = "Language",
     [UI_MENU_MENU_LANG] = "Menu language", [UI_MENU_MENU_LANG_DESC] = "Language of this menu and the overlay.",
-    [UI_MENU_MENU_LANG_AUTO] = "Automatic (from Windows)",
+    [UI_MENU_MENU_LANG_AUTO] = "Automatic (system language)",
 
     [UI_MENU_ADV_WARNING] = "These settings are for testing and troubleshooting. Change them only when you know why.",
     [UI_MENU_GROUP_SCHED] = "Scheduling", [UI_MENU_GROUP_SHADERS] = "Shaders and pipelines",
@@ -830,9 +836,8 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_CHEATS_CLASH_MORE] = " и ещё %d",
     [UI_CHEATS_GROUP_CLASH] = "\n\nТот же код игры меняют и другие читы: %s. Выбор значения здесь выключает их, а "
                               "включение одного из них ставит здесь «Выкл.».",
-    [UI_CHEATS_GROUP_NOTE] = "\n\nЭти читы меняют один и тот же код игры, поэтому действовать может только один: "
-                             "выберите один или «Выкл.», чтобы отключить все. Выбор действует сразу и сохраняется "
-                             "после перезапуска.",
+    [UI_CHEATS_GROUP_NOTE] = "\n\nИз этих читов можно выбрать только один или «Выкл.», чтобы отключить все. Выбор "
+                             "действует сразу и сохраняется после перезапуска.",
     [UI_CHEATS_GROUP_NOW] = "\n\nВключён чит: %s",
     [UI_CHEATS_SESSION_MARK] = "до перезапуска",
     [UI_CHEATS_MARK_PAD] = "%s или правый щелчок",
@@ -851,6 +856,10 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_NATIVE_JOIN_CODE_PROMPT] = "Код для входа",
     [UI_NATIVE_IN_SQUAD_LABEL] = "Отряд",
     [UI_CHEATS_GROUP_SPEED] = "Движение во столько раз быстрее.",
+    [UI_CHEATS_GROUP_HOVER] = "Удерживайте ZL, чтобы оставаться на текущей высоте; при этом B — вверх, X — вниз. "
+                              "Значения 20 m — читы с консоли: каждое нажатие сдвигает на 20 м. 0.5 m Steps — для "
+                              "уступов, пещер и помещений, пешком: каждое нажатие сдвигает на полметра, а удержание "
+                              "B или X медленно продолжает движение.",
     [UI_CHEATS_GROUP_SOUL_VOICE] = "Даёт больше времени на ответ на призыв Soul Voice.",
     [UI_CHEATS_GROUP_AFFINITY] = "Каждый раз, когда симпатия (Affinity) растёт, она растёт на это значение.",
     [UI_CHEATS_GROUP_CLASS_EXP] = "Умножает опыт ранга класса, который получает отряд.",
@@ -1221,7 +1230,7 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
 
     [UI_MENU_LANG_GROUP] = "Язык",
     [UI_MENU_MENU_LANG] = "Язык меню", [UI_MENU_MENU_LANG_DESC] = "Язык этого меню и индикатора.",
-    [UI_MENU_MENU_LANG_AUTO] = "Автоматически (из Windows)",
+    [UI_MENU_MENU_LANG_AUTO] = "Автоматически (язык системы)",
 
     [UI_MENU_ADV_WARNING] = "Эти настройки нужны для тестов и поиска неполадок. Меняйте их, только если знаете зачем.",
     [UI_MENU_GROUP_SCHED] = "Планирование", [UI_MENU_GROUP_SHADERS] = "Шейдеры и конвейеры",
@@ -1380,15 +1389,6 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MENU_OV_FMT_TUP_PENDING] = "%s (%s после перезапуска)",
 };
 
-#define SWKBD_ONLY(name, ...) static const char *const name[UI_TEXT_COUNT] = {SWKBD(__VA_ARGS__)}
-SWKBD_ONLY(text_ja, "文字入力", "名前を入力してください", "Cross", "OK", "キャンセル", "コントローラー: A = OK、B = キャンセル");
-SWKBD_ONLY(text_fr, "Saisie de texte", "Entrez un nom", "Cross", "OK", "Annuler", "Manette : A = OK, B = Annuler");
-SWKBD_ONLY(text_de, "Texteingabe", "Gib einen Namen ein", "Cross", "OK", "Abbrechen", "Controller: A = OK, B = Abbrechen");
-SWKBD_ONLY(text_it, "Inserimento testo", "Inserisci un nome", "Cross", "OK", "Annulla", "Controller: A = OK, B = Annulla");
-SWKBD_ONLY(text_es, "Introducir texto", "Introduce un nombre", "Cross", "Aceptar", "Cancelar",
-           "Mando: A = Aceptar, B = Cancelar");
-SWKBD_ONLY(text_nl, "Tekstinvoer", "Voer een naam in", "Cross", "OK", "Annuleren", "Controller: A = OK, B = Annuleren");
-SWKBD_ONLY(text_pt, "Inserir texto", "Introduz um nome", "Cross", "OK", "Cancelar", "Comando: A = OK, B = Cancelar");
 static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     SWKBD("文字输入", "请输入名字", "Cross", "确定", "取消", "手柄：A 确定，B 取消"),
     [UI_SWKBD_GRID_HINT] = "手柄：%s 选择按键，%s 确定，%s 取消。十字键或左摇杆移动。%s：退格。%s：删除。按住 %s：Shift。%s：大写锁定。%s / %s：文本光标。",
@@ -1779,7 +1779,7 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_LANG_GROUP] = "语言",
     [UI_MENU_MENU_LANG] = "菜单语言",
     [UI_MENU_MENU_LANG_DESC] = "本菜单与叠加层的语言。",
-    [UI_MENU_MENU_LANG_AUTO] = "自动（跟随 Windows）",
+    [UI_MENU_MENU_LANG_AUTO] = "自动（跟随系统）",
     [UI_MENU_ADV_WARNING] = "这些设置用于测试与排错。请仅在了解原因时修改。",
     [UI_MENU_GROUP_SCHED] = "调度",
     [UI_MENU_GROUP_SHADERS] = "着色器与管线",
@@ -2077,7 +2077,7 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_CHEATS_CLASH_NOTE] = "\n\n此金手指与%s只能开启其中一个：它们修改同一段游戏代码，其余的不会生效。开启此项会将它们关闭。",
     [UI_CHEATS_CLASH_MORE] = "，以及另外%d个",
     [UI_CHEATS_GROUP_CLASH] = "\n\n其他金手指也修改同一段游戏代码：%s。在此选择一项会将它们关闭；开启其中任意一个时，此项会变为“关”。",
-    [UI_CHEATS_GROUP_NOTE] = "\n\n这些金手指修改同一段游戏代码，因此只能有一个生效：选择其一，或选择“关”全部关闭。切换立即生效，重启后仍保持。",
+    [UI_CHEATS_GROUP_NOTE] = "\n\n这些金手指一次只能选择一个，选择“关”则全部关闭。切换立即生效，重启后仍保持。",
     [UI_CHEATS_GROUP_NOW] = "\n\n已开启的金手指：%s",
     [UI_CHEATS_SESSION_MARK] = "重启前有效",
     [UI_CHEATS_MARK_PAD] = "%s或右键单击",
@@ -2093,6 +2093,8 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_NATIVE_JOIN_CODE_PROMPT] = "加入代码",
     [UI_NATIVE_IN_SQUAD_LABEL] = "在队伍中",
     [UI_CHEATS_GROUP_SPEED] = "移动速度变为这个倍数。",
+    [UI_CHEATS_GROUP_HOVER] = "按住 ZL 停留在当前高度；按住时，B 上升，X 下降。20 m 的选项是主机版金手指：每按一次移动 20 米。"
+                              "0.5 m Steps 适合步行时的平台边缘、洞穴和室内：每按一次移动半米，按住 B 或 X 则持续缓慢移动。",
     [UI_CHEATS_GROUP_SOUL_VOICE] = "延长回应灵魂之声（Soul Voice）提示的时间。",
     [UI_CHEATS_GROUP_AFFINITY] = "每次好感度上升时，上升这个数值。",
     [UI_CHEATS_GROUP_CLASS_EXP] = "队伍获得的职业等级经验值乘以此倍数。",
@@ -2103,8 +2105,16 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_CHEATS_GROUP_DROPS] = "敌人只掉落这一类装备。",
     [UI_CHEATS_GROUP_WEAPON_TYPE] = "掉落的地面武器全部为这一类型。",
 };
-SWKBD_ONLY(text_zh_hant, "文字輸入", "請輸入名字", "Cross", "確定", "取消", "手把：A 確定，B 取消");
-SWKBD_ONLY(text_ko, "문자 입력", "이름을 입력하세요", "Cross", "확인", "취소", "컨트롤러: A 확인, B 취소");
+
+#include "i18n/de.inc"
+#include "i18n/es.inc"
+#include "i18n/fr.inc"
+#include "i18n/it.inc"
+#include "i18n/ja.inc"
+#include "i18n/ko.inc"
+#include "i18n/nl.inc"
+#include "i18n/pt.inc"
+#include "i18n/zh_hant.inc"
 
 static const Row rows[] = {
     {"en", text_en}, {"ja", text_ja}, {"fr", text_fr}, {"de", text_de}, {"it", text_it}, {"es", text_es},
@@ -2140,33 +2150,19 @@ const char *ui_text_in(const char *lang, UiTextId id) {
 
 const char *ui_text(UiTextId id) { return ui_text_in(ui_text_lang(ov_language()), id); }
 
-// 1 when the Simplified Chinese font exists and is large enough for ImGui (it rejects 100 bytes or less).
-static int zh_hans_font_ok(void) {
-    char path[512];
-    if (!plat_font_path("zh-Hans", path, sizeof path)) return 0;
-    return plat_file_size(path) > 100;
-}
-
-// 1 for the system codes that mean Simplified Chinese. zh-Hant, zh-TW, zh-HK and zh-MO are Traditional and stay out.
-static int is_zh_hans_code(const char *code) {
-    return code && (!strcmp(code, "zh") || !strcmp(code, "zh-Hans") || !strcmp(code, "zh-CN") ||
-                    !strcmp(code, "zh-SG") || !strncmp(code, "zh-Hans-", 8));
-}
-
-// The menu language, re-read when cfg_version changes. XCX_MENU_LANG "en", "ru" or Simplified Chinese (zh, zh-Hans,
-// zh-CN); zh-Hant and the other Traditional codes are English here. Anything else (unset included) follows the system
-// UI language: Russian for "ru", "ru-...", Simplified Chinese for the codes above, else English. Simplified Chinese
-// needs a system font, since the menu cannot draw Chinese without one.
+// A menu can change while the game runs. Return only stable catalog pointers, never the
+// setting buffer or a temporary normalized tag. Keep the user's selection if a font is missing.
 static const char *resolve_menu_lang(void) {
-    const char *v = cfg_value("XCX_MENU_LANG");
-    if (v && is_zh_hans_code(v)) return zh_hans_font_ok() ? "zh-Hans" : "en";
-    if (v && (!strcmp(v, "zh-Hant") || !strcmp(v, "zh-TW") || !strcmp(v, "zh-HK") || !strcmp(v, "zh-MO")))
-        return "en";
-    if (v && !strcmp(v, "ru")) return "ru";
-    if (v && !strcmp(v, "en")) return "en";
-    const char *sys = plat_ui_language();
-    if (is_zh_hans_code(sys)) return zh_hans_font_ok() ? "zh-Hans" : "en";
-    return sys && (!strcmp(sys, "ru") || !strncmp(sys, "ru-", 3)) ? "ru" : "en";
+    const char *value = cfg_value("XCX_MENU_LANG");
+    LocaleParts tag = locale_parts(value && *value ? value : plat_ui_language());
+    const char *code = !strcmp(tag.lang, "zh") ? chinese_script(tag) : tag.lang;
+    const Row *row = find_row(code);
+    if (!row || !row->text[UI_MENU_TITLE]) return "en";
+    if (!strcmp(tag.lang, "zh") || !strcmp(code, "ja") || !strcmp(code, "ko")) {
+        char path[512];
+        if (!plat_font_path(code, path, sizeof path) || plat_file_size(path) <= 100) return "en";
+    }
+    return row->lang;
 }
 
 static const char *menu_lang_cached(void) {

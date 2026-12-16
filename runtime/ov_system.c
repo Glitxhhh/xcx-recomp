@@ -24,6 +24,7 @@
 #include "fs.h"
 #include "host.h"
 #include "ov.h"
+#include "locale_tag.h"
 #include "platform/platform.h"
 
 #define NFP_R_DEVICE_NOT_FOUND 0x8073u     // nfp: no NFC reader on the host
@@ -56,32 +57,15 @@ int ov_handheld(void) {
 
 // The Switch language for a BCP 47 tag; en-US for a language the game does not ship.
 static const char *switch_language(const char *tag) {
-    char lang[8] = "", region[4] = "", script[8] = "";
-    size_t n = strcspn(tag, "-_");
-    if (n < sizeof lang)
-        for (size_t i = 0; i < n; i++) lang[i] = (char)tolower((unsigned char)tag[i]);
-    for (const char *p = tag + n; *p;) {
-        p += strspn(p, "-_");
-        size_t k = strcspn(p, "-_");
-        if (k == 2 && isalpha((unsigned char)p[0]) && isalpha((unsigned char)p[1])) {
-            region[0] = (char)toupper((unsigned char)p[0]);
-            region[1] = (char)toupper((unsigned char)p[1]);
-        } else if (k == 3 && isdigit((unsigned char)p[0])) {
-            memcpy(region, p, 3);   // UN M.49 area, e.g. es-419
-        } else if (k == 4 && !*script) {
-            for (size_t i = 0; i < 4; i++) script[i] = (char)(i ? tolower((unsigned char)p[i]) : toupper((unsigned char)p[i]));
-        }
-        p += k;
-    }
+    LocaleParts parts = locale_parts(tag);
+    const char *lang = parts.lang, *region = parts.region;
     if (!strcmp(lang, "ja") || !strcmp(lang, "de") || !strcmp(lang, "it") || !strcmp(lang, "nl") ||
         !strcmp(lang, "ru") || !strcmp(lang, "ko") || !strcmp(lang, "pt"))
         return !strcmp(lang, "ja") ? "ja" : !strcmp(lang, "de") ? "de" : !strcmp(lang, "it") ? "it"
              : !strcmp(lang, "nl") ? "nl" : !strcmp(lang, "ru") ? "ru" : !strcmp(lang, "ko") ? "ko" : "pt";
     if (!strcmp(lang, "fr")) return !strcmp(region, "CA") ? "fr-CA" : "fr";
     if (!strcmp(lang, "es")) return *region && strcmp(region, "ES") ? "es-419" : "es";
-    if (!strcmp(lang, "zh"))
-        return !strcmp(script, "Hant") || !strcmp(region, "TW") || !strcmp(region, "HK") || !strcmp(region, "MO")
-                   ? "zh-Hant" : "zh-Hans";
+    if (!strcmp(lang, "zh")) return chinese_script(parts);
     if (!strcmp(lang, "en"))
         return !strcmp(region, "GB") || !strcmp(region, "IE") || !strcmp(region, "AU") || !strcmp(region, "NZ")
                    ? "en-GB" : "en-US";
