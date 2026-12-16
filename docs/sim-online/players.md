@@ -57,7 +57,8 @@ The entries in use are held through `party_slot_hold` ([coop.md](coop.md)).
 
 - **The save.** A story member that is away stays in the save's party list. When the Active Members screen closes, the
   game writes that list from who stands in the party; an entry that another player holds gets its member back in the
-  list at the next update.
+  list at the next update. A save may be written before that update comes, in the same frame even, so the function that
+  writes one (main+0xffa4, for a manual save and for the autosave) puts the list right first.
 - **The story.** Records of category 1 are an online mission's shared state: flags, the clock, the weather, progress.
   They are not queued for the other games while a session runs (hook at main+0x4568d0).
 - **The title.** When the player goes back to the title, the party that the entries were taken from is gone. Nothing is
@@ -75,8 +76,9 @@ loaded are not loaded ahead: the game does that when it loads a mission.
 ## What is tested
 
 `tests/coop_game_test.py`, with stand-ins for the game's functions: three other players beside two story members and an
-empty entry, who stands in which entry, the save's party list when the game overwrites it, one player leaving while the
-others stay, the records and the heading of a member that returns, a character the game asked for by itself, other
-gear on either side, a change of scene, the records that stay here, an end outside the world and one at the title, and that nothing stays allocated.
+empty entry, who stands in which entry, the save's party list when the game overwrites it and when it saves right after,
+one player leaving while the others stay, the records and the heading of a member that returns, a character the game
+asked for by itself, other gear on either side, a change of scene, the records that stay here, an end outside the world
+and one at the title, and that nothing stays allocated.
 
 It does not show that the game builds and moves the characters. That needs two copies of the game.

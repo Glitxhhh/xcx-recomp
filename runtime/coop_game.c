@@ -19,8 +19,8 @@ enum {
     SETTLE_MS = 2000,               // the player has stood in the world this long
     START_MS = 30000,               // a start that is not up by then has failed
     LEAVE_MS = 10000,               // a player that left has its party entry given back by then, whatever the game does
-    END_MS = 10000,                 // a session the game let go of by then has ended, whoever still holds parts of it
-    INBOX_MAX = STATIONS * COOP_TP_BUDGET,
+    END_MS = 10000,                 // an end that takes longer is reported, and a new room is left meanwhile
+    INBOX_MAX = COOP_TP_BUDGET,     // messages of one station that the game has not taken yet
 };
 
 // An adapter message (COOP_WIRE_STATE): domain, type, two bytes of 0, a sequence number, then its fields. All go to
@@ -55,7 +55,7 @@ typedef struct {
 static PlatMutex lock;
 static Room told;
 static Message *inbox, **inbox_end = &inbox;
-static unsigned waiting, dropped;
+static unsigned waiting[STATIONS + 1], dropped;
 
 // The game's side. The controller's thread only.
 enum { NO_SESSION, RUNNING, ENDING };
@@ -72,6 +72,8 @@ static struct {
     uint64_t leaving[STATIONS + 1];         // since when that member's player is being taken out of the world
     int players_gone;                       // an end has taken all of them out
     int topic_quiet, up;
+    unsigned refused;                       // the last room that was left because of such an end
+    int late;                               // an end that takes longer than END_MS was reported
     unsigned players;
     // the session messages' value this game published last, and which stations still have to answer for it
     CoopTopicValue value;
@@ -138,7 +140,7 @@ void coop_game_room(int on, unsigned station) {
     Message *list = inbox;
     inbox = NULL;
     inbox_end = &inbox;
-    waiting = 0;
+    memset(waiting, 0, sizeof waiting);
     if (on) atomic_store(&awake, 1);
     plat_mutex_unlock(&lock);
     list_free(list);
@@ -151,21 +153,32 @@ void coop_game_member(const CoopPeer *peer, int joined) {
     plat_mutex_unlock(&lock);
 }
 
+// A session message says how things are now, so a newer one takes the place of one that still waits. Under the lock.
+static int replaced(const CoopPeer *from, const uint8_t *bytes, size_t size) {
+    for (Message *m = inbox; m; m = m->next)
+        if (m->kind == COOP_WIRE_STATE && m->station == from->station && m->arrival == from->arrival &&
+            m->bytes[1] == bytes[1] && m->size == size) {
+            memcpy(m->bytes, bytes, size);
+            return 1;
+        }
+    return 0;
+}
+
 void coop_game_message(const CoopPeer *from, unsigned kind, const uint8_t *bytes, size_t size) {
     if (!registered || (kind != COOP_WIRE_CARRIER && kind != COOP_WIRE_STATE)) return;
     if (kind == COOP_WIRE_STATE && (size < HEADER || bytes[0] != DOMAIN_SESSION)) return;
     plat_mutex_lock(&lock);
     if (kind == COOP_WIRE_STATE && bytes[1] == TYPE_STATUS) {
         if (size > HEADER) told.status[from->station] = bytes[HEADER];
-    } else {
-        Message *m = waiting < INBOX_MAX ? malloc(sizeof *m + size) : NULL;
+    } else if (kind != COOP_WIRE_STATE || !replaced(from, bytes, size)) {
+        Message *m = waiting[from->station] < INBOX_MAX ? malloc(sizeof *m + size) : NULL;
         if (m) {
             *m = (Message){.station = from->station, .kind = (uint8_t)kind, .size = (uint16_t)size,
                            .arrival = from->arrival};
             memcpy(m->bytes, bytes, size);
             *inbox_end = m;
             inbox_end = &m->next;
-            waiting++;
+            waiting[from->station]++;
         } else {
             dropped++;
         }
@@ -231,7 +244,7 @@ static void end(const char *why) {
     rt_log("coop: the play session ends: %s", why);
     g.state = ENDING;
     g.since = plat_now_ms();
-    g.topic_quiet = 0;
+    g.topic_quiet = g.late = 0;
 }
 
 static void begin(Cpu *c, uint64_t controller, uint64_t now) {
@@ -340,12 +353,12 @@ static void receive(Cpu *c) {
     plat_mutex_lock(&lock);
     int same = told.on && told.number == g.room.number;
     Message *list = same ? inbox : NULL, *kept = NULL, **kept_end = &kept;
-    unsigned lost = dropped, count = 0;
+    unsigned lost = dropped, count[STATIONS + 1] = {0};
     dropped = 0;
     if (same) {
         inbox = NULL;
         inbox_end = &inbox;
-        waiting = 0;
+        memset(waiting, 0, sizeof waiting);
     }
     plat_mutex_unlock(&lock);
     if (lost) rt_log("coop: %u messages came faster than the game took them", lost);
@@ -356,7 +369,7 @@ static void receive(Cpu *c) {
         if (g.state == RUNNING && !take(c, m)) {
             *kept_end = m;
             kept_end = &m->next;
-            count++;
+            count[m->station]++;
         } else {
             free(m);
         }
@@ -367,7 +380,7 @@ static void receive(Cpu *c) {
         *kept_end = inbox;
         if (!inbox) inbox_end = kept_end;
         inbox = kept;
-        waiting += count;
+        for (unsigned s = 1; s <= STATIONS; s++) waiting[s] += count[s];
         kept = NULL;
     }
     plat_mutex_unlock(&lock);
@@ -411,8 +424,9 @@ static void run(Cpu *c, uint64_t now) {
 }
 
 // The order of an end: the players leave the world first, while the session still holds their objects, and the party is
-// as it was; then the session messages, while the game's subscriber is still there to finish what it has
-// queued; then the provider and the game's own close; then, once the game has let go, our objects.
+// as it was; then the session messages, while the game's subscriber is still there to finish what it has queued; then
+// the provider and the game's own close; then, once the game has let go, our objects. That can take until the title, so
+// everything the hooks need for this session stays until then.
 static void finish(Cpu *c, uint64_t now) {
     int late = now - g.since > END_MS;
     if (!g.players_gone) {
@@ -429,11 +443,10 @@ static void finish(Cpu *c, uint64_t now) {
     }
     if (!g.topic_quiet) return;
     coop_provider_pump(c, g.provider);
-    if (!coop_start_ended(c)) {
-        if (!late) return;
-        rt_log("coop: the game still holds parts of the ended play session: they stay until the game ends");
-        coop_start_forget();
-    } else if (!coop_provider_free(c, g.provider) && !late) {
+    if (!coop_start_ended(c) || !coop_topic_close(c) || !coop_provider_free(c, g.provider)) {
+        if (late && !g.late)
+            rt_log("coop: the game still holds the ended play session: a new one waits until it is gone");
+        g.late = late;
         return;
     }
     g.provider = NULL;
@@ -455,6 +468,10 @@ void rt_coop_controller_update(Cpu *c, uint64_t controller) {
     if (g.state == RUNNING && (!room.on || room.number != g.room.number)) end("the room ended");
     if (g.state == ENDING) {
         finish(c, now);
+        if (g.state == ENDING && g.late && room.on && room.number != g.refused) {
+            g.refused = room.number;
+            coop_addon_give_up("the game still holds the last play session");
+        }
         return;
     }
     if (room.number != g.room.number) g.flags = 0, g.status_sent = 0, g.stood_as = 0;

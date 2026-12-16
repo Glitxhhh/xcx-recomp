@@ -36,5 +36,7 @@ int rt_coop_player_read(Cpu *c);
 int rt_coop_record_queue(Cpu *c);
 // Before the game builds a party member again because its gear changed.
 void rt_coop_player_dressed(Cpu *c);
+// Before the game writes a save.
+void rt_coop_save(Cpu *c);
 
 #endif
