@@ -15,7 +15,7 @@ body:
     id: idea
     attributes:
       label: Idea
-      description: One or two sentences, and a link to the idea discussion.
+      description: One or two sentences, and a link to the idea discussion, if there is one yet.
     validations:
       required: true
   - type: textarea

@@ -46,8 +46,7 @@ design issue. [docs/ideas-and-designs.md](docs/ideas-and-designs.md) explains ho
   while the setting waits for the next minor ([docs/releasing.md](docs/releasing.md)).
 - Agree on the shape of a big feature before you build it. If it changes how the game plays (not just how one thing is
   set), takes several people, has other features building on it, or could cost you weeks if the shape is wrong, open a
-  design issue first
-  ([docs/ideas-and-designs.md](docs/ideas-and-designs.md)). Whoever opens it keeps it current.
+  design issue first ([docs/ideas-and-designs.md](docs/ideas-and-designs.md)). Whoever opens it keeps it current.
 - Split larger work. Open the first piece before you build the later ones; draft pull requests are welcome.
 - Describe the problem, then what changed.
 - Say how you tested it: which version, which scene, how long.
