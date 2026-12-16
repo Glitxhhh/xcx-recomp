@@ -69,10 +69,21 @@ member that comes later gets the value as it is then.
 | 0x4568d0 | queues a record for the other games | left out for an online mission's own state |
 
 While the session is up, the game's session test (main+0x45e710) says yes everywhere, and some of its callers would
-then treat the open world as a mission. Seven get the answer "no" through the answer table ([coop.md](coop.md), "The
-answer table for the game's online checks"): experience (0x6aa04), class points (0x6b5a8) and base experience
-(0xfec64) for a defeated enemy, the quest manager (0xcff80), and for a party entry that is a story member its character
-model (0xc3b70), its Skell's model (0xc3fd8) and its stand-in for scenes (0xc5b20).
+then treat the open world as a mission. These get the answer "no" through the answer table ([coop.md](coop.md), "The
+answer table for the game's online checks"), by the caller's return address:
+
+| What | Callers |
+|---|---|
+| a defeated enemy gives experience, class points, and has its base experience | 0x6aa04, 0x6b5a8, 0xfec64 |
+| the quest manager | 0xcff80 |
+| a story member's character model, Skell model and stand-in for scenes, for a party entry that is a story member | 0xc3b70, 0xc3fd8, 0xc5b20 |
+| fast travel, when the map (0x562cb8) or the map's state (0x4162dc) asks whether it is possible now | 0xf0c14 |
+| the gauge of a field action that is held, such as a probe's | 0xe5358, 0xe5848, 0xe55f0, 0xe6768, 0xe6af4, 0xe56b0, 0xe639c, 0xe64f4 |
+| the weather and the clock | 0xe2198, 0xe3868, 0xe42b0, 0xe45d8, 0xe2a48, 0xeda6c |
+
+In a mission the host runs the gauges and the weather for everybody. Here each game still has a world of its own, so a
+joined game that left them to the host would have a gauge that stays empty and weather that never changes. The rows for
+the weather and the clock go when the room's creator sends its time and weather.
 
 The game's session ends a little after the room does, and a story member can come back to its party entry in between.
 The adapter therefore holds the table (`session_answers_hold`) from its start of the session to the session's end.
