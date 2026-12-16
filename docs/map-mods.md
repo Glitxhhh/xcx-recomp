@@ -573,9 +573,10 @@ the next start, and the Mods tab says so.
 - Drawn ground's levels of detail, per frame: the same landmass on a Steam Deck OLED, the game held at 40 fps, GPU time
   in three views (two runs each, at most 0.12 ms apart): 6.1, 6.6 and 6.0 ms without the ground, 7.7, 7.8 and 7.3 ms
   with every tile at full detail, 7.3, 7.5 and 6.7 ms with the default levels. So the levels save 0.3 to 0.5 ms, a
-  quarter to two fifths of what the ground costs. Drawn to 14 km with the third level they save about the same. The render thread
-  and the game's memory showed no difference beyond the spread between runs. Levels save drawing, not memory: every
-  level of a tile is loaded with it.
+  quarter to two fifths of what the ground costs. Drawn to 14 km with the third level they save about the same. On an
+  RTX 4090 at 1440p and 360 fps the whole ground costs 0.1 to 0.2 ms in the same views, and the levels save nothing
+  that can be measured. The render thread and the game's memory showed no difference beyond the spread between runs.
+  Levels save drawing, not memory: every level of a tile is loaded with it.
 - Placed models' collision, at the start: each named collision file read once (7.5 MB for New LA's), its instances
   matched and the copies' shapes built into `ma00a_grd` (the 30-model outpost: 28 bodies, 20 compounds, 24 meshes,
   118 KB): the whole map pieces build went from 38 to 44 ms on a quiet test PC. Per frame, with the outpost around the
