@@ -30,6 +30,7 @@ extern "C" {
 #include "ui/menu_look.h"
 #include "ui/option_rows.h"
 #include "ui/mods_page.h"
+#include "ui/spoils_panel.h"
 
 extern "C" {
 #include "cfg.h"
@@ -66,6 +67,7 @@ const char *vk_upscale_mode(void);   // vk_upscale.c: the mode the upscaler last
 const char *vk_upscale_started(void);   // vk_upscale.c: the temporal upscaler chosen at start ("dlss", "fsr4"), NULL none
 int rt_day_length_state(void);
 int rt_battle_results_available(void);
+int rt_battle_spoils_available(void);
 int rt_battle_music_available(void);
 extern int vk_mirror_on;   // vk_memory.c: pools used as buffers get a device-local mirror (discrete GPU, or XCX_MEMORY=mirror|verify)
 extern const int rt_game_version;
@@ -335,8 +337,11 @@ static void make_context(void) {
     g_ctx_ok = 1;
 }
 
+static VkDevice g_vk_dev;
+
 static void vk_down(void) {
     if (!g_vk_ok) return;
+    spoils_panel_down(g_vk_dev);
     ImGui_ImplVulkan_Shutdown();
     g_vk_ok = 0;
     g_font_scale = 0;
@@ -357,7 +362,7 @@ static int vk_up(const MenuTarget *t) {
     ii.Device = t->device;
     ii.QueueFamily = t->queue_family;
     ii.Queue = t->queue;
-    ii.DescriptorPoolSize = 16;
+    ii.DescriptorPoolSize = 16 + spoils_panel_pool_need();   // the panel's frame pieces take a set each
     ii.MinImageCount = 2;
     ii.ImageCount = 4;   // vertex buffers rotate per recorded frame: more than gfx_present.c's 2 frames in flight
     ii.MSAASamples = VK_SAMPLE_COUNT_1_BIT;
@@ -368,6 +373,8 @@ static int vk_up(const MenuTarget *t) {
     ii.PipelineRenderingCreateInfo.pColorAttachmentFormats = &g_vk_fmt;
     if (!ImGui_ImplVulkan_Init(&ii)) return 0;
     g_vk_ok = 1;
+    g_vk_dev = t->device;
+    spoils_panel_up(t->phys, t->device, t->queue, t->queue_family, g_vk_fmt);   // the Battle spoils panel's icons, frame
     return 1;
 }
 
@@ -446,6 +453,7 @@ static int fonts_up(float scale) {
             fa->AddFontFromMemoryTTF(zdata, (int)zsize, 26.0f * scale, &zc, zr.Data);
         }
     }
+    spoils_panel_font(fa, 26.0f * scale, roboto_ttf, (int)sizeof roboto_ttf, kRanges);
     vk_queue_lock();   // the upload submits on the queue and waits for it
     int ok = ImGui_ImplVulkan_CreateFontsTexture();
     vk_queue_unlock();
@@ -615,7 +623,8 @@ static void list_gpus(VkInstance inst) {
 static const int kWindowSizes[][2] = {{1280, 720}, {1366, 768}, {1600, 900}, {1920, 1080}, {2560, 1440}, {3200, 1800},
                                       {3840, 2160}};
 static const int kOutputSizes[][2] = {{1280, 720}, {1600, 900}, {1920, 1080}, {2560, 1440}, {3200, 1800}, {3840, 2160}};
-static const int kWideSizes[][2] = {{2560, 1080}, {3440, 1440}, {3840, 1080}, {5120, 1440}, {5160, 2160}};
+static const int kWideSizes[][2] = {{2560, 1080}, {3440, 1440}, {3840, 1080}, {3840, 1600},
+                                    {5120, 1440}, {5120, 2160}, {5160, 2160}, {7680, 2160}};
 enum { MAX_SIZES = sizeof kWindowSizes / sizeof *kWindowSizes + sizeof kWideSizes / sizeof *kWideSizes + 2 };
 
 // Within 2%: 2560x1080 and 3440x1440 are both sold as 21:9.
@@ -779,6 +788,7 @@ static void tab_display(float scale) {
     opt_choice("XCX_FULLSCREEN", UI_MENU_FULLSCREEN, mode, 3, UI_MENU_FULLSCREEN_DESC);
     row_window_size();
     row_output_res();
+    opt_toggle("XCX_UI_FIT", UI_MENU_UI_FIT, UI_MENU_UI_FIT_DESC);
     static const UiTextId present[] = {UI_MENU_PRESENT_MAILBOX, UI_MENU_PRESENT_VSYNC, UI_MENU_PRESENT_IMMEDIATE};
     opt_choice("XCX_VK_PRESENT", UI_MENU_PRESENT, present, 3, UI_MENU_PRESENT_DESC, present_note());
     row_fps_limit();   // under Presentation: VSync and the limit decide the frame rate together
@@ -974,15 +984,21 @@ static void tab_graphics(float scale) {
     static const UiTextId grass[] = {UI_MENU_GRASS_ORIGINAL, UI_MENU_GRASS_15, UI_MENU_GRASS_2, UI_MENU_GRASS_3};
     if (!grass_ok) opt_disable_next(UI_MENU_NEEDS_GAME_200);
     opt_choice("XCX_GRASS_DISTANCE", UI_MENU_GRASS, grass, 4, UI_MENU_GRASS_DESC);
+    // Far grass (grass.c): the fine window at the game's 30 m instead of 30 m x Grass distance; greyed at Original,
+    // where both values are the same.
+    static const UiTextId grass_far[] = {UI_MENU_GRASS_FAR_FULL, UI_MENU_GRASS_FAR_LIGHTER};
+    if (!grass_ok) opt_disable_next(UI_MENU_NEEDS_GAME_200);
+    else if (!(rt_grass_scale() > 1.0f)) opt_disable_next(UI_MENU_GRASS_FAR_ORIGINAL);
+    opt_choice("XCX_GRASS_FAR", UI_MENU_GRASS_FAR, grass_far, 2, UI_MENU_GRASS_FAR_DESC);
     if (!objlod_ok) opt_disable_next(UI_MENU_NEEDS_GAME_200);
     row_object_lod();
     if (!crowd_ok) opt_disable_next(UI_MENU_NEEDS_GAME_200);
     row_crowd();
     opt_group(UI_MENU_EFFECTS_GROUP);   // the 2.0.0 update's effects (vk_exec_draw.c), in alphabetical order (English)
     int fx_ok = rt_effects_available();   // the depth of field checks the same in code (vk_bokeh.c read_setting)
-    static const UiTextId ao[] = {UI_MENU_AO_ORIGINAL, UI_MENU_AO_LIGHT, UI_MENU_AO_MEDIUM, UI_MENU_AO_STRONG};
+    static const UiTextId ao[] = {UI_MENU_AO_ORIGINAL, UI_MENU_AO_LIGHT, UI_MENU_AO_MEDIUM, UI_MENU_AO_STRONG, UI_MENU_AO_RAY};
     if (!fx_ok) opt_disable_next(UI_MENU_NEEDS_GAME_200);
-    opt_choice("XCX_AO", UI_MENU_AO, ao, 4, UI_MENU_AO_DESC);
+    opt_choice("XCX_AO", UI_MENU_AO, ao, 5, UI_MENU_AO_DESC);
     static const UiTextId bloom[] = {UI_MENU_OFF, UI_MENU_BLOOM_SOFT, UI_MENU_BLOOM_ORIGINAL, UI_MENU_BLOOM_STRONG,
                                      UI_MENU_BLOOM_INTENSE};   // by amount, as cfg.c lists them
     if (!fx_ok) opt_disable_next(UI_MENU_NEEDS_GAME_200);
@@ -995,8 +1011,9 @@ static void tab_graphics(float scale) {
     opt_end();
 }
 
-// Game: Menu style (this menu's look), Cheats, the text languages (the game's and this menu's; the voices are on the Sound tab), the in-game
-// clock's Day and night rows, Battle (Battle results), and the Online group (simulated online).
+// Game: Menu style (this menu's look), Cheats, the text languages (the game's and this menu's; the voices are on the
+// Sound tab), the in-game clock's Day and night rows, Battle (Battle results, Battle spoils), and the Online group
+// (simulated online).
 static void tab_game(float scale) {
     opt_begin("##game", scale);
     static const char *const style_values[] = {"game", "classic"};   // this menu's look (ui/menu_look.h)
@@ -1017,6 +1034,9 @@ static void tab_game(float scale) {
     static const char *const br_values[] = {"original", "streamlined"};
     const char *br_names[] = {menu_text(UI_MENU_DAY_ORIGINAL), menu_text(UI_MENU_BATTLE_RESULTS_STREAMLINED)};
     opt_choice_list("XCX_BATTLE_RESULTS", UI_MENU_BATTLE_RESULTS, br_values, br_names, 2, UI_MENU_BATTLE_RESULTS_DESC);
+    if (!rt_battle_spoils_available()) opt_disable_next(UI_MENU_NEEDS_GAME_200);
+    const char *bs_names[] = {menu_text(UI_MENU_DAY_ORIGINAL), menu_text(UI_MENU_BATTLE_SPOILS_STREAMLINED)};
+    opt_choice_list("XCX_BATTLE_SPOILS", UI_MENU_BATTLE_SPOILS, br_values, bs_names, 2, UI_MENU_BATTLE_SPOILS_DESC);
     if (!rt_target_lines_available()) opt_disable_next(UI_MENU_NEEDS_GAME_200);
     static const char *const tl_values[] = {"off", "on_you", "enemies", "all"};
     const char *tl_names[] = {menu_text(UI_MENU_OFF), menu_text(UI_MENU_TARGET_LINES_ON_YOU),
@@ -1305,6 +1325,10 @@ static void tab_controls(float scale) {
     opt_slider("XCX_RUMBLE_CURVE", UI_MENU_RUMBLE_CURVE, 0.2f, 1.5f, UI_MENU_RUMBLE_CURVE_DESC, 0.05f, "%.2f");
     opt_toggle("XCX_RUMBLE_TRIGGERS", UI_MENU_RUMBLE_TRIGGERS, UI_MENU_RUMBLE_TRIGGERS_DESC);
     opt_slider("XCX_MOUSE_SENS", UI_MENU_MOUSE_SENS, 0, 10, UI_MENU_MOUSE_SENS_DESC, 0.1f, "%.1f");
+    static const char *const walk_values[] = {"none", "lalt", "rshift", "rctrl", "capslock"};
+    const char *walk_names[] = {menu_text(UI_MENU_OFF), "L Alt", "R Shift", "R Ctrl", "Caps Lock"};
+    opt_choice_list("XCX_WALK_KEY", UI_MENU_WALK_KEY, walk_values, walk_names, 5, UI_MENU_WALK_KEY_DESC);
+    opt_slider("XCX_WALK_SCALE", UI_MENU_WALK_SCALE, 0.2f, 0.9f, UI_MENU_WALK_SCALE_DESC, 0.01f, "%.2f");
     stick_rows(scale);
     binds_rows(scale);
     opt_end();
@@ -1920,6 +1944,10 @@ static void tab_advanced(float scale) {
     opt_group(UI_MENU_GROUP_SCHED);
     static const UiTextId preempt[] = {UI_MENU_PREEMPT_OFF, UI_MENU_PREEMPT_ON, UI_MENU_PREEMPT_INHERIT};   // 0|1|2
     opt_choice("XCX_ASYNC_PREEMPT", UI_MENU_ASYNC_PREEMPT, preempt, 3, UI_MENU_ASYNC_PREEMPT_DESC);
+    if (!strcmp(cfg_value("XCX_ASYNC_PREEMPT"), "1")) {
+        opt_indent_next();
+        opt_slider("XCX_AP_FIRST_US", UI_MENU_AP_FIRST, 10, 1000, UI_MENU_AP_FIRST_DESC, 10, "%.0f");
+    }
     opt_toggle("XCX_REPLAY_ASYNC", UI_MENU_REPLAY_ASYNC, UI_MENU_REPLAY_ASYNC_DESC);
     if (cfg_bool("XCX_REPLAY_ASYNC")) {   // a sub-row: the snapshot exists only with the replay on its own thread
         opt_indent_next();
@@ -1963,6 +1991,7 @@ static void tab_advanced(float scale) {
     static const UiTextId mem[] = {UI_MENU_MEMORY_AUTO, UI_MENU_MEMORY_IMPORT, UI_MENU_MEMORY_MIRROR,
                                    UI_MENU_MEMORY_VERIFY};
     opt_choice("XCX_MEMORY", UI_MENU_MEMORY, mem, 4, UI_MENU_MEMORY_DESC);
+    opt_slider("XCX_TEX_VRAM_PRESSURE", UI_MENU_TEX_VRAM_PRESSURE, 0, 100, UI_MENU_TEX_VRAM_PRESSURE_DESC, 1, "%.0f %%");
     opt_toggle("XCX_TEX_ALIAS", UI_MENU_TEX_ALIAS, UI_MENU_TEX_ALIAS_DESC);
 
     opt_group(UI_MENU_GROUP_FIXES);
@@ -2779,11 +2808,14 @@ static bool perf_log_wanted(void) {
 static void perf_log_tag(char *out, size_t n) {
     const char *lod = cfg_value("XCX_OBJECT_LOD_RANGE"), *mode = cfg_value("XCX_OBJECT_LOD_MODE");
     const char *crowd = cfg_value("XCX_CROWD_DISTANCE"), *grass = cfg_value("XCX_GRASS_DISTANCE");
-    int at = snprintf(out, n, "lod=%s mode=%s crowd=%s grass=%s", lod && *lod ? lod : "0", mode && *mode ? mode : "auto",
-                      crowd && *crowd ? crowd : "1", grass && *grass ? grass : "1");
+    const char *far = cfg_value("XCX_GRASS_FAR");
+    int at = snprintf(out, n, "lod=%s mode=%s crowd=%s grass=%s grass_far=%s", lod && *lod ? lod : "0",
+                      mode && *mode ? mode : "auto", crowd && *crowd ? crowd : "1", grass && *grass ? grass : "1",
+                      far && *far ? far : "full");
     const char *step = rt_perf_step_setting();   // e.g. "XCX_REPLAY_ASYNC"
     if (step && at > 0 && (size_t)at < n && strcasecmp(step, "XCX_OBJECT_LOD_RANGE") && strcasecmp(step, "XCX_OBJECT_LOD_MODE") &&
-        strcasecmp(step, "XCX_CROWD_DISTANCE") && strcasecmp(step, "XCX_GRASS_DISTANCE")) {
+        strcasecmp(step, "XCX_CROWD_DISTANCE") && strcasecmp(step, "XCX_GRASS_DISTANCE") &&
+        strcasecmp(step, "XCX_GRASS_FAR")) {
         const char *v = cfg_value(step);
         char key[64];
         snprintf(key, sizeof key, "%s", step + 4);
@@ -4047,7 +4079,8 @@ extern "C" int menu_overlay_frame(uint64_t frame, const MenuTarget *t, const cha
             g_tab_request = 0;
             set_open(1);
             open = true;
-        } else if (!g_perf_mode && prep_pct < 0 &&
+        } else if (!g_perf_mode && prep_pct < 0 && !spoils_panel_live() &&
+                   !spoils_panel_font_old() &&   // the names' font is made as the world loads, not at the first fight
                    !(TEST_HOOKS_ON() && (plan_in_step() || rt_perf_step_status(NULL, 0)))) {
             // nothing to show (no overlay, no preparation progress, no test plan or perf stepper box): the overlay
             // alone costs nothing
@@ -4064,8 +4097,8 @@ extern "C" int menu_overlay_frame(uint64_t frame, const MenuTarget *t, const cha
     if (!g_ctx_ok) make_context();
     float scale = menu_scale(t->height);
     bool game_zh = !strcmp(ui_text_lang(ov_language()), "zh-Hans");
-    if (!g_font_lang || strcmp(g_font_lang, menu_lang()) || g_font_game_zh != game_zh)
-        g_font_scale = 0;   // the atlas is for another language
+    if (!g_font_lang || strcmp(g_font_lang, menu_lang()) || g_font_game_zh != game_zh || spoils_panel_font_old())
+        g_font_scale = 0;   // the atlas is for another language, or the game's names need more characters
     if (!vk_up(t) || (g_font_scale != scale && !fonts_up(scale))) {
         rt_log("menu: Dear ImGui Vulkan back end set-up failed; the menu stays closed");
         g_failed.store(1);
@@ -4153,6 +4186,7 @@ extern "C" int menu_overlay_frame(uint64_t frame, const MenuTarget *t, const cha
         else layout_menu(t->width, t->height, scale);
         ImGui::GetStyle() = g_base_scaled;
     }
+    spoils_panel_draw((int)t->width, (int)t->height, open);
     perf_draw(t, scale);
     prep_draw(scale, prep_pct);
     ImGui::Render();
