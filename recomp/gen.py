@@ -63,6 +63,7 @@ import render_lists  # noqa: E402
 import layout_files  # noqa: E402
 import file_cancel  # noqa: E402
 import load_menu  # noqa: E402
+import tutorials  # noqa: E402
 import romfs_mods  # noqa: E402
 import avatar_hair  # noqa: E402
 import avatar_beard  # noqa: E402
@@ -264,6 +265,7 @@ class Emitter:
         self.save_pages = save_pages.verified(mod)
         self.file_cancel = file_cancel.verified(mod)
         self.load_menu = load_menu.verified(mod)
+        self.tutorials = tutorials.verified(mod)
         self.dev_warp = dev_warp.verified(mod)
         self.render_lists = render_lists.verified(mod)
         self.layout_files = layout_files.verified(mod)
@@ -500,6 +502,8 @@ class Emitter:
                 raise ValueError(f'File cancel: hook site {entry:#x} is in a function with an unresolved jump')
             if self.load_menu and load_menu.entry(mod, entry):
                 raise ValueError(f'Load menu: hook site {entry:#x} is in a function with an unresolved jump')
+            if self.tutorials and tutorials.entry(mod, entry):
+                raise ValueError(f'Tutorials: hook site {entry:#x} is in a function with an unresolved jump')
             if self.dev_warp and dev_warp.entry(mod, entry):
                 raise ValueError(f'Dev warp: hook site {entry:#x} is in a function with an unresolved jump')
             if self.mod_state and mod_state.entry(mod, entry):
@@ -542,6 +546,8 @@ class Emitter:
             if self.file_cancel and (hook := file_cancel.entry(mod, entry)):
                 out.append('    ' + hook)
             if self.load_menu and (hook := load_menu.entry(mod, entry)):
+                out.append('    ' + hook)
+            if self.tutorials and (hook := tutorials.entry(mod, entry)):
                 out.append('    ' + hook)
             if self.dev_warp and (hook := dev_warp.entry(mod, entry)):
                 out.append('    ' + hook)
@@ -1053,6 +1059,7 @@ def main():
     table = patches.load(args.patches, mods) if args.patches else patches.Table()
     file_cancel.validate_patches(table)
     load_menu.validate_patches(table)
+    tutorials.validate_patches(table)
     dev_warp.validate_patches(table)
     mod_state.validate_patches(table)
     romfs_mods.validate_patches(table)
