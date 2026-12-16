@@ -18,6 +18,7 @@
 #include <string.h>
 
 #include "cfg.h"
+#include "headroom_reserve.h"
 #include "host.h"
 #include "vk.h"
 #include "platform/platform.h"
@@ -27,6 +28,7 @@
 
 static struct {
     int on, stop;
+    uint64_t reserve;   // optional system memory floor in bytes, set before starting the worker
     PlatMutex lock;             // held around each top-up; vk_headroom_stop takes it before the allocator goes
     int started;
     PlatEvent ev;               // auto-reset: another thread allocated, or stop
@@ -53,6 +55,8 @@ const VmaDeviceMemoryCallbacks *vk_headroom_callbacks(void) {
     static const VmaDeviceMemoryCallbacks cb = {.pfnAllocate = on_allocate};
     const char *on = cfg_get("XCX_VRAM_HEADROOM");   // no row with a default: "0" turns it off
     H.on = !(on && !strcmp(on, "0"));
+    int mib = cfg_int("XCX_MEM_RESERVE_MIB");
+    H.reserve = mib > 0 && mib <= 1048576 ? (uint64_t)mib << 20 : 0;
     return H.on ? &cb : NULL;
 }
 
@@ -73,10 +77,24 @@ static void drop_anchor(const VkCtx *c, uint32_t type) {
     H.anchor[type] = NULL;
 }
 
-static void top_up(const VkCtx *c, uint32_t type) {
+static void top_up(const VkCtx *c, uint32_t type, uint64_t *available) {
     VkDeviceSize block = block_size(c, type);
     if (!room(c, type, block)) {
         drop_anchor(c, type);
+        return;
+    }
+    // A device allocation may also consume system commit. As in TotK PC Recomp
+    // runtime/vk_memory.c vk_mem_host_room, leave room for other users of that memory.
+    int action = headroom_action(*available, H.reserve, block);
+    if (action != HR_GROW) {
+        if (action == HR_DROP) drop_anchor(c, type);
+        static int reported;
+        if (!reported) {
+            rt_log("vk: headroom: skipping a %llu MiB block with %llu MiB available and %llu MiB reserved",
+                   (unsigned long long)(block >> 20), (unsigned long long)(*available >> 20),
+                   (unsigned long long)(H.reserve >> 20));
+            reported = 1;
+        }
         return;
     }
     VkMemoryRequirements req = {.size = block / 2, .alignment = 256, .memoryTypeBits = 1u << type};
@@ -89,6 +107,9 @@ static void top_up(const VkCtx *c, uint32_t type) {
         return;
     }
     drop_anchor(c, type);
+    // Several types can grow in one pass. Charge a whole preferred block only
+    // when VMA actually made one. The next pass samples the system again.
+    if (H.reserve) *available -= block;
     H.anchor[type] = a;
     static volatile int32_t logged;
     if (plat_inc32(&logged) <= 32)
@@ -105,10 +126,11 @@ static void headroom_main(void *arg) {
         if (watch) plat_event_wait_ns(&H.ev, (uint64_t)HR_PERIOD_MS * 1000000u);
         else plat_event_wait(&H.ev);
         watch |= (uint64_t)plat_xchg64(&H.types, 0);
+        uint64_t available = H.reserve ? plat_memory_available() : 0;
         plat_mutex_lock(&H.lock);
         const VkCtx *c = H.stop ? NULL : vk_ctx();
         for (uint32_t t = 0; c && t < c->mem_props.memoryTypeCount && t < 64; t++)
-            if (watch >> t & 1) top_up(c, t);
+            if (watch >> t & 1) top_up(c, t, &available);
         int stop = H.stop;
         if (stop && (c = vk_ctx()))
             for (uint32_t t = 0; t < 64; t++) drop_anchor(c, t);
