@@ -9,13 +9,19 @@ the two inner functions that build a session around the network library's backen
 joining), the service's configuration (main+0x4df2a0) and "is the network there" (main+0x3b5fbc). The session's
 messages go through the messaging service's three functions on a topic: its allocator (main+0x1017e50), subscribe
 (main+0x1017ce0) and publish (main+0xbef940). Each hook is at the function's entry, answers only for a session of the
-add-on's, and otherwise leaves the function as it is. Another build gets no hook.
+add-on's, and otherwise leaves the function as it is.
+
+When a station leaves, the game takes the number of its player for a party entry and removes the character and the
+Skell that stand there (main+0x44661c), which is right in a mission only. The two calls that look them up
+(main+0x44663c, main+0x446664) get a number without an entry instead. Another build gets no hook.
 """
 
 BUILD = 'ec4ed46bbc4a9ebbe7ce0af7a4a8ebbc09e5724a'
 SHA256 = '0a9dbf1f3816dd0fab0a08883d538c74d9b9fd7d939cb29aaf0947d71a201026'
 
 UPDATE_CALL, UPDATE_TARGET = 0x45fd80, 0x4dd480
+LEFT_CALLS = {0x44663c: 0x174eec, 0x446664: 0x1751f8}   # a left station's character and Skell, by party entry
+CALLS = {UPDATE_CALL: UPDATE_TARGET, **LEFT_CALLS}
 HOOKS = {
     0x3bb5f0: 'if (rt_coop_start_host(c)) return;',
     0x3bbe90: 'if (rt_coop_start_join(c)) return;',
@@ -29,6 +35,8 @@ WORDS = {
     0x45fd50: 0xa9ba7bfd,     # stp x29, x30, [sp, #-0x60]!
     UPDATE_CALL: 0x9401f5c0,  # bl main+0x4dd480
     0x45fd84: 0xf9487a60,     # ldr x0, [x19, #0x10f0]
+    0x44663c: 0x97f4ba2c,     # bl main+0x174eec
+    0x446664: 0x97f4bae5,     # bl main+0x1751f8
     0x3bb5f0: 0xd10343ff,     # sub sp, sp, #0xd0
     0x3bbe90: 0xd10343ff,     # sub sp, sp, #0xd0
     0x4df2a0: 0xa9bf7bfd,     # stp x29, x30, [sp, #-0x10]!
@@ -57,14 +65,17 @@ def entry(mod, address):
 
 def call(mod, address, target):
     """C for the BL at address (to target), or None to emit the plain call."""
-    if address - mod.base != UPDATE_CALL:
+    site = address - mod.base
+    if site not in CALLS:
         return None
-    assert target == mod.base + UPDATE_TARGET
+    assert target == mod.base + CALLS[site]
+    if site in LEFT_CALLS:
+        return f'rt_coop_start_left(c); f_{target:x}(c);'
     return f'f_{target:x}(c); rt_coop_controller_update(c, c->x[19]);'   # x19: the controller, kept by the callee
 
 
 def validate_patches(table):
     """A patch at a hooked function's first instruction, or on the hooked call, would replace what the hook counts on."""
     for off in table.sites.get('main', {}):
-        if off in HOOKS or off == UPDATE_CALL:
+        if off in HOOKS or off in CALLS:
             raise ValueError(f'Co-op session: patch at the hooked site main+{off:#x}')

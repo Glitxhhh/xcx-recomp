@@ -101,6 +101,8 @@ uint64_t hostfn_register(const char *name, GuestFn fn) {
 static int answer_rows;
 static int (*story_member)(Cpu *c, uint32_t site);
 int session_answer_owner(const char *name) { return !strcmp(name, "test") ? 3 : -1; }
+static int answers_held;
+void session_answers_hold(int on) { answers_held = on; }
 int session_answer_row(int owner, uint32_t check, uint32_t site, int answer, int (*when)(Cpu *c, uint32_t site),
                        unsigned flags, const char *why) {
     CHECK(owner == 3 && check == SESSION_TEST_CHECK && answer == SESSION_DOWN && !flags && why, "row %#x", site);
@@ -153,6 +155,7 @@ static struct {
     int values;                 // session values delivered, and the last one
     uint8_t value[3];
     CoopPair operation;         // the reference the session's task holds
+    uint64_t backend;           // the control block of the one the session's adapter owns
 } game;
 
 static void tell(const char *fmt, ...) {
@@ -226,13 +229,15 @@ static void session_open(Cpu *c, uint64_t controller, uint64_t out, int host) {
 // The controller lets go of the session, whose parts let go of ours.
 static void session_close(Cpu *c, uint64_t controller) {
     if (!get64(controller + 0x18)) return;
+    CHECK(answers_held, "the answers stopped before the game's session did");
     tell("close ");
     put64(controller + 0x18, 0), put64(controller + 0x20, 0);
     put8(GAME(TASKS + 0x409), 1);
     if (game.hold_session || !game.operation.control) return;
     control_release(c, game.operation.control, 0);
     game.operation.control = 0;
-    control_release(c, get64(GAME(SESSION + 0x110)), 0);
+    control_release(c, get64(GAME(SESSION + 0x110)), 1);    // a weak reference; the adapter's is an owner's
+    control_release(c, game.backend, 0);
     put64(GAME(SESSION - 0x18), get64(GAME(SESSION - 0x18)) - 1);
 }
 
@@ -240,6 +245,13 @@ static unsigned station_in(uint64_t pair, uint8_t state) {
     uint64_t record = get64(pair);
     CHECK(get8(record + 8) == state, "a station's record has state %u", get8(record + 8));
     return (unsigned)get64(record);
+}
+
+// The game's own step for a station that left (main+0x44661c): the number it looks a character up with, by party entry.
+static void station_left(Cpu *c, unsigned station) {
+    c->x[0] = station - 1;
+    rt_coop_start_left(c);
+    CHECK(c->x[0] > 3, "the character in party entry %u would go with a station that left", (unsigned)c->x[0]);
 }
 
 uint64_t rt_call(Cpu *c, uint64_t fn, int n, ...) {
@@ -276,8 +288,10 @@ uint64_t rt_call(Cpu *c, uint64_t fn, int n, ...) {
         blocks--;
         return p;
     }
-    case 0xc072f0:          // the session's adapter listens to the backend
+    case 0xc072f0:          // the session's adapter listens to the backend, and owns it
         game.listener = a[0];
+        game.backend = get64(a[2] + 8);
+        put64(game.backend + 8, get64(game.backend + 8) + 1);
         c->x[0] = get64(a[2]), c->x[1] = a[0];
         fns[(get64(get64(c->x[0]) + 8 * 6) - FN_BASE) / 16](c);
         return 0;
@@ -301,6 +315,7 @@ uint64_t rt_call(Cpu *c, uint64_t fn, int n, ...) {
     case 0xc07b20:
         tell("-%u ", station_in(a[1], 3));
         put64(controller + 0x92b0, get64(controller + 0x92b0) - 1);
+        station_left(c, station_in(a[1], 3));
         return 0;
     case 0xc078f0: tell("%u:%u ", station_in(a[1], 2), get8(a[2])); return a[3] - a[2];
     case 0xc07bd0: tell("closed "); return 0;
@@ -330,6 +345,7 @@ static void step(unsigned ms) {
     Cpu before = cpu;
     rt_coop_controller_update(&cpu, GAME(CTRL));
     CHECK(!memcmp(&before, &cpu, offsetof(Cpu, fpcr)), "the update changed the game's registers");
+    CHECK(answers_held == (g.state != NO_SESSION), "the answers last as long as the game's session");
 }
 static void steps(unsigned count) {
     while (count--) step(100);
@@ -390,6 +406,9 @@ static void no_room(void) {
     steps(50);
     CHECK(!sent_count && !game.starts && !logged[0], "without a room the update did something");
     cpu.x[0] = GAME(SESSION), cpu.x[30] = GAME(0x45cbbc);
+    cpu.x[0] = 2;
+    rt_coop_start_left(&cpu);
+    CHECK(cpu.x[0] == 2, "a party entry of the game's own online session was replaced");
     CHECK(!rt_coop_start_host(&cpu) && !rt_coop_start_join(&cpu) && !rt_coop_start_config(&cpu) &&
           !rt_coop_start_connection(&cpu) && !rt_coop_topic_allocator(&cpu) && !rt_coop_topic_subscribe(&cpu) &&
           !rt_coop_topic_publish(&cpu), "a hook answered without a session");

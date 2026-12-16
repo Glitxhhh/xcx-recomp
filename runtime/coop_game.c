@@ -82,7 +82,9 @@ static int registered;
 
 // What some of the game's code must hear when it asks "is a play session up?" (main+0x45e710, session_answers.c). In
 // the game a session is an online mission, which has its own rewards, its own quest and no story party; here it runs
-// in the open world beside the player's own story, so these callers hear no and do what they do offline.
+// in the open world beside the player's own story, so these callers hear no and do what they do offline. The
+// answers last as long as the game's session, which ends a little after the room: a story member that is built in
+// between is built as offline too.
 static int asks_for_follower(Cpu *c, uint32_t site) {
     // the asked party entry is in a register of the caller; in the entry's character record a story member has bit 1
     // of its mode set, this game's own player bit 0 and another game's player bit 5
@@ -246,6 +248,7 @@ static void begin(Cpu *c, uint64_t controller, uint64_t now) {
         return;
     }
     g.state = RUNNING;
+    session_answers_hold(1);
     g.since = now;
     g.thread = plat_thread_id();
     g.controller = controller;
@@ -420,6 +423,7 @@ static void finish(Cpu *c, uint64_t now) {
     g.provider = NULL;
     coop_topic_free(c);
     g.state = NO_SESSION;
+    session_answers_hold(0);
     g.stood_as = 0;
     rt_log("coop: the play session has ended after %llu ms", (unsigned long long)(now - g.since));
 }

@@ -54,6 +54,7 @@ int rt_coop_start_host(Cpu *c);         // coop_start.c, the co-op session's sta
 int rt_coop_start_join(Cpu *c);
 int rt_coop_start_config(Cpu *c);
 int rt_coop_start_connection(Cpu *c);
+void rt_coop_start_left(Cpu *c);       // and a station that left it
 int rt_coop_topic_allocator(Cpu *c);    // coop_topic.c, its messages
 int rt_coop_topic_subscribe(Cpu *c);
 int rt_coop_topic_publish(Cpu *c);

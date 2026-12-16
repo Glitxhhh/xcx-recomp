@@ -34,5 +34,7 @@ int rt_coop_start_host(Cpu *c);
 int rt_coop_start_join(Cpu *c);
 int rt_coop_start_config(Cpu *c);
 int rt_coop_start_connection(Cpu *c);
+// Before the game looks up the character or the Skell of a station that left, by party entry.
+void rt_coop_start_left(Cpu *c);
 
 #endif

@@ -103,7 +103,7 @@ static int build(Cpu *c, uint64_t session) {
     coop_call(c, COOP_MAIN(0xc072f0), adapter.object, context, coop_address(&scratch->backend), 0, 0);
     if (!field_set(session, SESSION_ADAPTER, adapter)) return 0;
     scratch->adapter = adapter;
-    coop_shared_own(backend);
+    coop_shared_watch(backend);         // the session's field is a weak reference; the adapter is the owner
     if (!field_set(session, SESSION_BACKEND, backend)) return 0;
 
     static const struct { uint32_t size, vtable_slot, construct; } parts[3] = {
@@ -176,6 +176,13 @@ int rt_coop_start_connection(Cpu *c) {
     if (!mine() || !s.built || c->x[30] != COOP_MAIN(0x3bd080) || c->x[19] != s.session.object) return 0;
     c->x[0] = !coop_provider_closing(s.provider);
     return 1;
+}
+
+// A station left: the game removes the character and the Skell in the party entry with the number of that station's
+// player (main+0x44661c). In a mission that is the player; here the party is this game's own, so it would be a story
+// member. The lookup finds nobody for a number above 3.
+void rt_coop_start_left(Cpu *c) {
+    if (mine()) c->x[0] = 4;
 }
 
 int coop_start_begin(Cpu *c, uint64_t controller, int host, CoopProvider *provider) {

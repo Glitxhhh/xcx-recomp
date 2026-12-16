@@ -161,7 +161,7 @@ class HookSites(unittest.TestCase):
         self.mismatch(coop_hooks)
 
     def test_coop_hooks_patch_guard(self):
-        for site in [*coop_hooks.HOOKS, coop_hooks.UPDATE_CALL]:
+        for site in [*coop_hooks.HOOKS, *coop_hooks.CALLS]:
             with self.assertRaises(ValueError):
                 coop_hooks.validate_patches(SimpleNamespace(sites={'main': {site: None}}))
             self.assertIsNotNone(hook_checks.refusal([site]))
@@ -173,6 +173,9 @@ class HookSites(unittest.TestCase):
         self.assertEqual(coop_hooks.call(mod, site, target),
                          f'f_{target:x}(c); rt_coop_controller_update(c, c->x[19]);')
         self.assertIsNone(coop_hooks.call(mod, site + 4, target))
+        for off, to in coop_hooks.LEFT_CALLS.items():
+            self.assertEqual(coop_hooks.call(mod, mod.base + off, mod.base + to),
+                             f'rt_coop_start_left(c); f_{mod.base + to:x}(c);')
 
     def test_regions_patch_guard(self):
         # a patch on any hooked site (a checked word, an entry, an after site, a hooked call) stops the generation

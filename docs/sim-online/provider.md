@@ -62,12 +62,18 @@ member that comes later gets the value as it is then.
 | 0x4df2a0 | the online service's configuration | an answer during our own start |
 | 0x3b5fbc | "is the network there?" | yes for our session |
 | 0x1017e50, 0x1017ce0, 0xbef940 | a messaging topic's allocator, subscribe and publish | answered for our topic |
+| 0x44663c, 0x446664 | a station left: its character and Skell are looked up by party entry, to be removed | the lookup gets a number without an entry |
 
 While the session is up, the game's session test (main+0x45e710) says yes everywhere, and some of its callers would
 then treat the open world as a mission. Seven get the answer "no" through the answer table ([coop.md](coop.md), "The
 answer table for the game's online checks"): experience (0x6aa04), class points (0x6b5a8) and base experience
 (0xfec64) for a defeated enemy, the quest manager (0xcff80), and for a party entry that is a story member its character
 model (0xc3b70), its Skell's model (0xc3fd8) and its stand-in for scenes (0xc5b20).
+
+The game's session ends a little after the room does, and a story member can come back to its party entry in between.
+The adapter therefore holds the table (`session_answers_hold`) from its start of the session to the session's end.
+Without that the member would be built as a mission's character, whose weapon files are not loaded, and the game would
+stop.
 
 ## Cost
 
