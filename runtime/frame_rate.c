@@ -366,7 +366,17 @@ void frame_step_present(uint64_t display_ns, int interval) {
             for (unsigned i = 0; i < sample_count; i++) sum += samples[i];
             step = sum / sample_count;
             if (step_word) step_store((float)step);
-            else if (!xcx_cut) xcx_rate_store(1.0 / step, 1.0 / step);
+            else if (!xcx_cut) {
+                double measured_hz = 1.0 / step;
+                // Snap steady capped live play (+/-0.5% of any explicit limit_hz) to exact target Hz so
+                // +0x40/+0x4c/+0x78 stay exact (e.g. 1.0f at 30, 0.5f at 60, 0.25f at 120) and frame-stepped
+                // countdowns and accumulators do not slip by an extra frame from tiny OS sleep jitter.
+                if (limit_hz > 0) {
+                    double target = (double)limit_hz;
+                    if (measured_hz >= target * 0.995 && measured_hz <= target * 1.005) measured_hz = target;
+                }
+                xcx_rate_store(measured_hz, measured_hz);
+            }
         }
     }
     if (xcx_words) xcx_title_step_store();
