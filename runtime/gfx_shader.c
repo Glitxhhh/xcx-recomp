@@ -38,6 +38,7 @@
 
 #include "cfg.h"
 #include "gfx.h"
+#include "grass_bend.h"
 #include "host.h"
 #include "platform/platform.h"
 
@@ -628,6 +629,8 @@ static void shader_finish(GfxShader *s) {   // the in-memory copy's edits; the c
     if (s->stage == GFX_STAGE_FS) {
         spirv_nan_minmax(s->spirv, s->words);
         vk_hdr_shader_swap(&s->spirv, &s->words);
+    } else if (s->stage == GFX_STAGE_VS) {
+        grass_bend_shader_swap(&s->spirv, &s->words);
     }
 }
 

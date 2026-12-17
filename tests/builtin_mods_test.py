@@ -268,7 +268,10 @@ class Sources(unittest.TestCase):
                 # The Mods tab's fields (runtime/mod_library.h ModLibRow): a longer text is not shown at all.
                 for key, cap in (('description', 400), ('description.ru', 800), ('description.zh-Hans', 800)):
                     self.assertLess(len(m[key].encode('utf-8')), cap, f'{key} is too long for the Mods tab')
-                self.assertEqual(json.loads((d / 'mod.json').read_text(encoding='utf-8')).get('id'), d.name)
+                manifest = json.loads((d / 'mod.json').read_text(encoding='utf-8'))
+                self.assertEqual(manifest.get('id'), d.name)
+                # used whole or not at all (docs/mod-all-or-nothing.md): never half a part after a game update
+                self.assertIs(manifest.get('all_or_nothing'), True, 'mod.json lacks "all_or_nothing": true')
 
 
 class Setup(unittest.TestCase):

@@ -97,6 +97,8 @@ TESTS = [
     (['tests/coop_hub_test.py', '-v'], BOTH, [], "the co-op hub: a room's members and the forwarding between them"),
     (['tests/coop_transport_test.py', '-v'], BOTH, [],
      'the co-op transport on loopback: four games join, send, split, leave; the budget; the hub on its own thread'),
+    (['tests/coop_link_test.py', '-v'], BOTH, [],
+     'the encrypted link between two co-op members: secrets, altered and repeated datagrams, bad networks'),
     (['tests/coop_session_test.py', '-v'], BOTH, [],
      'the co-op session and roster on a fake transport, then on loopback: join late, drop, a second generation'),
     (['tests/coop_addon_test.py', '-v'], BOTH, [],
@@ -114,6 +116,8 @@ TESTS = [
      "page, ranges that wrap past the top"),
     (['tests/collectopedia_pictures_test.py', '-v'], BOTH, [],
      "tools/collectopedia_pictures.py's BC7 encoder, DDS files and banner grading, on pictures made in the test"),
+    (['tests/grass_bend_test.py', '-v'], BOTH, [],
+     "the trail bent grass keeps, on paths made in the test, and that the grass shaders read it where it is written"),
 ]
 
 # (test, the OSes it is left out on, why)
@@ -130,8 +134,10 @@ LEFT_OUT = [
      'row_keys_test.py, row_of_test.py, mod_strict_test.py, region_guide_test.py, gimk_merge_test.py, '
      'file_patch_test.py', BOTH,
      'run by Data table merge tests'),
+    ('tests/mod_whole_test.py', BOTH, 'run by Data table merge tests'),
     ('tests/far_zone_test.py', BOTH, 'run by Data table merge tests'),
     ('tests/mods_archive_test.py, mods_library_test.py, mods_manager_test.py', BOTH, 'run by Mod manager tests'),
+    ('tests/mod_status_test.py', BOTH, 'run by Mod manager tests'),
     ('tests/day_length_test.py, battle_results_test.py, battle_spoils_test.py, battle_music_test.py, '
      'region_book_test.py, collect_regions_test.py, grass_empty_test.py, menu_text_test.py, ini_sections_test.py',
      BOTH, 'run by Content guard'),
