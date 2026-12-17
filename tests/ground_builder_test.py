@@ -288,6 +288,20 @@ class GroundBuilderTest(unittest.TestCase):
                 with self.assertRaises(SystemExit):
                     GB.load_field(p)
 
+    def test_sea(self):
+        # the land's box and REACH round it, in whole meters; refused where the game's own sea would be under it
+        land = GB.land_box(self.F, self.P, self.win)
+        self.assertTrue(land[0] < land[2] and land[1] < land[3], land)
+        at = lambda x, z: (x - 1000.4, z - 500.0, x + 1000.0, z + 500.4)     # noqa: E731
+        self.assertEqual(GB.sea_round(at(40000.0, -3000.0), 14000), (24999, -17500, 55000, 11501))
+        GB.sea_round(at(23000.0, 0.0), 200)
+        GB.sea_round(at(-19000.0, 16000.0), 1000)       # past a corner of the octagon
+        for land, reach, why in ((at(23000.0, 0.0), 2000, "the game's own sea"), (at(-19000.0, 16000.0), 5000, "the game's own sea"),
+                                 (at(0.0, 0.0), 0, "the game's own sea"), (at(100000.0, 0.0), 50000, 'low corner first')):
+            with self.assertRaises(SystemExit) as e:
+                GB.sea_round(land, reach)
+            self.assertIn(why, str(e.exception))
+
     def test_option_checks(self):
         # every wrong number stops with a message that names the option, before the field is built
         with tempfile.TemporaryDirectory() as d:
@@ -297,7 +311,8 @@ class GroundBuilderTest(unittest.TestCase):
             chart = ['--chart', '-1000,0,0', '--zip']
             for more in (['--tol', 'nan'], ['--fine-tol', 'nan'], ['--nav-tol', '0'], ['--max-slope', 'nan'],
                          ['--min-piece-m2', 'nan'], ['--min-piece-m2', '-1'], ['--max-leg-cells', '0'],
-                         ['--nav-margin', '-1'], ['--sea-tiles', '1000000000'], ['--body-cells', '1048576'],
+                         ['--nav-margin', '-1'], ['--sea', 'nan'], ['--sea', '-1'], ['--sea', '60000'],
+                         ['--sea-tiles', '1000000000'], ['--body-cells', '1048576'],
                          ['--body-cells', '3'], ['--turn', 'inf'], ['--pad', 'a0:nan,10'], ['--pad', 'a0:1e6,10'],
                          ['--pad', 'a0:10,0'], ['--pad', 'a0:10,10,nan'], ['--pad', 'a0:10,10', '--ramp', 'a0:0,10,nan'],
                          ['--pad', 'a0:10,10', '--ramp', 'a0:0,10,0.3,0'], ['--carve', 'a0:-5,8,20,16,0'],

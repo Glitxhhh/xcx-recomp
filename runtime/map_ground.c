@@ -32,7 +32,6 @@
         goto done;                             \
     } while (0)
 
-static uint32_t rd16(const uint8_t *p) { return (uint32_t)(p[0] | p[1] << 8); }
 static int within(float v, float most) { return v >= -most && v <= most; }   // 0 for a NaN
 
 // The vertex attributes a ground file fills: type, size, and where it is in the file's vertex (-1: all 0xff, the

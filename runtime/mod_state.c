@@ -49,6 +49,7 @@
 // XCX_MOD_STATE=0 turns it all off (mod ids then reach the game's storage, as without this file).
 #include "mod_state.h"
 #include "mod_ids.h"
+#include "mod_settings.h"
 #include "cfg.h"
 #include "dispatch.h"
 #include "fs.h"
@@ -83,11 +84,14 @@
 enum { K_FLAG, K_REWARD, K_VALUE, K_COLLECT, K_COLLECT_REWARD };
 #define TABLE_COLLECT 0xF18610CAu          // ITM_CollectList (murmur3 of the name)
 #define TABLE_COLLECT_REWARD 0x8EDE4A54u   // collepediareward
-typedef struct { char owner[64], name[96]; uint8_t kind; uint32_t type, id; } Decl;   // a mod.json entry
+// a mod.json entry; answer: a flag the runtime answers (mod_state.h, "Answered and heard flags"), its answer's name
+// in answer_names + 1, 0 for none
+typedef struct { char owner[64], name[96]; uint8_t kind; uint32_t type, id, answer; } Decl;
 typedef struct {
     char id[64], version[32], features[MAX_FEATURES][64];
     uint32_t regions[MAX_REGIONS];
-    int nregions, nfeatures;
+    int nregions, nfeatures, noptions, capoptions;
+    ModFeatureOption *options;   // malloc'd: what mod.json's "options" gives the features it names
 } Mod;
 typedef struct { char owner[64], name[96]; uint32_t value, gen; uint8_t runtime; } Value;   // runtime: a K_VALUE
 typedef struct { char owner[64]; char *raw; } Raw;                                    // a section kept as it is
@@ -262,6 +266,25 @@ static float jfloat(J *j) {
     double v = strtod(buf, &e);
     if (!n || *e) j->bad = 1;
     return (float)v;
+}
+// Any finite JSON number (an option's value); anything else is a format error.
+static double jdouble(J *j) {
+    jws(j);
+    char buf[48];
+    int n = 0;
+    while (j->p < j->end && n < 47 && strchr("+-0123456789.eE", *j->p)) buf[n++] = *j->p++;
+    buf[n] = 0;
+    char *e;
+    double v = strtod(buf, &e);
+    if (!n || *e || v != v || v > 1e300 || v < -1e300) j->bad = 1;
+    if (j->p < j->end && strchr("+-0123456789.eE", *j->p)) j->bad = 1;   // longer than this reader takes
+    return v;
+}
+// The literal null (an option a mod turns off).
+static int jnull(J *j) {
+    jws(j);
+    if (j->end - j->p >= 4 && !memcmp(j->p, "null", 4)) { j->p += 4; return 1; }
+    return 0;
 }
 // Copies a string's bytes; 0 (and the copy cut) when it doesn't fit.
 static int jcopy(char *out, size_t cap, const char *s, int n) {
@@ -445,9 +468,135 @@ void mod_manifest_free(ModManifest *m) {
     free(m->decls);
     m->decls = NULL;
     m->n = 0;
+    free(m->options);
+    m->options = NULL;
+    m->noptions = 0;
     free(m->places);
     m->places = NULL;
     m->nplaces = 0;
+}
+
+// A flag's "answer" (mod_state.h, "Answered and heard flags"): "never" (reads 0), "always" (reads 1), or the name of
+// an answer runtime code registers (mod_state_answer): the mod id rule with a '.' in it, "<feature>.<what>". Any
+// other answer still makes the flag answered, reading 0 (manifest_read).
+static int answer_ok(const char *s, int n) {
+    if (jeq(s, n, "never") || jeq(s, n, "always")) return 1;
+    return mod_id_ok(s, n) && memchr(s, '.', (size_t)n) && s[n - 1] != '.';
+}
+
+// One option's value: a number, a list of up to MOD_OPTION_VALUES numbers, or null. 1 when read, 0 when the list was
+// longer, -1 for any other value (j->bad may then be set; the caller skips the value). Further kinds of value (a
+// string naming where the value comes from) go here.
+static int read_option_value(J *j, ModFeatureOption *o) {
+    int fits = 1;
+    o->n = 0;
+    if (jnull(j)) return 1;
+    jws(j);
+    if (j->p < j->end && *j->p != '[' && *j->p != '-' && (*j->p < '0' || *j->p > '9')) return -1;
+    if (jlit(j, '[')) {
+        if (jlit(j, ']')) return 1;
+        do {
+            double v = jdouble(j);
+            if (o->n < MOD_OPTION_VALUES) o->v[o->n++] = v;
+            else fits = 0;
+        } while (!j->bad && jlit(j, ','));
+        if (!j->bad && !jlit(j, ']')) j->bad = 1;
+        return j->bad ? -1 : fits;
+    }
+    o->v[0] = jdouble(j);
+    o->n = 1;
+    return j->bad ? -1 : 1;
+}
+
+// A settings page's field or option id: the rule of runtime/mod_page.c id_ok, which allows 64 bytes.
+static int page_id_ok(const char *s, int n) {
+    if (n <= 0 || n > 64 || s[0] < 'a' || s[0] > 'z') return 0;
+    for (int i = 0; i < n; i++)
+        if (!((s[i] >= 'a' && s[i] <= 'z') || (s[i] >= '0' && s[i] <= '9') || (s[i] && strchr("._-", s[i])))) return 0;
+    return 1;
+}
+// An option value "@setting:<field>" or "@setting:<field>=<option>": a field of the mod's own settings page, looked up
+// when the feature asks (mod_state_option). 1 read, -1 any other string (j->p is then past it).
+static int read_option_setting(J *j, ModFeatureOption *o, const char *folder) {
+    const char *s;
+    int n;
+    if (!jstr(j, &s, &n) || n <= 9 || memcmp(s, "@setting:", 9)) return -1;
+    s += 9, n -= 9;
+    int eq = 0;
+    while (eq < n && s[eq] != '=') eq++;
+    if (!page_id_ok(s, eq) || (eq < n && !page_id_ok(s + eq + 1, n - eq - 1)) || !jcopy(o->setting, sizeof o->setting, s, n) ||
+        !jcopy(o->page, sizeof o->page, folder, (int)strlen(folder))) return -1;
+    o->n = 1;
+    return 1;
+}
+
+// "options": {"<feature>": {"<key>": <value>, ...}, ...}: what the mod tunes in the features it names (read_manifest
+// keeps those of features it names). The feature checks the values itself; here only their shape. Options are only
+// tuning: one this build can't read is left out with a log line, and the rest of the file is read as usual. Only JSON
+// that isn't JSON makes the file unreadable.
+static void read_options(J *j, ModManifest *m, const char *folder) {
+    const char *k, *s;
+    int kn, n, first = 1;
+    jws(j);
+    if (!jlit(j, '{')) {
+        jskip(j);
+        if (!j->bad) say(m, "mods: %s/mod.json: \"options\" left out: not an object", folder);
+        return;
+    }
+    while (!j->bad && jmember(j, &first, &k, &kn)) {
+        char feature[64];
+        int ok = mod_id_ok(k, kn) && jcopy(feature, sizeof feature, k, kn);
+        jws(j);
+        if (!ok || !jlit(j, '{')) {
+            jskip(j);
+            if (!j->bad)
+                say(m, "mods: %s/mod.json: options for \"%.*s\" left out: %s", folder,
+                    plain(k, kn) ? (kn < 64 ? kn : 64) : 0, k, ok ? "not an object" : "not a feature's id");
+            continue;
+        }
+        int f2 = 1;
+        while (!j->bad && jmember(j, &f2, &s, &n)) {
+            ModFeatureOption o;
+            memset(&o, 0, sizeof o);
+            snprintf(o.feature, sizeof o.feature, "%s", feature);
+            int key_ok = plain(s, n) && jcopy(o.key, sizeof o.key, s, n);
+            J at = *j;
+            jws(j);
+            int r = !key_ok ? -1 : j->p < j->end && *j->p == '"' ? read_option_setting(j, &o, folder)
+                                                                  : read_option_value(j, &o);
+            if (r < 0) {
+                *j = at;
+                jskip(j);
+                if (!j->bad)
+                    say(m, "mods: %s/mod.json: option %s.%.*s left out: %s", folder, feature,
+                        plain(s, n) ? (n < 32 ? n : 32) : 0, s,
+                        key_ok ? "not a number, a list of numbers, null or \"@setting:<field>[=<option>]\"" : "a key of at most 31 bytes without "
+                        "quotes, backslashes or control characters");
+                continue;
+            }
+            if (!r) {
+                say(m, "mods: %s/mod.json: option %s.%s left out (%d numbers at most)", folder, o.feature, o.key,
+                    MOD_OPTION_VALUES);
+                continue;
+            }
+            int same = 0;
+            while (same < m->noptions && (strcmp(m->options[same].feature, o.feature) ||
+                                          strcmp(m->options[same].key, o.key))) same++;
+            if (same < m->noptions) {   // a key given twice: the last counts, as JSON readers take it
+                m->options[same] = o;
+                continue;
+            }
+            if (m->noptions >= MOD_OPTIONS) {
+                say(m, "mods: %s/mod.json: option %s.%s left out (%d options at most)", folder, o.feature, o.key,
+                    MOD_OPTIONS);
+                continue;
+            }
+            ModFeatureOption *q = realloc(m->options, (size_t)(m->noptions + 1) * sizeof *q);
+            if (!q) rt_fatal("mod state: out of memory");
+            m->options = q;
+            m->options[m->noptions++] = o;
+        }
+    }
 }
 
 static int manifest_read(const char *folder, ModManifest *m, int quiet) {
@@ -484,6 +633,8 @@ static int manifest_read(const char *folder, ModManifest *m, int quiet) {
                 else say(m, "mods: %s/mod.json: a feature left out (%d features at most)", folder, MOD_MANIFEST_FEATURES);
             } while (!j.bad && jlit(&j, ','));
             if (!j.bad && !jlit(&j, ']')) j.bad = 1;
+        } else if (jeq(k, kn, "options")) {
+            read_options(&j, m, folder);
         } else if (jeq(k, kn, "all_or_nothing")) {
             jws(&j);
             if (j.end - j.p >= 4 && !memcmp(j.p, "true", 4)) m->all_or_nothing = 1, j.p += 4;
@@ -577,6 +728,18 @@ static int manifest_read(const char *folder, ModManifest *m, int quiet) {
                                     "letters, digits, '.', '_' and '-', a letter first, no '.' last, at most 63)", folder);
                         } else if (kind == BDAT_ID_FLAG && jeq(k2, kn2, "type")) {
                             d.type = jnum(&j);
+                        } else if (kind == BDAT_ID_FLAG && jeq(k2, kn2, "answer")) {
+                            // a flag the runtime answers, never stored. A value this build can't use still makes it
+                            // one (it reads 0, as an answer nobody registered): kept as a plain flag, a value stored
+                            // at its name or number could read 1 where the mod needs 0
+                            jws(&j);
+                            int is_str = j.p < j.end && *j.p == '"';
+                            if (is_str && jstr(&j, &s, &n) && plain(s, n) && n < (int)sizeof d.answer)
+                                jcopy(d.answer, sizeof d.answer, s, n);
+                            else {
+                                if (!is_str) jskip(&j);
+                                snprintf(d.answer, sizeof d.answer, "?");   // no answer can be registered by this name
+                            }
                         } else if (jeq(k2, kn2, kind == BDAT_ID_REWARD ? "index" : "id")) {
                             d.local = jnum(&j);
                             d.has_local = 1;
@@ -614,6 +777,9 @@ static int manifest_read(const char *folder, ModManifest *m, int quiet) {
                     }
                 }
                 if (j.bad) break;
+                if (d.answer[0] && !answer_ok(d.answer, (int)strlen(d.answer)) && plain(d.name, (int)strlen(d.name)))
+                    say(m, "mods: %s/mod.json: flag \"%s\": its answer is not \"never\", \"always\" or "
+                        "\"<feature>.<name>\"; the flag reads 0 and is never stored", folder, d.name);
                 if (key && kind == BDAT_ID_REGION && d.local < 24)
                     numbered(m, "region \"%s\": write \"game\": %u instead of \"id\" to take over a game region", d.name,
                              d.local);
@@ -689,12 +855,26 @@ static int manifest_read(const char *folder, ModManifest *m, int quiet) {
 int mod_manifest_read(const char *folder, ModManifest *m) { return manifest_read(folder, m, 0); }
 int mod_manifest_look(const char *folder, ModManifest *m) { return manifest_read(folder, m, 1); }
 
+// The answers the enabled mods' flags name (Decl.answer - 1), each once; logged: "nobody answers it" was said.
+typedef struct { char name[MOD_ID_ANSWER]; uint8_t logged; } AnswerName;
+static AnswerName *answer_names;
+static int nanswer_names, capanswer_names;
+static uint32_t answer_index(const char *name) {
+    for (int i = 0; i < nanswer_names; i++)
+        if (!strcmp(answer_names[i].name, name)) return (uint32_t)(i + 1);
+    answer_names = grow(answer_names, &capanswer_names, nanswer_names + 1, sizeof *answer_names);
+    AnswerName *a = &answer_names[nanswer_names++];
+    snprintf(a->name, sizeof a->name, "%s", name);
+    a->logged = 0;
+    return (uint32_t)nanswer_names;
+}
+
 // Region e of mod id was given number num: the discovery flag the region gets when its region row names none (type 1,
 // 0xFE00 + num: runtime/regions.c region_flag) is the mod's "discovered/<region>", as if its mod.json declared it. The
 // region keeps it under another number, and the next region given this number doesn't start found. A flag the mod
 // declares by that name is this one too: they share the value (docs/mod-state.md says so).
 static void region_found_flag(const char *id, const ModIdDecl *e, uint32_t num) {
-    Decl d = {{0}, {0}, K_FLAG, 1, MOD_REGION_FOUND(num)};
+    Decl d = {{0}, {0}, K_FLAG, 1, MOD_REGION_FOUND(num), 0};
     snprintf(d.owner, sizeof d.owner, "%s", id);
     if (snprintf(d.name, sizeof d.name, "discovered/%s", e->name) >= (int)sizeof d.name) {
         rt_log("mods: %s's region \"%s\": its name is too long for its discovery flag's name; a flag its row doesn't "
@@ -719,6 +899,17 @@ static void read_manifest(const char *folder) {
     }
     for (int i = 0; i < mf.nfeatures && m.nfeatures < MAX_FEATURES; i++)
         snprintf(m.features[m.nfeatures++], sizeof m.features[0], "%s", mf.features[i]);
+    for (int i = 0; i < mf.noptions; i++) {
+        int named = 0;
+        for (int k = 0; k < m.nfeatures && !named; k++) named = !strcmp(m.features[k], mf.options[i].feature);
+        if (!named) {
+            rt_log("mods: %s/mod.json: option %s.%s left out: the mod doesn't name that feature", folder,
+                   mf.options[i].feature, mf.options[i].key);
+            continue;
+        }
+        m.options = grow(m.options, &m.capoptions, m.noptions + 1, sizeof *m.options);
+        m.options[m.noptions++] = mf.options[i];
+    }
     int before = ndecls, found = 0;
     for (int i = 0; i < mf.nfixed && m.nregions < MAX_REGIONS; i++) m.regions[m.nregions++] = mf.fixed[i];
     // the numbers the hand-out gave (runtime/mod_ids.c): every number here is the mod's own
@@ -738,7 +929,7 @@ static void read_manifest(const char *folder) {
             }
             // a game row keeps the game's flags; row numbers are 16-bit, so the second test only guards the id's room
             if (num <= (reward ? MOD_COLLECT_GAME_REWARDS : MOD_COLLECT_GAME_ROWS) || num > 0xffff) continue;
-            Decl d = {{0}, {0}, (uint8_t)(reward ? K_COLLECT_REWARD : K_COLLECT), 0, num};
+            Decl d = {{0}, {0}, (uint8_t)(reward ? K_COLLECT_REWARD : K_COLLECT), 0, num, 0};
             snprintf(d.owner, sizeof d.owner, "%s", m.id);
             if (snprintf(d.name, sizeof d.name, "%s/%s", reward ? "collect-reward" : "collect", e->name) >=
                 (int)sizeof d.name) {
@@ -761,7 +952,7 @@ static void read_manifest(const char *folder) {
             continue;
         }
         if (e->kind == BDAT_ID_ROW || e->kind == BDAT_ID_SET) continue;   // in no save (rows: the merge's alone)
-        if (e->kind != BDAT_ID_REGION &&
+        if (e->kind != BDAT_ID_REGION && !(e->kind == BDAT_ID_FLAG && e->answer[0]) &&   // answered: never stored
             (!strncmp(e->name, "collect/", 8) || !strncmp(e->name, "collect-reward/", 15))) {
             // the names of the Collectopedia marks of the mod's rows (above): a flag or reward of that name would share
             // their stored value
@@ -787,9 +978,10 @@ static void read_manifest(const char *folder) {
             found += ndecls - n;
             continue;
         }
-        Decl d = {{0}, {0}, (uint8_t)(e->kind == BDAT_ID_REWARD ? K_REWARD : K_FLAG), e->type, num};
+        Decl d = {{0}, {0}, (uint8_t)(e->kind == BDAT_ID_REWARD ? K_REWARD : K_FLAG), e->type, num, 0};
         snprintf(d.owner, sizeof d.owner, "%s", m.id);
         snprintf(d.name, sizeof d.name, "%s", e->name);
+        if (e->kind == BDAT_ID_FLAG && e->answer[0]) d.answer = answer_index(e->answer);
         // the hand-out never gives one number twice; a number of the other flag storage's kind is still one number
         int clash = 0;
         for (int k2 = 0; k2 < ndecls && !clash; k2++)
@@ -802,8 +994,17 @@ static void read_manifest(const char *folder) {
         decls[ndecls++] = d;
     }
     mod_manifest_free(&mf);
-    rt_log("mods: %s (%s, version %s): %d flag(s) and reward(s) in the mod state, %d region(s), %d feature(s)", m.id,
-           folder, m.version[0] ? m.version : "-", ndecls - before - found, m.nregions, m.nfeatures);
+    int answered = 0;
+    for (int i = before; i < ndecls; i++) answered += decls[i].answer != 0;
+    // a region's own discovery flag shares the value of a flag the mod declares by that name (region_found_flag): an
+    // answer that flag has is the region flag's too
+    for (int i = before; i < ndecls; i++)
+        for (int k = before; k < ndecls && decls[i].kind == K_FLAG && !decls[i].answer; k++)
+            if (k != i && decls[k].kind == K_FLAG && decls[k].answer && !strcmp(decls[k].name, decls[i].name))
+                decls[i].answer = decls[k].answer;
+    rt_log("mods: %s (%s, version %s): %d flag(s) and reward(s) in the mod state, %d region(s), %d feature(s), %d "
+           "option(s), %d answered flag(s)", m.id, folder, m.version[0] ? m.version : "-",
+           ndecls - before - found - answered, m.nregions, m.nfeatures, m.noptions, answered);
     mods = grow(mods, &capmods, nmods + 1, sizeof *mods);
     mods[nmods++] = m;
 }
@@ -823,7 +1024,8 @@ static char *read_enabled_list(void) {
 }
 
 static void load_manifests(const char *list) {
-    nmods = ndecls = 0;
+    for (int i = 0; i < nmods; i++) free(mods[i].options);
+    nmods = ndecls = nanswer_names = 0;
     __atomic_store_n(&manifests_ids, mod_ids_generation(), __ATOMIC_RELAXED);
     if (!list) return;
     char *copy = strdup(list), *save = NULL;
@@ -866,8 +1068,9 @@ static void val_set(const char *owner, const char *name, int runtime, uint32_t v
     val_put(owner, name, runtime, v, gen);
 }
 
-// The (owner, name) of a mod id: its declaration, or "_undeclared" with the number, so nothing a mod sets is lost.
-static void name_of(uint8_t kind, uint32_t type, uint32_t id, char owner[64], char name[96]) {
+// The (owner, name) of a mod id: its declaration (returned), or "_undeclared" with the number, so nothing a mod sets is
+// lost (NULL).
+static const Decl *name_of(uint8_t kind, uint32_t type, uint32_t id, char owner[64], char name[96]) {
     if (kind == K_FLAG && id >= MOD_COLLECT_FLAG(0) && id < MOD_COLLECT_SET) {   // a mod row's Collectopedia mark
         int reward = id >= MOD_COLLECT_REWARD(0);
         uint32_t row = id - (reward ? MOD_COLLECT_REWARD(0) : MOD_COLLECT_FLAG(0));
@@ -879,13 +1082,13 @@ static void name_of(uint8_t kind, uint32_t type, uint32_t id, char owner[64], ch
             snprintf(owner, 64, "_undeclared");
             snprintf(name, 96, "%s/%u", reward ? "collect-reward" : "collect", row);
         }
-        return;
+        return NULL;   // a Collectopedia mark: never answered
     }
     const Decl *d = decl_of(kind, type, id);
     if (d) {
         snprintf(owner, 64, "%s", d->owner);
         snprintf(name, 96, "%s", d->name);
-        return;
+        return d;
     }
     snprintf(owner, 64, "_undeclared");
     if (kind == K_REWARD) snprintf(name, 96, "reward/%u", id);
@@ -895,6 +1098,7 @@ static void name_of(uint8_t kind, uint32_t type, uint32_t id, char owner[64], ch
         logged++;
         rt_log("mods: %s is in the mods' range but no enabled mod declares it (kept under _undeclared)", name);
     }
+    return NULL;
 }
 
 static void keep_raw(const char *owner, const char *s, size_t n) {
@@ -927,42 +1131,250 @@ static void clear_state(uint32_t g) {
 // thread).
 static int active(void) { return nmods || nvals || nraws || nsites || nsite_recs; }
 
+// ---- answered and heard flags (mod_state.h)
+// Mod flags: hooks that may answer or take any mod flag, and the answers mod.json's "answer" names. Registered at
+// boot and only added to (under reg_lock, which only registrations take), so they are read without a lock.
+#define MAX_FLAG_HOOKS 4
+#define MAX_ANSWERS 16
+#define MAX_GAME_FLAG_HOOKS 16
+static PlatMutex reg_lock = PLAT_MUTEX_INIT;
+static ModFlagGet flag_gets[MAX_FLAG_HOOKS];
+static ModFlagSet flag_sets[MAX_FLAG_HOOKS];
+static int nflag_hooks;
+static struct { char name[MOD_ID_ANSWER]; ModFlagGet get; ModFlagSet set; } answers[MAX_ANSWERS];
+static int nanswers;
+// Game flags: by type and id. game_watch has a bit per id below MOD_FLAG_FIRST that a hook names, so the flag test of
+// every other id (the game asks many each frame) costs one load.
+static struct { uint32_t type, id; ModGameFlagGet get; ModGameFlagSet set; } game_hooks[MAX_GAME_FLAG_HOOKS];
+static int ngame_hooks;
+static uint8_t game_watch[MOD_FLAG_FIRST / 8];
+
+int mod_state_flag_hook(ModFlagGet get, ModFlagSet set) {
+    plat_mutex_lock(&reg_lock);
+    int n = nflag_hooks, ok = n < MAX_FLAG_HOOKS;
+    if (ok) {
+        flag_gets[n] = get;
+        flag_sets[n] = set;
+        __atomic_store_n(&nflag_hooks, n + 1, __ATOMIC_RELEASE);
+    }
+    plat_mutex_unlock(&reg_lock);
+    if (!ok) rt_log("mods: a flag hook left out (%d at most)", MAX_FLAG_HOOKS);
+    return ok;
+}
+
+int mod_state_answer(const char *name, ModFlagGet get, ModFlagSet set) {
+    int len = name ? (int)strlen(name) : 0;
+    if (!len || !answer_ok(name, len) || !strcmp(name, "never") || !strcmp(name, "always")) {
+        rt_log("mods: answer \"%s\" not registered: not <feature>.<name>, or a name of the mod state's own",
+               name ? name : "");
+        return 0;
+    }
+    plat_mutex_lock(&reg_lock);
+    int n = nanswers, twice = 0;
+    for (int i = 0; i < n && !twice; i++) twice = !strcmp(answers[i].name, name);
+    int ok = !twice && n < MAX_ANSWERS;
+    if (ok) {
+        snprintf(answers[n].name, sizeof answers[n].name, "%s", name);
+        answers[n].get = get;
+        answers[n].set = set;
+        __atomic_store_n(&nanswers, n + 1, __ATOMIC_RELEASE);
+    }
+    plat_mutex_unlock(&reg_lock);
+    if (twice) rt_log("mods: answer \"%s\" registered twice; the first one counts", name);
+    else if (!ok) rt_log("mods: answer \"%s\" not registered (%d at most)", name, MAX_ANSWERS);
+    return ok;
+}
+
+int mod_state_game_flag_hook(uint32_t type, uint32_t id, ModGameFlagGet get, ModGameFlagSet set) {
+    if (id >= MOD_FLAG_FIRST) {   // the mods' flags and the game's "no flag" (0xFFFF)
+        rt_log("mods: game flag hook %u:%u left out: not a game flag", (unsigned)type, (unsigned)id);
+        return 0;
+    }
+    plat_mutex_lock(&reg_lock);
+    int n = ngame_hooks, ok = n < MAX_GAME_FLAG_HOOKS;
+    if (ok) {
+        game_hooks[n].type = type;
+        game_hooks[n].id = id;
+        game_hooks[n].get = get;
+        game_hooks[n].set = set;
+        __atomic_store_n(&ngame_hooks, n + 1, __ATOMIC_RELEASE);
+        __atomic_fetch_or(&game_watch[id >> 3], (uint8_t)(1u << (id & 7)), __ATOMIC_RELEASE);
+    }
+    plat_mutex_unlock(&reg_lock);
+    if (!ok) rt_log("mods: game flag hook %u:%u left out (%d at most)", (unsigned)type, (unsigned)id,
+                    MAX_GAME_FLAG_HOOKS);
+    return ok;
+}
+
+static int game_watched(uint32_t id) {
+    return id < MOD_FLAG_FIRST && (__atomic_load_n(&game_watch[id >> 3], __ATOMIC_ACQUIRE) >> (id & 7) & 1);
+}
+
+// Copies a declared flag's answer name ("" none), the lock held; *say: 1 when no "nobody answers it" line was written
+// for it yet (answer_said writes it).
+static void answer_of_decl(const Decl *d, char answer[MOD_ID_ANSWER], int *say) {
+    answer[0] = 0;
+    *say = 0;
+    if (!d || !d->answer || d->answer > (uint32_t)nanswer_names) return;
+    snprintf(answer, MOD_ID_ANSWER, "%s", answer_names[d->answer - 1].name);
+    *say = !answer_names[d->answer - 1].logged;
+}
+// One line per answer name (per read of the enabled mods): a flag's answer that no feature of this build registered.
+static void answer_said(const char *owner, const char *name, const char *answer) {
+    int first = 0;
+    plat_mutex_lock(&lock);
+    for (int i = 0; i < nanswer_names; i++)
+        if (!strcmp(answer_names[i].name, answer)) {
+            first = !answer_names[i].logged;
+            answer_names[i].logged = 1;
+        }
+    plat_mutex_unlock(&lock);
+    if (first) rt_log("mods: %s/%s: no feature of this build answers \"%s\"; it reads 0", owner, name, answer);
+}
+
+// A mod flag's answered value, without the lock held: a flag with an answer gets it; any other flag the hooks may
+// answer. 1 when answered (*v set); *nobody: 1 when the answer is one no feature registered (it reads 0).
+static int flag_answer(const char *owner, const char *name, const char *answer, uint32_t *v, int *nobody) {
+    *nobody = 0;
+    if (answer[0]) {
+        *v = 0;
+        if (!strcmp(answer, "always")) *v = 1;
+        else if (strcmp(answer, "never")) {
+            int n = __atomic_load_n(&nanswers, __ATOMIC_ACQUIRE), i = 0;
+            while (i < n && strcmp(answers[i].name, answer)) i++;
+            uint32_t got = 0;
+            if (i == n) *nobody = 1;
+            else if (answers[i].get && answers[i].get(owner, name, &got)) *v = got;
+        }
+        return 1;
+    }
+    int n = __atomic_load_n(&nflag_hooks, __ATOMIC_ACQUIRE);
+    for (int i = 0; i < n; i++) {
+        uint32_t got = 0;   // a hook that declines leaves *v as it was
+        if (flag_gets[i] && flag_gets[i](owner, name, &got)) {
+            *v = got;
+            return 1;
+        }
+    }
+    return 0;
+}
+// The game sets a mod flag, without the lock held: an answered flag's value goes to its answer's set and is never
+// stored; any other flag goes to the hooks, which may take it. 1 when it is not to be stored.
+static int flag_hear(const char *owner, const char *name, const char *answer, uint32_t v) {
+    if (answer[0]) {
+        int n = __atomic_load_n(&nanswers, __ATOMIC_ACQUIRE);
+        for (int i = 0; i < n; i++)
+            if (!strcmp(answers[i].name, answer)) {
+                if (answers[i].set) answers[i].set(owner, name, v);
+                break;
+            }
+        return 1;
+    }
+    int n = __atomic_load_n(&nflag_hooks, __ATOMIC_ACQUIRE);
+    for (int i = 0; i < n; i++)
+        if (flag_sets[i] && flag_sets[i](owner, name, v)) return 1;
+    return 0;
+}
+
+// A game flag's value as its type holds it: the game's flag test and set take the width in bits as the type (one array
+// per width, runtime/dev_state.c), 1, 2, 4, 8, 16 or 32. Any other type is left as it is.
+static uint32_t flag_width(uint32_t type, uint32_t v) {
+    return type == 1 || type == 2 || type == 4 || type == 8 || type == 16 ? v & ((1u << type) - 1) : v;
+}
+// A game flag a hook names (game_watched): the first hook's answer, or the game's own value (0 returned).
+static int game_flag_get(Cpu *c) {
+    uint32_t type = (uint32_t)c->x[0], id = (uint32_t)c->x[1];
+    int n = __atomic_load_n(&ngame_hooks, __ATOMIC_ACQUIRE);
+    for (int i = 0; i < n; i++) {
+        uint32_t v = 0;
+        if (game_hooks[i].id == id && game_hooks[i].type == type && game_hooks[i].get &&
+            game_hooks[i].get(type, id, &v)) {
+            c->x[0] = flag_width(type, v);
+            return 1;
+        }
+    }
+    return 0;
+}
+// Every hook on it hears the value; the game's own set then runs as always (0), so the game keeps and notifies it.
+static int game_flag_set(Cpu *c) {
+    uint32_t type = (uint32_t)c->x[0], id = (uint32_t)c->x[1], v = (uint32_t)c->x[2];
+    int n = __atomic_load_n(&ngame_hooks, __ATOMIC_ACQUIRE);
+    for (int i = 0; i < n; i++)
+        if (game_hooks[i].id == id && game_hooks[i].type == type && game_hooks[i].set) game_hooks[i].set(type, id, v);
+    return 0;
+}
+
 // ---- the game's hooks
 int mod_flag_get(Cpu *c) {
     uint32_t id = (uint32_t)c->x[1];
-    if (!MOD_IS_FLAG(id) || !enabled()) return 0;
+    if (!MOD_IS_FLAG(id)) return game_watched(id) ? game_flag_get(c) : 0;
+    if (!enabled()) return 0;
     if (id == MOD_COLLECT_SET) {   // a mod's Collectopedia row at the game's checks over its own rows: set
         c->x[0] = 1;
         return 1;
     }
-    char owner[64], name[96];
+    char owner[64], name[96], answer[MOD_ID_ANSWER];
+    uint32_t type = (uint32_t)c->x[0], v = 0;
+    int say, nobody;
     plat_mutex_lock(&lock);
     init_once();
-    name_of(K_FLAG, (uint32_t)c->x[0], id, owner, name);
-    Value *v = val_of(owner, name, 0);
-    c->x[0] = v ? v->value : 0;
+    answer_of_decl(name_of(K_FLAG, type, id, owner, name), answer, &say);
+    if (!answer[0] && !__atomic_load_n(&nflag_hooks, __ATOMIC_ACQUIRE)) {   // a stored flag and no hooks: one lock
+        Value *e = val_of(owner, name, 0);
+        c->x[0] = e ? e->value : 0;
+        plat_mutex_unlock(&lock);
+        return 1;
+    }
     plat_mutex_unlock(&lock);
+    // the hooks run without the lock; a load or a switch of mods in between replaces the state, and the value is read
+    // from the new one: the same as a test made just after it
+    if (!flag_answer(owner, name, answer, &v, &nobody)) {
+        plat_mutex_lock(&lock);
+        Value *e = val_of(owner, name, 0);
+        v = e ? e->value : 0;
+        plat_mutex_unlock(&lock);
+    } else if (nobody && say) {
+        answer_said(owner, name, answer);
+    }
+    c->x[0] = v;
     return 1;
 }
 
 int mod_flag_set(Cpu *c) {
     uint32_t id = (uint32_t)c->x[1];
-    if (!MOD_IS_FLAG(id) || !enabled()) return 0;
+    if (!MOD_IS_FLAG(id)) return game_watched(id) ? game_flag_set(c) : 0;
+    if (!enabled()) return 0;
     if (id == MOD_COLLECT_SET) {   // only the game's checks over all rows form it, and they only test: nothing to keep
         c->x[8] = 1;
         return 1;
     }
-    char owner[64], name[96];
+    char owner[64], name[96], answer[MOD_ID_ANSWER];
+    uint32_t type = (uint32_t)c->x[0], v = (uint32_t)c->x[2], old = 0;
+    int say, nobody;
     plat_mutex_lock(&lock);
     init_once();
-    name_of(K_FLAG, (uint32_t)c->x[0], id, owner, name);
-    Value *v = val_of(owner, name, 0);
-    uint32_t old = v ? v->value : 0;
-    c->x[8] = old;   // the game's function leaves the old value in x8
-    val_set(owner, name, 0, (uint32_t)c->x[2]);
+    answer_of_decl(name_of(K_FLAG, type, id, owner, name), answer, &say);
+    Value *e = val_of(owner, name, 0);
+    old = e ? e->value : 0;
+    int plain_flag = !answer[0] && !__atomic_load_n(&nflag_hooks, __ATOMIC_ACQUIRE);
+    if (plain_flag) val_set(owner, name, 0, v);   // a stored flag and no hooks: one lock
     plat_mutex_unlock(&lock);
-    if (id >= MOD_COLLECT_FLAG(0) && id < MOD_COLLECT_SET && old != (uint32_t)c->x[2])   // a mod row's Collectopedia mark: rare, worth a line
-        rt_log("mods: Collectopedia mark %s/%s = %u (kept in the mod state)", owner, name, (unsigned)(uint32_t)c->x[2]);
+    if (!plain_flag) {
+        flag_answer(owner, name, answer, &old, &nobody);   // the old value is what the test reads
+        if (nobody && say) answer_said(owner, name, answer);
+    }
+    c->x[8] = old;   // the game's function leaves the old value in x8
+    if (!plain_flag) {
+        // the hooks run without the lock, so the store below is a second hold. Two threads setting one flag at once
+        // may both see the same old value, as with the game's own flags (its set is not atomic either), and a load or
+        // a switch of mods in between gets the value in the new state, as if it were set just after
+        if (flag_hear(owner, name, answer, v)) return 1;
+        plat_mutex_lock(&lock);
+        val_set(owner, name, 0, v);
+        plat_mutex_unlock(&lock);
+    }
+    if (id >= MOD_COLLECT_FLAG(0) && id < MOD_COLLECT_SET && old != v)   // a mod row's Collectopedia mark: rare, worth a line
+        rt_log("mods: Collectopedia mark %s/%s = %u (kept in the mod state)", owner, name, (unsigned)v);
     return 1;
 }
 
@@ -1917,6 +2329,8 @@ void mod_capabilities_publish(void) {
 
 void mod_capabilities_builtin(void) {
     mod_capability_set("row-keys", 1);   // the keys of added rows made of names (docs/mod-ids.md, "Row keys")
+    mod_capability_set("flag-answers", 1);   // flags the runtime answers, and options (docs/mod-flag-answers.md)
+    mod_capability_set("settings-pages", 1);   // settings pages in mod.json, "@setting:" options (docs/mod-settings.md)
     mod_capability_set("patch-names", 1);   // file patches that ask for a name's number (docs/file-patches.md)
 }
 
@@ -2026,19 +2440,82 @@ int mod_requires_unmet(const char *folder, char *why, size_t cap) {
     return bad ? 2 : unmet;
 }
 
+// The enabled mod that owns a feature: the top one in priority order that names it (NULL: none), the lock held.
+static const Mod *feature_mod(const char *feature) {
+    for (int i = 0; i < nmods; i++)
+        for (int k = 0; k < mods[i].nfeatures; k++)
+            if (!strcmp(mods[i].features[k], feature)) return &mods[i];
+    return NULL;
+}
+
 int mod_state_feature(const char *feature, char *owner, size_t cap) {
     if (!enabled() || !feature) return 0;
-    int found = 0;
     plat_mutex_lock(&lock);
     init_once();
-    for (int i = 0; i < nmods && !found; i++)   // mods in priority order: the top one that names it
-        for (int k = 0; k < mods[i].nfeatures && !found; k++)
-            if (!strcmp(mods[i].features[k], feature)) {
-                found = 1;
-                if (owner && cap) snprintf(owner, cap, "%s", mods[i].id);
-            }
+    const Mod *m = feature_mod(feature);
+    if (m && owner && cap) snprintf(owner, cap, "%s", m->id);
     plat_mutex_unlock(&lock);
-    return found;
+    return m != NULL;
+}
+
+// An option naming a setting ("@setting:<field>[=<option>]"): its value now. A field alone gives a bool's 0 or 1, an
+// integer's value or an enum's option index; "=<option>" gives 1 when the field holds that option (true or false for a
+// bool), else 0. -1 (the feature's default) when the page or field is missing or doesn't fit, logged once.
+static ModSettingValue setting_value;   // runtime/mod_data_pages.c's mod_data_page_value, once installed
+void mod_state_setting_source(ModSettingValue value) { setting_value = value; }
+static int setting_option(const ModFeatureOption *o, double *v, int cap) {
+    char field[65], want[65] = "", opt[65];
+    const char *eq = strchr(o->setting, '=');
+    snprintf(field, sizeof field, "%.*s", eq ? (int)(eq - o->setting) : 64, o->setting);
+    if (eq) snprintf(want, sizeof want, "%s", eq + 1);
+    int type, value;
+    const char *why = NULL;
+    double got = 0;
+    if (!setting_value || !setting_value(o->page, field, &type, &value, opt, sizeof opt))
+        why = "its settings page has no such field";
+    else if (!eq) got = value;
+    else if (type == MOD_ENUM) got = !strcmp(opt, want);
+    else if (type == MOD_BOOL && (!strcmp(want, "true") || !strcmp(want, "false"))) got = value == !strcmp(want, "true");
+    else why = type == MOD_BOOL ? "a bool field takes =true or =false" : "an integer field takes no =<option>";
+    if (why) {
+        static char said[16][200];
+        static int nsaid;
+        char line[200];
+        snprintf(line, sizeof line, "%s/%s.%s", o->page, o->feature, o->key);
+        int seen = 0, last = 0;   // last: the 16th; none after it are logged
+        plat_mutex_lock(&lock);
+        for (int i = 0; i < nsaid && !seen; i++) seen = !strcmp(said[i], line);
+        if (!seen && nsaid < 16) snprintf(said[nsaid++], sizeof said[0], "%s", line), last = nsaid == 16;
+        else seen = 1;
+        plat_mutex_unlock(&lock);
+        if (!seen) rt_log("mods: %s/mod.json: option %s.%s (\"@setting:%s\") left out: %s", o->page, o->feature, o->key,
+                          o->setting, why);
+        if (last) rt_log("mods: options left out after this one are not logged");
+        return -1;
+    }
+    if (cap > 0) v[0] = got;
+    return 1;
+}
+
+int mod_state_option(const char *feature, const char *key, double *v, int cap) {
+    if (!enabled() || !feature || !key) return -1;
+    int got = -1;
+    ModFeatureOption setting;
+    setting.setting[0] = 0;
+    plat_mutex_lock(&lock);
+    init_once();
+    const Mod *m = feature_mod(feature);   // the mod that owns the feature: its options, or none
+    for (int k = 0; m && k < m->noptions && got < 0; k++) {
+        const ModFeatureOption *o = &m->options[k];
+        if (strcmp(o->feature, feature) || strcmp(o->key, key)) continue;
+        got = o->n;
+        if (o->setting[0]) setting = *o;
+        else for (int x = 0; x < o->n && x < cap; x++) v[x] = o->v[x];
+    }
+    plat_mutex_unlock(&lock);
+    // looked up outside the state's lock: the page may read its mod.json the first time
+    if (setting.setting[0]) got = setting_option(&setting, v, cap);
+    return got;
 }
 
 int mod_state_value(const char *owner, const char *name, uint32_t *v) {

@@ -121,6 +121,20 @@ Settings live beside the executable in `mod-settings/<mod-id>.ini`, independentl
 Each save writes a temporary file and atomically replaces the previous file. Failure preserves the previous file, retains the session value and displays a warning. Close the process and replace only package files when updating scripts: settings, profiles and logs remain outside that operation. See [compatibility and platform limits](mods/04-compatibility.md) for validation and platform limits.
 
 
+## Settings interface v2
+
+`host.settings.register{version=2, ...}` takes the version 2 page: everything version 1 has, plus descriptions,
+sections, translations, `applies` and `shown_when`. It is the same page a game-file mod declares in its `mod.json`,
+checked by the same rules, so its format is in [mod-settings.md](mod-settings.md); in Lua it is a table of the same
+shape (`{version=2, id='options', title='Options', sections={...}, text={ru={...}}}`, keys with a dash written
+`['x-note']=...`). Version 2 refuses keys it doesn't know, where version 1 ignores them. Pages may have actions, as in
+version 1.
+
+- A next-start field is saved when the player changes it, but `settings.changed` is not sent for it, and
+  `host.settings.get` gives the value it had at this start until the next one.
+- When the mod's folder also has a `mod.json` with a page, `register` is refused ("this mod's settings come from its
+  mod.json") and `host.settings.get` reads that page.
+
 ## Settings failure recovery
 
 Missing settings use defaults silently. Unreadable, unsafe or oversized files use defaults with a bounded warning; the host reads only validated regular disk files without following links. Rejected stored values are not overwritten at startup.

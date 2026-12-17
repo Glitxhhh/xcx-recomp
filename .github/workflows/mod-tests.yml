@@ -6,8 +6,9 @@
 # the checked hook sites of recomp/mod_state.py
 # and recomp/render_lists.py, reading cheats-enabled.txt (runtime/cheats.c), the built-in cheats' registers
 # (tools/cheats.py register_leaks), the mod regions' own field objects (runtime/region_sets.c), where mod regions go
-# in the map's lists (runtime/region_order.c) and the minimap's and map screen's grids and tiles for mods
-# (runtime/minimap_tiles.c), and the built-in mods' installer, sources and Setup rows (runtime/builtin_mods.c).
+# in the map's lists (runtime/region_order.c), the minimap's and map screen's grids and tiles for mods
+# (runtime/minimap_tiles.c), the built-in mods' installer, sources and Setup rows (runtime/builtin_mods.c) and mods'
+# settings pages (runtime/mod_page.c, runtime/mod_data_pages.c).
 # Windows builds with MSYS2 UCRT64 clang, the mingw target the release's llvm-mingw has; Linux with the
 # runner's clang. No game files.
 name: Mod manager tests
@@ -88,6 +89,17 @@ jobs:
         run: |
           python -m pip install lz4==4.4.5
           python tests/cheats_registers_test.py -v
+      # runtime/mod_page.c and runtime/mod_data_pages.c: mods' settings pages, version 1 and 2 (docs/mod-settings.md).
+      # A skip fails, as above.
+      - name: Mod settings pages
+        shell: bash
+        env:
+          XCX_CLANG: ${{ matrix.clang }}
+        run: |
+          export PATH="/c/msys64/ucrt64/bin:$PATH"
+          python tests/mod_page_test.py -v 2>&1 | tee test.log
+          test "${PIPESTATUS[0]}" -eq 0
+          if grep -E "\.\.\. skipped|skipped=" test.log; then echo "::error::mod_page_test.py skipped tests"; exit 1; fi
       # kern_ap_stub (runtime/kernel.c): its Windows and Linux versions are separate assembly, so both systems run it. No
       # game files; a skip fails, as above.
       - name: Preemption stub test

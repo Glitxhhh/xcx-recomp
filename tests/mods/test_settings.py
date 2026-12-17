@@ -43,7 +43,7 @@ class Settings(unittest.TestCase):
   p.write_text(s);out=self.run_host();self.assertEqual(self.values(out)['alpha','strength'],40);self.assertEqual(self.values(out)['alpha','theme'],0)
  def test_invalid_schema_and_field_ids(self):
   p=self.packages/'alpha/main.lua';original=p.read_text()
-  cases=[original.replace("id='strength'","id='hints'"),original.replace("label='Show hints'","label='"+'x'*97+"'"),original.replace('version=1','version=2'),original.replace('min=0,max=100','min=100,max=0'),original.replace("type='bool'","type='widget'"),original.replace("id='bright'","id='calm'")]
+  cases=[original.replace("id='strength'","id='hints'"),original.replace("label='Show hints'","label='"+'x'*97+"'"),original.replace('version=1','version=3'),original.replace('min=0,max=100','min=100,max=0'),original.replace("type='bool'","type='widget'"),original.replace("id='bright'","id='calm'")]
   for source in cases:
    p.write_text(source);out=self.run_host();self.assertIn('view alpha 4 0',out);self.assertIn('view beta 1 3',out)
  def test_fault_while_open(self):
@@ -61,5 +61,56 @@ class Settings(unittest.TestCase):
    (d/'main.lua').write_text("return {init=function() host.settings.register{version=1,id='page',title='Queue',fields={"+fields+"}} end,events={['host.started']=function()end},shutdown=function()end}")
    commands+=['--queue=%s:f%d:1'%(id,i) for i in range(8)]
   (self.packages/'enabled.txt').write_text('\n'.join(ids));out=self.run_host(*commands,'--drain');self.assertEqual(out.count('submitted queue4'),8);self.assertIn('submitted queue4 f0 0',out)
+
+ # ---- page version 2 (runtime/mod_page.c, the validator mod.json pages use too)
+ V2="""{version=2,id='opts',title='Options',description='A page.',x_note=nil,
+  sections={{id='main',title='Main',description='The main part.',fields={
+   {id='mode',label='Mode',type='enum',default='calm',description='How it runs.',
+    options={{id='calm',label='Calm',description='Quiet.'},{id='loud',label='Loud'}}},
+   {id='later',label='Later',type='bool',default=false,applies='next-start',shown_when='mode=loud'}}},
+   {id='more',title='More',fields={{id='size',label='Size',type='integer',min=1,max=9,default=4,['x-why']='a note'}}}},
+  text={ru={mode='Режим',['mode.calm']='Тихо'},['zh-Hans']={mode='模式'}}}"""
+ def lua_mod(self,id,init,changed="host.log('v2 changed '..e.field..' '..tostring(e.value)..' later='..tostring(host.settings.get('later')))"):
+  d=self.packages/id;d.mkdir();(d/'mod.ini').write_text(f'id={id}\nversion=0.1.0\napi=1\nlanguage=lua55-basic-v1\n')
+  (d/'main.lua').write_text("return {init=function() "+init+" end,events={['host.started']=function()end,['settings.changed']=function(e) "+changed+" end},shutdown=function()end}")
+  e=self.packages/'enabled.txt';e.write_text(e.read_text().rstrip('\n')+'\n'+id+'\n')
+ def run_env(self,env,*args):
+  e=os.environ.copy();e.pop('MOD_SAVE_FAIL',None);e.update(env)
+  p=subprocess.run([str(EXE),str(self.packages),str(self.settings),*args],capture_output=True,text=True,env=e,timeout=5)
+  self.assertEqual(p.returncode,0,p.stdout+p.stderr);return p.stdout
+ def test_version_2_page(self):
+  self.lua_mod('v2',"host.settings.register"+self.V2+" host.log('v2 later '..tostring(host.settings.get('later')))")
+  out=self.run_host('--set=v2:later:1','--set=v2:mode:1','--set=v2:size:7')
+  self.assertIn('view v2 1 3',out);self.assertIn('page v2 2 sections 2',out)
+  self.assertIn('v2 v2 mode section 1 next 0 start 0 shown 0 0',out);self.assertIn('v2 v2 later section 1 next 1 start 0 shown 1 1',out)
+  self.assertIn('v2 v2 size section 2 next 0 start 4 shown 0 0',out);self.assertIn('text v2 ru Режим',out)
+  # a next-start field is saved but sends no settings.changed, and get keeps the value it had at this start
+  self.assertNotIn('v2 changed later',out);self.assertIn('v2 changed mode loud later=false',out);self.assertIn('v2 changed size 7 later=false',out)
+  self.assertEqual((self.settings/'v2.ini').read_text(),'version=1\nmode=e:loud\nlater=b:1\nsize=i:7\n')
+  out=self.run_host();self.assertIn('v2 later true',out);self.assertEqual(self.values(out)['v2','size'],7)
+  self.assertIn('view alpha 1 3',out)   # version 1 pages beside it as before
+ def test_version_2_refusals(self):
+  cases=[(self.V2.replace("title='Options',","title='Options',colour='red',"),'unknown key "colour"'),
+         (self.V2.replace("shown_when='mode=loud'","shown_when='size=4'"),'names no field before this one'),
+         (self.V2.replace("version=2","version=3"),'page version 3 needs a newer build'),
+         (self.V2.replace("{id='size',","x=1,{id='size',"),'mixes a list with named keys'),
+         (self.V2.replace("default=4,","default=function() end,"),'tables, strings, numbers and booleans only'),
+         (self.V2.replace("ru={mode='Режим',","ru={nope='x',mode='Режим',"),'text.ru.nope: no such text'),
+         (self.V2.replace("text={","actions={{id='go',label='Go'}},text={"),'missing ui.action handler')]
+  for i,(page,why) in enumerate(cases):
+   id=f'bad{i}';self.lua_mod(id,'host.settings.register'+page)
+  out=self.run_host()
+  for i,(page,why) in enumerate(cases):
+   self.assertIn(f'view bad{i} 4 0',out);self.assertRegex(out,f'diagnostic bad{i} .*{re.escape(why)}')
+  self.assertIn('view alpha 1 3',out)
+ def test_page_from_mod_json(self):
+  # the mod's mod.json declares the page (MOD_JSON_PAGE stands in for runtime/mod_data_pages.c): register is refused
+  # and get reads the mod.json page's values
+  self.lua_mod('both',"host.log('both pace '..host.settings.get('pace')..' on '..tostring(host.settings.get('on')))")
+  self.lua_mod('refused',"host.settings.register"+self.V2)
+  out=self.run_env({'MOD_JSON_PAGE':'both'})
+  self.assertIn('both pace brisk on true',out);self.assertIn('view both 1 0',out)
+  out=self.run_env({'MOD_JSON_PAGE':'refused'})
+  self.assertRegex(out,"diagnostic refused .*this mod's settings come from its mod.json");self.assertIn('view refused 4 0',out)
 
 if __name__=='__main__':unittest.main()

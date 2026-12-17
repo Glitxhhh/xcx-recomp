@@ -13,9 +13,9 @@ header table and entry, with the data those entries point at as files of their o
       the edited data file, or a folder of chunk-<offset>.xbc1 / .bin files holding everything past the game's end.
       WIHKAR: an edited collision file (map/mapcoli/<name>.wihkar) that adds bodies to the game's or changes the game's
       own: they become a bodies-<name>.bin piece.
-      --place FILE: the author's own place lines (game models by reference) and ground lines (drawn ground of the
-      mod's own), copied into pieces.txt, with a made-from line for each collision file the place lines' coli tokens
-      name (read from GAME) and the ground files (found beside FILE) copied into OUT.
+      --place FILE: the author's own place lines (game models by reference), ground lines (drawn ground of the mod's
+      own) and sea lines (sea of its own), copied into pieces.txt, with a made-from line for each collision file the
+      place lines' coli tokens name (read from GAME) and the ground files (found beside FILE) copied into OUT.
   python tools/map_pieces.py props --game GAME [--group N] [--coli NAME]...
       the props a place line can name, per prop group: instance count, the first instance's spot and radius; with
       --coli, which of the named collision files (GAME's <name>.wihkar) hold each prop's own collision, and in how
@@ -426,8 +426,8 @@ def cmd_make(a):
             make_file(f, g2, gsize, mh, Source(opt[1]), lines, files, len(gh), known, {('grid', 0, 36)})
         else:
             make_file(f, gh, gsize, mh, Source(opt[1]), lines, files)
-    if a.place:   # the author's own place and ground lines (pieces.txt is written anew by each make): the place lines
-                  # are checked when they are used, the ground files here
+    if a.place:   # the author's own place, ground and sea lines (pieces.txt is written anew by each make): the place lines
+                  # are checked when they are used, the ground files and the sea lines here
         try:
             with open(a.place, encoding='ascii') as f:
                 places = [x.split('#')[0].strip() for x in f]
@@ -435,9 +435,15 @@ def cmd_make(a):
             sys.exit('%s: %s' % (a.place, e))
         places = [x for x in places if x]
         places = [' '.join(t for t in tokens(x) if t) for x in places]
-        bad = next((x for x in places if tokens(x)[0] not in ('place', 'ground')), None)
+        bad = next((x for x in places if tokens(x)[0] not in ('place', 'ground', 'sea')), None)
         if bad:
-            sys.exit('%s: not a place or ground line: %s' % (a.place, bad[:80]))
+            sys.exit('%s: not a place, ground or sea line: %s' % (a.place, bad[:80]))
+        for x in places:
+            why = sea_line(tokens(x))[1] if tokens(x)[0] == 'sea' else None
+            if why:
+                sys.exit('%s: %s: %s' % (a.place, why, x[:80]))
+        if sum(tokens(x)[0] == 'sea' for x in places) > MAX_SEAS:
+            sys.exit('%s: more than %d sea lines' % (a.place, MAX_SEAS))
         if sum(tokens(x)[0] == 'ground' for x in places) > MAX_SITES:
             sys.exit('%s: more than %d ground lines' % (a.place, MAX_SITES))
         for x in places:
@@ -1321,6 +1327,14 @@ def parse(folder, game_hash):
             if not entry_ok(tok[4], tok[5]) or rec is None or rec >> (8 * WIDTH[tok[3]]):
                 bad('entry %s / recorded %s' % (tok[5][:48], tok[6][:20]))
             ops.append(tuple(tok + [n]))
+        elif tok[0] == 'sea':
+            v, why = sea_line(tok)
+            if why:
+                bad(why)
+            if sum(op[0] == 'sea' for op in ops) == MAX_SEAS:
+                bad('more than %d sea lines' % MAX_SEAS)
+            uses.add('wismhd')
+            ops.append(('sea', v, n))
         else:
             bad('unknown line "%s"' % tok[0][:20])
     if first:
@@ -1734,12 +1748,9 @@ def plan(gh, gsize, mods, parsed, report):
     return count, extra, (idx, ent, nav, drop), owner, placed, blobs, sites
 
 
-def build_sites(game, gsize, head, layout, sites, mods, report, creqs=None):
-    """runtime/map_overlay.c place_sites: each site's chunk built from its source group's chunk (as the built header
-    has it) into an added group entry, its chunk served after the data; sites in source group order. Updates head and
-    layout; False when map pieces go off (no group reads to make a site's entry one that draws nothing). creqs gets
-    the placements made whose collision is wanted: (mod, line, group, (coli name, made), place, place_source)."""
-    c, off = table_at(head, 'group')
+def served_map(game, gsize, head, layout):
+    """What build_sites and add_seas read and serve the map with: entry_chunk(table, pair, entry) (map_overlay.c
+    entry_chunk), serve(blob, name) (serve_site) and the data's end as a list of one."""
     end = [max([gsize['wismhd']] + [p + n for p, n, *_ in layout['wismhd']])]
 
     def data_read(at, n):   # map_overlay.c data_read: inside the game's bytes or one piece, else None
@@ -1776,9 +1787,6 @@ def build_sites(game, gsize, head, layout, sites, mods, report, creqs=None):
             return None, "%s %d's chunk can't be read or unpacked" % (table, g)
         return body, None
 
-    def group_chunk(g):
-        return entry_chunk('group', 52, g)
-
     def serve(blob, name):   # map_overlay.c serve_site: the offset, or None past 4 GB
         p = end[0] + (-end[0] % ALIGN)
         if p + len(blob) > 0xffffffff:
@@ -1786,6 +1794,20 @@ def build_sites(game, gsize, head, layout, sites, mods, report, creqs=None):
         end[0] = p + len(blob)
         layout['wismhd'].append((p, len(blob), 'placed', name, blob, False))
         return p
+
+    return entry_chunk, serve, end
+
+
+def build_sites(game, gsize, head, layout, sites, mods, report, creqs=None):
+    """runtime/map_overlay.c place_sites: each site's chunk built from its source group's chunk (as the built header
+    has it) into an added group entry, its chunk served after the data; sites in source group order. Updates head and
+    layout; False when map pieces go off (no group reads to make a site's entry one that draws nothing). creqs gets
+    the placements made whose collision is wanted: (mod, line, group, (coli name, made), place, place_source)."""
+    c, off = table_at(head, 'group')
+    entry_chunk, serve, end = served_map(game, gsize, head, layout)
+
+    def group_chunk(g):
+        return entry_chunk('group', 52, g)
 
     def site_entry(t, lo, hi, reach, p, n):   # map_overlay.c site_entry
         e = bytearray(head[off + 64 * t['src']:off + 64 * t['src'] + 64])
@@ -2073,8 +2095,11 @@ def combine(game, mods, built_sites=None):
         blob, patched = blobs[(k, f, fn)]
         layout[f].append((p, len(blob), mods[k], fn, blob, patched))
     creqs = []
+    seas = [(k, op[1], op[2]) for k, (ops, _, _) in enumerate(parsed) for op in ops if op[0] == 'sea']
     if sites and not build_sites(game, gsize, heads['wismhd'], layout, sites, mods, report, creqs):
         return {f: bytes(h) for f, h in gh.items()}, {f: [] for f in FILES}, report, gsize, {}, False
+    if seas:
+        add_seas(game, gsize, heads['wismhd'], layout, seas, mods, report)
     if built_sites is not None:
         built_sites += sites
     pcoli = _place_coli_mods(game, creqs, mods, bodies, colis, game_copy, report)
@@ -2086,8 +2111,181 @@ def combine(game, mods, built_sites=None):
         built[COLI_TARGET] = (data, sum(p['count'] for p in pieces),
                               len({i for k in who if COLI_TARGET in bodies[k] for i, _ in bodies[k][COLI_TARGET]['over']}),
                               len(who))
-    map_on = any(adds or any(op[0] in ('set', 'chunk', 'fix', 'grow', 'place', 'ground') for op in ops) for ops, adds, _ in parsed)
+    map_on = any(adds or any(op[0] in ('set', 'chunk', 'fix', 'grow', 'place', 'ground', 'sea') for op in ops) for ops, adds, _ in parsed)
     return {f: bytes(h) for f, h in heads.items()}, layout, report, gsize, built, map_on
+
+
+# ---- a mod's own sea (runtime/map_sea.c, the same steps and the same bytes)
+MAX_SEAS = 16
+SEA_MIN_SIDE, SEA_MAX_SIDE, SEA_MAX_AT, SEA_CELL, SEA_MAX_VERTS = 100.0, 100000.0, 200000.0, 2000.0, 0xffff
+SEA_STRIDE, SEA_STEP, SEA_FLAT_SLACK, SEA_UV_SLACK = 32, 4096, f32(0.01), 32.0
+SEA_SCAN_MAX, SEA_GAME_INDICES = 1 << 22, 0xffff
+SEA_ATTRS = struct.pack('<10H', 0, 12, 5, 8, 17, 4, 28, 4, 29, 4)
+SEA_LEFT_WHY = ('', "it overlaps the game's own sea", 'it overlaps the sea of a line before it', 'the sea has no room for it')
+
+
+class SeaError(Exception):
+    pass
+
+
+def sea_line(tok):
+    """((x0, z0, x1, z1), None) of a sea line's tokens, or (None, why)."""
+    v = [real(t) for t in tok[2:6]] if len(tok) == 6 and tok[1] == 'wismhd' else [None]
+    if None in v:
+        return None, 'sea wismhd <x0> <z0> <x1> <z1> (numbers like -5200.5)'
+    if any(abs(x) > SEA_MAX_AT for x in v) or not all(SEA_MIN_SIDE <= d <= SEA_MAX_SIDE for d in (v[2] - v[0], v[3] - v[1])):
+        return None, 'sea: the low corner first, sides of %d to %d m, at most %d m from the middle' % (
+            SEA_MIN_SIDE, SEA_MAX_SIDE, SEA_MAX_AT)
+    return tuple(v), None
+
+
+def _sea_surface(src, vd, sh, vb, scanned):
+    """map_sea.c surface (scanned: a list of one): (buffer record, vertices at, vertex count, [(x, z)]) or None."""
+    lst, count = struct.unpack_from('<2I', src, vd)
+    rec = vd + lst + 24 * vb
+    if vb >= count or rec + 24 > sh:
+        return None
+    do, nv, stride, ao, an = struct.unpack_from('<5I', src, rec)
+    v, al = vd + do, vd + ao
+    if stride != SEA_STRIDE or an != 5 or not 3 <= nv <= SEA_MAX_VERTS or v + nv * stride > sh or \
+            al + len(SEA_ATTRS) > sh or src[al:al + len(SEA_ATTRS)] != SEA_ATTRS:
+        return None
+    scanned[0] += nv
+    if scanned[0] > SEA_SCAN_MAX:
+        raise SeaError('the environment model has more meshes like the sea than this build looks through')
+    at, y0 = [], struct.unpack_from('<f', src, v + 4)[0]
+    for k in range(v, v + nv * stride, stride):
+        x, y, z, tu, tv = struct.unpack_from('<5f', src, k)
+        if abs(y - y0) > 1 or not abs(f32(y - y0)) <= SEA_FLAT_SLACK or src[k + 20:k + 32] != src[v + 20:v + 32] or \
+                not abs(x) <= SEA_MAX_AT or not abs(z) <= SEA_MAX_AT or \
+                not abs(f32(tu - f32(x / 3))) <= SEA_UV_SLACK or not abs(f32(tv - f32(z / 3))) <= SEA_UV_SLACK:
+            return None
+        at.append((x, z))
+    return rec, v, nv, at
+
+
+def _covers(r, t):
+    """map_sea.c covers: whether rectangle r covers some of the triangle t, its three (x, z)."""
+    xs, zs = [p[0] for p in t], [p[1] for p in t]
+    if max(xs) <= r[0] or min(xs) >= r[2] or max(zs) <= r[1] or min(zs) >= r[3]:
+        return False
+    for k in range(3):
+        a, b, c = t[k], t[(k + 1) % 3], t[(k + 2) % 3]
+        side = lambda x, z: (b[0] - a[0]) * (z - a[1]) - (b[1] - a[1]) * (x - a[0])   # noqa: E731, B023
+        inner = side(*c)
+        s = [side(x, z) for x in (r[0], r[2]) for z in (r[1], r[3])]
+        if inner == 0 or (max(s) <= 0 if inner > 0 else min(s) >= 0):
+            return False
+    return True
+
+
+def _find_surface(src):
+    """map_sea.c find_surface: (vertex data at, shaders at, surface, (index record, indices at, count)) or SeaError."""
+    n = len(src)
+    if n < 32:
+        raise SeaError('the environment model is not a chunk this build reads')
+    mh, vd, block, sh = u32(src, 0), u32(src, 12), u32(src, 16), u32(src, 24)
+    if vd + block > n or sh <= vd or sh - vd > block or sh % SEA_STEP or vd % SEA_STEP or mh + 32 > sh or \
+            u32(src, 4) >= sh or u32(src, 8) >= sh:
+        raise SeaError('the environment model is not laid out as this build knows it')
+    models, nmodels = struct.unpack_from('<2I', src, mh + 24)
+    if nmodels != 1 or mh + models + 8 > sh:
+        raise SeaError('the environment model holds %d models, not 1, or its list is outside the chunk' % nmodels)
+    mo, nm = struct.unpack_from('<2I', src, mh + models)
+    if nm > PLACE_MAX_MESHES or mh + mo + 64 * nm > sh:
+        raise SeaError("the environment model's meshes are outside its chunk")
+    meshes = [struct.unpack_from('<16I', src, mh + mo + 64 * k) for k in range(nm)]
+    found, scanned = [], [0]
+    for m in meshes:
+        t = _sea_surface(src, vd, sh, m[2], scanned)
+        if t and m[10]:
+            raise SeaError("the game's sea is drawn in the depth pass too")
+        if t:
+            found.append((t, m[2], m[3]))
+    if len(found) != 1:
+        raise SeaError("the environment model has %d meshes like the game's sea, not 1" % len(found))
+    t, vb, ib = found[0]
+    if any(m[2] != vb and (m[3] == ib or (ib and m[10] == ib)) for m in meshes):   # (word 10: 0 for no depth pass)
+        raise SeaError("another mesh shares the game's sea")
+    irec = vd + u32(src, vd + 8) + 12 * ib
+    if ib >= u32(src, vd + 12) or irec + 12 > sh:
+        raise SeaError("the game's sea has no index buffer")
+    io, ni = struct.unpack_from('<2I', src, irec)
+    if ni > SEA_GAME_INDICES:
+        raise SeaError("the game's sea has more triangles than this build reads")
+    if not ni or ni % 3 or vd + io + 2 * ni > sh:
+        raise SeaError("the game's sea's triangles are outside its chunk")
+    if max(struct.unpack_from('<%dH' % ni, src, vd + io)) >= t[2]:
+        raise SeaError("the game's sea's triangles name vertices it doesn't have")
+    return vd, sh, t, (irec, vd + io, ni)
+
+
+def sea_add(src, rects):
+    """The environment model chunk src with the rectangles added to its sea, and why each is left out (a SEA_LEFT_WHY
+    number, 0 when made): runtime/map_sea.c map_sea_add."""
+    vd, sh, (vrec, v, nv, at), (irec, i, ni) = _find_surface(src)
+    ix = struct.unpack_from('<%dH' % ni, src, i)
+    game = [(at[a], at[b], at[c]) for a, b, c in zip(ix[::3], ix[1::3], ix[2::3])]
+
+    def lines_of(lo, hi):
+        q = (hi - lo) / SEA_CELL
+        n = int(q) + (q > int(q)) + 1
+        return [hi if k + 1 == n else f32(lo + (hi - lo) * k / (n - 1)) for k in range(n)]
+    left, first = [], src[v:v + SEA_STRIDE]
+    verts, tris = bytearray(src[v:v + nv * SEA_STRIDE]), bytearray(src[i:i + 2 * ni])
+    over = lambda a, b: a[0] < b[2] and b[0] < a[2] and a[1] < b[3] and b[1] < a[3]   # noqa: E731
+    for k, r in enumerate(rects):
+        xs, zs = lines_of(r[0], r[2]), lines_of(r[1], r[3])
+        left.append(1 if any(_covers(r, t) for t in game) else 2 if any(not w and over(r, q) for w, q in zip(left, rects[:k])) else
+                    3 if len(xs) * len(zs) > SEA_MAX_VERTS - nv else 0)
+        if left[-1]:
+            continue
+        for z in zs:
+            for x in xs:
+                verts += struct.pack('<f', x) + first[4:8] + struct.pack('<3f', z, x / 3, z / 3) + first[20:]
+        nx = len(xs)
+        for b in range(len(zs) - 1):
+            for a in range(nx - 1):
+                p = nv + b * nx + a
+                tris += struct.pack('<6H', p, p + nx, p + nx + 1, p, p + nx + 1, p + 1)
+        nv += nx * len(zs)
+    iat = len(verts) + (-len(verts) % 64)
+    grown = bytes(verts) + bytes(iat - len(verts)) + bytes(tris)
+    grown += bytes(-len(grown) % SEA_STEP)
+    d = bytearray(src[:sh] + grown + src[sh:])
+    struct.pack_into('<2I', d, vrec, sh - vd, nv)
+    struct.pack_into('<2I', d, irec, sh - vd + iat, len(tris) // 2)
+    struct.pack_into('<I', d, 16, u32(src, 16) + len(grown))
+    struct.pack_into('<I', d, 24, sh + len(grown))
+    return bytes(d), left
+
+
+def add_seas(game, gsize, head, layout, seas, mods, report):
+    """runtime/map_overlay.c add_seas: the used mods' sea lines, [(mod, rectangle, line)] top mod first, added to the
+    chunk of the environment model's entry. Updates head and layout."""
+    entry_chunk, serve, _ = served_map(game, gsize, head, layout)
+    src, why = entry_chunk('t12', 52, 0)
+    left = []
+    if src is not None:
+        try:
+            out, left = sea_add(src, [r for _, r, _ in seas])
+        except SeaError as e:
+            why = e.args[0]
+    if 0 in left:
+        blob = stored_xbc1(out, b'placed')
+        at = serve(blob, 'sea')
+        if at is None:
+            why, left = 'the map data would pass 4 GB', []
+        else:
+            struct.pack_into('<II', head, table_at(head, 't12')[1] + 52, at, len(out))
+    for j, (k, r, line) in enumerate(seas):
+        if not left or left[j]:
+            report.append('%s: pieces.txt line %d left out: %s' % (mod_id(mods[k]), line,
+                                                                 SEA_LEFT_WHY[left[j]] if left else why))
+        else:
+            report.append('%s: sea drawn from (%.0f, %.0f) to (%.0f, %.0f)' % ((mod_id(mods[k]),) + r))
+    if 0 in left:
+        report.append('sea built (%d bytes, xxh64 %016x)' % (len(out), xxh64(blob)))
 
 
 # ---- collision for placed models (runtime/map_place_coli.c, the same steps and the same bytes)
@@ -3438,6 +3636,10 @@ def cmd_verify(a):
             continue
         mh, src, h = readb(opt[0]), Source(opt[1]), heads[f]
         by_at = {p: blob for p, n, m, fn, blob, _ in layout[f]}
+        sea = {p for p, n, m, fn, _, _ in layout[f] if (m, fn) == ('placed', 'sea')}
+        if sea:
+            gh = {k: readb(game_file(a.game, k)) for k in FILES}
+            rects = [op[1] for op in parse(a.out, {k: (len(b), xxh64(b)) for k, b in gh.items()})[0] if op[0] == 'sea']
         for name in file_tables(f):
             t = T[name]
             c1, o1 = table_at(h, name)
@@ -3456,7 +3658,16 @@ def cmd_verify(a):
                 for r in t['refs']:
                     p1, s1 = struct.unpack_from('<II', e1, r)
                     p2, s2 = struct.unpack_from('<II', e2, r)
-                    if s1 != s2 or (p1 < gsize[f]) != (p2 < gsize[f]) or (p1 < gsize[f] and p1 != p2):
+                    if p1 in sea:   # the edited map's chunk (the game's, when not edited) with the sea lines' sea in it
+                        c = blob_at(Source(game_file(a.game, DATA[f])) if p2 < gsize[f] else src, p2, f, e2, r)
+                        try:
+                            want = stored_xbc1(sea_add(zlib.decompress(c[48:]), rects)[0], b'placed')
+                        except (SeaError, zlib.error):
+                            want = None   # the edited map's chunk isn't one that takes sea
+                        if by_at[p1] != want:
+                            print("FAIL %s %s %d: the sea isn't built on the edited map's chunk" % (f, name, i))
+                            bad += 1
+                    elif s1 != s2 or (p1 < gsize[f]) != (p2 < gsize[f]) or (p1 < gsize[f] and p1 != p2):
                         print('FAIL %s %s %d: pointer (%d, %d), edited (%d, %d)' % (f, name, i, p1, s1, p2, s2))
                         bad += 1
                     elif p1 >= gsize[f]:
@@ -3660,7 +3871,7 @@ def main():
         p.add_argument('--map', nargs=2, metavar=('HD', 'SRC'))
         p.add_argument('--nav', nargs=2, metavar=('HD', 'SRC'))
         p.add_argument('--coli', action='append', metavar='WIHKAR')
-        p.add_argument('--place', metavar='TXT', help='a file of place and ground lines to write into pieces.txt')
+        p.add_argument('--place', metavar='TXT', help='a file of place, ground and sea lines to write into pieces.txt')
     p = sub.add_parser('provenance')
     p.add_argument('out')
     p.add_argument('--game', required=True)
