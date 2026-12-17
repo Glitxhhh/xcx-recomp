@@ -49,6 +49,7 @@ extern "C" {
 #include "perfmon.h"
 #include "platform/platform.h"
 #include "romfs_mods.h"
+#include "mod_whole.h"
 #include "swkbd.h"
 #include "sysinfo.h"
 #include "target_lines.h"
@@ -4038,6 +4039,55 @@ static void prep_draw(float scale, int pct) {   // pct < 0: not running
     dl->AddText(ImGui::GetFont(), fs, ImVec2(p.x + pad, p.y + pad), IM_COL32(255, 255, 255, 210), b);
 }
 
+// The start notice of mods not applied (runtime/mod_whole.c, mod_whole_notice). A game update can make a mod the
+// player turned on stop fitting, and the game then plays on without it, which looks like the mod broke. The game has
+// no screen for a message of ours at start, so it is a line in the top left corner, as the shader line is, for
+// NOTICE_SECONDS or until the F1 menu opens (whose Mods tab says more); shown once per build and set of such mods.
+#define NOTICE_SECONDS 20
+static char g_notice[400];
+static uint64_t g_notice_until;
+static bool g_notice_asked;
+
+static bool notice_active(bool open) {
+    if (!g_notice_asked) {
+        if (open) return false;   // asked once F1 is closed: asking writes it down as shown
+        char first[65];
+        int n = mod_whole_notice(first, sizeof first);
+        if (n < 0) return false;   // before the title screen: asked again next frame (two atomic reads)
+        g_notice_asked = true;
+        if (n == 0) return false;
+        char name[96];
+        snprintf(name, sizeof name, "%s", first);
+        ModLibView *v = (ModLibView *)calloc(1, sizeof *v);   // its name as the Mods tab shows it
+        if (v) {
+            modlib_snapshot(v);
+            for (int k = 0; k < v->count; k++)
+                if (!strcmp(v->rows[k].id, first) && v->rows[k].name[0]) snprintf(name, sizeof name, "%s", v->rows[k].name);
+            free(v);
+        }
+        if (n == 1) snprintf(g_notice, sizeof g_notice, menu_text(UI_MODS_NOTICE_ONE), name);
+        else snprintf(g_notice, sizeof g_notice, menu_text(UI_MODS_NOTICE_MANY), n);
+        g_notice_until = plat_now_ns() + NOTICE_SECONDS * 1000000000ull;
+    }
+    if (!g_notice[0]) return false;
+    if (open || plat_now_ns() >= g_notice_until) {
+        g_notice[0] = 0;
+        return false;
+    }
+    return true;
+}
+
+static void notice_draw(float scale, float width, bool below) {   // below: under the shader line
+    if (!g_notice[0]) return;
+    ImDrawList *dl = ImGui::GetForegroundDrawList();
+    float fs = ImGui::GetFontSize() * 0.85f, pad = 6 * scale, wrap = width * 0.45f;
+    ImVec2 sz = ImGui::GetFont()->CalcTextSizeA(fs, FLT_MAX, wrap, g_notice);
+    ImVec2 p(12 * scale, (below ? 12 + fs / scale + 22 : 12) * scale);
+    dl->AddRectFilled(p, ImVec2(p.x + sz.x + pad * 2, p.y + sz.y + pad * 2), IM_COL32(60, 10, 10, 200), 4 * scale);
+    dl->AddText(ImGui::GetFont(), fs, ImVec2(p.x + pad, p.y + pad), IM_COL32(255, 225, 220, 240), g_notice, nullptr,
+                wrap);
+}
+
 extern "C" int menu_overlay_frame(uint64_t frame, const MenuTarget *t, const char **shot) {
     *shot = NULL;
     if (!g_test.parsed) test_parse();
@@ -4056,6 +4106,7 @@ extern "C" int menu_overlay_frame(uint64_t frame, const MenuTarget *t, const cha
     bool text = g_text.load(std::memory_order_acquire);
     int prep_pct = -1;
     if (!prep_active(&prep_pct)) prep_pct = -1;
+    bool notice = notice_active(open);
     registered_route(open,text);
 
     if(!open || text || g_failed_flag())mod_ui_interaction(0);
@@ -4067,7 +4118,7 @@ extern "C" int menu_overlay_frame(uint64_t frame, const MenuTarget *t, const cha
             g_tab_request = 0;
             set_open(1);
             open = true;
-        } else if (!g_perf_mode && prep_pct < 0 && !spoils_panel_live() &&
+        } else if (!g_perf_mode && prep_pct < 0 && !notice && !spoils_panel_live() &&
                    !spoils_panel_font_old() &&   // the names' font is made as the world loads, not at the first fight
                    !(TEST_HOOKS_ON() && (plan_in_step() || rt_perf_step_status(NULL, 0)))) {
             // nothing to show (no overlay, no preparation progress, no test plan or perf stepper box): the overlay
@@ -4178,6 +4229,7 @@ extern "C" int menu_overlay_frame(uint64_t frame, const MenuTarget *t, const cha
     spoils_panel_draw((int)t->width, (int)t->height, open);
     perf_draw(t, scale);
     prep_draw(scale, prep_pct);
+    notice_draw(scale, (float)t->width, prep_pct >= 0);
     ImGui::Render();
     if (open) g_save_pending = opt_save_tick(0);
     g_cost_ns += plat_now_ns() - t0;

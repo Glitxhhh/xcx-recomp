@@ -38,13 +38,17 @@ A built-in mod lives in `tools/data/builtin-mods/<id>/`:
 
 | File | Installed as | Holds |
 |---|---|---|
-| `mod.json` | `mods/<id>/mod.json` | as for any game-file mod ([mod-state.md](mod-state.md)): its `features`, flags, rows |
+| `mod.json` | `mods/<id>/mod.json` | as for any game-file mod ([mod-state.md](mod-state.md)): its `features`, flags, rows, and `"all_or_nothing": true` ([mod-all-or-nothing.md](mod-all-or-nothing.md)) |
 | `library.ini` | `mods/<id>/library.ini` | name, descriptions, `builtin = 1`, `default = on` or `off`, a group (below) |
 | `files/...` | `mods/<id>/romfs/...` | tables of only some rows ([bdat-merge.md](bdat-merge.md)), file patches ([file-patches.md](file-patches.md)) |
 
 Only our own data goes in: rows we write and file patches. Never a copy of a game file. The id follows the mod id
 rule (a lowercase letter, then letters, digits and `. _ -`, at most 64, no dot at the end); file names use letters,
 digits, `. _ - /` and spaces.
+
+Every built-in mod is all or nothing: a part that half applies after a game update is worse than one that says it
+didn't apply ([mod-all-or-nothing.md](mod-all-or-nothing.md)). `tests/builtin_mods_test.py` checks the key is there.
+Before a release, `xcx.exe --check-mods` on each supported game version shows every built-in still fits.
 
 After adding or changing a file, run `python tools/gen_builtin_mods.py`. It writes `runtime/builtin_mods_files.inc`,
 which embeds every file in xcx.exe; `tests/builtin_mods_test.py` fails while it is out of date.

@@ -50,6 +50,8 @@ __attribute__((weak)) int romfs_mod_changed(const char *) { return 0; }
 __attribute__((weak)) int romfs_mods_restore_list(void) { return 0; }
 __attribute__((weak)) int romfs_mods_premerge(void) { return 0; }
 __attribute__((weak)) int romfs_mods_premerge_state(void) { return 0; }
+// The game version a mod made for other versions is compared with (runtime/mod_whole.c)
+__attribute__((weak)) const char *mod_whole_game_version(void) { return "2.0.0"; }
 __attribute__((weak)) int romfs_mods_auto_merge(void) { return 0; }
 __attribute__((weak)) void romfs_mods_set_auto_merge(int) {}
 __attribute__((weak)) int romfs_game_in_world(void) { return 0; }

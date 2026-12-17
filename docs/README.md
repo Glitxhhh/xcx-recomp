@@ -101,6 +101,7 @@ Mods that add new content to the game: regions, enemies, collectibles and more. 
 | [Mod state](mod-state.md) | how a mod remembers events, discoveries and collectibles in your save |
 | [Collectopedia pictures](collectopedia-pictures.md) | giving each new collectible its own picture |
 | [Mod IDs](mod-ids.md) | how IDs are assigned so mods don't clash |
+| [All or nothing](mod-all-or-nothing.md) | a mod used whole or not at all, and only on the game versions it names |
 | [Merging data tables](bdat-merge.md) | what happens when several mods change the same game data |
 | [File patches](file-patches.md) | changing a game file without shipping a copy of it |
 | [Built-in mods](builtin-mods.md) | the mods that come with XCX Recomp, and how to make one |

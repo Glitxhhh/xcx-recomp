@@ -35,6 +35,8 @@ the player picks are matched to parts by SHA-256, whatever their names or order.
 
 mods/library.json records what this manager installed (kind, version, name) so updates and removals know the kind.
 mods/capabilities.txt is the game's: what the build registered for mod.json "requires" (read_capabilities).
+mods/mod-status.txt is the game's too: each enabled mod's state at its last start (last_status), and
+mods/mod-notice.txt the set of mods its start notice last told of (runtime/mod_whole.c).
 """
 import argparse
 import hashlib
@@ -530,6 +532,7 @@ def installed(dest, notes=None):
     on = {k: set(read_list(root / f)) for k, f in LISTS.items()}
     caps = read_capabilities(root, Path(dest) / GAME_EXE if (Path(dest) / GAME_EXE).is_file() else None)
     shipped = builtin_ids(root)
+    last = last_status(root)
     out = []
     for folder in sorted(p for p in root.iterdir() if p.is_dir() and valid_id(p.name)):
         kind = kind_of(root, folder.name, record)
@@ -542,6 +545,8 @@ def installed(dest, notes=None):
                'author': rec.get('author', '')}
         if kind == 'romfs':
             row['needs'] = needs_of(folder, caps)
+            state, why = last.get(folder.name, ('', ''))
+            row['unfit'] = why if state == 'not applied' else None
         out.append(row)
     return out
 
@@ -553,6 +558,25 @@ def local_descriptions(info):
     for lang, key in (('en', 'description'), ('ru', 'description.ru'), ('zh-Hans', 'description.zh-Hans')):
         if info.get(key):
             out[lang] = info[key]
+    return out
+
+
+STATUS_FILE = 'mod-status.txt'
+
+
+def last_status(root):
+    """What the game said of each enabled game-file mod at its last start (mods/mod-status.txt, runtime/romfs_mods.c
+    write_status): {folder: (state, reason)}. "not applied" is a mod that is all or nothing with a file that doesn't
+    fit the game, or made for another game version (runtime/mod_whole.c); the window shows its reason."""
+    try:
+        text = (Path(root) / STATUS_FILE).read_text(encoding='utf-8', errors='replace')
+    except OSError:
+        return {}
+    out = {}
+    for line in text.splitlines():
+        cols = line.split('\t')
+        if len(cols) == 3 and not line.startswith('#') and valid_id(cols[0]):
+            out[cols[0]] = (cols[1], cols[2])
     return out
 
 
@@ -1034,13 +1058,14 @@ def status(dest, index, notes=None):
             m = have.pop(p['mid'], None)
             rows.append(dict(p, installed=bool(m), enabled=bool(m and m['enabled']),
                              update=bool(m and m['version'] != e.get('version', '')), needs=m and m.get('needs'),
-                             builtin=bool(m and m['builtin'])))
+                             unfit=m and m.get('unfit'), builtin=bool(m and m['builtin'])))
         row = dict(e, installed=any(r['installed'] for r in rows), enabled=any(r['enabled'] for r in rows),
                    update=any(r['update'] for r in rows), builtin=bool(rows) and all(r['builtin'] for r in rows))
         if e.get('parts'):
             row['parts'] = rows   # each part says what it needs on its own row
         else:
             row['needs'] = rows[0]['needs'] if rows else None
+            row['unfit'] = rows[0]['unfit'] if rows else None
         out.append(row)
     for m in have.values():
         own = m.get('descriptions', {})   # a built-in's (or a hand-installed mod's) own text
@@ -1054,6 +1079,10 @@ def state_text(cat, row):
     if not row['installed']:
         return cat('mods.state_available')
     state = cat('mods.state_update' if row.get('update') else 'mods.state_on' if row['enabled'] else 'mods.state_off')
+    if row['enabled'] and row.get('unfit') and not row.get('needs'):
+        # all or nothing, or another game version: what the game said at its last start (mods/mod-status.txt)
+        text = cat('mods.state_not_applied', why=row['unfit'])
+        return cat('mods.state_two', first=text, second=state) if row.get('update') else text
     needs = row.get('needs')   # mods.needs_of: a requirement the build lacks (mod.json "requires")
     if not needs:
         return state
