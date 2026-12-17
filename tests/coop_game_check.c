@@ -580,7 +580,11 @@ static void publishing(void) {
     put8(properties, 1), put8(properties + 1, 1), put8(properties + 2, 0);
     cpu.x[0] = get64(get64(GAME(SESSION + 0x108)) + 0x278), cpu.x[2] = properties, cpu.x[8] = out;
     thread_id = 8;
+    logged[0] = 0;
     CHECK(!rt_coop_topic_publish(&cpu), "a publication on another thread was answered");
+    CHECK(strstr(logged, "on another thread"), "a publication on another thread was not logged: '%s'", logged);
+    logged[0] = 0;
+    CHECK(!rt_coop_topic_publish(&cpu) && !strstr(logged, "on another thread"), "the second one was logged again");
     thread_id = 7;
     CHECK(rt_coop_topic_publish(&cpu), "the publication was not answered");
     memset(&cpu, 0, sizeof cpu);
