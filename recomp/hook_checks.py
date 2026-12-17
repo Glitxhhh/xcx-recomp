@@ -15,6 +15,7 @@ import grass_empty
 import load_menu
 import mod_menu
 import mod_state
+import enemy_index
 import layout_files
 import native_ui
 import regions
@@ -22,8 +23,8 @@ import render_lists
 import romfs_mods
 import session_test
 
-MODULES = (avatar_beard, avatar_hair, coop_hooks, file_cancel, grass_empty, layout_files, load_menu, dev_warp,
-           mod_menu, mod_state, native_ui, regions, render_lists, romfs_mods, session_test)
+MODULES = (avatar_beard, avatar_hair, coop_hooks, enemy_index, file_cancel, grass_empty, layout_files, load_menu,
+           dev_warp, mod_menu, mod_state, native_ui, regions, render_lists, romfs_mods, session_test)
 BUILD = mod_state.BUILD   # the one build the hooks are for
 
 
