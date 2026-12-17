@@ -4,6 +4,8 @@ Everything about XCX Recomp: what it adds to *Xenoblade Chronicles X*, how to se
 how it works. If you're new, start with the [headline](#headline-features) and [notable](#notable-features) features,
 then look through [Settings](#settings) to see what you can change in the F1 menu.
 
+Have an idea, or want to see what's being built next? Start with [From an idea to a feature](ideas-and-designs.md).
+
 <!-- Headline features change how the game plays or bring back what it lost. Notable features are additions the game
      never had that players will notice, short of that. A setting that only tunes an effect or a window goes under
      Settings. Features in development builds only go under Work in progress.
@@ -46,14 +48,17 @@ Each page covers one group of settings in the F1 menu: what each option does and
 
 | Page | What it covers |
 |---|---|
-| [World detail](world-detail.md) | how far out grass, objects and crowds appear |
+| [Ultrawide](ultrawide.md) | game resolution, interface proportions and picture shape |
+| [World detail](world-detail.md) | how far out grass, objects and crowds appear, and grass that bends as you walk through it |
 | [Day and night](day-and-night.md) | how long a day lasts, dawn and dusk, how dark the night gets |
 | [Effects](effects.md) | ambient occlusion, bloom, rain on the camera, depth of field |
 | [Battle results](battle-results.md) | the EXP, the Battle Spoils window and the notices at the end of a fight |
+| [Battle spoils](battle-spoils.md) | taking a fight's loot without the Battle Spoils window |
 | [Target lines](target-lines.md) | arcs from each fighter to its target |
 | [Battle music](battle-music.md) | keeping the field music playing through ordinary fights |
 | [Surround sound](surround-sound.md) | stereo or 5.1 speakers |
 | [Cheats](cheats.md) | the Cheats tab, with the built-in cheats and any your mods add |
+| [Menu style](menu-style.md) | the F1 menu in the look of the game's own menus, or its earlier look |
 | [Simulated online settings](sim-online/settings.md) | every Online mode setting |
 
 ## Playing
@@ -90,17 +95,21 @@ Mods that add new content to the game: regions, enemies, collectibles and more. 
 | Page | What it covers |
 |---|---|
 | [Map regions](regions.md) | adding regions beyond the game's own |
-| [Region paint](region-paint.md) | marking which part of Mira belongs to your region |
+| [Region paint](region-paint.md) | marking which part of Mira, or of land past it, belongs to your region |
 | [Map mods in pieces](map-mods.md) | changing the world map without shipping the whole map |
 | [Placement files](placement-files.md) | letting several mods place things in the same zone |
 | [Custom enemies](mod-enemies.md) | new kinds of enemies, where they spawn and their Enemy Index entries |
+| [Enemy Index stages](enemy-index-stages.md) | Enemy Index entries that fill in as you defeat an enemy, as in the original release |
 | [Mod state](mod-state.md) | how a mod remembers events, discoveries and collectibles in your save |
 | [Answered flags and options](mod-flag-answers.md) | flags a built-in feature answers or hears, and the numbers a mod gives a feature in `mod.json` |
 | [Settings pages](mod-settings.md) | a settings page for your mod in F1 > Mods, from `mod.json` or Lua: sections, descriptions, translations; conditions in your tables that follow a setting without a restart |
 | [Collectopedia pictures](collectopedia-pictures.md) | giving each new collectible its own picture |
+| [Mod status lines](mod-status.md) | a short line under a mod's row in the Mods tab about the save you have loaded |
 | [Mod IDs](mod-ids.md) | how IDs are assigned so mods don't clash |
+| [All or nothing](mod-all-or-nothing.md) | a mod used whole or not at all, and only on the game versions it names |
 | [Merging data tables](bdat-merge.md) | what happens when several mods change the same game data |
 | [File patches](file-patches.md) | changing a game file without shipping a copy of it |
+| [Built-in mods](builtin-mods.md) | the mods that come with XCX Recomp, and how to make one |
 
 ## How it works
 
@@ -111,6 +120,7 @@ Mods that add new content to the game: regions, enemies, collectibles and more. 
 | [Maxwell and NVN behavior](maxwell.md) | quirks of the Switch GPU that a port has to match |
 | [Game data tables](game-data-tables.md) | finding values in the game's data files |
 | [Main menu rows](menu-rows.md) | changing what the in-game main menu shows and does |
+| [Tutorials of the recomp's features](tutorials.md) | explaining a feature in the game's own tip window |
 | [Creator's 8-row list](creator-layout.md) | making room for an eighth row in the creator's category list |
 | [Simulated online design](sim-online/design.md) | how simulated online plugs into the game |
 
@@ -121,6 +131,8 @@ Mods that add new content to the game: regions, enemies, collectibles and more. 
 | [Building from source](building.md) | the tools you need, the steps, quick dev builds and checks |
 | [Tester guide](tester-guide.md) | running the build on your own GPU |
 | [Test hooks](testing.md) | automated runs that play the game without anyone at the controller |
+| [From an idea to a feature](ideas-and-designs.md) | where ideas and the designs of big features live, and how to move one forward |
+| [Releases and patches](releasing.md) | version numbers, release branches and how a fix reaches the last release |
 
 ## Work in progress
 

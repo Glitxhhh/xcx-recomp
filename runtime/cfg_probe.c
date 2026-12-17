@@ -198,6 +198,8 @@ int probe_cfg(void) {
     CHECK(m && EQ(m->def, "") && m->live, "meta: stick center has no default and is live");
     m = cfg_meta("GRASS_DISTANCE");
     CHECK(m && EQ(m->def, "1") && EQ(m->values, "1|1.5|2|3") && m->live, "meta: grass distance is 1 by default, up to 3, live");
+    m = cfg_meta("GRASS_FAR");
+    CHECK(m && EQ(m->def, "full") && EQ(m->values, "full|lighter") && m->live, "meta: far grass is full by default, live");
     m = cfg_meta("OBJECT_LOD_RANGE");
     CHECK(m && EQ(m->def, "0") && !strncmp(m->values, "0|10|", 5) && strstr(m->values, "|1000") && m->live,
           "meta: object lod range is 0 by default, up to 1000, live");
@@ -222,6 +224,9 @@ int probe_cfg(void) {
     CHECK(m && EQ(m->def, "") && EQ(m->values, "ja|en") && m->live, "meta: voice_lang is automatic (unset) by default, ja|en, live");
     m = cfg_meta("DAY_LENGTH");   // day_length.c: 24 real minutes is the game's own day
     CHECK(m && EQ(m->def, "24") && EQ(m->values, "0..1440") && m->live, "meta: day_length is 24 by default, 0..1440, live");
+    m = cfg_meta("AO");
+    CHECK(m && EQ(m->def, "original") && EQ(m->values, "original|light|medium|strong|ray") && m->live,
+          "ambient occlusion keeps the original default and offers live screen-space rays");
     m = cfg_meta("DAWN_DUSK");   // dawn_dusk.c: original is the game's own light
     CHECK(m && EQ(m->def, "original") && EQ(m->values, "original|smoothed|extended") && m->live,
           "meta: dawn_dusk is original by default, original|smoothed|extended, live");
@@ -231,6 +236,9 @@ int probe_cfg(void) {
     m = cfg_meta("BATTLE_RESULTS");   // battle_results.c
     CHECK(m && EQ(m->def, "original") && EQ(m->values, "original|streamlined") && m->live,
           "meta: battle_results is original by default, original|streamlined, live");
+    m = cfg_meta("BATTLE_SPOILS");   // battle_spoils.c
+    CHECK(m && EQ(m->def, "original") && EQ(m->values, "original|streamlined") && m->live,
+          "meta: battle_spoils is original by default, original|streamlined, live");
     // the display mode: the menu's Window, Borderless and Fullscreen; 0 and 1 of older files keep their meaning
     m = cfg_meta("FULLSCREEN");
     CHECK(m && EQ(m->def, "0") && EQ(m->values, "0|borderless|1") && m->live, "meta: fullscreen takes 0|borderless|1");
@@ -346,6 +354,23 @@ int probe_cfg(void) {
     dn[KEY_A] = 1;
     input_map_stick(dn, 0, st);
     CHECK(st[0] == -23170 && st[1] == 23170, "keys: W A is a diagonal on the unit circle");
+    input_walk_configure("lalt", 0.51);
+    dn[KEY_LALT] = dn[KEY_LEFT] = 1;
+    input_map_stick(dn, 0, st);
+    CHECK(st[0] == -11817 && st[1] == 11817, "walk: diagonal has the same movement scale");
+    input_map_stick(dn, 1, st);
+    CHECK(st[0] == -32767 && !st[1], "walk: camera stays at full speed");
+    dn[KEY_A] = dn[KEY_LEFT] = 0;
+    input_walk_configure("lalt", 0.25);
+    input_map_stick(dn, 0, st);
+    CHECK(!st[0] && st[1] == 8192, "walk: live scale change");
+    input_walk_configure("lalt", 1.5);
+    input_map_stick(dn, 0, st);
+    CHECK(st[1] == 16711, "walk: invalid scale uses the default");
+    dn[KEY_LALT] = 0;
+    input_map_stick(dn, 0, st);
+    CHECK(st[1] == 32767, "walk: releasing the modifier restores full movement");
+    input_walk_configure("none", 0.51);
     dn[KEY_W] = dn[KEY_A] = dn[KEY_S] = 1;
     dn[KEY_D] = 1;
     input_map_stick(dn, 0, st);
@@ -545,9 +570,9 @@ int probe_cfg(void) {
         int ok = 0;
         if (!m->values) ok = 1;
         else if (strstr(m->values, "..")) {
-            long lo = strtol(m->values, NULL, 10), hi = strtol(strstr(m->values, "..") + 2, NULL, 10);
+            double lo = strtod(m->values, NULL), hi = strtod(strstr(m->values, "..") + 2, NULL);
             double d = strtod(m->def, NULL);
-            ok = d >= (double)lo && d <= (double)hi;
+            ok = d >= lo && d <= hi;
         } else {
             size_t dl = strlen(m->def);
             for (const char *v = m->values; *v;) {
