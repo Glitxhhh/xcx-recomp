@@ -49,6 +49,7 @@ extern "C" {
 #include "perfmon.h"
 #include "platform/platform.h"
 #include "romfs_mods.h"
+#include "mod_state.h"
 #include "mod_whole.h"
 #include "swkbd.h"
 #include "sysinfo.h"
@@ -4049,7 +4050,11 @@ static uint64_t g_notice_until;
 static bool g_notice_asked;
 
 static bool notice_active(bool open) {
-    if (!g_notice_asked) {
+    // a load moved the party off land that isn't there now (runtime/mod_state.c): said once F1 is closed
+    if (!open && mod_state_take_moved()) {
+        snprintf(g_notice, sizeof g_notice, "%s", menu_text(UI_MODS_NOTICE_MOVED));
+        g_notice_until = plat_now_ns() + NOTICE_SECONDS * 1000000000ull;
+    } else if (!g_notice_asked) {
         if (open) return false;   // asked once F1 is closed: asking writes it down as shown
         char first[65];
         int n = mod_whole_notice(first, sizeof first);

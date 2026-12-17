@@ -594,8 +594,10 @@ the next start, and the Mods tab says so.
 - Only navmesh grid 0 grows, east and south (its corner at (-12 km, -12 km) stays), up to 255 x 255 cells. The new
   cells have no long-range entries: the game's own grid never has a tile without one, and what those entries are for
   is not traced.
-- A save made on land in the grown grid may not load once the mod that grows it is left out, removed, or loses grid 0
-  to a higher mod that sets it: the player then stands where grid 0 has no cells.
+- A save made on far land whose mod is then left out, removed, or loses grid 0 or the first area to a higher mod can't
+  load where it was made. The party starts at the save's last spot on the game's own land instead, with a line on
+  screen ([mod-state.md](mod-state.md), "Leaving a mod's land"). Collision is not looked at: where a navmesh tile is
+  left without its ground (a higher mod's whole collision file), the party falls, and a fast travel gets it out.
 - Pieces are replaced, not rewritten in place, while the game runs (mod managers write a new file and rename it).
   On Windows an in-place write is refused while the game has the piece open. On Linux nothing refuses it: a piece
   that got shorter stops the game with a line saying so, and one rewritten at the same size or longer is read as it
