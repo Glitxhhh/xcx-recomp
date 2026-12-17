@@ -4,6 +4,8 @@ Everything about XCX Recomp: what it adds to *Xenoblade Chronicles X*, how to se
 how it works. If you're new, start with the [headline](#headline-features) and [notable](#notable-features) features,
 then look through [Settings](#settings) to see what you can change in the F1 menu.
 
+Have an idea, or want to see what's being built next? Start with [From an idea to a feature](ideas-and-designs.md).
+
 <!-- Headline features change how the game plays or bring back what it lost. Notable features are additions the game
      never had that players will notice, short of that. A setting that only tunes an effect or a window goes under
      Settings. Features in development builds only go under Work in progress.
@@ -126,6 +128,7 @@ Mods that add new content to the game: regions, enemies, collectibles and more. 
 | [Building from source](building.md) | the tools you need, the steps, quick dev builds and checks |
 | [Tester guide](tester-guide.md) | running the build on your own GPU |
 | [Test hooks](testing.md) | automated runs that play the game without anyone at the controller |
+| [From an idea to a feature](ideas-and-designs.md) | where ideas and the designs of big features live, and how to move one forward |
 | [Releases and patches](releasing.md) | version numbers, release branches and how a fix reaches the last release |
 
 ## Work in progress
