@@ -283,6 +283,7 @@ void kern_signal_system_event(uint64_t ev);                // any thread
 int kern_svc(Cpu *c, uint32_t imm);                        // thread/sync SVCs; 1 if handled
 uint64_t kern_now_ns(void);
 int oe_suspended(void);              // ov_system.c: the game is out of focus (suspended, as under the console's HOME menu)
+void oe_clock_init(void);            // ov_system.c: capture process start for GetProgramTotalActiveTime()
 uint64_t oe_clock_ns(void);          // ov_system.c: kern_now_ns less the time spent out of focus
 uint64_t oe_suspended_ns(void);      // ov_system.c: cumulative ns spent suspended out of focus
 void oe_wait_resumed(void);          // ov_system.c: block a frame boundary while out of focus (caller must release core)
