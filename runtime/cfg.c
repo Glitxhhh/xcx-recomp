@@ -383,6 +383,22 @@ void cfg_each_active(void (*cb)(const char *key, const char *value, int from_env
     }
 }
 
+static int private_key(const char *key) {
+    return !strcasecmp(key, "COOP_SECRET") || !strcasecmp(key, "COOP_ADDRESS") || !strcasecmp(key, "COOP_START");
+}
+
+typedef struct { void (*cb)(const char *key, const char *value, int from_env, void *ctx); void *ctx; } Shown;
+
+static void shown(const char *key, const char *value, int from_env, void *ctx) {
+    const Shown *s = ctx;
+    s->cb(key, *value && private_key(key) ? "(set)" : value, from_env, s->ctx);
+}
+
+void cfg_each_shown(void (*cb)(const char *key, const char *value, int from_env, void *ctx), void *ctx) {
+    Shown s = {cb, ctx};
+    cfg_each_active(shown, &s);
+}
+
 const CfgMeta *cfg_meta(const char *key) {
     char k[64];
     snprintf(k, sizeof k, "%s", key);
