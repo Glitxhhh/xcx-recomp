@@ -36,6 +36,9 @@ typedef struct {
     int nrefs;
     char label[16];         // BDAT_ID_ROW of BDAT_LOCATIONS: the location's label (bdat_label_of); "" for other names
     uint8_t label_taken;    // another location of an enabled mod has that label's key: every "@label:" of it is refused
+    // BDAT_ID_FLAG: its mod.json "answer" (NULL or "": none). A cell "@setting:<field>[=<option>]" is the flag whose
+    // answer is that text (docs/mod-settings.md, "Conditions that follow a setting")
+    const char *answer;
 } BdatId;
 
 // 1 for a name ("@label:<name>") that stands for a location: a declared row of BDAT_LOCATIONS.
@@ -55,6 +58,16 @@ static inline void bdat_label_of(const char *mod, const char *name, char out[16]
     out[15] = 0;
 }
 
+// A setting of the mod's own settings page that its JSON tables may name in a number cell, "@setting:<name>"
+// (docs/mod-settings.md, "Table values from a setting"): a field that applies at the next start, or one of its options.
+// name: "<field>" (a bool's 0 or 1, an integer's value, an enum's option index) or "<field>=<option>" (1 when it holds
+// that option, else 0; a bool's options are true and false). value: what it holds at this start; lo..hi: every value it
+// can hold, all of which must fit the cell's column, so another choice on the page can't make the cell refuse.
+typedef struct {
+    const char *name;
+    int32_t value, lo, hi;
+} BdatSetting;
+
 typedef struct {
     const uint8_t *data;  // the whole file; NULL for a mod that has only JSON tables of it
     size_t size;
@@ -66,6 +79,8 @@ typedef struct {
     int loose;            // 1: the mod has no mod.json (a caveat says which rows it adds by number)
     const char *id;       // its mod.json's "id", which the keys of the rows it adds by name are made of (bdat_row_key);
                           // NULL or "": none
+    const BdatSetting *settings;   // what "@setting:<name>" cells of its JSON tables may name (none: such a cell is
+    int nsettings;                 // left out with the reason); bdat_merge_serve.c takes them from mod_state.c
 } BdatInput;
 
 // A name as the game's tables and bdat-toolset write it: "<8 hex digits>" is the hash itself, anything else its
@@ -110,7 +125,7 @@ typedef const uint8_t *(*BdatGameFile)(void *ctx, const char *key, size_t *n);
 int bdat_strict_file(const char *key, const uint8_t *data, size_t size, const char *id, BdatGameFile game, void *ctx,
                      char *why, size_t cap);
 
-// For tests/bdat_merge_check.c: mod's entries of an ids file ({mod: [{kind, name, local, number, table, refs}]}, as
+// For tests/bdat_merge_check.c: mod's entries of an ids file ({mod: [{kind, name, local, number, table, refs, answer}]}, as
 // the check command line takes it) as one malloc'd block (free it); NULL when it has none or can't be read.
 BdatId *bdat_merge_ids_from_json(const uint8_t *data, size_t size, const char *mod, int *n);
 

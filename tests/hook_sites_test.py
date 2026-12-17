@@ -30,7 +30,9 @@ import layout_files  # noqa: E402
 import native_ui  # noqa: E402
 import regions  # noqa: E402
 import romfs_mods  # noqa: E402
+import coop_hooks  # noqa: E402
 import session_test  # noqa: E402
+import tutorials  # noqa: E402
 
 BASE = 0x7000000000
 
@@ -168,6 +170,12 @@ class HookSites(unittest.TestCase):
         self.check(session_test)
         self.mismatch(session_test)
 
+    def test_tutorials(self):
+        self.check(tutorials)
+        self.mismatch(tutorials)
+        self.refuses(tutorials, tutorials.WORDS)
+        self.assertIn(f'{tutorials.OPEN_LIST:#x}', hook_checks.refusal({tutorials.OPEN_LIST}))
+
     def test_session_test_patch_guard(self):
         # a patch on the session test's first instruction would drop the hook; one elsewhere is fine
         table = SimpleNamespace(sites={'main': {session_test.SESSION_TEST: None}})
@@ -175,6 +183,30 @@ class HookSites(unittest.TestCase):
             session_test.validate_patches(table)
         self.assertIsNotNone(hook_checks.refusal([session_test.SESSION_TEST]))
         session_test.validate_patches(SimpleNamespace(sites={'main': {session_test.SESSION_TEST + 4: None}}))
+
+    def test_coop_hooks(self):
+        self.check(coop_hooks)
+        self.mismatch(coop_hooks)
+
+    def test_coop_hooks_patch_guard(self):
+        for site in [*coop_hooks.HOOKS, *coop_hooks.CALLS]:
+            with self.assertRaises(ValueError):
+                coop_hooks.validate_patches(SimpleNamespace(sites={'main': {site: None}}))
+            self.assertIsNotNone(hook_checks.refusal([site]))
+        coop_hooks.validate_patches(SimpleNamespace(sites={'main': {coop_hooks.UPDATE_CALL + 4: None}}))
+
+    def test_coop_hooks_call(self):
+        mod = SimpleNamespace(base=0x7000000000)
+        site, target = mod.base + coop_hooks.UPDATE_CALL, mod.base + coop_hooks.UPDATE_TARGET
+        self.assertEqual(coop_hooks.call(mod, site, target),
+                         f'f_{target:x}(c); rt_coop_controller_update(c, c->x[19]);')
+        self.assertIsNone(coop_hooks.call(mod, site + 4, target))
+        for off, to in coop_hooks.LEFT_CALLS.items():
+            self.assertEqual(coop_hooks.call(mod, mod.base + off, mod.base + to),
+                             f'rt_coop_start_left(c); f_{mod.base + to:x}(c);')
+        over = mod.base + coop_hooks.OVER_TARGET
+        self.assertEqual(coop_hooks.call(mod, mod.base + coop_hooks.OVER_CALL, over),
+                         f'if (!rt_coop_start_over(c)) f_{over:x}(c);')
 
     def test_regions_patch_guard(self):
         # a patch on any hooked site (a checked word, an entry, an after site, a hooked call) stops the generation

@@ -6,7 +6,10 @@ A heightfield of our own (heights over the sea on a square grid, plus where it i
   - navmesh: 300 m tiles of convex polygons (3-6 vertices) from the same kind of mesh at ~4.7 m, flat parts merged
     into bigger polygons, walls (too steep) left out; both layers (A, B); shipped as tile pieces;
   - with --draw, the ground the player sees: the collision's triangles in a ground file (map_pieces.write_ground), drawn
-    in a material of one of the game's prop groups by the pieces' ground line.
+    in a material of one of the game's prop groups by the pieces' ground line, far tiles in coarser levels (--levels);
+  - with --sea, the water round land past the edge of the game's own sea, by the pieces' sea line;
+  - for land past 10 km from the middle of the map, the map's first area made bigger, by the pieces' set lines: the game
+    keeps collision only inside it.
 All are made through `tools/map_pieces.py make`, so the mod holds only our own records, shapes and tiles. Nothing of
 the game's is copied: body and shape headers are written from our own field values (havok_tag.py, havok_mesh.py); the
 game's files are read at build time on the player's own machine for type numbers, the body array, the navmesh tile
@@ -18,7 +21,7 @@ table and (zip) to check that the tiles round our land are plain sea squares, wh
       x0, y0 (the first texel's corner in the field plane) and optionally anchors ([n, 4]: x, y, radius, 0; named a0,
       a1, ... for --carve and --detail).
       GAME: the game's ma9990.winvhe, ma9990.winvda and map__mapcoli__<name>.wihkar (as for map_pieces.py), and for
-      --draw ma9990.wismhd.
+      --draw, --sea and land past 10 km ma9990.wismhd.
   python tools/ground_builder.py check OUT   validate a build offline (shapes read back, tile links, heights, paths)
 
 Placement (field plane meters (fx, fy) -> game (x, z); game y = SEA_Y + height):
@@ -49,10 +52,15 @@ import map_pieces  # noqa: E402
 import navmesh_tiles as NT  # noqa: E402
 
 SEA_Y = -80.0
+LEVELS = '2:1200,12:4000,32:9000'  # the drawn ground's coarser levels: height error (m) : distance (m) drawn from
 DRAW_FILE = 'ground.xgm'           # the drawn ground's file in the pieces folder
 NAV_CELLS = 64                      # nav lattice cells a tile side (300 m / 64 = 4.69 m)
+GAME_SEA = (21720.0, 30820.0)       # where the game's sea ends, an octagon: |x| or |z|, and |x| + |z| (the farthest of each)
 AREA0 = 10000.0                     # the map's first area, each way from its middle (wismhd t10 entry 0)
 GRID0 = (-12000.0, -12000.0, 81, 81)   # the world grid: first tile corner x, z, cols, rows (a grow keeps the corner)
+# the first area for land past AREA0: every build asks for the same one, round all the land a grown grid can hold, since
+# of two mods that set it only the higher one's counts
+AREA_FAR = 65000.0
 SQUARE = [(0, 3000), (3000, 3000), (3000, 0), (0, 0)]   # a plain sea tile's corners, its edges +z, +x, -z, -x
 SQUARE_EDGE = {1: 0, 0: 1, 3: 2, 2: 3}                  # side -> that square's edge on it
 
@@ -267,6 +275,13 @@ def rtin(H, err_scale, force, block, max_l1, active_blocks):
     (|dx| + |dy| lattice steps). Errors live on one lattice shared by every block, so neighboring blocks split their
     common sides alike: the mesh has no T-junctions, inside a block or between blocks.
     Returns int32 arrays (ax, ay, bx, by, cx, cy) of the triangles (a, b the hypotenuse, c the right angle)."""
+    return rtin_split(*rtin_errors(H, err_scale, force, block, active_blocks), max_l1)
+
+
+def rtin_errors(H, err_scale, force, block, active_blocks, sea=-np.inf):
+    """The first half of rtin: (the blocks' top triangles, the propagated errors). Errors below the height sea don't
+    count: both the real and the drawn height are taken as at least that."""
+    sea = np.float32(sea)
     bys, bxs = np.nonzero(active_blocks)
     x0, y0 = bxs * block, bys * block
     x1, y1 = x0 + block, y0 + block
@@ -284,11 +299,16 @@ def rtin(H, err_scale, force, block, max_l1, active_blocks):
         ax, ay, bx, by, cx, cy = lv[k]
         lv[k] = None         # each level is needed once, finest first; only the top one again for the splits
         mx, my = (ax + bx) // 2, (ay + by) // 2
-        e = np.abs(H[my, mx] - 0.5 * (H[ay, ax] + H[by, bx])) * err_scale[my, mx]
+        e = np.abs(np.maximum(H[my, mx], sea) - np.maximum(0.5 * (H[ay, ax] + H[by, bx]), sea)) * err_scale[my, mx]
         e = np.where(force[my, mx], np.float32(np.inf), e).astype(np.float32)
         if k < len(lv) - 1:
             e = np.maximum(e, np.maximum(E[(ay + cy) // 2, (ax + cx) // 2], E[(by + cy) // 2, (bx + cx) // 2]))
         np.maximum.at(E, (my, mx), e)
+    return top, E
+
+
+def rtin_split(top, E, max_l1, scale=np.float32(1)):
+    """The second half: the triangles top split while an error x scale is over 1, or longer than max_l1."""
     out = []
     cur = top
     while cur.shape[1]:
@@ -297,7 +317,7 @@ def rtin(H, err_scale, force, block, max_l1, active_blocks):
             out.append(cur)
             break
         mx, my = (ax + bx) // 2, (ay + by) // 2
-        split = (E[my, mx] > 1.0) | ((np.abs(ax - bx) + np.abs(ay - by)) > max_l1)
+        split = (E[my, mx] * scale > 1.0) | ((np.abs(ax - bx) + np.abs(ay - by)) > max_l1)
         out.append(cur[:, ~split])
         s = cur[:, split]
         ax, ay, bx, by, cx, cy = s
@@ -342,8 +362,8 @@ def anchor_mask(gx, gz, anchors_game, pad):
 def ground_lattice(F, P, window, a, pad=0):
     """The ground in a field window on its corner lattice, pad blocks of sea added on every side, and its triangles:
     the mesh the party walks, which the drawn ground shares. Returns a Namespace: B (block side), i0, j0 (the lattice's
-    first field corner), nbx, nby (blocks), H (heights), GX, GZ (game x, z), force, squares (the detail squares), T (the
-    land triangles, detail squares left out)."""
+    first field corner), nbx, nby (blocks), H (heights), GX, GZ (game x, z), force, squares (the detail squares), act
+    (the blocks meshed), mesh (their triangles), T (the land triangles of it, detail squares left out)."""
     fx0, fy0, fx1, fy1 = window
     B = a.body_cells
     i0 = int(math.floor((fx0 - F.x0) / F.cell)) - pad * B
@@ -375,7 +395,13 @@ def ground_lattice(F, P, window, a, pad=0):
         force[cj - 1:cj + S + 2, ci - 1:ci + S + 2] = True
         squares.append((name, ci, cj, k, dtol, S))
     act = near(ground, 1)[:-1, :-1].reshape(nby, B, nbx, B).any(axis=(1, 3))
-    T = rtin(H, scale, force, B, a.max_leg_cells * 2, act)
+    mesh = rtin(H, scale, force, B, a.max_leg_cells * 2, act)
+    return argparse.Namespace(B=B, i0=i0, j0=j0, nbx=nbx, nby=nby, H=H, GX=GX, GZ=GZ, force=force, squares=squares,
+                              act=act, mesh=mesh, T=land_of(mesh, H, squares))
+
+
+def land_of(T, H, squares):
+    """The triangles of lattice mesh T with a corner on land, those of the detail squares left out."""
     ax, ay, bx, by, cx, cy = T
     hmax = np.maximum(np.maximum(H[ay, ax], H[by, bx]), H[cy, cx])
     keep = hmax > 0
@@ -384,8 +410,7 @@ def ground_lattice(F, P, window, a, pad=0):
         for xs, ys in ((ax, ay), (bx, by), (cx, cy)):
             inside &= (xs >= ci) & (xs <= ci + S) & (ys >= cj) & (ys <= cj + S)
         keep &= ~inside
-    return argparse.Namespace(B=B, i0=i0, j0=j0, nbx=nbx, nby=nby, H=H, GX=GX, GZ=GZ, force=force, squares=squares,
-                              T=T[:, keep])
+    return T[:, keep]
 
 
 def detail_lattice(F, P, g, square, max_leg_cells):
@@ -508,18 +533,80 @@ def draw_parts(T):
     return draw_parts(T[:, low]) + draw_parts(T[:, ~low])
 
 
-def draw_tile(GX, GZ, H, N, T, origin, uv_m):
-    """One tile of a ground file from lattice triangles T: (origin, vertices, indices). Texture coordinates run with
-    the game's x and z, uv_m meters a unit, so tiles and grounds meet without a seam."""
-    corners = np.concatenate([T[[1, 0]], T[[3, 2]], T[[5, 4]]], axis=1)          # y, x: all a, then all b, then all c
+def mesh_points(T, shape):
+    """Where the lattice mesh T has vertices: a mask."""
+    m = np.zeros(shape, bool)
+    for q in (0, 2, 4):
+        m[T[q + 1], T[q]] = True
+    return m
+
+
+def cells_of(T, side):
+    """The cell (x, y) of side lattice steps each triangle of T lies in, and whether it lies in one only."""
+    x, y = T[0::2], T[1::2]
+    cx, cy = x.min(axis=0) // side, y.min(axis=0) // side
+    return cx, cy, ((x.max(axis=0) - 1) // side == cx) & ((y.max(axis=0) - 1) // side == cy)
+
+
+def tile_sides(T, g):
+    """The side in lattice steps of the drawn tiles of each block (an array by block number): the block's own, halved
+    until a tile can hold its part of triangles T. 0: a triangle would cross the tiles (a very long --max-leg-cells)."""
+    sides = np.full(g.nbx * g.nby, g.B)
+    cx, cy, _ = cells_of(T, g.B)
+    blk = cy * g.nbx + cx
+    for b in np.nonzero(3 * np.bincount(blk, minlength=len(sides)) > map_pieces.GROUND_MAX_INDICES)[0]:
+        t, side = T[:, blk == b], g.B
+        while side:
+            x, y, whole = cells_of(t, side)
+            if not whole.all():
+                side = 0
+            elif 3 * np.unique(y * g.H.shape[1] + x, return_counts=True)[1].max() > map_pieces.GROUND_MAX_INDICES:
+                side //= 2
+            else:
+                break
+        sides[b] = side
+    return sides
+
+
+def tile_lines(g, sides):
+    """The lattice points on the borders of the drawn tiles: a mask."""
+    m = np.zeros(g.H.shape, bool)
+    m[::g.B] = True
+    m[:, ::g.B] = True
+    for b in np.nonzero((sides > 0) & (sides < g.B))[0]:
+        block = m[b // g.nbx * g.B:, b % g.nbx * g.B:][:g.B + 1, :g.B + 1]      # (a view)
+        block[::sides[b]] = True
+        block[:, ::sides[b]] = True
+    return m
+
+
+def coarser(D, mesh, lock, tols, block, act, sea=-np.inf):
+    """Coarser meshes of heights D than mesh (the whole lattice mesh, its triangles under the sea included), one per
+    error in tols (m): only points mesh has, and all of those in lock, so that a tile meets its neighbors edge on edge
+    whatever their level. (An rtin point is used only if the points above it in the hierarchy are, which holds in mesh
+    and so here.)"""
+    used = mesh_points(mesh, D.shape)
+    top, E = rtin_errors(D, used.astype(np.float32), used & lock, block, act, sea)
+    return [rtin_split(top, E, 2 * block, np.float32(1.0 / tol)) for tol in tols]
+
+
+def draw_tile(GX, GZ, H, N, T, uv_m, levels=()):
+    """One tile of a ground file from lattice triangles T, and those of its coarser levels: (origin, vertices, indices,
+    [indices of each level]). The origin is the middle of the tile, which the game measures its distance to. Texture
+    coordinates run with the game's x and z, uv_m meters a unit, so tiles and grounds meet without a seam."""
+    A = np.concatenate([T, *levels], axis=1)
+    corners = np.concatenate([A[[1, 0]], A[[3, 2]], A[[5, 4]]], axis=1)          # y, x: all a, then all b, then all c
     ids = corners[0].astype(np.int64) * GX.shape[1] + corners[1]
     used, inv = np.unique(ids, return_inverse=True)
     j, i = used // GX.shape[1], used % GX.shape[1]
+    origin = tuple(float(round((float(v.min()) + float(v.max())) / 2)) for v in (GX[j, i], H[j, i] + SEA_Y, GZ[j, i]))
     x, z, y, n = GX[j, i] - origin[0], GZ[j, i] - origin[2], H[j, i] + SEA_Y - origin[1], N[j, i]
     tri = inv.reshape(3, -1)
     pa, pb, pc = ((x[t], z[t]) for t in tri)
     up = (pb[1] - pa[1]) * (pc[0] - pa[0]) - (pb[0] - pa[0]) * (pc[1] - pa[1])   # y of (b - a) x (c - a)
     tri = np.where(up < 0, tri[[0, 2, 1]], tri)
+    ends = np.cumsum([T.shape[1]] + [t.shape[1] for t in levels])
+    parts = [p.T.astype('<u2').tobytes() for p in np.split(tri, ends[:-1], axis=1)]
     t = np.stack([1 - n[:, 0] ** 2, -n[:, 0] * n[:, 1], -n[:, 0] * n[:, 2]], axis=-1)    # +x laid on the surface
     t /= np.maximum(np.linalg.norm(t, axis=-1, keepdims=True), 1e-9)
     v = np.zeros(len(used), np.dtype([('p', '<f4', 3), ('uv', '<f4', 2), ('n', 'i1', 4), ('t', 'i1', 4)]))
@@ -529,12 +616,13 @@ def draw_tile(GX, GZ, H, N, T, origin, uv_m):
     v['n'][:, :3] = s8(n)
     v['t'][:, :3] = s8(t)
     v['t'][:, 3] = 127
-    return origin, v.tobytes(), tri.T.astype('<u2').tobytes()
+    return origin, v.tobytes(), parts[0], parts[1:]
 
 
 def build_draw(F, P, window, a):
     """The ground as a ground file draws it (map_pieces.write_ground): the collision's own triangles, and with --shelf,
-    round the land, a shelf of sea floor falling to its depth over its width (for a coast with water drawn over it).
+    round the land, a shelf of sea floor falling to its depth over its width (for a coast with water drawn over it);
+    then the same tiles coarser for each of --levels (coarser(): no cracks between tiles at different levels).
     Returns (file bytes, the spot the pieces line gives it, stats)."""
     wide, deep = a.shelf_t
     cells = wide / F.cell
@@ -548,35 +636,70 @@ def build_draw(F, P, window, a):
         D = np.where(ground, g.H, np.minimum(D, -deep * t * t * (3 - 2 * t))).astype(np.float32)
         act = np.isfinite(d)
         act = (act[:-1, :-1] | act[1:, :-1] | act[:-1, 1:] | act[1:, 1:]).reshape(g.nby, g.B, g.nbx, g.B).any(axis=(1, 3))
-        S = rtin(D, np.where(ground, 0, np.float32(1.0)), g.force, g.B, a.max_leg_cells * 2, act)
+        sea = rtin(D, np.where(ground, 0, np.float32(1.0)), g.force, g.B, a.max_leg_cells * 2, act)
+
+        def shelf_of(S):
+            ys, xs = S[1::2], S[0::2]
+            return S[:, ~ground[ys, xs].any(axis=0) & np.isfinite(d[ys, xs]).any(axis=0)]
         # the coast is at full detail in both meshes, so the land's triangles and these share its edges exactly
-        ys, xs = S[1::2], S[0::2]
-        S = S[:, ~ground[ys, xs].any(axis=0) & np.isfinite(d[ys, xs]).any(axis=0)]
+        S = shelf_of(sea)
         shelf = S.shape[1]
         T = np.concatenate([T, S], axis=1)
     else:
         shelf = 0
     N = grid_normals(g.GX, g.GZ, D)
     cx, cz = (float(round(v)) for v in P.to_game((window[0] + window[2]) / 2, (window[1] + window[3]) / 2))
-    blk = (np.minimum(np.minimum(T[1], T[3]), T[5]) // g.B) * g.nbx + np.minimum(np.minimum(T[0], T[2]), T[4]) // g.B
+    sides = tile_sides(T, g)
+    meshes = [T]
+    if a.levels_t:
+        lock = tile_lines(g, sides)
+        for _, ci, cj, _, _, S in g.squares:      # a detail square's rim: single cells in every level
+            lock[cj - 1:cj + S + 2, ci - 1:ci + S + 2] = True
+        if wide:                                  # the coast, where land and shelf meet
+            lock |= g.force
+        tols = [tol for tol, _ in a.levels_t]
+        # the land's error counts over the sea only: how deep its edge goes doesn't show where there is water
+        meshes += [land_of(t, g.H, g.squares) for t in coarser(D, g.mesh, lock, tols, g.B, g.act, 0)]
+        if wide:
+            meshes[1:] = [np.concatenate([t, shelf_of(s)], axis=1) for t, s in
+                          zip(meshes[1:], coarser(D, sea, lock, tols, g.B, act))]
+    by_tile = []       # per mesh, its triangles by tile: {(block, the tile's cell): triangles}
+    for m in meshes:
+        bx, by, _ = cells_of(m, g.B)
+        blk = by * g.nbx + bx
+        x, y, _ = cells_of(m, np.maximum(sides[blk], 1))
+        key = np.where(sides[blk] > 0, y * g.H.shape[1] + x, 0)
+        order = np.lexsort((key, blk))
+        cut = np.nonzero(np.diff(blk[order]) | np.diff(key[order]))[0] + 1
+        by_tile.append({(int(blk[o[0]]), int(key[o[0]])): m[:, o] for o in np.split(order, cut) if len(o)})
     tiles = []
-    for b in np.unique(blk):
-        j, i = int(b) // g.nbx * g.B, int(b) % g.nbx * g.B
-        at = (float(round(float(g.GX[j, i]))), SEA_Y, float(round(float(g.GZ[j, i]))))
-        tiles += [draw_tile(g.GX, g.GZ, D, N, t, at, a.draw_t[2]) for t in draw_parts(T[:, blk == b])]
+    drawn = np.zeros(len(a.levels_t), int)      # per level, the triangles of all tiles at it or at their next finer one
+    for (b, cell), t in by_tile[0].items():
+        none, more, last = t[:, :0], [], t.shape[1]
+        for q, m in enumerate(by_tile[1:]):
+            c = m.get((b, cell), none) if sides[b] else none
+            if c.shape[1] > 0.8 * last:       # little to gain: the tile does without this level
+                c = none
+            more.append(c)
+            last = c.shape[1] or last
+            drawn[q] += last
+        tiles += [draw_tile(g.GX, g.GZ, D, N, p, a.draw_t[2], more) for p in ([t] if sides[b] else draw_parts(t))]
     for square in g.squares:
         GX2, GZ2, H2, T2 = detail_lattice(F, P, g, square, a.max_leg_cells)
         if T2.shape[1]:
-            at = (float(round(float(GX2[0, 0]))), SEA_Y, float(round(float(GZ2[0, 0]))))
             D2 = np.maximum(H2, -deep)
             N2 = grid_normals(GX2, GZ2, D2)
-            tiles += [draw_tile(GX2, GZ2, D2, N2, t, at, a.draw_t[2]) for t in draw_parts(T2)]
+            tiles += [draw_tile(GX2, GZ2, D2, N2, t, a.draw_t[2], [t[:, :0]] * len(a.levels_t)) for t in draw_parts(T2)]
+            drawn += T2.shape[1]
     if len(tiles) > map_pieces.GROUND_MAX_TILES:
         raise SystemExit('%d drawn tiles (at most %d): use a bigger --body-cells' % (
             len(tiles), map_pieces.GROUND_MAX_TILES))
     spot = (cx, SEA_Y, cz)
-    blob = map_pieces.write_ground([(tuple(o[q] - spot[q] for q in range(3)), v, ix) for o, v, ix in tiles], a.draw_t[3])
+    blob = map_pieces.write_ground([(tuple(o[q] - spot[q] for q in range(3)), *t) for o, *t in tiles], a.draw_t[3],
+                                   [d for _, d in a.levels_t])
     return blob, spot, {'tiles': len(tiles), 'triangles': sum(len(t[2]) for t in tiles) // 6, 'shelf_triangles': shelf,
+                        'levels': [{'tol': tol, 'from_m': far, 'triangles': int(n)} for (tol, far), n in
+                                   zip(a.levels_t, drawn)],
                         'vertices': sum(len(t[1]) for t in tiles) // map_pieces.GROUND_VERT, 'bytes': len(blob)}
 
 
@@ -1061,7 +1184,7 @@ def nav_header(game_h, dlen, parts, grid):
     return h, chunk, dlen
 
 
-def write_outputs(out, game, coli_name, bodies, parts, grid, draw=None):
+def write_outputs(out, game, coli_name, bodies, parts, grid, draw=None, sea=None, area=None):
     os.makedirs(out, exist_ok=True)
     res = {}
     # collision: the game's file + our bodies (map_pieces make turns the edit into bodies-<name>.bin)
@@ -1091,14 +1214,22 @@ def write_outputs(out, game, coli_name, bodies, parts, grid, draw=None):
     with open(os.path.join(nav_dir, 'ma9990.winvhe'), 'wb') as f:
         f.write(h)
     res['nav_bytes'] = len(chunk)
+    lines = ''
     if draw:      # the ground file and its pieces line
         blob, spot, (group, material, _, _) = draw
         os.makedirs(os.path.join(out, 'draw'), exist_ok=True)
         with open(os.path.join(out, 'draw', DRAW_FILE), 'wb') as f:
             f.write(blob)
+        lines += 'ground wismhd group %d %d %s %.1f %.1f %.1f\n' % (group, material, DRAW_FILE, *spot)
+    if sea:
+        lines += 'sea wismhd %.1f %.1f %.1f %.1f\n' % sea
+    if area:
+        lines += ''.join(x + '\n' for x in map_pieces.area_lines(area))
+    if lines:
+        os.makedirs(os.path.join(out, 'draw'), exist_ok=True)
         res['lines'] = os.path.join(out, 'draw', 'lines.txt')
         with open(res['lines'], 'w', encoding='ascii', newline='\n') as f:
-            f.write('ground wismhd group %d %d %s %.1f %.1f %.1f\n' % (group, material, DRAW_FILE, *spot))
+            f.write(lines)
     return res
 
 
@@ -1166,9 +1297,17 @@ def parse_args(argv):
     b.add_argument('--draw', metavar='GROUP:MATERIAL[,UV,DISTANCE]',
                    help="also draw the ground, in a material of one of the game's prop groups: UV meters a texture unit "
                         '(100), drawn to DISTANCE m (8000)')
+    b.add_argument('--levels', metavar='TOL:DISTANCE,...',
+                   help='with --draw: up to 3 coarser levels of detail, each drawn from DISTANCE m on with a height error '
+                        "(over the sea) of TOL m where a triangle could be split; 'none' draws every triangle at any distance (%s, "
+                        'those within the draw distance)'
+                        % LEVELS)
     b.add_argument('--shelf', metavar='WIDTH,DEPTH',
-                   help='with --draw: also draw sea floor round the land, falling DEPTH m over WIDTH m (off: where the '
-                        "game draws no water, as 40 km out, the floor would show bare)")
+                   help='with --draw: also draw sea floor round the land, falling DEPTH m over WIDTH m (off: where '
+                        'there is no water, as 40 km out without --sea, the floor would show bare)')
+    b.add_argument('--sea', type=float, metavar='REACH',
+                   help="also draw sea round the land, REACH m past it each way: for land past the edge of the game's own sea, "
+                        'about 21.5 km from the middle of the map')
     b.add_argument('--path', action='append', default=[], metavar='NAME:FX,FY:FX,FY',
                    help='a test path in field meters, checked offline (check) and kept in report.json')
     c = sub.add_parser('check')
@@ -1217,20 +1356,36 @@ def placement_of(a, F):
     return Placement(A, (gx - mc[0], gz - mc[1])), window
 
 
-def land_reach(F, P, window):
-    """How far the land in the window goes from the middle of the map, in x or z (m); stops when there is none."""
+def land_box(F, P, window):
+    """Where the land in the window lies in the game: (x0, z0, x1, z1) (m); stops when there is none."""
     i = np.arange(F.n) + 0.5
     fx, fy = F.x0 + i * F.cell, F.y0 + i * F.cell
     fx, fy = fx[(fx >= window[0]) & (fx <= window[2])], fy[(fy >= window[1]) & (fy <= window[3])]
-    far = 0.0
+    xs, zs = [], []
     for y in fy:                  # (row by row: a big field's points would be gigabytes at once)
         x = fx[F.sample(fx, np.full(fx.shape, y)) > 0]
         if len(x):
             gx, gz = P.to_game(x, np.full(x.shape, y))
-            far = max(far, float(np.abs(gx).max()), float(np.abs(gz).max()))
-    if not far:
+            xs += [float(gx.min()), float(gx.max())]
+            zs += [float(gz.min()), float(gz.max())]
+    if not xs:
         raise SystemExit('no ground (heights above 0) in the window')
-    return far
+    return min(xs), min(zs), max(xs), max(zs)
+
+
+def sea_round(land, reach):
+    """The --sea rectangle: REACH m round the land's box, in whole meters; stops where the game leaves it out."""
+    x0, z0, x1, z1 = (math.floor(land[0] - reach), math.floor(land[1] - reach), math.ceil(land[2] + reach),
+                      math.ceil(land[3] + reach))
+    x, z = max(x0, -x1, 0), max(z0, -z1, 0)            # its point nearest the middle of the map
+    if max(x, z) < GAME_SEA[0] and x + z < GAME_SEA[1]:
+        raise SystemExit("--sea %g: that would go into the game's own sea or too near it (it ends about 21.5 km from the middle of the "
+                         'map, 30.8 km in x and z together across its corners): a smaller REACH, or none where the game '
+                         'draws its sea already' % reach)
+    _, why = map_pieces.sea_line(['sea', 'wismhd'] + ['%.1f' % v for v in (x0, z0, x1, z1)])
+    if why:
+        raise SystemExit('--sea %g: %s' % (reach, why))
+    return x0, z0, x1, z1
 
 
 def clear_build(out, coli):
@@ -1302,10 +1457,32 @@ def cmd_build(a):
             raise SystemExit('--draw %s: a prop group and a material number, UV 0.1 to 100000 m, DISTANCE %g to %g m' % (
                 a.draw, lo, hi))
         a.draw_t = (int(group), int(v[0]), v[1], v[2])
+    a.levels_t = []
+    if a.levels is not None and a.draw is None:
+        raise SystemExit('--levels %s: only with --draw' % a.levels)
+    if a.draw is not None and a.levels != 'none':
+        last_tol, last, end = 0.0, 0.0, map_pieces.f32(a.draw_t[3])      # (distances as the file stores them)
+        for spec in (LEVELS if a.levels is None else a.levels).split(','):
+            parts = spec.split(':')
+            if len(parts) != 2:
+                raise SystemExit('--levels %s: expected TOL:DISTANCE,...' % a.levels)
+            (tol,), (far,) = (numbers('--levels', p, 'TOL:DISTANCE,...', 1) for p in parts)
+            far = map_pieces.f32(far) if abs(far) < 1e9 else far
+            if a.levels is None and far >= end:
+                break
+            if not (0.001 <= tol <= 1000 and last_tol < tol and last < far < end) or \
+                    len(a.levels_t) == map_pieces.GROUND_MAX_LEVELS:
+                raise SystemExit('--levels %s: at most %d, TOL 0.001 to 1000 m, both TOL and DISTANCE rising, DISTANCE '
+                                 'below the draw distance (%g m)' % (a.levels, map_pieces.GROUND_MAX_LEVELS, a.draw_t[3]))
+            a.levels_t.append((tol, far))
+            last_tol, last = tol, far
     if a.shelf is not None:
         a.shelf_t = tuple(numbers('--shelf', a.shelf, 'WIDTH,DEPTH', 2))
         within('--shelf %s: WIDTH' % a.shelf, a.shelf_t[0], 0.1, 5000)
         within('--shelf %s: DEPTH' % a.shelf, a.shelf_t[1], 1, 1000)
+    if a.sea is not None:
+        within('--sea', a.sea, 0, 50000)
+        find_game(a.game, 'ma9990.wismhd')         # (make needs it)
     if a.draw is not None:
         n = map_pieces.table_at(map_pieces.readb(find_game(a.game, 'ma9990.wismhd')), 'group')[0]    # (make needs it too)
         if a.draw_t[0] >= n:
@@ -1320,7 +1497,12 @@ def cmd_build(a):
         raise SystemExit('--grid %s: grid 0, the corner %g,%g, from %d x %d up to %d x %d' % (
             a.grid, GRID0[0], GRID0[1], GRID0[2], GRID0[3], map_pieces.NAV_GROW_MAX, map_pieces.NAV_GROW_MAX))
     nav_block(F, P, window, a)      # (stops when the navmesh can't go there)
-    far = land_reach(F, P, window)
+    land = land_box(F, P, window)
+    far = max(abs(v) for v in land)
+    area = AREA_FAR if far > AREA0 else None
+    if area:
+        find_game(a.game, 'ma9990.wismhd')         # (make needs it)
+    sea = sea_round(land, a.sea) if a.sea is not None else None
     for name in ('ma9990.winvhe', 'ma9990.winvda', 'mapcoli/%s.wihkar' % a.coli):
         find_game(a.game, name)
     clear_build(a.out, a.coli)
@@ -1335,7 +1517,7 @@ def cmd_build(a):
         blob, spot, dstats = build_draw(F, P, window, a)
         draw = (blob, spot, a.draw_t)
     t2 = time.time()
-    res = write_outputs(a.out, a.game, a.coli, bodies, parts, a.grid_t, draw)
+    res = write_outputs(a.out, a.game, a.coli, bodies, parts, a.grid_t, draw, sea, area)
     pieces, log = make_pieces(a.out, a.game, a.coli, res.get('lines'))
     t3 = time.time()
     report = {'field': os.path.basename(a.field), 'window': window, 'placement': {'A': P.A.tolist(), 't': P.t.tolist()},
@@ -1345,6 +1527,10 @@ def cmd_build(a):
               'args': {k: v for k, v in vars(a).items() if k not in ('cmd',)}}
     if dstats:
         report['draw'] = dstats
+    if sea:
+        report['sea'] = sea
+    if area:
+        report['area'] = area
     report['carves'] = []      # each carve in field meters, and its key points in game x, z (y) as placed
     for c in F.carves:
         def g(p):
@@ -1384,14 +1570,14 @@ def cmd_build(a):
                                 [round(float(ends[1][0]), 1), round(float(ends[1][1]), 1)]))
     with open(os.path.join(a.out, 'report.json'), 'w') as f:
         json.dump(report, f, indent=1)
-    print(json.dumps({k: report[k] for k in ('collision', 'nav', 'draw') if k in report}, indent=1))
+    print(json.dumps({k: report[k] for k in ('collision', 'nav', 'draw', 'sea') if k in report}, indent=1))
     print(log.strip().splitlines()[-1] if log.strip() else '')
     if not nstats['polygons_land']:
         print('note: no navmesh on the land, so enemies can\'t walk there: it is all steeper than --max-slope or in pieces '
               'smaller than --min-piece-m2')
-    if far > AREA0:
-        print('note: the land goes %.1f km from the middle of the map, and the game keeps collision only to about 10.5 km '
-              'until a mod makes the map\'s first area bigger: docs/map-mods.md, "Land far from the middle"' % (far / 1000))
+    if area:
+        print('the land goes %.1f km from the middle of the map: the pieces make the map\'s first area, which the game keeps '
+              'collision in, %g km each way' % (far / 1000, area / 1000))
 
 
 def main(argv=None):

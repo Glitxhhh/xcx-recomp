@@ -34,6 +34,11 @@ The game's session test, main+0x45e710 ("is a play session up?"), has an entry h
 (`recomp/session_test.py`, `runtime/session_answers.c`), not a patch. It answers only while a co-op add-on's session is
 on, from the rows its owners register. See [coop.md](coop.md), "The answer table for the game's online checks".
 
+## The co-op session (not a patch set)
+
+The built-in co-op add-on's sites are hooks of the generator (`recomp/coop_hooks.py`), listed in
+[provider.md](provider.md), "The sites". They do nothing without a co-op room.
+
 ## `sim_online`: the online manager and the screens that ask it
 
 | Site | What the game does there | What we do (host function, `runtime/sim_online.c`) |

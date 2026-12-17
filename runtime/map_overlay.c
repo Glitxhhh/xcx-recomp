@@ -37,6 +37,8 @@
 //                                                          the mod's own ground, the meshes of ground file <file>
 //                                                          (runtime/map_ground.h) at a spot, drawn with a material of
 //                                                          the group's chunk (docs/map-mods.md, "Drawn ground")
+//   sea wismhd <x0> <z0> <x1> <z1>                         sea of the mod's own: the rectangle added to the game's sea
+//                                                          (runtime/map_sea.h; docs/map-mods.md, "Sea")
 // <hd> is wismhd or winvhe; <entry> is a number (the game's entries) or +<name> (the mod's added ones). Numbers are
 // decimal; files are plain paths inside the pieces folder, found case-insensitively like every mod file.
 //
@@ -103,10 +105,10 @@
 //
 // Known and not known: every chunk pointer of the game's map header (16,101 of them) lies in one of the tables below,
 // found by checking each (offset, size) pair against the data file's chunks. What the tables named by their header
-// words (t10 ... t49) hold is not known; their entries are changed like any other. The third texture table differs
-// from the first two in a few entries; which copy the game reads when is not traced, so a mod changes each it means
-// to. The game reaches the four map files only by path, through the archive's declined list (romfs_mods.c,
-// romfs_mod_declines), as for any mod file.
+// words (t10 ... t49) hold is not known, but for t12's, the environment model (runtime/map_sea.c); their entries are
+// changed like any other. The third texture table differs from the first two in a few entries; which copy the game
+// reads when is not traced, so a mod changes each it means to. The game reaches the four map files only by path,
+// through the archive's declined list (romfs_mods.c, romfs_mod_declines), as for any mod file.
 #include "map_overlay.h"
 
 #include <ctype.h>
@@ -123,6 +125,7 @@
 #include "map_ground.h"
 #include "map_place.h"
 #include "map_place_coli.h"
+#include "map_sea.h"
 #include "mod_zip.h"
 #include "platform/platform.h"
 #include "romfs_mods.h"
@@ -140,6 +143,7 @@
 #define COLI_HEAD 36                // a bodies file's header
 #define MAX_PLACES 4096             // placements, all mods together
 #define MAX_SITES 16                // sites and grounds, all mods together: each holds its built chunks in memory
+#define MAX_SEAS 16                 // a mod's sea lines
 #define MAX_SITE_BYTES (512u << 20) // their built chunks, all together (a game group's chunk is at most ~10 MB)
 #define SITE_REACH 3000.0           // placements of one group within this of a site's first one (x and z) share its clone
 #define MAX_CHUNK (256u << 20)      // a group chunk read to place models in it (unpacked)
@@ -362,6 +366,8 @@ typedef struct { int16_t table; char name[48]; uint32_t index; } Added;
 typedef struct { int64_t entry; MapPlace p; uint32_t line; int coli; } Place;
 // A ground line: ground file path at pos, drawn with a material of a group entry (as Place's).
 typedef struct { int64_t entry; uint32_t material, line; int path; float pos[3]; } Ground;
+// A sea line.
+typedef struct { MapSea r; uint32_t line; } Sea;
 // A file a mod's lines name: where it is, what check_files found, and how it is served.
 typedef struct {
     char name[200];                   // as pieces.txt names it
@@ -418,6 +424,8 @@ typedef struct {
     int nplaces, places_cap;
     Ground *grounds;
     int ngrounds, grounds_cap;
+    Sea *seas;
+    int nseas, seas_cap;
     int64_t pieces_size, pieces_time; // of pieces.txt, for map_overlay_changed
     uint8_t uses[NFILE];              // its lines change header f (and so its data file)
     int kept, lost;                   // entries
@@ -478,6 +486,7 @@ typedef struct {
 static Site *sites;
 static int nsites, sites_cap;
 static uint8_t *site_empty;           // the chunk (xbc1) of the sites that draw nothing, shared (place_sites)
+static uint8_t *sea_mem;              // the environment model's chunk (xbc1) with the mods' sea in it (add_seas)
 // A placement made whose collision is wanted (place_sites), for place_coli.
 typedef struct { int mod; uint32_t line, group; int coli; MapPlace p; MapPlaceSource s; } ColiReq;
 static ColiReq *creqs;
@@ -866,6 +875,25 @@ static int parse(Mod *m, char *text, const uint64_t *gn, const uint64_t *gh_hash
             if (!g) BAD("out of memory");
             m->grounds = g;
             m->grounds[m->ngrounds++] = q;
+            uses[F_MAP] = 1;
+            continue;
+        }
+        if (!strcmp(tok[0], "sea")) {
+            // sea wismhd <x0> <z0> <x1> <z1>
+            Sea q = {.line = (uint32_t)lineno};
+            float v[4];
+            int ok = nt == 6 && file_of(tok[1]) == F_MAP;
+            for (int k = 0; ok && k < 4; k++) ok = real(tok[2 + k], &v[k]);
+            if (!ok) BAD("sea wismhd <x0> <z0> <x1> <z1> (numbers like -5200.5)");
+            q.r = (MapSea){v[0], v[1], v[2], v[3]};
+            if (!map_sea_ok(&q.r))
+                BAD("sea: the low corner first, sides of %.0f to %.0f m, at most %.0f m from the middle",
+                    MAP_SEA_MIN_SIDE, MAP_SEA_MAX_SIDE, MAP_SEA_MAX_AT);
+            if (m->nseas == MAX_SEAS) BAD("more than %d sea lines", MAX_SEAS);
+            void *g = grow(m->seas, &m->seas_cap, m->nseas, sizeof *m->seas);
+            if (!g) BAD("out of memory");
+            m->seas = g;
+            m->seas[m->nseas++] = q;
             uses[F_MAP] = 1;
             continue;
         }
@@ -1608,8 +1636,10 @@ static void sites_free(void) {
     }
     free(sites);
     free(site_empty);
+    free(sea_mem);
     sites = NULL;
     site_empty = NULL;
+    sea_mem = NULL;
     nsites = sites_cap = 0;
     creqs_to(0);
     free(creqs);
@@ -1979,8 +2009,8 @@ static uint8_t *group_chunk(uint32_t e, uint64_t *n, char *why, size_t cap) {
     return entry_chunk("group", 52, e, n, why, cap);
 }
 
-// A site's built chunk (xbc1 with stored zlib blocks, which the game unpacks as any chunk) in memory; NULL when out
-// of memory. *len: its size, padded to 16.
+// A site's built chunk, or the sea's (xbc1 with stored zlib blocks, which the game unpacks as any chunk) in memory; NULL
+// when out of memory. *len: its size, padded to 16.
 static uint8_t *site_chunk(const uint8_t *out, size_t out_n, uint64_t *len) {
     size_t zn = 0;
     uint8_t *z = zlib_stored(out, out_n, &zn);
@@ -2298,6 +2328,64 @@ done:
     free(src);
     free(order);
     if (s->nseg > 1) qsort(s->seg, (size_t)s->nseg, sizeof(Seg), seg_order);
+    return ret;
+}
+
+// The used mods' sea lines, top mod first, added to the game's sea (runtime/map_sea.c): the environment model's chunk (the
+// one entry of t12 the game draws, as the built header has it, so a mod that changes that entry keeps its change) built
+// again with them and served from memory. A line that can't be made is left out with a line naming its mod; when none
+// can, the chunk stays as it is. 1 done, 0 out of memory.
+static int add_seas(void) {
+    Served *s = &served[F_MAP];
+    int total = 0, k = 0, made = 0, ret = 0;
+    for (int i = 0; i < nmods; i++) total += mods[i].used ? mods[i].nseas : 0;
+    if (!total) return 1;
+    MapSea *r = malloc(sizeof *r * (size_t)total);
+    uint8_t *left = calloc((size_t)total, 1), *src = NULL, *out = NULL;
+    char why[200] = "";
+    uint64_t n = 0, len = 0;
+    size_t out_n = 0;
+    if (!r || !left) goto done;
+    for (int i = 0; i < nmods; i++)
+        for (int j = 0; mods[i].used && j < mods[i].nseas; j++) r[k++] = mods[i].seas[j].r;
+    src = entry_chunk("t12", 52, 0, &n, why, sizeof why);
+    int built = src ? map_sea_add(src, (size_t)n, r, total, left, &out, &out_n, why, sizeof why) : 0;
+    if (built < 0) goto done;
+    for (k = 0; built && k < total; k++) made += !left[k];
+    if (made) {
+        if (!(sea_mem = site_chunk(out, out_n, &len))) goto done;
+        int64_t at = serve_site(s, sea_mem, len);
+        if (at == -2) goto done;
+        if (at < 0) {
+            snprintf(why, sizeof why, "the map data would pass 4 GB");
+            built = 0;
+            free(sea_mem);
+            sea_mem = NULL;
+        } else {
+            uint32_t count, off;
+            table_at(s->hd, s->hd_n, table_named("t12", F_MAP), &count, &off);   // (entry_chunk read it)
+            wr32(s->hd + off + 52, (uint32_t)at);
+            wr32(s->hd + off + 56, (uint32_t)out_n);
+        }
+    }
+    k = 0;
+    for (int i = 0; i < nmods; i++)
+        for (int j = 0; mods[i].used && j < mods[i].nseas; j++, k++) {
+            if (!built || left[k])
+                say(1, "%s: pieces.txt line %u left out: %s", mods[i].id, mods[i].seas[j].line,
+                    built ? map_sea_left_why(left[k]) : why);
+            else
+                say(0, "%s: sea drawn from (%.0f, %.0f) to (%.0f, %.0f)", mods[i].id, r[k].x0, r[k].z0, r[k].x1, r[k].z1);
+        }
+    if (built && made)
+        rt_log("map pieces: sea built (%llu bytes, xxh64 %016llx)", (unsigned long long)out_n,
+               (unsigned long long)xxh64(sea_mem, (size_t)len));
+    ret = 1;
+done:
+    free(r);
+    free(left);
+    free(src);
+    free(out);
     return ret;
 }
 
@@ -3166,12 +3254,13 @@ static int build(void) {   // 1 when the overlay is on
         for (int f = 0; f < NFILE; f++)
             if (map_changed[f]) served[f].game_at = da_at[f];
         int placed = nsites && map_changed[F_MAP] ? place_sites() : 1;
+        if (placed == 1 && map_changed[F_MAP] && !add_seas()) placed = 0;
         if (placed == 1 && !place_coli(arh, an)) placed = 0;
         if (placed < 1) {   // all off, as when the map can't be put together: no mod is half in
             for (int i = 0; i < nmods; i++) mod_release(&mods[i]);
             served_free();
             coli_free();
-            if (!placed) say(1, "out of memory placing models; map pieces off");
+            if (!placed) say(1, "out of memory placing models or adding sea; map pieces off");
             on = 0;
         }
     }
@@ -3285,11 +3374,14 @@ static int build(void) {   // 1 when the overlay is on
         free(mods[i].adds);
         free(mods[i].places);
         free(mods[i].grounds);
+        free(mods[i].seas);
         mods[i].ops = NULL;
         mods[i].adds = NULL;
         mods[i].places = NULL;
         mods[i].grounds = NULL;
+        mods[i].seas = NULL;
         mods[i].ops_cap = mods[i].adds_cap = mods[i].places_cap = mods[i].grounds_cap = 0;
+        mods[i].seas_cap = mods[i].nseas = 0;
     }
     return on;
 }
@@ -3299,10 +3391,12 @@ static int build(void) {   // 1 when the overlay is on
 // count, the collision files built and the place lines' sites: 4 to 9 ms measured for a test area's map pieces alone,
 // about 30 ms with collision files, 35 ms with one 30-model site (its source chunk, 10 MB, unpacked and copied), 6 ms
 // more for that site's collision (its source collision file, 7.5 MB, read once and scanned per prop and body kind), about
-// 8 ms to check and convert a ground of 196 tiles (a 13 MB file; its reads and packing come on top), up
-// to 315 ms while four games started at once. The limits bound the worst: at most 16 sites, each source chunk at most
-// 256 MB unpacked, the sites' chunks at most 512 MB together, and at most 16 ground files of 192 MB a mod, each read at
-// the check and, for the grounds that fit the 512 MB, at the build. Only threads asking for a map or
+// 8 ms to check and convert a ground of 196 tiles (a 13 MB file; its reads and packing come on top), about 20 ms when
+// a mod has a sea line (the environment model, 4.5 MB, unpacked and copied), up to 315 ms while four games started at
+// once. The limits bound the worst: at most 16 sites, each source chunk at most 256 MB unpacked, the sites' chunks at
+// most 512 MB together, at most 16 ground files of 192 MB a mod, each read at the check and, for the grounds that fit
+// the 512 MB, at the build, and for the sea one more chunk of at most 256 MB, held four times over while it is built
+// (add_seas) and once after. Only threads asking for a map or
 // collision file wait for it, and they need the result; no served file has a handle yet (handles are made after state
 // is 1), so no read waits, and every other file's open passes without the lock.
 // After the build, one thread opens the navmesh tiles the build left shut, so a cold PC's slow opens (up to ~100 ms
