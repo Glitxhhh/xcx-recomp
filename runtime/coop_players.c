@@ -2,7 +2,9 @@
 #include "coop_players.h"
 
 #include <math.h>
+#include <stdarg.h>
 #include <stdatomic.h>
+#include <stdio.h>
 #include <string.h>
 
 #include "coop_wire.h"
@@ -36,7 +38,9 @@ enum {
     LIST = 0x1b5dc, LIST_SIZE = 8,
 };
 
-enum { STATIONS = COOP_MAX_PEERS, BUILD_MS = 5000, LOOKS_SIZE = 0x348 };
+// The bodies of other games that stand in this game's party: each other player, at the index of its station, and on a
+// game that is not the owner's, each of the owner's companions, after them at the index of the entry it has there.
+enum { STATIONS = COOP_MAX_PEERS, BODIES = STATIONS + ENTRIES, BUILD_MS = 5000, LOOKS_SIZE = 0x348 };
 
 enum {
     AWAY,           // no entry
@@ -50,8 +54,10 @@ enum {
 };
 typedef struct {
     int state;
+    unsigned station;                   // whose game it comes from
+    unsigned from;                      // its entry in that game: 0 for the player, 1 to 3 for a companion
     unsigned entry;                     // 1 to 3; 0: none
-    CoopPair object;                    // the player's object, with an owner's reference of ours
+    CoopPair object;                    // its object, with an owner's reference of ours
     uint32_t leaving[3];                // the actor that was told to go, and its two weapons
     uint32_t world;                     // the world the character was asked for in
     uint8_t asked;                      // the object's count of the game's own requests, when the entry was ready
@@ -59,7 +65,7 @@ typedef struct {
     int had;                            // a story member stood in the entry, and this is its record
     uint8_t data[DATA_SIZE], modes[3];
     uint8_t list[LIST_SIZE];            // the entry in the save's party list
-} Player;
+} Body;
 
 // Guest-visible memory for the calls.
 typedef struct {
@@ -73,8 +79,11 @@ typedef struct {
 static Scratch *scratch;
 static atomic_int on;                   // a session has begun: the hook looks further
 static uint64_t thread, controller;
-static unsigned own_station;
-static Player players[STATIONS + 1];
+static unsigned own_station, owner_station;
+static Body bodies[BODIES];             // [station] for a player, [STATIONS + entry] for a companion; 0 unused
+#define BODY_EACH(b) for (Body *b = bodies + 1; b < bodies + BODIES; b++)
+static Body *player_of(unsigned station) { return &bodies[station]; }
+static Body *companion_of(unsigned entry) { return &bodies[STATIONS + entry]; }
 static struct {
     CoopPair object;
     uint32_t handle;                    // the character the object is tied to; 0: none
@@ -89,14 +98,15 @@ int coop_players_register(void) {
 }
 
 static void clear(void) {
-    memset(players, 0, sizeof players);
+    memset(bodies, 0, sizeof bodies);
     memset(&own, 0, sizeof own);
     world = 0;
 }
-void coop_players_begin(uint64_t of, unsigned station) {
+void coop_players_begin(uint64_t of, unsigned station, unsigned owner) {
     clear();
     controller = of;
     own_station = station;
+    owner_station = owner;
     thread = plat_thread_id();
     atomic_store_explicit(&on, 1, memory_order_release);
 }
@@ -113,8 +123,8 @@ static int entry_empty(unsigned entry) {
 
 static unsigned entries_held(void) {
     unsigned mask = 0;
-    for (unsigned s = 1; s <= STATIONS; s++)
-        if (players[s].entry) mask |= 1u << players[s].entry;
+    BODY_EACH(b)
+        if (b->entry) mask |= 1u << b->entry;
     return mask;
 }
 static void hold(void) { party_slot_hold(entries_held()); }
@@ -123,19 +133,20 @@ static void hold(void) { party_slot_hold(entries_held()); }
 // and another save's may come, so nothing is put back into it.
 static int party_gone(void) { return entries_held() && !party_slots_reserved(); }
 
-// The highest entry that nobody stands in, else the highest one with a story member; never this game's own, 0.
-static unsigned entry_choose(void) {
-    unsigned taken = 1;
-    for (unsigned s = 1; s <= STATIONS; s++)
-        if (players[s].entry) taken |= 1u << players[s].entry;
+// A companion stands in the entry it has in the owner's game, so that what names a companion by its entry means the
+// same one everywhere. A player, or a companion whose entry another body holds, takes the highest entry that nobody
+// stands in, else the highest one with a story member; never this game's own, 0.
+static unsigned entry_choose(const Body *b) {
+    unsigned taken = 1 | entries_held();
+    if (b->from && !(taken & 1u << b->from)) return b->from;
     for (int empty = 1; empty >= 0; empty--)
         for (unsigned e = ENTRIES - 1; e > 0; e--)
             if (!(taken & 1u << e) && (!empty || entry_empty(e))) return e;
     return 0;
 }
 
-static int entry_take(Player *p) {
-    unsigned entry = entry_choose();
+static int entry_take(Body *p) {
+    unsigned entry = entry_choose(p);
     uint64_t of = records(), save = coop_u64(SAVE, 0);
     if (!entry || !of || !save || !coop_read(of + DATA + DATA_SIZE * entry, p->data, DATA_SIZE) ||
         !coop_read(of + SECOND_MODES + SECOND_SIZE * entry, p->modes + 1, 2) ||
@@ -155,8 +166,7 @@ static void list_keep(void) {
     uint64_t list = coop_u64(SAVE, 0) + LIST;
     uint8_t now[ENTRIES][LIST_SIZE];
     if (!coop_read(list, now, sizeof now)) return;
-    for (unsigned s = 1; s <= STATIONS; s++) {
-        Player *p = &players[s];
+    BODY_EACH(p) {
         if (!p->entry || !memcmp(now[p->entry], p->list, LIST_SIZE)) continue;
         int elsewhere = 0;
         for (unsigned e = 0; e < ENTRIES; e++)
@@ -183,7 +193,7 @@ void rt_coop_save(Cpu *c) {
 
 // ---- the characters in an entry
 // Tells the character that stands in the entry to go, with the game's own removal. 0 when it cannot go yet.
-static int entry_clear(Cpu *c, Player *p) {
+static int entry_clear(Cpu *c, Body *p) {
     uint32_t handle = entry_handle(p->entry);
     uint64_t actor = coop_actor(handle);
     uint16_t entry = 0;
@@ -197,7 +207,7 @@ static int entry_clear(Cpu *c, Player *p) {
     return 1;
 }
 // The one told to go is gone with its weapons, and nobody else came. Another one that came is told to go too.
-static int entry_cleared(Cpu *c, Player *p) {
+static int entry_cleared(Cpu *c, Body *p) {
     uint32_t handle = entry_handle(p->entry);
     if (handle && handle != p->leaving[0]) entry_clear(c, p);
     if (handle) return 0;
@@ -208,7 +218,7 @@ static int entry_cleared(Cpu *c, Player *p) {
 }
 
 // The story member's record as it was, through the game's own setters.
-static void record_restore(Cpu *c, Player *p) {
+static void record_restore(Cpu *c, Body *p) {
     uint64_t of = records(), data = coop_address(scratch->data);
     if (!of) return;
     memcpy(scratch->data, p->data, DATA_SIZE);
@@ -219,7 +229,7 @@ static void record_restore(Cpu *c, Player *p) {
     coop_call(c, COOP_MAIN(0x346dc0), second, p->modes[2], 0, 0, 0);
 }
 // Asks the game to place the entry's story member, as it does after a fall, where this game's player stands.
-static int member_return(Cpu *c, const Player *p, uint64_t actor) {
+static int member_return(Cpu *c, const Body *p, uint64_t actor) {
     float yaw;
     if (!coop_read(actor + ACTOR_PLACE, scratch->place, sizeof scratch->place) ||
         !coop_read(actor + ACTOR_YAW, &yaw, sizeof yaw) || !isfinite(yaw))
@@ -245,7 +255,7 @@ static void object_drop(Cpu *c, CoopPair *object, int attached) {
 
 // Each player is in entry 0 of its own game, and so its object says: entry 0 here is this game's own player. The object
 // is told the entry it was given before the game does anything with it.
-static void entry_tell(Cpu *c, const Player *p) {
+static void entry_tell(Cpu *c, const Body *p) {
     int8_t entry = -1;
     if (coop_read(p->object.object + OBJECT_ENTRY, &entry, 1) && entry != (int)p->entry)
         coop_call(c, COOP_MAIN(0x43e4c0), p->object.object, p->entry, 0, 0, 0);
@@ -253,7 +263,7 @@ static void entry_tell(Cpu *c, const Player *p) {
 
 // The game's own command that builds a player's character from its object. The game's queues are empty first, so that
 // nothing that is still waiting in them is about the same entry.
-static int build(Cpu *c, Player *p) {
+static int build(Cpu *c, Body *p) {
     uint64_t actors = coop_u64(COOP_MAIN(0x1fefcb0), 0);
     uint16_t state = 0;
     if (!p->object.object || !coop_read(p->object.object + OBJECT_STATE, &state, sizeof state) || !state || !actors ||
@@ -268,17 +278,26 @@ static int build(Cpu *c, Player *p) {
     return 1;
 }
 
-static void state_set(Player *p, int state) {
+static void state_set(Body *p, int state) {
     p->state = state;
     p->since = plat_now_ms();
 }
 
-static void step(Cpu *c, unsigned station) {
-    Player *p = &players[station];
+// A line of the log about a body: "the player of station 2 ...", "the companion of station 1's entry 2 ...".
+static void tell(const Body *p, const char *fmt, ...) {
+    char what[160];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(what, sizeof what, fmt, ap);
+    va_end(ap);
+    if (p->from) rt_log("coop: the companion of station %u's entry %u %s", p->station, p->from, what);
+    else rt_log("coop: the player of station %u %s", p->station, what);
+}
+
+static void step(Cpu *c, Body *p) {
     if (p->state == WANTED) {
         if (!entry_take(p)) return;
-        rt_log("coop: the player of station %u takes party entry %u%s", station, p->entry,
-               p->had ? "; its member is away meanwhile" : "");
+        tell(p, "takes party entry %u%s", p->entry, p->had ? "; its member is away meanwhile" : "");
         state_set(p, CLEARING);
     }
     uint32_t handle = p->entry ? entry_handle(p->entry) : 0;
@@ -309,17 +328,17 @@ static void step(Cpu *c, unsigned station) {
             // The player's looks have changed: the game takes this character out and builds the player again.
             p->asked = coop_u8(p->object.object, OBJECT_ASKED);
             p->leaving[0] = handle;
-            rt_log("coop: the player of station %u looks different", station);
+            tell(p, "looks different");
         }
         if (p->object.object && coop_u64(actor, ACTOR_HOLDER) == p->object.object) {
             p->world = world;
             if (p->state == BUILDING) {
-                rt_log("coop: the player of station %u stands in party entry %u", station, p->entry);
+                tell(p, "stands in party entry %u", p->entry);
                 state_set(p, SHOWN);
             }
         } else if ((handle && handle != p->leaving[0]) || p->world != world) {
             // the game built its party again: somebody else is in the entry, or nobody
-            rt_log("coop: the player of station %u is built again", station);
+            tell(p, "is built again");
             p->leaving[0] = 0;
             state_set(p, CLEARING);
         }
@@ -329,22 +348,39 @@ static void step(Cpu *c, unsigned station) {
     }
 }
 
+// The body whose object this is. A new object of another game is its player's when it names entry 0, which is where
+// each game's own player stands, and one of the owner's companions when it names entry 1 to 3 and comes from the owner
+// while this game is not the owner. NULL for anything else.
+static Body *body_of(Cpu *c, uint64_t object, unsigned station) {
+    BODY_EACH(b)
+        if (b->object.object == object) return b;
+    int8_t entry = -1;
+    if (!coop_read(object + OBJECT_ENTRY, &entry, 1) || entry < 0 || entry >= ENTRIES ||
+        (entry && (station != owner_station || own_station == owner_station)))
+        return NULL;
+    Body *b = entry ? companion_of((unsigned)entry) : player_of(station);
+    if (b->object.object) return NULL;          // that body has its object: this one is no one's
+    if (entry && b->state == AWAY) {            // the owner shows this companion: it gets the entry it has there
+        b->station = station, b->from = (unsigned)entry;
+        state_set(b, WANTED);
+    }
+    uint64_t control = coop_u64(object, OBJECT_CONTROL);
+    if (b->state == AWAY || b->state >= LEAVING || !coop_shared_lock(c, control)) return NULL;
+    b->object = (CoopPair){object, control};
+    b->asked = coop_u8(object, OBJECT_ASKED);
+    return b;
+}
+
 int rt_coop_player_read(Cpu *c) {
     if (!atomic_load_explicit(&on, memory_order_acquire) || thread != plat_thread_id()) return 0;
     uint64_t object = c->x[0], station = coop_u64(object, OBJECT_STATION);
     if (c->x[30] != COOP_MAIN(0x3b00d8) || coop_u64(object, 0) != OBJECT_VTABLE ||
         coop_u8(object, OBJECT_OWN) || !station || station > STATIONS || station == own_station)
         return 0;
-    Player *p = &players[station];
-    uint64_t control = coop_u64(object, OBJECT_CONTROL);
-    if (p->state == AWAY || p->state >= LEAVING) return 1;
-    if (!p->object.object && coop_shared_lock(c, control)) {
-        p->object = (CoopPair){object, control};
-        p->asked = coop_u8(object, OBJECT_ASKED);
-    }
-    if (p->object.object != object || p->state < READY) return 1;
+    Body *p = body_of(c, object, (unsigned)station);
+    if (!p || p->state < READY || p->state >= LEAVING) return 1;
     // Somebody else stands in the entry, or nobody any more: a change of scene here. A character built for new looks now
-    // would leave that one behind; step() clears the entry and builds the player from the object as it then is.
+    // would leave that one behind; step() clears the entry and builds the body from the object as it then is.
     uint32_t handle = entry_handle(p->entry);
     if ((handle || p->state == SHOWN) && coop_u64(coop_actor(handle), ACTOR_HOLDER) != object) return 1;
     entry_tell(c, p);
@@ -365,17 +401,18 @@ int rt_coop_record_queue(Cpu *c) {
 }
 
 void coop_players_join(unsigned station) {
-    if (station >= 1 && station <= STATIONS && station != own_station && players[station].state == AWAY)
-        state_set(&players[station], WANTED);
+    if (station < 1 || station > STATIONS || station == own_station || player_of(station)->state != AWAY) return;
+    player_of(station)->station = station;
+    state_set(player_of(station), WANTED);
 }
 
-static void done(Cpu *c, Player *p, int attached) {
+static void done(Cpu *c, Body *p, int attached) {
     object_drop(c, &p->object, attached);
     memset(p, 0, sizeof *p);
     hold();
 }
 
-static int leave(Cpu *c, Player *p, uint64_t actor, int attached) {
+static int leave(Cpu *c, Body *p, uint64_t actor, int attached) {
     if (!p->entry) {
         if (p->state != AWAY) done(c, p, attached);
         return 1;
@@ -404,11 +441,7 @@ static int leave(Cpu *c, Player *p, uint64_t actor, int attached) {
     return 1;
 }
 
-int coop_players_leave(Cpu *c, unsigned station, uint64_t actor, int attached, int late) {
-    Player *p = &players[station];
-    if (party_gone()) {
-        for (unsigned s = 1; s <= STATIONS; s++) players[s].entry = 0;
-    }
+static int body_leave(Cpu *c, Body *p, uint64_t actor, int attached, int late) {
     if (leave(c, p, actor, attached)) return 1;
     if (!late) return 0;
     rt_log("coop: party entry %u could not be given back in time: its record is as it was", p->entry);
@@ -416,6 +449,17 @@ int coop_players_leave(Cpu *c, unsigned station, uint64_t actor, int attached, i
     else coop_call(c, COOP_MAIN(0x34c4f0), p->entry, 0, 0, 0, 0);
     done(c, p, attached);
     return 1;
+}
+
+// The station's player goes, and the companions that came from it.
+int coop_players_leave(Cpu *c, unsigned station, uint64_t actor, int attached, int late) {
+    if (party_gone()) {
+        BODY_EACH(b) b->entry = 0;
+    }
+    int all = 1;
+    BODY_EACH(b)
+        if (b->station == station && b->state != AWAY && !body_leave(c, b, actor, attached, late)) all = 0;
+    return all;
 }
 
 // ---- this game's player
@@ -533,8 +577,8 @@ void coop_players_update(Cpu *c, uint64_t actor) {
     if (!actor) return;
     own_update(c, actor);
     if (!own.handle) return;
-    for (unsigned s = 1; s <= STATIONS; s++)
-        if (players[s].state != AWAY) step(c, s);
+    BODY_EACH(b)
+        if (b->state != AWAY) step(c, b);
 }
 
 int coop_players_end(Cpu *c, uint64_t actor, int attached, int late) {
@@ -557,6 +601,6 @@ int coop_players_end(Cpu *c, uint64_t actor, int attached, int late) {
 unsigned coop_players_shown(void) {
     unsigned shown = 0;
     for (unsigned s = 1; s <= STATIONS; s++)
-        if (players[s].state == SHOWN) shown |= 1u << s;
+        if (player_of(s)->state == SHOWN) shown |= 1u << s;
     return shown;
 }

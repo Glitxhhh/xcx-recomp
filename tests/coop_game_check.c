@@ -1121,6 +1121,90 @@ static void interrupted(void) {
     CHECK(!held && log_has("has ended after"), "the title: %s", logged);
 }
 
+// ---- the owner's companions on another game
+static void joined_room(unsigned self, unsigned others) {      // this game joins the host's room as `self`
+    coop_game_room(1, self);
+    for (unsigned s = 1; s <= 1 + others; s++)
+        if (s != self) member(s, 1), status(s, BOTH);
+    steps(40);
+    put64(GAME(CTRL + 0x10f0), GAME(INTERFACE_AT));
+    steps(1);
+}
+static uint64_t companion_arrives(unsigned station, unsigned entry) {   // the object of a companion of that game
+    uint64_t o = GAME(OBJECTS_AT) + OBJECT_BYTES * (uint64_t)(8 + 4 * station + entry) + 0x20;
+    memset((void *)(uintptr_t)(o - 0x20), 0, OBJECT_BYTES);
+    put64(o, GAME(0x1c55b88)), put64(o + 8, o), put64(o + 0x10, o - 0x20), put64(o + 0x28, station);
+    put8(o + 0x64, 1), put8(o + 0x1d8, (uint8_t)entry);
+    return o;
+}
+static int read_object(uint64_t o) {
+    Cpu reader = {0};
+    reader.x[0] = o, reader.x[30] = GAME(0x3b00d8);
+    return rt_coop_player_read(&reader);
+}
+
+static void companions(void) {
+    static uint8_t before[0x1c000], after[0x1c000], data[4][0x748];
+    int had = blocks;
+    // two players: this game's own two story members go, the host's two companions stand in their entries
+    party_reset(1u << 1 | 1u << 2);
+    save_of(before);
+    for (unsigned e = 1; e < 3; e++) memcpy(data[e], (void *)(uintptr_t)data_at(e), 0x748);
+    joined_room(2, 1);
+    CHECK(game.starts == 1 && party.own_made == 1, "joined: %s", logged);
+    uint64_t c1 = companion_arrives(1, 1), c2 = companion_arrives(1, 2);
+    CHECK(read_object(c1) && read_object(c2), "a companion's step was left in before it stands");
+    uint64_t p1 = arrives(1);
+    for (int i = 0; i < 14; i++) read_object(c1), read_object(c2), read_player(1), steps(3);
+    CHECK(holder(1) == c1 && holder(2) == c2 && holder(3) == p1 && party.built == 3, "P2, C, C, P1: %d built: %s",
+          party.built, logged);
+    CHECK(held == 0xe && coop_players_shown() == 2, "held %#x, shown %#x", held, coop_players_shown());
+    CHECK(log_has("the companion of station 1's entry 2 stands in party entry 2"), "%s", logged);
+    // a companion's object names a story member here: it is the companion's, not another player's
+    CHECK(get8(c1 + 0x1d8) == 1 && get8(p1 + 0x1d8) == 3, "the entries the objects were told");
+    // another joiner's object that names an entry is no one's: only the owner has companions
+    uint64_t stray = companion_arrives(3, 1);
+    CHECK(read_object(stray) && owners(stray) == 1, "another joiner's companion was taken");
+
+    // the Active Members screen closes: the save keeps this game's own members
+    for (unsigned e = 1; e < 4; e++) put64(list_at(e), 0xbad0 + e);
+    steps(1);
+    save_of(after);
+    CHECK(!memcmp(before, after, sizeof after), "a companion is in the save");
+
+    // the room ends: this game's members come back, the save's list is as it was
+    coop_game_room(0, 0);
+    steps(30);
+    CHECK(log_has("has ended after") && !held && !coop_players_shown(), "the end: %s", logged);
+    CHECK(party.returned == 2 && !memcmp(data[1], (void *)(uintptr_t)data_at(1), 0x748) &&
+          !memcmp(data[2], (void *)(uintptr_t)data_at(2), 0x748), "this game's members: %d back", party.returned);
+    CHECK(!owners(c1) && !owners(c2) && !owners(p1), "an object is still held");
+    save_of(after);
+    CHECK(!memcmp(before, after, sizeof after), "the save's party list after it");
+    CHECK(blocks == had, "%d blocks left", blocks - had);
+
+    // three players: the owner holds entry 2 for the second joiner and shows one companion; here that companion keeps
+    // entry 1 and the other joiner takes entry 2
+    party_reset(1u << 1 | 1u << 2);
+    joined_room(3, 2);
+    c1 = companion_arrives(1, 1);
+    read_object(c1);                    // the companion is seen first
+    p1 = arrives(1);
+    uint64_t p2 = arrives(2);
+    for (int i = 0; i < 14; i++) read_object(c1), read_player(1), read_player(2), steps(3);
+    CHECK(holder(1) == c1 && holder(2) == p2 && holder(3) == p1, "P3, C, P2, P1: %s", logged);
+    CHECK(coop_players_shown() == 6, "shown %#x", coop_players_shown());
+
+    // the owner leaves: its player and its companion go, this game's members come back
+    member(1, 0);
+    steps(30);
+    CHECK(held == 4 && in_entry(1) && !holder(1) && in_entry(3) == 0 && holder(2) == p2, "the owner left: held %#x",
+          held);
+    coop_game_room(0, 0);
+    steps(30);
+    CHECK(log_has("has ended after") && !held, "the end: %s", logged);
+}
+
 int main(void) {
 #ifdef _WIN32
     void *at = VirtualAlloc((void *)(uintptr_t)MOD_MAIN_BASE, GUEST_BYTES, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
@@ -1147,6 +1231,7 @@ int main(void) {
     other_looks();
     one_request();
     interrupted();
+    companions();
     printf("coop_game_check: %d checks, %d failed\n", checks, failures);
     return failures != 0;
 }

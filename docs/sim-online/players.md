@@ -53,6 +53,23 @@ lookup finds nobody while our session runs (calls at main+0x44663c and 0x446664)
 
 The entries in use are held through `party_slot_hold` ([coop.md](coop.md)).
 
+## The owner's companions
+
+Step 7 of jmars125/xcx-recomp#396: the AI companions belong to the owner, the creator's game, and the others show them.
+The owner sends a companion as the game sends a player, with a network object of the same type, which names the
+companion's party entry in the owner's game (1 to 3) where a player's names 0. On a game that is not the owner's, an
+object from the owner that names entry 1 to 3 is that companion's; one that names 0 is the owner's player. An object
+from another station that names an entry is no one's: only the owner has companions.
+
+A companion goes through the same steps as another player, in the entry it has in the owner's game, so that what names a
+companion by its entry means the same one on every game. When another player holds that entry here, it takes the
+highest free one. With two players this game shows `this game's player, companion, companion, the owner`; with three,
+where the owner holds an entry for the second joiner and shows one companion, `this game's player, companion, the other
+joiner, the owner`. This game's own story members leave for the session and come back after it, as for a player, and
+stay in its save.
+
+When the owner's station leaves, its player and its companions go together.
+
 ## What stays the player's own
 
 - **The save.** A story member that is away stays in the save's party list. When the Active Members screen closes, the
@@ -69,7 +86,7 @@ member's record is put back without its character. The game shows the member whe
 
 ## Not in this piece
 
-Fights, Skells, the other members' story companions, and fast travel or a game over as shared events come with later
+The owner's side of the companions (making their objects and sending a member change), fights, Skells, and fast travel or a game over as shared events come with later
 pieces. A player who rides a Skell is not shown riding. A player's weapon files that the receiving game has never
 loaded are not loaded ahead: the game does that when it loads a mission.
 
@@ -79,6 +96,9 @@ loaded are not loaded ahead: the game does that when it loads a mission.
 empty entry, who stands in which entry, the save's party list when the game overwrites it and when it saves right after,
 one player leaving while the others stay, the records and the heading of a member that returns, a character the game
 asked for by itself, other gear on either side, a change of scene, the records that stay here, an end outside the world
-and one at the title, and that nothing stays allocated.
+and one at the title, and that nothing stays allocated. On a joiner: the owner's two companions in their own entries
+beside the owner's player, a companion seen before its player, another joiner's object that names an entry, the save's
+party list, this game's members back after the end; with three players, the companion beside the other joiner, and the
+owner leaving with its companion.
 
 It does not show that the game builds and moves the characters. That needs two copies of the game.
