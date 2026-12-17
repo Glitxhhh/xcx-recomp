@@ -3,6 +3,7 @@
 #include <stdint.h>
 #define MOD_UI_MAX 16
 #define MOD_FIELD_MAX 8
+#define MOD_SECTION_MAX 4
 #define MOD_ENUM_MAX 8
 #define MOD_ACTION_MAX 32
 #define MOD_BUTTON_MAX 8
@@ -14,10 +15,17 @@ typedef struct {
     char id[65],label[97];
     int type,minimum,maximum,value,default_value,option_count;
     ModOption options[MOD_ENUM_MAX];
+    // Page version 2 (runtime/mod_page.h); all 0 on a version 1 page.
+    int section;                 // its section's index + 1 (0: the page has none)
+    int next_start;              // "applies": "next-start": what the mod reads stays start_value until a restart
+    int start_value;             // the value when the page was read at start
+    int shown_field,shown_value; // "shown_when": the row shows while fields[shown_field-1].value==shown_value (0: always)
 } ModField;
 typedef struct {
     char id[65],name[97],version[32],diagnostic[257],page_id[65],title[97],save_note[129];
     int status,field_count,persistence_dirty;
+    int page_version,section_count;   // 1 or 2 (0: no page); sections of a version 2 page
+    char section_id[MOD_SECTION_MAX][65],section_title[MOD_SECTION_MAX][97];
     ModButton buttons[MOD_BUTTON_MAX];int button_count,provider_available,provider_pending;
     char ui_status[257],provider_note[257];
     ModField fields[MOD_FIELD_MAX];
@@ -40,6 +48,9 @@ void mod_ui_shutdown(void);
 void mod_ui_start_failed(const char *reason);
 void mod_settings_load(ModView *view);
 int mod_settings_save(ModView *view);
+// The settings folder (mod-settings beside the exe) when mod_ui_reset has not set one: data mods' pages
+// (runtime/mod_data_pages.c) need it in a start without the Lua runtime too.
+void mod_settings_directory(const char *dir);
 
 // native is set only by mod_ui_native_intent_submit: the intent came from a registered native game screen, not from the
 // Mods overlay, so it does not depend on the overlay session.

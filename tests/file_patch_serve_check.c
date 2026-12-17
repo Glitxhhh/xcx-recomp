@@ -9,6 +9,9 @@
 // A failure that may pass (the archive not mounted yet) is not kept, one that lasts is (also a file the archive lacks,
 // as a loose file of the RomFS: key "loose"), a success replaces a racing
 // thread's failure, a build a rebuild overtook is not kept, and file_patch_forget makes each key be looked at again.
+// Names (keys names, noname, kind, short): the numbers the mod in that folder was given are in the result (2 bytes or 4),
+// a number that changed since the last start makes it again, and a name without a number, or with one too large for 2
+// bytes, is a failure that is kept until the mods change.
 // Prints "ok <checks>" or a FAIL line per check that fails.
 #include <stdarg.h>
 #define plat_file_write_atomic counted_write   // file_patch.c's writes, counted
@@ -52,6 +55,18 @@ uint8_t *rom_archive_find(const char *key, size_t *n, int *lasting) {
     return p;
 }
 
+static uint32_t number_one = 0xC001, number_two = 0xC123;
+BdatId *mod_ids_of(const char *mod, int *n) {   // runtime/mod_ids.c's: the mod in folder "m" has two flags and a row
+    *n = 0;
+    BdatId *ids = strcmp(mod, "m") ? NULL : calloc(3, sizeof *ids);
+    if (!ids) return NULL;
+    ids[0] = (BdatId){.kind = BDAT_ID_ROW, .name = "one", .number = 7};
+    ids[1] = (BdatId){.kind = BDAT_ID_FLAG, .name = "one", .number = number_one};
+    ids[2] = (BdatId){.kind = BDAT_ID_FLAG, .name = "two", .number = number_two};
+    *n = 3;
+    return ids;
+}
+
 static int checks, failures;
 static void verify(int yes, const char *what) {
     checks++;
@@ -64,6 +79,15 @@ static void verify(int yes, const char *what) {
 static int ends_with(const char *s, const char *tail) {
     size_t a = strlen(s), b = strlen(tail);
     return a >= b && !strcmp(s + a - b, tail);
+}
+
+// The last 8 bytes of the file at path are tail.
+static int tail_is(const char *path, const char *tail) {
+    uint64_t n = 0;
+    uint8_t *p = plat_file_read(path, &n);
+    int ok = p && n >= 8 && !memcmp(p + n - 8, tail, 8);
+    free(p);
+    return ok;
 }
 
 static char patch_dir[1024];
@@ -221,6 +245,43 @@ int main(int argc, char **argv) {
     restart();
     verify(serve("d/e/k", out) && serve("empty", out) && writes == before + 2,
            "both written once, also across a restart");
+
+    // names: the numbers given are in the result, in the byte order the patch says
+    before = writes;
+    verify(serve("names", out) && writes == before + 1 && tail_is(out, "\x01\xc0\0\0\0\0\xc1\x23"),
+           "the numbers given for the names are in the result");
+    restart();
+    verify(serve("names", out) && writes == before + 1, "the next start serves it without writing");
+    number_one = 0xC002;
+    restart();
+    verify(serve("names", out) && writes == before + 2 && tail_is(out, "\x02\xc0\0\0\0\0\xc1\x23"),
+           "a number changed since the last start: made again with the new one");
+    number_two = 0xC124;
+    file_patch_forget();
+    verify(serve("names", out) && writes == before + 3 && tail_is(out, "\x02\xc0\0\0\0\0\xc1\x24"),
+           "a number changed with the mods while the game runs: the next open has the new one");
+    verify(!serve("noname", out) && kept_for("noname") == 0 && writes == before + 3,
+           "a name the mod doesn't declare: not served, nothing written");
+    verify(!serve("kind", out) && kept_for("kind") == 0, "a name of another kind: not served");
+    // a 2-byte number at the end of the result: exactly 2 bytes written (file_patch.c's fill, on a buffer with more behind)
+    verify(serve("short", out) && plat_file_size(out) == 10 && tail_is(out, "middle\x02\xc0"),
+           "2-byte numbers are in the result");
+    uint64_t short_n = 0;
+    snprintf(host, sizeof host, "%s/short.xpatch", patch_dir);
+    uint8_t *short_patch = plat_file_read(host, &short_n), room[16];
+    char why[200] = "";
+    memset(room, 0xEE, sizeof room);
+    verify(short_patch && fill(short_patch, (size_t)short_n, "m", room, why, sizeof why) && room[9] == 0xC0 &&
+           room[10] == 0xEE && room[11] == 0xEE, "a 2-byte number writes 2 bytes");
+    number_one = 0x10000;
+    verify(short_patch && !fill(short_patch, (size_t)short_n, "m", room, why, sizeof why) && strstr(why, "2 bytes"),
+           "a number too large for 2 bytes: not served");
+    number_one = 0xC002;
+    free(short_patch);
+    snprintf(host, sizeof host, "%s/names.xpatch", patch_dir);
+    file_patch_forget();   // else the answer kept for folder "m" is given
+    verify(!file_patch_serve("names", host, "other", 0, out, sizeof out),
+           "a mod in another folder doesn't get this one's numbers");
 
     if (!failures) printf("ok %d\n", checks);
     return failures != 0;

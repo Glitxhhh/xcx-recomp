@@ -122,8 +122,20 @@ CoopPair coop_topic_new(Cpu *c) {
 
 static int mine(void) { return atomic_load(&t.on) && t.thread == plat_thread_id(); }
 
+// Whether a call that names our topic (`named`) is answered: only on the thread the topic was made on. One on another
+// thread is turned away and logged once: the game is not expected to make it.
+static int here(int named) {
+    if (!named) return 0;
+    if (mine()) return 1;
+    static atomic_int told;
+    if (!atomic_exchange(&told, 1)) rt_log("coop: session messages: the game named our topic on another thread; turned away");
+    return 0;
+}
+
 // Whether the game's topic object at `address` is of this service: it begins with a reference to the topic's part.
-static int ours(uint64_t address) { return mine() && t.topic.object && coop_u64(address, 0) == t.topic.object; }
+static int ours(uint64_t address) {
+    return here(atomic_load(&t.on) && t.topic.object && coop_u64(address, 0) == t.topic.object);
+}
 
 int rt_coop_topic_allocator(Cpu *c) {
     if (!ours(c->x[0])) return 0;
@@ -236,7 +248,7 @@ int coop_topic_receive(Cpu *c, const CoopTopicValue *value) {
 
 // publish(context, topic, properties), an operation returned at x8.
 int rt_coop_topic_publish(Cpu *c) {
-    if (!mine() || c->x[0] != t.context.object) return 0;
+    if (!here(atomic_load(&t.on) && c->x[0] == t.context.object)) return 0;
     uint64_t out = c->x[8], properties = c->x[2];
     coop_topic_done(c, 0);      // a publication still under way is overtaken by this one
     CoopTopicValue value = {
