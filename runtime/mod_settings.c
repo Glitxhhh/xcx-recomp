@@ -4,6 +4,7 @@
 #include "mod_settings.h"
 #include "platform/platform.h"
 #include <stdatomic.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -34,7 +35,12 @@ void mod_ui_publish(const ModView *view) {
     if (slot>=0 && !stopped) snapshot.mods[slot]=*view;
     release();
 }
-void mod_ui_snapshot(ModSnapshot *out) { take();*out=snapshot;out->pending=queued;out->intent_pending=intent_count;release(); }
+// Copies the header and the views in use only: the Mods tab takes a snapshot every frame.
+void mod_ui_snapshot(ModSnapshot *out) {
+    take();memcpy(out,&snapshot,offsetof(ModSnapshot,mods));
+    memcpy(out->mods,snapshot.mods,(size_t)snapshot.count*sizeof *snapshot.mods);
+    out->pending=queued;out->intent_pending=intent_count;release();
+}
 void mod_ui_interaction(int enabled) {
     take(); if (active!=enabled) {active=enabled;++snapshot.session;if (!active) queued=intent_count=0;} release();
 }
@@ -65,6 +71,8 @@ void mod_ui_start_failed(const char *reason) {
     }
     release();
 }
+void mod_settings_directory(const char *dir) {take();if(!directory[0]&&dir)snprintf(directory,sizeof directory,"%s",dir);release();}
+
 static int setting_path(const char *id,char *out,size_t size) {
     if (!directory[0]) return 0;
     return snprintf(out,size,"%s/%s.ini",directory,id)<(int)size;

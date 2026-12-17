@@ -252,6 +252,8 @@ typedef enum {
     UI_MODS_NOT_APPLIED, UI_MODS_WRONG_VERSION, UI_MODS_VERSIONS_BAD, UI_MODS_NOTICE_ONE, UI_MODS_NOTICE_MANY, UI_MODS_BY,
     UI_MODS_SOURCE, UI_MODS_KIND_ROMFS, UI_MODS_KIND_LUA,
     UI_MODS_EMPTY, UI_MODS_LUA, UI_MODS_NO_LUA, UI_MODS_STATE_PARTS, UI_MODS_HIDDEN,
+    // A mod's settings page (docs/mod-settings.md)
+    UI_MODS_SETTINGS, UI_MODS_SETTINGS_OFF, UI_MODS_SETTINGS_NEXT_START, UI_MODS_SETTINGS_REFUSED,
     // Credits (credits.h): the line under a setting's description (ui/option_rows.cpp) and the Credits tab
     UI_MENU_TAB_CREDITS,
     UI_CREDIT_ADDED,          // "Added by %s": the row's credit (the names)

@@ -26,6 +26,7 @@
 #include "collect_sheets.h"
 #include "gfx.h"
 #include "minimap_tiles.h"
+#include "tutorials.h"
 #include "mod_state.h"
 #include "nvn_api.h"
 #include "test_hooks.h"
@@ -558,11 +559,12 @@ void rt_boot(void) {
         test_perf_init();          // the perf stepper, plan lines "perf" and "perfstep"
     }
     voice_lang_init();
+    tutorials_init();   // tutorials of our features in the game's tip window (runtime/tutorials.c)
     minimap_tiles_init();   // the minimap's and map screen's grids and tiles for mods' tiles (runtime/minimap_tiles.c)
     romfs_mods_claim_also(collect_sheets_claims);   // the Collectopedia's picture sheets (runtime/collect_sheets.c)
     cheats_start();
     achievements_start();
-    mod_capabilities_builtin();   // the build's own (runtime/mod_state.c): row-keys
+    mod_capabilities_builtin();   // the build's own (runtime/mod_state.c): row-keys, flag-answers, settings-pages
     // the capabilities registered so far (mod_capability_set), for XCX Setup's Mods window (mods/capabilities.txt)
     mod_capabilities_publish();
     dev_state_start();
