@@ -103,8 +103,12 @@ TESTS = [
      'the encrypted link between two co-op members: secrets, altered and repeated datagrams, bad networks'),
     (['tests/coop_session_test.py', '-v'], BOTH, [],
      'the co-op session and roster on a fake transport, then on the real ones: join late, drop, a second generation'),
+    (['tests/coop_invite_test.py', '-v'], BOTH, [],
+     'the invite to a co-op room: there and back, as typed by a player, every single mistake refused'),
+    (['tests/cfg_shown_test.py', '-v'], BOTH, [],
+     "Copy system info's settings: the co-op room's secret, addresses and start setting are only '(set)'"),
     (['tests/coop_addon_test.py', '-v'], BOTH, [],
-     'the built-in co-op add-on: a room from the Create and Join cards and from the settings, on loopback'),
+     'the built-in co-op add-on: a room from the Create and Join cards and from the settings, by port and by invite'),
     (['tests/coop_game_test.py', '-v'], BOTH, [],
      "the co-op provider under the game's play session: start, stations, packets, messages and end, with a stand-in game"),
     (['tests/sim_online_hooks_test.py'], BOTH, [], "simulated online's patch sites and text rows clear of the "
