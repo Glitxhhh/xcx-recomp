@@ -36,6 +36,7 @@
 #include "fs.h"
 #include "host.h"
 #include "mod_ids.h"
+#include "mod_variants.h"
 #include "platform/platform.h"
 #include "romfs_mods.h"
 #include <ctype.h>
@@ -178,10 +179,12 @@ typedef struct {
     Game game;
     char id[64];                    // the mod's, "" when its mod.json can't be read
     char host[1400], key[1024];
-    size_t hlen, klen, root;        // root: where the mod's romfs folder ends in host
+    size_t hlen, klen, root;        // root: where the folder walked (romfs/ or a variant's) ends in host
+    const char *set;                // that folder: "romfs" or the variant's
     int bad;                        // files with a number
     char first[1024], why[300];     // the first of them by name, so the line doesn't depend on the folder's order
     char shown[1024];               // its path as the mod has it (a key is in lower case)
+    char shown_set[MOD_VARIANT_PATH];   // the folder it is in
 } Walk;
 
 static void look(Walk *w) {
@@ -233,6 +236,7 @@ static void look(Walk *w) {
     if (!w->bad++ || strcmp(key, w->first) < 0) {
         snprintf(w->first, sizeof w->first, "%s", key);
         snprintf(w->shown, sizeof w->shown, "%s", w->host + w->root + 1);
+        snprintf(w->shown_set, sizeof w->shown_set, "%s", w->set);
         snprintf(w->why, sizeof w->why, "%s", why);
     }
 }
@@ -277,11 +281,16 @@ int mod_strict_refused(const char *folder, char *why, size_t cap, int *later) {
     if (!dir || !folder) return 0;
     ModManifest m;
     char id[64] = "";
+    // romfs/ and every variant the mod.json declares, picked at this start or not (docs/mod-settings.md, "Variants")
+    char sets[MOD_MANIFEST_VARIANTS + 1][MOD_VARIANT_PATH] = {"romfs"};
+    int nsets = 1;
     int read = mod_manifest_look(folder, &m);
     if (!read && !mod_json(dir, folder)) return 0;   // one that is there and can't be read: its files are looked at
     if (read == 1) {
         int bad = m.numbered[0] != 0;
         snprintf(id, sizeof id, "%s", m.id);
+        for (int i = 0; i < m.nvariants && nsets <= MOD_MANIFEST_VARIANTS; i++)
+            snprintf(sets[nsets++], sizeof sets[0], "%s", m.variants[i].romfs);
         if (bad && why) snprintf(why, cap, "mod.json: %s", m.numbered);
         mod_manifest_free(&m);
         if (bad) return 1;
@@ -289,13 +298,18 @@ int mod_strict_refused(const char *folder, char *why, size_t cap, int *later) {
     Walk *w = calloc(1, sizeof *w);
     if (!w) return 0;
     snprintf(w->id, sizeof w->id, "%s", id);
-    w->hlen = (size_t)snprintf(w->host, sizeof w->host, "%s/%s/romfs", dir, folder);
-    w->root = w->hlen;
-    if (w->hlen < sizeof w->host && plat_fs_kind(w->host) == PLAT_FS_DIR) plat_fs_list(w->host, entry, w);
+    for (int i = 0; i < nsets; i++) {
+        w->hlen = w->root = (size_t)snprintf(w->host, sizeof w->host, "%s/%s/%s", dir, folder, sets[i]);
+        w->set = sets[i];
+        w->klen = 0;
+        w->key[0] = 0;
+        int real = i ? mod_state_variant_dir(dir, folder, sets[i]) : plat_fs_kind(w->host) == PLAT_FS_DIR;
+        if (w->hlen < sizeof w->host && real) plat_fs_list(w->host, entry, w);
+    }
     int bad = w->bad;
-    if (bad && why) {
+    if (bad && why) {   // romfs/<path> or <variant>/<path>
         size_t long_by = strlen(w->shown) > 120 ? strlen(w->shown) - 120 : 0;   // the end of it says which file
-        int n = snprintf(why, cap, "romfs/%s%s: %s", long_by ? "..." : "", w->shown + long_by, w->why);
+        int n = snprintf(why, cap, "%s/%s%s: %s", w->shown_set, long_by ? "..." : "", w->shown + long_by, w->why);
         if (bad > 1 && n > 0 && (size_t)n < cap)
             snprintf(why + n, cap - (size_t)n, " (and %d more file%s)", bad - 1, bad == 2 ? "" : "s");
     }

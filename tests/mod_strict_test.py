@@ -194,6 +194,13 @@ class ModStrict(unittest.TestCase):
         self.assertTrue(why.startswith('romfs/...'), why)
         self.assertIn('write "table": "SEG_TerminalZone@region:<name>"', why)
 
+    def test_a_variants_files_are_looked_at_too(self):
+        """every variant the mod.json declares, picked or not (docs/mod-settings.md, "Variants")"""
+        bad = {'../variants/v/bdat/common/FLD_FieldNameList.json': patch({'ID': 'new_one', 'name': 31})}
+        manifest = {'id': 'm', 'variants': [{'when': 'timer=wiiu', 'romfs': 'variants/v'}]}
+        self.refused(bad, 'variants/v/bdat/common/FLD_FieldNameList.json: ', 'added row 31 by number', manifest=manifest)
+        self.loads(bad, {'id': 'm'})   # a folder no variant names is not the mod's
+
     def test_names_in_mod_json(self):
         self.loads({}, {'id': 'm', 'version': '1', 'requires': [], 'features': ['x'],
                         'regions': [{'name': 'isle', 'after': 'primordia'}, {'name': 'harbor', 'game': 20}],

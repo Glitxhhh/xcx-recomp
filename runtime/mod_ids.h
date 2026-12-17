@@ -79,6 +79,13 @@ typedef struct {
     double v[MOD_OPTION_VALUES];
     char setting[132], page[65];
 } ModFeatureOption;
+#define MOD_MANIFEST_VARIANTS 8   // variants a mod.json may name
+#define MOD_VARIANT_PATH 100      // a variant's folder: a path in the mod's folder, at most 99 bytes
+// A variant (docs/mod-settings.md, "Variants"): another folder of the mod's files, laid out as romfs/ is, used on top of
+// romfs/ while a setting of its page holds ("when": "<field>=<option>", or "<field>=true|false" for a bool).
+typedef struct {
+    char when[132], romfs[MOD_VARIANT_PATH];
+} ModVariant;
 #define MOD_MANIFEST_REGIONS 16   // regions a mod.json may name
 #define MOD_MANIFEST_VERSIONS 8   // game versions a mod.json may name
 
@@ -106,6 +113,11 @@ typedef struct {
     // but not a list of such strings: the mod is then left out, as for a requires that is not a list of names
     char game_versions[MOD_MANIFEST_VERSIONS][12];
     int ngame_versions;
+    // "variants": the folders used on top of romfs/ while their setting holds (runtime/mod_state.c, mod_state_variants).
+    // A "variants" this build can't read leaves the mod out (runtime/mod_whole.c): variants_bad says why, "" when fine
+    ModVariant variants[MOD_MANIFEST_VARIANTS];
+    int nvariants;
+    char variants_bad[160];
     int quiet;   // mod_manifest_look: no log lines
 } ModManifest;
 

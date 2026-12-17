@@ -1185,6 +1185,45 @@ static const BdatId *label_id(const JNode *v, const BdatId *ids, int nids, char 
     return NULL;
 }
 
+#define SETTING_AT "@setting:"
+// "@setting:..." for its value at this start; not when a flag the mod.json declares has that text as its "answer":
+// the cell is then that flag's number (resolve; docs/mod-settings.md, "Conditions that follow a setting").
+static int is_setting(const BdatInput *in, const JNode *v) {
+    if (!v || v->type != J_STR || v->len <= sizeof SETTING_AT - 1 || memcmp(v->s, SETTING_AT, sizeof SETTING_AT - 1))
+        return 0;
+    for (int i = 0; in && i < in->nids; i++) {
+        const BdatId *e = &in->ids[i];
+        if (e->kind == BDAT_ID_FLAG && e->answer && strlen(e->answer) == v->len && !memcmp(e->answer, v->s, v->len))
+            return 0;
+    }
+    return 1;
+}
+// The setting "@setting:<name>" (v) names among in's, when it can stand in a cell of type ty: a number column (a
+// string, a hash or a label's can't hold one), and every value the setting can hold fits it, so another choice on the
+// mod's page never makes the cell refuse. NULL with the reason in why.
+static const BdatSetting *setting_of(const BdatInput *in, const JNode *v, uint8_t ty, char *why, size_t cap) {
+    const char *name = v->s + sizeof SETTING_AT - 1;
+    size_t n = v->len - (sizeof SETTING_AT - 1);
+    int shown = n > 120 ? 120 : (int)n;
+    if (IS_STR(ty) || ty == 9) {
+        snprintf(why, cap, "\"@setting:%.*s\" stands in a column of text or hashes; a setting gives a number", shown, name);
+        return NULL;
+    }
+    for (int i = 0; in && i < in->nsettings; i++) {
+        const BdatSetting *e = &in->settings[i];
+        if (strlen(e->name) != n || memcmp(e->name, name, n)) continue;
+        if (ty != 8 && (!fits(ty, e->lo) || !fits(ty, e->hi))) {
+            snprintf(why, cap, "\"@setting:%.*s\" can hold %d to %d, which its column can't", shown, name, e->lo, e->hi);
+            return NULL;
+        }
+        return e;
+    }
+    // either a field's value or a declared flag's number (resolve) was meant: the reason gives both fixes
+    snprintf(why, cap, "it names @setting:%.*s, but no flag its mod.json declares has that answer (\"answer\": "
+             "\"@setting:%.*s\"), and no next-start field of its page has that name", shown, name, shown, name);
+    return NULL;
+}
+
 // A JSON value v as a cell of type ty at d, in a row put on the table of that name hash (0: a whole table of the mod's,
 // which takes no "@label:"); strings go to st (their offset in st at d). 1 when it fits, 0 when it is
 // not a value of the type, 2 with the reason in why ('@kind:name' that can't be resolved), -1 out of memory.
@@ -1205,6 +1244,17 @@ static int json_cell(const JNode *v, uint8_t ty, uint32_t table, const BdatInput
             if (st->n + n + 1 > 0xffffffffu) return 0;
             wr32(d, (uint32_t)st->n);
             if (!put(st, e->label, n + 1)) return -1;
+        }
+    } else if (is_setting(in, v)) {
+        // a setting of the mod's page: its value at this start (docs/mod-settings.md); before the text branch, so a text
+        // column refuses it too
+        const BdatSetting *e = setting_of(in, v, ty, why, cap);
+        if (!e) return 2;
+        if (ty == 8) {
+            float f = (float)e->value;
+            memcpy(d, &f, 4);
+        } else {
+            set_ival(d, ty, e->value);
         }
     } else if (IS_STR(ty)) {
         good = v->type == J_STR && !memchr(v->s, 0, v->len);

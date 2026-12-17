@@ -141,9 +141,9 @@ answer, the same as `"@flag:al-meets"` (`docs/mod-ids.md`, "Names in place of nu
   { "$name": "flag/al-offer", "<AA0F6D4E>": 1, "<9A0D5941>": "@setting:al=meets", "<F3FAE174>": 1 } ] }
 ```
 
-- The flag must be declared: a cell `"@setting:..."` that no flag of the mod's `mod.json` answers leaves its table out,
-  and the merge's line says which flag to declare. The answer is at most 63 bytes, so the field id (with `=<option>`)
-  is at most 54.
+- The flag must be declared: a cell `"@setting:..."` that no flag of the mod's `mod.json` answers is the field's value
+  when a next-start field has that name ("Table values from a setting" below), and otherwise leaves its table out,
+  with a line that names both fixes. The answer is at most 63 bytes, so the field id (with `=<option>`) is at most 54.
 - The condition row names the flag by its type and number: its type column (`<AA0F6D4E>` above) must be the flag's
   `type`, its flag column (`<9A0D5941>`) holds the `@setting:` text, and `<F3FAE174>` is the lowest value that holds.
   The flag reads the field's value whole, not cut to the bits of its `type`; a value below 0 reads as a large number.
@@ -162,6 +162,77 @@ setting and one on the flag the mission sets when taken, so turning the setting 
 ones alone. A list the game builds once and keeps (a mission board while it is open) shows a change the next time the
 game builds it. A check made while the player changes the setting may read some rows before the change and some after
 (a slider passes through each value as it moves); the next check reads them all anew.
+
+## Settings the game reads at the start
+
+The game reads its data tables and most of its files once, when it starts. A setting that changes them (a timer's
+length in a table, a scene that differs between two file sets) is a `next-start` field, and it reaches the files in
+one of two ways: a table value taken from the setting, or a variant, a second set of the mod's files. Both read the
+value the page had when the game started; a field that applies `live` can't feed either. While the field's value
+differs from the one the game started with, its row says "Changed: takes effect at the next start of the game" in
+the Mods tab's restart color, in place of the greyed "Applies at the next start of the game".
+
+### Table values from a setting
+
+In a JSON table of only some rows (`bdat/<file>/<table>.json`, `docs/bdat-merge.md`), a number cell can
+name a field of the mod's own page, as an option does:
+
+```json
+{"patch": true, "rows": [{"$id": 12, "Time": "@setting:timer", "Hard": "@setting:mode=wiiu"}]}
+```
+
+- `"@setting:<field>"`: a bool's 0 or 1, an integer's value, an enum's option index (0 for the first).
+- `"@setting:<field>=<option>"`: 1 while an enum field holds that option, else 0 (for a bool, `=true` or `=false`).
+- A cell whose text is the `answer` of a flag the mod declares is that flag's number ("Conditions that follow a
+  setting" above), not the value: declare such a flag only where the table wants the flag.
+- The field applies at the next start. Integer and float columns take it; a column of text or hashes refuses it.
+- Every value the field can hold must fit the column: an integer field from 0 to 300 can't stand in a one-byte
+  column, even while it holds 3, so another choice on the page never turns a working cell into one that is left out.
+- A cell the merge can't use (no such field, a live one, a value that doesn't fit) is left out as any change that
+  doesn't fit, with the reason in the merge's report; an all-or-nothing mod is then refused.
+- The value is part of what the merge is made from: a start with another value makes the table again. A merge
+  made ahead in the Mods tab uses the values this run started with, so after a `next-start` field changes, the next
+  start merges that mod's tables again.
+
+### Variants
+
+A variant is another folder of the mod's files, laid out as `romfs/` is, used on top of `romfs/` while a setting
+holds:
+
+```json
+"variants": [
+  {"when": "timer=wiiu", "romfs": "variants/timer-wiiu"},
+  {"when": "scene=true", "romfs": "variants/scene"}
+]
+```
+
+- `when`: `"<field>=<option>"` for an enum, `"<field>=true"` or `"=false"` for a bool, naming a `next-start` field of
+  the mod's page. An integer field can't pick a variant.
+- `romfs`: a folder in the mod's `variants/` folder, `variants/<name>` (up to 3 parts below `variants/`, 99 bytes in
+  all): lower case letters, digits, `.`, `_` and `-`, each part starting with a letter or digit and not ending in `.`,
+  and no Windows device name (`con`, `aux`, `nul`, `prn`, `com1`, `lpt1` ...). Each part must be a real folder, not a
+  link. XCX Setup and the Mods tab's library install `variants/` beside `romfs/`; with a Setup from before variants,
+  copy the folder into the mod's folder by hand.
+- While the setting holds at the start, the variant's files are served in place of `romfs/`'s files of the same path,
+  and its other files are added. A JSON table of the variant stands in for `romfs/`'s table of the same name; `romfs/`'s
+  other tables of that file are merged with it as usual. Two variants that hold at once: the earlier one's file wins.
+- Up to 8 variants; keys other than `when` and `romfs` are refused, except `x-` ones (the author's notes).
+- A mod whose every file is a variant's may leave out `romfs/`.
+- A variant's files follow the same rules as `romfs/`'s: what a mod adds goes by name alone (`docs/mod-ids.md`),
+  whether the variant is picked now or not.
+- The log says which variants a start uses ("romfs mods: <mod>: variant <folder> used").
+
+A mod with variants or `@setting:` cells should require the capability `setting-variants` (`"requires":
+["setting-variants"]`): a build from before them would ignore `variants` and serve `romfs/` alone, and leave such
+cells out.
+
+A variant that can't be used leaves the whole mod out, all or nothing or not, with the reason in red under its row,
+in `mods/mod-status.txt` and in the start notice: `variants` that is not a list of such objects, a `when` naming a
+field the page doesn't have (or a live or integer one, or an option it doesn't have), a page that is refused, or a
+folder the mod doesn't have. A mod that uses the wrong files for a setting would be worse than one that waits for a
+fix. An all-or-nothing mod is checked with each of its variants over `romfs/`, picked or not, and with the ones this
+start picks together (`docs/mod-all-or-nothing.md`): a choice on the page can make it refuse only when two variants it
+picks at once clash, and the reason names them.
 
 ### A Lua mod with a mod.json page
 
@@ -186,5 +257,11 @@ Lua mod that runs (16 at most) may have one. Per page: 8 fields, 4 sections, 8 o
 |---|---|
 | `runtime/mod_page.c` | the validator for both sources (`mod_page_read`), the reader of `mod.json`'s page (`mod_page_from_json`), and the page texts by mod (`mod_ui_text`) |
 | `runtime/mod_data_pages.c` | game-file mods' pages: read on first use, read again when the Mods tab shows the mod and its `mod.json` changed; `mod_data_page_value` gives `@setting:` options and Lua's `host.settings.get` their values |
+| `runtime/mod_state.c` | `variants` in `mod.json` (`read_variants`), whether a variant holds at this start (`mod_state_variants`, declared in `runtime/mod_variants.h`), the `@setting:` values for data tables (`mod_state_setting_values`) |
+| `runtime/romfs_mods.c` | the variants that hold walked before `romfs/` in the map of the mods' files (`rebuild`) |
+| `runtime/bdat_merge.c` | `@setting:` in a number cell (`setting_of`); `runtime/bdat_merge_serve.c` puts the values in the merge's keys |
+| `runtime/mod_whole.c` | a variant that can't be used (`MOD_WHOLE_VARIANTS`), and an all-or-nothing mod's files checked with each variant and with the ones a start picks together |
+| `runtime/romfs_mods.c` | the variants a start picks, walked before `romfs/` (`rebuild`) |
+| `runtime/mod_strict.c` | names only, for `romfs/` and every variant (`mod_strict_refused`) |
 | `runtime/mod_runtime.c` | Lua's `host.settings.register`: version 1 as before, version 2 through `mod_page_read` |
 | `runtime/ui/mods_page.cpp` | `settings_rows`, the one drawing of a page for both |

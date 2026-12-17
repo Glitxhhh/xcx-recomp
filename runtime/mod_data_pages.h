@@ -25,7 +25,8 @@ int mod_data_page_value(const char *folder, const char *field, int *type, int *v
 // refused (runtime/mod_runtime.c).
 int mod_data_page_declared(const char *folder);
 // Makes these pages the Lua runtime's view of mod.json pages (mod_page_hooks) and the source of mod.json's
-// "@setting:" options (mod_state_setting_source); main.c calls it before the mods start.
+// "@setting:" options (mod_state_setting_source), and of variants and "@setting:" table values (mod_state_page_source);
+// main.c calls it before the mods start.
 void mod_data_pages_install(void);
 // The mods folder (tests; the game uses romfs_mods_dir()).
 void mod_data_pages_root(const char *mods_dir);

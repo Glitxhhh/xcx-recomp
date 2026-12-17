@@ -250,11 +250,14 @@ int mod_data_page_value(const char *folder, const char *field, int *type, int *v
 
 #ifndef XCX_MOD_PAGES_TESTING
 #include "mod_state.h"
+#include "mod_variants.h"
 #endif
-// The Lua runtime's view of mod.json pages (mod_page_hooks) and mod.json's "@setting:" options (mod_state_option).
+// The Lua runtime's view of mod.json pages (mod_page_hooks), mod.json's "@setting:" options (mod_state_option), and what
+// the game reads at the start from a page: its variants and "@setting:" table values.
 void mod_data_pages_install(void) {
     mod_page_hooks(mod_data_page_declared, mod_data_page_value);
 #ifndef XCX_MOD_PAGES_TESTING
     mod_state_setting_source(mod_data_page_value);
+    mod_state_page_source(mod_data_page);   // variants and "@setting:" table values (mod_state.c)
 #endif
 }

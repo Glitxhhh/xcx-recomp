@@ -48,6 +48,7 @@
 //
 // XCX_MOD_STATE=0 turns it all off (mod ids then reach the game's storage, as without this file).
 #include "mod_state.h"
+#include "mod_variants.h"
 #include "mod_ids.h"
 #include "mod_settings.h"
 #include "cfg.h"
@@ -608,6 +609,88 @@ static void read_options(J *j, ModManifest *m, const char *folder) {
     }
 }
 
+// A variant's folder: "variants/" and 1 to 3 more parts, lower case letters, digits, '.', '_', '-', each starting with
+// a letter or digit and not ending in '.' (Windows drops it), none a Windows device name (con, aux, com1 ...: Windows
+// opens the device instead). Installers keep variants/ beside romfs/ (MOD_ROOT, runtime/mod_zip.h).
+static int variant_path_ok(const char *s, int n) {
+    if (n <= 9 || n >= MOD_VARIANT_PATH || memcmp(s, "variants/", 9)) return 0;
+    int parts = 0;
+    for (int i = 0; i < n;) {
+        int e = i;
+        while (e < n && s[e] != '/') e++;
+        if (e == i || s[e - 1] == '.' || !((s[i] >= 'a' && s[i] <= 'z') || (s[i] >= '0' && s[i] <= '9'))) return 0;
+        for (int k = i; k < e; k++)
+            if (!((s[k] >= 'a' && s[k] <= 'z') || (s[k] >= '0' && s[k] <= '9') || strchr("._-", s[k]))) return 0;
+        int stem = 0;
+        while (i + stem < e && s[i + stem] != '.') stem++;
+        if ((stem == 3 && (!memcmp(s + i, "con", 3) || !memcmp(s + i, "prn", 3) || !memcmp(s + i, "aux", 3) ||
+                           !memcmp(s + i, "nul", 3))) ||
+            (stem == 4 && (!memcmp(s + i, "com", 3) || !memcmp(s + i, "lpt", 3)) && s[i + 3] >= '1' && s[i + 3] <= '9'))
+            return 0;
+        if (++parts > 4) return 0;
+        i = e + 1;
+        if (e < n && i == n) return 0;   // a trailing '/'
+    }
+    return 1;
+}
+
+// "variants": [{"when": "<field>=<option>", "romfs": "<folder>"}, ...] (docs/mod-settings.md, "Variants"). Anything this
+// build can't read is kept in m->variants_bad and the value skipped as a whole: the mod is then left out
+// (runtime/mod_whole.c), never used without the files it meant for a setting.
+static void read_variants(J *j, ModManifest *m) {
+    const char *at = (jws(j), j->p), *s, *k;
+    int n, kn;
+    char bad[160] = "";
+    m->nvariants = 0;
+    if (!jlit(j, '[')) snprintf(bad, sizeof bad, "it is not a list");
+    else if (!jlit(j, ']')) {
+        do {
+            ModVariant v = {"", ""};
+            int first = 1;
+            if (m->nvariants >= MOD_MANIFEST_VARIANTS) {
+                snprintf(bad, sizeof bad, "more than %d variants", MOD_MANIFEST_VARIANTS);
+                break;
+            }
+            if (!jlit(j, '{')) {
+                snprintf(bad, sizeof bad, "variant %d is not an object", m->nvariants + 1);
+                break;
+            }
+            while (!bad[0] && !j->bad && jmember(j, &first, &k, &kn)) {
+                if ((jeq(k, kn, "when") || jeq(k, kn, "romfs")) && jstr(j, &s, &n)) {
+                    if (jeq(k, kn, "romfs") && variant_path_ok(s, n)) jcopy(v.romfs, sizeof v.romfs, s, n);
+                    else if (jeq(k, kn, "romfs")) snprintf(bad, sizeof bad, "variant %d's romfs \"%.*s\" is not a folder "
+                                                          "variants/<name> (lower case, at most 4 parts)",
+                                                          m->nvariants + 1, n > 60 ? 60 : n, s);
+                    else {
+                        int eq = 0;
+                        while (eq < n && s[eq] != '=') eq++;
+                        if (eq < n && page_id_ok(s, eq) && page_id_ok(s + eq + 1, n - eq - 1)) jcopy(v.when, sizeof v.when, s, n);
+                        else snprintf(bad, sizeof bad, "variant %d's when \"%.*s\" is not \"<field>=<option>\"",
+                                      m->nvariants + 1, n > 60 ? 60 : n, s);
+                    }
+                } else if (kn > 2 && !memcmp(k, "x-", 2)) {
+                    jskip(j);   // the author's own
+                } else {
+                    snprintf(bad, sizeof bad, "variant %d has \"%.*s\", which is not when or romfs", m->nvariants + 1,
+                             kn > 40 ? 40 : kn, k);
+                }
+            }
+            if (!bad[0] && !j->bad && (!v.when[0] || !v.romfs[0]))
+                snprintf(bad, sizeof bad, "variant %d needs both when and romfs", m->nvariants + 1);
+            if (!bad[0] && !j->bad) m->variants[m->nvariants++] = v;
+        } while (!bad[0] && !j->bad && jlit(j, ','));
+        if (!bad[0] && !j->bad && !jlit(j, ']')) j->bad = 1;
+    }
+    if (!bad[0] && j->bad) snprintf(bad, sizeof bad, "it is not a list of {\"when\", \"romfs\"} objects");
+    if (bad[0]) {
+        snprintf(m->variants_bad, sizeof m->variants_bad, "%s", bad);
+        m->nvariants = 0;
+        j->bad = 0;
+        j->p = at;
+        jskip(j);   // the value as a whole, so the file's other keys are still read
+    }
+}
+
 static int manifest_read(const char *folder, ModManifest *m, int quiet) {
     char path[1300];
     memset(m, 0, sizeof *m);
@@ -644,6 +727,8 @@ static int manifest_read(const char *folder, ModManifest *m, int quiet) {
             if (!j.bad && !jlit(&j, ']')) j.bad = 1;
         } else if (jeq(k, kn, "options")) {
             read_options(&j, m, folder);
+        } else if (jeq(k, kn, "variants")) {
+            read_variants(&j, m);
         } else if (jeq(k, kn, "all_or_nothing")) {
             jws(&j);
             if (j.end - j.p >= 4 && !memcmp(j.p, "true", 4)) m->all_or_nothing = 1, j.p += 4;
@@ -2356,6 +2441,7 @@ void mod_capabilities_builtin(void) {
     // flags answered by "@setting:", and "@setting:" in table cells (docs/mod-settings.md, "Conditions that follow a
     // setting")
     mod_capability_set("setting-flags", 1);
+    mod_capability_set("setting-variants", 1);   // variants and "@setting:" table values (docs/mod-settings.md)
     mod_capability_set("patch-names", 1);   // file patches that ask for a name's number (docs/file-patches.md)
 }
 
@@ -2541,6 +2627,147 @@ static int setting_option(const ModFeatureOption *o, double *v, int cap) {
     }
     if (cap > 0) v[0] = got;
     return 1;
+}
+
+// ---- variants and "@setting:" table values (docs/mod-settings.md): what the game reads at the start, so they follow the
+// value a next-start field had when this run started (ModField.start_value)
+
+static ModPageSource page_source;   // runtime/mod_data_pages.c's mod_data_page, once installed
+void mod_state_page_source(ModPageSource page) { page_source = page; }
+
+// The mod's page into *v (malloc'd; NULL with the reason in why when it has none, or it is refused).
+static ModView *page_of(const char *folder, char *why, size_t cap) {
+    ModView *v = malloc(sizeof *v);
+    if (!v) rt_fatal("mod state: out of memory");   // not "no page": that would leave a mod with variants out
+    int r = page_source ? page_source(folder, v) : 0;
+    if (r == 1) return v;
+    if (why && cap) {
+        if (r < 0) snprintf(why, cap, "its settings page is refused (%s)", v->diagnostic);
+        else snprintf(why, cap, "its mod.json has no settings page");
+    }
+    free(v);
+    return NULL;
+}
+
+// Whether the variant "when" ("<field>=<option>", "<field>=true|false") holds on page v (NULL: the mod has no page that
+// can be used, page_why says why) at this start: 1, 0, or -1 when it can't be used (the reason in why).
+static int variant_holds(const ModView *v, const char *page_why, const char *when, char *why, size_t cap) {
+    char field[65] = "", opt[65] = "";
+    const char *eq = strchr(when, '=');
+    if (!eq || eq - when > 64 || strlen(eq + 1) > 64) {
+        snprintf(why, cap, "when \"%s\" is not \"<field>=<option>\"", when);
+        return -1;
+    }
+    if (!v) {
+        snprintf(why, cap, "when \"%s\": %s", when, page_why);
+        return -1;
+    }
+    snprintf(field, sizeof field, "%.*s", (int)(eq - when), when);
+    snprintf(opt, sizeof opt, "%s", eq + 1);
+    const ModField *f = NULL;
+    for (int i = 0; i < v->field_count && !f; i++)
+        if (!strcmp(v->fields[i].id, field)) f = &v->fields[i];
+    int r = -1;
+    if (!f) snprintf(why, cap, "when \"%s\": its settings page has no field %s", when, field);
+    else if (!f->next_start)
+        snprintf(why, cap, "when \"%s\": field %s applies live; a variant is read at the start, so its field says "
+                 "\"applies\": \"next-start\"", when, field);
+    else if (f->type == MOD_BOOL && (!strcmp(opt, "true") || !strcmp(opt, "false")))
+        r = (f->start_value != 0) == !strcmp(opt, "true");
+    else if (f->type == MOD_BOOL)
+        snprintf(why, cap, "when \"%s\": bool field %s takes =true or =false", when, field);
+    else if (f->type == MOD_ENUM) {
+        for (int i = 0; i < f->option_count && r < 0; i++)
+            if (!strcmp(f->options[i].id, opt)) r = f->start_value == i;
+        if (r < 0) snprintf(why, cap, "when \"%s\": field %s has no option %s", when, field, opt);
+    } else
+        snprintf(why, cap, "when \"%s\": integer field %s can't pick a variant (a bool or an enum can)", when, field);
+    return r;
+}
+
+int mod_state_variants(const char *folder, char (*romfs)[MOD_VARIANT_PATH], int cap, char *why, size_t wcap) {
+    ModManifest m;
+    if (why && wcap) why[0] = 0;
+    if (mod_manifest_look(folder, &m) != 1) return 0;
+    int n = 0;
+    char line[300], page_why[300] = "";
+    if (m.variants_bad[0]) {
+        if (why && wcap) snprintf(why, wcap, "its mod.json's variants: %s", m.variants_bad);
+        n = -1;
+    }
+    // once for them all. A mod.json caught while it is written reads as a refused page: the mod is left out for this
+    // look, and the next look (runtime/romfs_mods.c, at each change of the file) reads it again.
+    ModView *v = n >= 0 && m.nvariants ? page_of(folder, page_why, sizeof page_why) : NULL;
+    for (int i = 0; n >= 0 && i < m.nvariants; i++) {
+        int r = variant_holds(v, page_why, m.variants[i].when, line, sizeof line);
+        if (r < 0) {
+            if (why && wcap) snprintf(why, wcap, "variant %s: %s", m.variants[i].romfs, line);
+            n = -1;
+        } else if (r && n < cap) {
+            snprintf(romfs[n++], MOD_VARIANT_PATH, "%s", m.variants[i].romfs);
+        }
+    }
+    free(v);
+    mod_manifest_free(&m);
+    return n;
+}
+
+int mod_state_variant_dir(const char *dir, const char *folder, const char *romfs) {
+    char path[1400];
+    int len = snprintf(path, sizeof path, "%s/%s/%s", dir, folder, romfs);
+    if (len <= 0 || (size_t)len >= sizeof path) return 0;
+    for (int i = len - (int)strlen(romfs); i <= len; i++) {
+        if (i < len && path[i] != '/') continue;
+        char c = path[i];
+        path[i] = 0;
+        int kind = plat_fs_kind(path);
+        path[i] = c;
+        if (kind != PLAT_FS_DIR) return 0;
+    }
+    return 1;
+}
+
+BdatSetting *mod_state_setting_values(const char *folder, int *n) {
+    *n = 0;
+    ModView *v = page_of(folder, NULL, 0);
+    if (!v) return NULL;
+    int count = 0;
+    for (int i = 0; i < v->field_count; i++) {
+        const ModField *f = &v->fields[i];
+        if (f->next_start) count += 1 + (f->type == MOD_BOOL ? 2 : f->type == MOD_ENUM ? f->option_count : 0);
+    }
+    enum { NAME = 132 };   // "<field>=<option>", 64 bytes each
+    BdatSetting *out = count ? malloc((size_t)count * (sizeof *out + NAME)) : NULL;
+    if (count && !out) rt_fatal("mod state: out of memory");   // not "no field": that would leave cells out
+    char *names = out ? (char *)(out + count) : NULL;
+    for (int i = 0; out && i < v->field_count; i++) {
+        const ModField *f = &v->fields[i];
+        if (!f->next_start) continue;   // a live field changes while the game runs; tables are read once
+        int x = f->start_value;
+#define PUT(val, lo, hi, ...)                                                                                          \
+    do {                                                                                                               \
+        char *nm = names + (size_t)*n * NAME;                                                                          \
+        snprintf(nm, NAME, __VA_ARGS__);                                                                               \
+        out[(*n)++] = (BdatSetting){nm, (val), (lo), (hi)};                                                            \
+    } while (0)
+        if (f->type == MOD_BOOL) {
+            PUT(x != 0, 0, 1, "%s", f->id);
+            PUT(x != 0, 0, 1, "%s=true", f->id);
+            PUT(x == 0, 0, 1, "%s=false", f->id);
+        } else if (f->type == MOD_ENUM) {
+            PUT(x, 0, f->option_count - 1, "%s", f->id);
+            for (int o = 0; o < f->option_count; o++) PUT(x == o, 0, 1, "%s=%s", f->id, f->options[o].id);
+        } else {
+            PUT(x, f->minimum, f->maximum, "%s", f->id);
+        }
+#undef PUT
+    }
+    free(v);
+    if (!*n) {
+        free(out);
+        return NULL;
+    }
+    return out;
 }
 
 int mod_state_option(const char *feature, const char *key, double *v, int cap) {

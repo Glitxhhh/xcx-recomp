@@ -4,7 +4,9 @@
 //   bdat_merge_check merge BASE OUT MOD...            merge (mods highest priority first), print the notes and counts
 //                                                     --loose=NAME: NAME has no mod.json; --id=NAME:ID: the id in it
 //                                                     when it isn't NAME; --english=NAME:TABLE: its TABLE.json is an
-//                                                     English one standing in for another language's
+//                                                     English one standing in for another language's;
+//                                                     --setting=NAME:SETTING:VALUE:LO:HI: "@setting:SETTING" in NAME's
+//                                                     JSON tables holds VALUE and can hold LO to HI
 //   bdat_merge_check gimk GAME OUT MOD...             a zone's placement files: each mod's JSON records put on its
 //                                                     copy (or the game's), then combined (runtime/gimk_merge.c)
 //   bdat_merge_check paint BASE OUT [@NAME=N...] MOD...   the world raster: mods' whole copies (name=file.atr) and
@@ -200,7 +202,7 @@ int main(int argc, char **argv) {
             }
             // ends' --declares and a mod with no mod.json: read below, once the mods are known
             if (!strncmp(p, "--declares=", 11) || !strncmp(p, "--loose=", 8) || !strncmp(p, "--id=", 5) ||
-                !strncmp(p, "--english=", 10))
+                !strncmp(p, "--english=", 10) || !strncmp(p, "--setting=", 10))
                 continue;
             if (!eq) return 1;
             char *name = malloc((size_t)(eq - p) + 1);
@@ -242,6 +244,22 @@ int main(int argc, char **argv) {
                     if (strlen(mods[k].name) == (size_t)(colon - argv[a] - 10) &&
                         !memcmp(mods[k].name, argv[a] + 10, strlen(mods[k].name)) && !strcmp(json[k][x].stem, colon + 1))
                         json[k][x].english = 1;
+        }
+        static BdatSetting sets[64][16];
+        static char set_names[64][16][132];
+        for (int a = 4; a < argc; a++) {   // --setting=MOD:NAME:VALUE:LO:HI, a setting of its page
+            char mod[65], name[132];
+            int value, lo, hi;
+            if (strncmp(argv[a], "--setting=", 10) ||
+                sscanf(argv[a] + 10, "%64[^:]:%131[^:]:%d:%d:%d", mod, name, &value, &lo, &hi) != 5)
+                continue;
+            for (int k = 0; k < n; k++)
+                if (!strcmp(mods[k].name, mod) && mods[k].nsettings < 16) {
+                    int i = mods[k].nsettings++;
+                    snprintf(set_names[k][i], sizeof set_names[k][i], "%s", name);
+                    sets[k][i] = (BdatSetting){set_names[k][i], value, lo, hi};
+                    mods[k].settings = sets[k];
+                }
         }
         for (int a = 4; a < argc; a++) {   // --id=MOD:ID: its mod.json's id, where it isn't its name ("": none)
             const char *colon = strncmp(argv[a], "--id=", 5) ? NULL : strchr(argv[a] + 5, ':');
