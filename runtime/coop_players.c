@@ -18,11 +18,12 @@ enum {
     CONTROLLER_COMMANDS = 0x83f8, ENVIRONMENT_COMMANDS = 0xc98,
     INTERFACE_EVENTS = 0x21,
     OBJECT_CONTROL = 0x10, OBJECT_STATION = 0x28, OBJECT_OWN = 0x30, OBJECT_STATE = 0x64, OBJECT_ENTRY = 0x1d8,
-    OBJECT_POSTED = 0x1a50, OBJECT_ASKED = 0x1a5d,
+    OBJECT_POSTED = 0x1a50, OBJECT_ASKED = 0x1a5d, OBJECT_NO_DATA = 0x56a,
     ACTOR_SINE = 0x30, ACTOR_COSINE = 0x38, ACTOR_PLACE = 0x50, ACTOR_YAW = 0x64, ACTOR_TYPE = 0xb4, ACTOR_FLAGS = 0xd0,
     ACTOR_CLEANUP = 0xd6, ACTOR_HANDLE = 0x130, ACTOR_EQUIPMENT = 0x180, ACTOR_HOLDER = 0x1c8, ACTOR_NETWORK = 0x1d8,
     ACTOR_ENTRY = 0x28e,
     TYPE_CHARACTER = 2,
+    MODE_PLAYER = 1, MODE_FOLLOWER = 2, MODE_OTHER = 0x20,    // RECORD_MODE
     FLAG_ACTIVE = 1u << 5, FLAG_REMOTE = 1u << 6, FLAG_GOING = 1u << 16,
 };
 
@@ -40,7 +41,7 @@ enum {
 
 // The bodies of other games that stand in this game's party: each other player, at the index of its station, and on a
 // game that is not the owner's, each of the owner's companions, after them at the index of the entry it has there.
-enum { STATIONS = COOP_MAX_PEERS, BODIES = STATIONS + ENTRIES, BUILD_MS = 5000, LOOKS_SIZE = 0x348 };
+enum { STATIONS = COOP_MAX_PEERS, BODIES = STATIONS + ENTRIES, BUILD_MS = 5000, LOOKS_SIZE = 0x348, WHO_SIZE = 0x40 };
 
 enum {
     AWAY,           // no entry
@@ -84,12 +85,19 @@ static Body bodies[BODIES];             // [station] for a player, [STATIONS + e
 #define BODY_EACH(b) for (Body *b = bodies + 1; b < bodies + BODIES; b++)
 static Body *player_of(unsigned station) { return &bodies[station]; }
 static Body *companion_of(unsigned entry) { return &bodies[STATIONS + entry]; }
-static struct {
+// An object of this game's, tied to the character it stands for.
+typedef struct {
     CoopPair object;
     uint32_t handle;                    // the character the object is tied to; 0: none
     int made;                           // its network part was made here
-    int dressed;                        // the game builds the character again with other gear
-} own;
+} Tie;
+static Tie own;
+static int dressed;                     // the game builds this game's player again with other gear
+// On the owner's game: the objects of its companions, by party entry, and who each one was given as.
+static struct {
+    Tie tie;
+    uint8_t who[WHO_SIZE];              // the start of the member's data when the object was given them
+} companions[ENTRIES];
 static uint32_t world;                  // counts the characters this game's player has had
 
 int coop_players_register(void) {
@@ -100,6 +108,8 @@ int coop_players_register(void) {
 static void clear(void) {
     memset(bodies, 0, sizeof bodies);
     memset(&own, 0, sizeof own);
+    memset(companions, 0, sizeof companions);
+    dressed = 0;
     world = 0;
 }
 void coop_players_begin(uint64_t of, unsigned station, unsigned owner) {
@@ -379,8 +389,8 @@ int rt_coop_player_read(Cpu *c) {
         return 0;
     Body *p = body_of(c, object, (unsigned)station);
     if (!p || p->state < READY || p->state >= LEAVING) return 1;
-    // Somebody else stands in the entry, or nobody any more: a change of scene here. A character built for new looks now
-    // would leave that one behind; step() clears the entry and builds the body from the object as it then is.
+    // Somebody else stands in the entry, or nobody any more: a change of scene here. A character built for new looks
+    // now would leave that one behind; step() clears the entry and builds the body from the object as it then is.
     uint32_t handle = entry_handle(p->entry);
     if ((handle || p->state == SHOWN) && coop_u64(coop_actor(handle), ACTOR_HOLDER) != object) return 1;
     entry_tell(c, p);
@@ -469,7 +479,7 @@ int coop_players_leave(Cpu *c, unsigned station, uint64_t actor, int attached, i
 // build the player again for nothing.
 void rt_coop_player_dressed(Cpu *c) {
     if (atomic_load_explicit(&on, memory_order_acquire) && thread == plat_thread_id() && !(uint8_t)c->x[0])
-        own.dressed = 1;
+        dressed = 1;
 }
 static void looks_tell(Cpu *c) {
     memset(scratch->looks, 0, sizeof scratch->looks);
@@ -482,15 +492,18 @@ static void looks_tell(Cpu *c) {
     rt_log("coop: this game's player looks different: the others are told");
 }
 
-static int own_make(Cpu *c, uint64_t actor) {
+// The game's own function makes the object of the character in `entry`, with the descriptor an online mission gives for
+// a member of its party: party entry, place, heading.
+static int object_make(Cpu *c, CoopPair *to, unsigned entry, uint64_t actor) {
     uint64_t interface = coop_u64(controller, CONTROLLER_INTERFACE), out = coop_address(&scratch->out);
     float place[3], sine, cosine;
     if (coop_u64(interface, 0) != INTERFACE_VTABLE || !coop_read(actor + ACTOR_PLACE, place, sizeof place) ||
         !coop_read(actor + ACTOR_SINE, &sine, sizeof sine) || !coop_read(actor + ACTOR_COSINE, &cosine, sizeof cosine))
         return 0;
-    // the descriptor an online mission gives for its own player: place, heading, party entry 0
     float heading = atan2f(sine, cosine);
+    int32_t number = (int32_t)entry;
     memset(scratch->descriptor, 0, sizeof scratch->descriptor);
+    memcpy(scratch->descriptor + 8, &number, sizeof number);
     memcpy(scratch->descriptor + 0x10, place, sizeof place);
     memcpy(scratch->descriptor + 0x20, &heading, sizeof heading);
     scratch->descriptor[0x34] = 1;
@@ -499,9 +512,8 @@ static int own_make(Cpu *c, uint64_t actor) {
     // the game gives a weak reference: ours is an owner's
     CoopPair made = scratch->out;
     if (coop_u64(made.object, 0) != OBJECT_VTABLE || !coop_shared_lock(c, made.control)) return 0;
-    own.object = made;
+    *to = made;
     coop_shared_unwatch(c, &scratch->out);
-    rt_log("coop: this game's player has its object, as station %u", own_station);
     return 1;
 }
 
@@ -518,55 +530,134 @@ static int network_part(Cpu *c, uint64_t actor, uint32_t handle) {
     return coop_u64(actor, ACTOR_NETWORK) == part;
 }
 
-// Ties the object to the character: from then on the character's own update tells the object what it does.
-static int own_tie(Cpu *c, uint64_t actor, uint32_t handle) {
+// Ties the object to the character: from then on the character's own update tells the object what it does. The
+// player's character is the active one, unless it rides; a companion's never is.
+static int tie(Cpu *c, Tie *t, uint64_t actor, uint32_t handle, int player) {
     uint32_t flags = coop_u32(actor, ACTOR_FLAGS);
     int riding = !coop_u8(PARTY, ENTRY_ON_FOOT);
-    if ((flags & (FLAG_REMOTE | FLAG_GOING)) || (!(flags & FLAG_ACTIVE) && !riding) ||
+    if ((flags & (FLAG_REMOTE | FLAG_GOING)) || (player && !(flags & FLAG_ACTIVE) && !riding) ||
         (coop_u8(actor, ACTOR_CLEANUP) & 6) || coop_u64(actor, ACTOR_HOLDER) || coop_u64(actor, ACTOR_HOLDER + 8))
         return 0;
-    own.made = !coop_u64(actor, ACTOR_NETWORK);
-    if (own.made && !network_part(c, actor, handle)) return 0;
-    coop_shared_watch(own.object);      // the character's reference is a weak one
-    memcpy((void *)(uintptr_t)(actor + ACTOR_HOLDER), &own.object, sizeof own.object);
-    if (own.handle) {                   // another character: the others get the whole object once more
+    t->made = !coop_u64(actor, ACTOR_NETWORK);
+    if (t->made && !network_part(c, actor, handle)) return 0;
+    coop_shared_watch(t->object);       // the character's reference is a weak one
+    memcpy((void *)(uintptr_t)(actor + ACTOR_HOLDER), &t->object, sizeof t->object);
+    if (t->handle) {                    // another character: the others get the whole object once more
         uint32_t none = 0;
-        memcpy((void *)(uintptr_t)(own.object.object + OBJECT_POSTED), &none, sizeof none);
-        if (own.dressed) looks_tell(c);
+        memcpy((void *)(uintptr_t)(t->object.object + OBJECT_POSTED), &none, sizeof none);
     }
-    own.dressed = 0;
-    own.handle = handle;
-    world++;
+    t->handle = handle;
     return 1;
 }
-static void own_untie(Cpu *c, uint64_t actor) {
-    if (!own.handle || coop_u32(actor, ACTOR_HANDLE) != own.handle ||
-        coop_u64(actor, ACTOR_HOLDER) != own.object.object)
+static void untie(Cpu *c, Tie *t, uint64_t actor) {
+    if (!t->handle || coop_u32(actor, ACTOR_HANDLE) != t->handle || coop_u64(actor, ACTOR_HOLDER) != t->object.object)
         return;
-    if (own.made) coop_call(c, COOP_MAIN(0x1ed5c4), actor, 0, 0, 0, 0);     // the game's own removal of the part
-    if (coop_u64(actor, ACTOR_HOLDER) == own.object.object) {
-        CoopPair weak = own.object;
+    if (t->made) coop_call(c, COOP_MAIN(0x1ed5c4), actor, 0, 0, 0, 0);      // the game's own removal of the part
+    if (coop_u64(actor, ACTOR_HOLDER) == t->object.object) {
+        CoopPair weak = t->object;
         memset((void *)(uintptr_t)(actor + ACTOR_HOLDER), 0, sizeof weak);
         coop_shared_unwatch(c, &weak);
     }
-    own.handle = 0;
+    t->handle = 0;
+}
+
+// The object's own update, which in a mission the online controller runs. It compares the state with the last one it
+// posted an event for, and sends the whole object while they differ. It writes that word only together with the event,
+// which only a mission posts, so it is written here.
+static void object_update(Cpu *c, uint64_t object) {
+    coop_call(c, COOP_MAIN(0x43e140), object, 0, 0, 0, 0);
+    uint16_t state = 0;
+    if (coop_read(object + OBJECT_STATE, &state, sizeof state) && coop_u32(object, OBJECT_POSTED) != state) {
+        uint32_t posted = state;
+        memcpy((void *)(uintptr_t)(object + OBJECT_POSTED), &posted, sizeof posted);
+    }
+}
+
+// In an online mission the controller updates all objects itself.
+static int objects_ours(void) {
+    uint64_t interface = coop_u64(controller, CONTROLLER_INTERFACE);
+    return interface && !coop_u8(controller, CONTROLLER_OWN_PASS) && !coop_u8(interface, INTERFACE_EVENTS);
 }
 
 static void own_update(Cpu *c, uint64_t actor) {
+    if (!own.object.object) {
+        if (!object_make(c, &own.object, 0, actor)) return;
+        rt_log("coop: this game's player has its object, as station %u", own_station);
+    }
+    uint32_t handle = coop_u32(actor, ACTOR_HANDLE), had = own.handle;
+    if (had != handle) {
+        if (!tie(c, &own, actor, handle, 1)) return;
+        if (had && dressed) looks_tell(c);
+        dressed = 0;
+        world++;
+    }
+    object_update(c, own.object.object);
+}
+
+// ---- the owner's companions
+// A party entry shows a companion to the others when an AI member stands in it: not this game's player, not another
+// game's, and not an entry that another player holds.
+static uint64_t companion_actor(unsigned entry) {
+    uint8_t mode = record_mode(entry);
+    uint64_t actor = coop_actor(entry_handle(entry));
+    uint16_t at = 0;
+    if ((entries_held() & 1u << entry) || !(mode & MODE_FOLLOWER) || (mode & (MODE_PLAYER | MODE_OTHER)) ||
+        coop_u64(actor, 0) != CHARACTER_VTABLE || coop_u8(actor, ACTOR_TYPE) != TYPE_CHARACTER ||
+        !coop_read(actor + ACTOR_ENTRY, &at, sizeof at) || at != entry)
+        return 0;
+    return actor;
+}
+
+// Gives the object the member's data, through the game's setter, as the owner's own refresh (main+0x462c80) does for
+// the player. The setter raises the data's version, which makes the other games build the character again, unless the
+// object's byte "no data yet" is set; the object's making used that byte up for the player's data, which it copies, so
+// it is set again for the first data, and the companion is built once.
+static void companion_tell(Cpu *c, unsigned entry, int first) {
+    uint64_t data = records() + DATA + DATA_SIZE * entry;
+    if (first) *(volatile uint8_t *)(uintptr_t)(companions[entry].tie.object.object + OBJECT_NO_DATA) = 1;
+    scratch->out = companions[entry].tie.object;
     uint64_t interface = coop_u64(controller, CONTROLLER_INTERFACE);
-    // In an online mission the controller updates all objects itself.
-    if (!interface || coop_u8(controller, CONTROLLER_OWN_PASS) || coop_u8(interface, INTERFACE_EVENTS)) return;
-    if (!own.object.object && !own_make(c, actor)) return;
-    uint32_t handle = coop_u32(actor, ACTOR_HANDLE);
-    if (own.handle != handle && !own_tie(c, actor, handle)) return;
-    coop_call(c, COOP_MAIN(0x43e140), own.object.object, 0, 0, 0, 0);
-    // The update compares the state with the last one it posted an event for, and sends the whole object while they
-    // differ. It writes that word only together with the event, which only a mission posts, so it is written here.
-    uint16_t state = 0;
-    if (coop_read(own.object.object + OBJECT_STATE, &state, sizeof state) &&
-        coop_u32(own.object.object, OBJECT_POSTED) != state) {
-        uint32_t posted = state;
-        memcpy((void *)(uintptr_t)(own.object.object + OBJECT_POSTED), &posted, sizeof posted);
+    coop_call(c, COOP_MAIN(0x449710), interface, 3, coop_address(&scratch->out), data, 0);
+    scratch->out = (CoopPair){0, 0};
+    coop_read(data, companions[entry].who, WHO_SIZE);
+}
+
+static void companion_drop(Cpu *c, unsigned entry, int attached) {
+    Tie *t = &companions[entry].tie;
+    if (!t->object.object) return;
+    uint64_t actor = coop_actor(t->handle);
+    if (actor) untie(c, t, actor);
+    object_drop(c, &t->object, attached);
+    memset(&companions[entry], 0, sizeof companions[entry]);
+    rt_log("coop: party entry %u shows no companion to the others", entry);
+}
+
+static void companions_update(Cpu *c) {
+    for (unsigned e = 1; e < ENTRIES; e++) {
+        Tie *t = &companions[e].tie;
+        uint64_t actor = companion_actor(e);
+        if (!actor) {
+            // the member left the party, or another player holds the entry; a change of scene leaves it empty a while
+            if (t->object.object && (record_mode(e) & (MODE_OTHER | MODE_PLAYER) || !record_mode(e) ||
+                                     (entries_held() & 1u << e)))
+                companion_drop(c, e, 1);
+            continue;
+        }
+        if (!t->object.object) {
+            if (!object_make(c, &t->object, e, actor)) continue;
+            companion_tell(c, e, 1);
+            rt_log("coop: party entry %u shows its companion to the others", e);
+        } else {
+            uint8_t who[WHO_SIZE];
+            uint64_t data = records() + DATA + DATA_SIZE * e;
+            if (coop_read(data, who, WHO_SIZE) && memcmp(who, companions[e].who, WHO_SIZE)) {
+                companion_tell(c, e, 0);        // another member stands in the entry
+                rt_log("coop: party entry %u has another companion: the others are told", e);
+            }
+        }
+        uint32_t handle = coop_u32(actor, ACTOR_HANDLE);
+        if (t->handle != handle && !tie(c, t, actor, handle, 0)) continue;
+        object_update(c, t->object.object);
     }
 }
 
@@ -574,11 +665,20 @@ static void own_update(Cpu *c, uint64_t actor) {
 void coop_players_update(Cpu *c, uint64_t actor) {
     if (party_gone()) return;
     list_keep();
-    if (!actor) return;
+    if (!actor || !objects_ours()) return;
     own_update(c, actor);
     if (!own.handle) return;
-    BODY_EACH(b)
+    BODY_EACH(b) {
+        // The owner no longer shows this companion: the session has let go of its object, which only ours holds now.
+        if (b->from && b->object.object && (b->state >= LEAVING || coop_shared_owners(b->object) == 1)) {
+            if (b->state < LEAVING) tell(b, "is no longer shown by its owner");
+            body_leave(c, b, actor, 0, 0);
+            continue;
+        }
         if (b->state != AWAY) step(c, b);
+    }
+    // after the players have taken their entries, so that an entry a player takes is not shown as a companion first
+    if (own_station == owner_station) companions_update(c);
 }
 
 int coop_players_end(Cpu *c, uint64_t actor, int attached, int late) {
@@ -588,9 +688,10 @@ int coop_players_end(Cpu *c, uint64_t actor, int attached, int late) {
     for (unsigned s = 1; s <= STATIONS; s++)
         if (!coop_players_leave(c, s, actor, attached, late)) left = 1;
     if (left) return 0;
+    for (unsigned e = 1; e < ENTRIES; e++) companion_drop(c, e, attached);
     if (own.object.object) {
         if (own.handle && !actor && !late && coop_actor(own.handle)) return 0;
-        if (actor) own_untie(c, actor);
+        if (actor) untie(c, &own, actor);
         object_drop(c, &own.object, attached);
     }
     atomic_store(&on, 0);

@@ -70,6 +70,21 @@ stay in its save.
 
 When the owner's station leaves, its player and its companions go together.
 
+**On the owner's game.** A party entry shows its companion while an AI member stands in it (its record's mode says a
+follower, not this game's player or another game's) and no other player holds it. Once this game's player has its
+object, the game's own function makes the companion's object (main+0x446720) with the descriptor a mission gives for a
+member of its party, whose party entry is the companion's. The object is given the member's data with the game's setter
+(main+0x449710), as the owner's refresh (main+0x462c80) gives the player's. That setter raises the data's version, which
+makes the receivers build the character again, unless the object's byte "no data yet" (+0x56a) is set; making the object
+used that byte up for the player's data, which it copies, so it is set again for this first call and the companion is
+built once. The object is then tied to the companion's character as the player's is, and updated with it.
+
+When another member comes into the entry (Active Members), its data differ from the ones the object was given, and the
+setter is called again: the receivers build the new member once. A change of scene leaves the entry empty for a while
+and keeps the object; the new character is tied to it. When the member leaves the party, or a player takes the entry,
+the object goes (main+0x43e380, main+0xbae8b0). On the other games the session then lets go of it; the companion that
+held it leaves, and the game's own member comes back into the entry.
+
 ## What stays the player's own
 
 - **The save.** A story member that is away stays in the save's party list. When the Active Members screen closes, the
@@ -86,7 +101,7 @@ member's record is put back without its character. The game shows the member whe
 
 ## Not in this piece
 
-The owner's side of the companions (making their objects and sending a member change), fights, Skells, and fast travel or a game over as shared events come with later
+Fights, Skells, and fast travel or a game over as shared events come with later
 pieces. A player who rides a Skell is not shown riding. A player's weapon files that the receiving game has never
 loaded are not loaded ahead: the game does that when it loads a mission.
 
@@ -99,6 +114,9 @@ asked for by itself, other gear on either side, a change of scene, the records t
 and one at the title, and that nothing stays allocated. On a joiner: the owner's two companions in their own entries
 beside the owner's player, a companion seen before its player, another joiner's object that names an entry, the save's
 party list, this game's members back after the end; with three players, the companion beside the other joiner, and the
-owner leaving with its companion.
+owner leaving with its companion, and one companion that the owner stops showing. On the owner: no companion in an
+entry a player holds, a member that comes back when a player leaves shown as a companion, the first data without a new
+version, the objects updated each frame, another member in an entry, a change of scene, a member that leaves the party,
+and the end.
 
 It does not show that the game builds and moves the characters. That needs two copies of the game.
