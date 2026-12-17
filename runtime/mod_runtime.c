@@ -5,6 +5,7 @@
 #include "message_text.h"
 #include "mod_native_ui.h"
 #include "mod_text.h"
+#include "mod_page.h"
 #include "lua.h"
 #include "lauxlib.h"
 #include "lualib.h"
@@ -241,7 +242,8 @@ static int apply_action(ModRuntime *rt,const ModAction *a) {
             }
             field->value=a->value;m->action_field=f;
             mod_settings_save(&m->view);
-            if(m->refs[3]!=LUA_NOREF) {rt->aggregate-=100;call(m,invoke,0,0,9);}
+            // a next-start field (page version 2) is saved, and the mod reads it at its next start: no event now
+            if(m->refs[3]!=LUA_NOREF&&!field->next_start) {rt->aggregate-=100;call(m,invoke,0,0,9);}
             mod_ui_publish(&m->view);
             for(int j=0;j<rt->count;++j) {ModState *dependent=&rt->states[rt->order[j]];if(!dependent->failed&&dependent->initialized&&unavailable(rt,dependent)){dependent->phase=9;fail(dependent,"dependency unavailable");}}
             return 1;
@@ -324,10 +326,57 @@ static int schema_integer(lua_State *L,int table,const char *key) {
     if(!lua_isinteger(L,-1))luaL_error(L,"settings integer required");
     lua_Integer n=lua_tointeger(L,-1);if(n < -1000000 || n>1000000)luaL_error(L,"settings integer exceeds host limits");lua_pop(L,1);return(int)n;
 }
+// A Lua value as a page's document node (runtime/mod_page.h): lists (keys 1..n), tables of named keys, strings,
+// numbers and booleans. NULL when it fits, else why not. Uses no call that can raise a Lua error, so the caller frees
+// the document before it reports.
+static const char *page_node(lua_State *L,int idx,ModPageDoc *d,int parent,const char *key,size_t kn,int depth) {
+    idx=lua_absindex(L,idx);int t=lua_type(L,idx),at;
+    if(t==LUA_TSTRING){size_t n;const char *s=lua_tolstring(L,idx,&n);return mod_page_doc_add(d,parent,key,kn,MOD_NODE_STRING,s,n,0)<0?"the page is too big":NULL;}
+    if(t==LUA_TBOOLEAN)return mod_page_doc_add(d,parent,key,kn,MOD_NODE_BOOL,NULL,0,lua_toboolean(L,idx))<0?"the page is too big":NULL;
+    if(t==LUA_TNUMBER)return mod_page_doc_add(d,parent,key,kn,MOD_NODE_NUMBER,NULL,0,lua_tonumber(L,idx))<0?"the page is too big":NULL;
+    if(t!=LUA_TTABLE)return "a page holds tables, strings, numbers and booleans only";
+    if(depth>8)return "the page's tables nest too deep";
+    if(!lua_checkstack(L,4))return "the page's tables nest too deep";
+    size_t len=lua_rawlen(L,idx),entries=0;int named=0;
+    lua_pushnil(L);
+    while(lua_next(L,idx)){entries++;if(lua_type(L,-2)==LUA_TSTRING)named=1;lua_pop(L,1);}
+    if(named&&entries!=(size_t)0&&len)return "a table mixes a list with named keys";
+    if(!named&&entries!=len)return "a list has gaps or keys that are not 1..n";
+    if((at=mod_page_doc_add(d,parent,key,kn,!entries?MOD_NODE_EMPTY:named?MOD_NODE_OBJECT:MOD_NODE_LIST,NULL,0,0))<0)return "the page is too big";
+    if(!named){
+        for(size_t i=1;i<=len;++i){lua_rawgeti(L,idx,(lua_Integer)i);const char *why=page_node(L,-1,d,at,NULL,0,depth+1);lua_pop(L,1);if(why)return why;}
+        return NULL;
+    }
+    lua_pushnil(L);
+    while(lua_next(L,idx)){
+        if(lua_type(L,-2)!=LUA_TSTRING){lua_pop(L,2);return "a table mixes a list with named keys";}
+        size_t n;const char *k=lua_tolstring(L,-2,&n);const char *why=page_node(L,-1,d,at,k,n,depth+1);
+        lua_pop(L,1);if(why){lua_pop(L,1);return why;}
+    }
+    return NULL;
+}
+// host.settings.register{version=2,...}: the table is read into a document and checked by mod_page_read, the reader of
+// mod.json pages too.
+static int settings_register_v2(lua_State *L,ModState *m) {
+    ModPageDoc *d=mod_page_doc_new();if(!d)return luaL_error(L,"out of memory");
+    const char *why=page_node(L,1,d,-1,NULL,0,0);
+    ModView candidate=m->view;ModPageText *text=NULL;char err[300];
+    int ok=!why&&mod_page_read(d,0,1,&candidate,&text,err,sizeof err);
+    mod_page_doc_free(d);
+    if(why)return luaL_error(L,"settings page: %s",why);
+    if(!ok)return luaL_error(L,"settings page: %s",err);
+    if(candidate.button_count&&m->refs[4]==LUA_NOREF){mod_page_text_free(text);return luaL_error(L,"invalid actions or missing ui.action handler");}
+    mod_settings_load(&candidate);
+    for(int i=0;i<candidate.field_count;++i)candidate.fields[i].start_value=candidate.fields[i].value;
+    m->view=candidate;mod_ui_text_set(m->view.id,text);return 0;
+}
 static int settings_register(lua_State *L) {
     ModState *m=owner(L);
     if(m->phase!=5 || m->view.page_id[0])return luaL_error(L,"settings registration is init-only and once per mod");
     luaL_checktype(L,1,LUA_TTABLE);
+    if(mod_page_declared(m->package->id))return luaL_error(L,"this mod's settings come from its mod.json");
+    lua_pushliteral(L,"version");lua_rawget(L,1);int two=lua_isinteger(L,-1)&&lua_tointeger(L,-1)>=2;lua_pop(L,1);   // 3 on: "needs a newer build"
+    if(two)return settings_register_v2(L,m);
     if(schema_integer(L,1,"version")!=1)return luaL_error(L,"unsupported settings schema version");
     ModView candidate=m->view;
     schema_text(L,1,"id",candidate.page_id,sizeof candidate.page_id,1);
@@ -368,13 +417,22 @@ static int settings_register(lua_State *L) {
         } else return luaL_error(L,"unsupported settings type");
         f->default_value=f->value;lua_pop(L,1);
     }
-    mod_settings_load(&candidate);m->view=candidate;return 0;
+    mod_settings_load(&candidate);candidate.page_version=1;m->view=candidate;return 0;
 }
 static int settings_get(lua_State *L) {
     ModState *m=owner(L);luaL_checktype(L,1,LUA_TSTRING);size_t n;const char *id=lua_tolstring(L,1,&n);
     for(int i=0;i<m->view.field_count;++i) {
         ModField *f=&m->view.fields[i];if(strlen(f->id)!=n || memcmp(id,f->id,n))continue;
-        if(f->type==MOD_BOOL)lua_pushboolean(L,f->value);else if(f->type==MOD_ENUM)lua_pushstring(L,f->options[f->value].id);else lua_pushinteger(L,f->value);return 1;
+        int v=f->next_start?f->start_value:f->value;   // next start: the value the page had at this start
+        if(f->type==MOD_BOOL)lua_pushboolean(L,v);else if(f->type==MOD_ENUM)lua_pushstring(L,f->options[v].id);else lua_pushinteger(L,v);return 1;
+    }
+    // a mod whose mod.json declares the page (runtime/mod_data_pages.c): its values from there
+    char field[65],option[65];int type,v;
+    if(!m->view.field_count&&n<sizeof field){
+        memcpy(field,id,n);field[n]=0;
+        if(mod_page_value(m->package->id,field,&type,&v,option,sizeof option)){
+            if(type==MOD_BOOL)lua_pushboolean(L,v);else if(type==MOD_ENUM)lua_pushstring(L,option);else lua_pushinteger(L,v);return 1;
+        }
     }
     return luaL_error(L,"unknown settings field");
 }

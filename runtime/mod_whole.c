@@ -34,6 +34,7 @@
 #include "host.h"
 #include "mod_ids.h"
 #include "mod_state.h"
+#include "mod_variants.h"
 #include "platform/platform.h"
 #include "rom_archive.h"
 #include "romfs_mods.h"
@@ -54,7 +55,8 @@ static int ends(const char *s, const char *tail) {
 
 // ---- the mod's files
 
-typedef struct { char *key, *host; } Entry;   // key: its place in romfs/, lower case; host: its path
+// key: its place in romfs/, lower case; host: its path; own: walked in this folder (0: romfs/'s, under a variant)
+typedef struct { char *key, *host; int own; } Entry;
 typedef struct {
     char host[4096], key[1024];   // as the file map's walk (runtime/romfs_mods.c): a path it serves is looked at
     size_t hlen, klen;
@@ -98,7 +100,7 @@ static int entry(const char *name, int kind, uint64_t size, int64_t mtime_ns, vo
             w->v = v;
             w->cap = cap;
         }
-        Entry e = {strdup(w->key), strdup(w->host)};
+        Entry e = {strdup(w->key), strdup(w->host), 1};
         if (!e.key || !e.host) {
             free(e.key);
             free(e.host);
@@ -124,6 +126,8 @@ typedef struct {
     int short_of_numbers;     // a name the mod declares has no number yet: a merge's refusal can't be told from that
     char first[1024], why[400];   // the first file that doesn't fit by name, so the line doesn't depend on the order
     char unsure_why[400];
+    const char *pass;             // the variant(s) whose files are looked at (over romfs/), NULL for romfs/ alone
+    char first_pass[MOD_MANIFEST_VARIANTS * (MOD_VARIANT_PATH + 2)];   // first's
 } Verdict;
 
 static void cant_tell(Verdict *v, const char *file, const char *why) {
@@ -134,6 +138,7 @@ static void refuse(Verdict *v, const char *file, const char *why) {
     if (!v->bad++ || strcmp(file, v->first) < 0) {
         snprintf(v->first, sizeof v->first, "%s", file);
         snprintf(v->why, sizeof v->why, "%s", why);
+        snprintf(v->first_pass, sizeof v->first_pass, "%s", v->pass ? v->pass : "");
     }
 }
 
@@ -242,6 +247,8 @@ static int json_run(const Walk *w, int i, const char *prefix, Entry **out, int *
     return nj;
 }
 
+// Under a variant (v->pass), only what the variant changes is looked at: a file patch of its own, a data table or a
+// placement file one of whose files is its own. The rest was looked at with romfs/ alone, with the same answer.
 static int look_files(const char *folder, Walk *w, Verdict *v) {
     const char *mount = romfs_mount_name();
     if (!mount || !*mount) {
@@ -250,7 +257,7 @@ static int look_files(const char *folder, Walk *w, Verdict *v) {
     }
     for (int i = 0; i < w->n; i++) {
         const Entry *e = &w->v[i];
-        if (ends(e->key, FILE_PATCH_EXT)) check_patch(v, e);
+        if (ends(e->key, FILE_PATCH_EXT) && (!v->pass || e->own)) check_patch(v, e);
     }
     // data tables: each file's whole copy with the tables in its folder, or the tables alone. The entries are sorted,
     // so "bdat/x.bdat" comes before "bdat/x/..."; a folder without a copy beside it is found by its tables.
@@ -292,8 +299,10 @@ static int look_files(const char *folder, Walk *w, Verdict *v) {
             free(run);
             return 0;
         }
-        for (int x = 0; x < nj; x++) json[x] = run[x].host;
-        check_table(v, mount, folder, key, table || raster ? e->host : NULL, json, nj, table || raster ? e->key : prefix);
+        int own = (table || raster) && e->own;
+        for (int x = 0; x < nj; x++) json[x] = run[x].host, own |= run[x].own;
+        if (!v->pass || own)
+            check_table(v, mount, folder, key, table || raster ? e->host : NULL, json, nj, table || raster ? e->key : prefix);
         free(json);
         free(run);
     }
@@ -312,11 +321,78 @@ static int look_files(const char *folder, Walk *w, Verdict *v) {
         Entry *run;
         int end, nj = json_run(w, i, prefix, &run, &end);
         if (nj < 0) return 0;
-        check_records(v, mount, folder, key, run, nj);
+        int own = 0;
+        for (int x = 0; x < nj; x++) own |= run[x].own;
+        if (!v->pass || own) check_records(v, mount, folder, key, run, nj);
         free(run);
         i = end;
     }
     return 1;
+}
+
+// A variant's files over romfs/'s (base, sorted): base's entries x has no file of added to x (copies), x sorted. 0 out of
+// memory.
+static int overlay(Walk *x, const Walk *base) {
+    if (!x) return 0;
+    if (x->n) qsort(x->v, (size_t)x->n, sizeof *x->v, by_key);
+    int own = x->n;
+    for (int i = 0; i < base->n; i++) {
+        if (own && bsearch(&base->v[i], x->v, (size_t)own, sizeof *x->v, by_key)) continue;
+        if (x->n == x->cap) {
+            int cap = x->cap ? x->cap * 2 : 64;
+            Entry *v = realloc(x->v, sizeof *v * (size_t)cap);
+            if (!v) return 0;
+            x->v = v;
+            x->cap = cap;
+        }
+        Entry e = {strdup(base->v[i].key), strdup(base->v[i].host), 0};
+        if (!e.key || !e.host) {
+            free(e.key);
+            free(e.host);
+            return 0;
+        }
+        x->v[x->n++] = e;
+    }
+    if (x->n) qsort(x->v, (size_t)x->n, sizeof *x->v, by_key);
+    return 1;
+}
+
+// The variants that hold at this start, together (an earlier one's file wins, as runtime/romfs_mods.c serves them): x
+// gets the own files of each walk in from that x has no file of. 0 out of memory.
+static int together(Walk *x, Walk *const *from, int n) {
+    for (int k = 0; k < n; k++) {
+        int had = x->n;
+        if (had) qsort(x->v, (size_t)had, sizeof *x->v, by_key);
+        for (int i = 0; i < from[k]->n; i++) {
+            const Entry *f = &from[k]->v[i];
+            if (!f->own || (had && bsearch(f, x->v, (size_t)had, sizeof *x->v, by_key))) continue;
+            if (x->n == x->cap) {
+                int cap = x->cap ? x->cap * 2 : 64;
+                Entry *v = realloc(x->v, sizeof *v * (size_t)cap);
+                if (!v) return 0;
+                x->v = v;
+                x->cap = cap;
+            }
+            Entry e = {strdup(f->key), strdup(f->host), 1};
+            if (!e.key || !e.host) {
+                free(e.key);
+                free(e.host);
+                return 0;
+            }
+            x->v[x->n++] = e;
+        }
+    }
+    return 1;
+}
+
+static void free_walk(Walk *w) {
+    for (int i = 0; w && i < w->n; i++) free(w->v[i].key), free(w->v[i].host);
+    if (w) free(w->v);
+    free(w);
+}
+static void free_walks(Walk *w, Walk **over, int n) {
+    free_walk(w);
+    for (int i = 0; i < n; i++) free_walk(over[i]);
 }
 
 // ---- verdicts kept per mod while its files stay the same (each rebuild of the file map asks again)
@@ -349,6 +425,12 @@ int mod_whole_refused(const char *folder, char *why, size_t cap, int *later, int
         size_t w = strlen(named);
         snprintf(named + w, sizeof named - w, "%s%s", i ? ", " : "", m.game_versions[i]);
     }
+    // its variants (docs/mod-settings.md, "Variants"): kept for the file look below
+    ModVariant vars[MOD_MANIFEST_VARIANTS];
+    int nvars = m.nvariants;
+    char vars_bad[sizeof m.variants_bad];
+    memcpy(vars, m.variants, sizeof vars);
+    memcpy(vars_bad, m.variants_bad, sizeof vars_bad);
     mod_manifest_free(&m);
     if (nv < 0) return MOD_WHOLE_VERSION;   // why stays empty: game_versions is not a list of versions
     if (!listed) {
@@ -358,6 +440,23 @@ int mod_whole_refused(const char *folder, char *why, size_t cap, int *later, int
     if (whole < 0) {   // neither true nor false: never read as "partly is fine"
         if (why && cap) snprintf(why, cap, "its mod.json's all_or_nothing is neither true nor false");
         return MOD_WHOLE_FILES;
+    }
+    // A variant that can't be used leaves out any mod, all or nothing or not: a setting would pick files that aren't there
+    // or a field that changes while the game runs. Asked at every look (the page may change), without the files.
+    char held[MOD_MANIFEST_VARIANTS][MOD_VARIANT_PATH];
+    int nheld = 0;
+    if (nvars || vars_bad[0]) {
+        char vwhy[ROMFS_MOD_WHY];
+        if ((nheld = mod_state_variants(folder, held, MOD_MANIFEST_VARIANTS, vwhy, sizeof vwhy)) < 0) {
+            if (why && cap) snprintf(why, cap, "%s", vwhy);
+            return MOD_WHOLE_VARIANTS;
+        }
+    }
+    for (int i = 0; i < nvars; i++) {
+        if (!mod_state_variant_dir(dir, folder, vars[i].romfs)) {
+            if (why && cap) snprintf(why, cap, "variant %s: the mod has no such folder", vars[i].romfs);
+            return MOD_WHOLE_VARIANTS;
+        }
     }
     if (!whole || !files) return 0;
 
@@ -370,11 +469,30 @@ int mod_whole_refused(const char *folder, char *why, size_t cap, int *later, int
     w->sig = fnv(w->sig, mount ? mount : "", mount ? strlen(mount) : 0);
     w->hlen = (size_t)snprintf(w->host, sizeof w->host, "%s/%s/romfs", dir, folder);
     if (w->hlen < sizeof w->host && plat_fs_kind(w->host) == PLAT_FS_DIR) plat_fs_list_stat(w->host, entry, w);
+    // every variant, each over romfs/ as a start that picks it serves them (its file in place of romfs/'s): a variant
+    // whose files don't fit refuses the mod though it is not picked now, so picking it later can't. The ones that hold
+    // at this start are also looked at together (below), which only another choice of two or more can change.
+    Walk *over[MOD_MANIFEST_VARIANTS + 1] = {0};
+    for (int i = 0; i < nvars; i++) {
+        Walk *x = over[i] = calloc(1, sizeof *x);
+        if (!x) {
+            w->oom = 1;
+            break;
+        }
+        x->hlen = (size_t)snprintf(x->host, sizeof x->host, "%s/%s/%s", dir, folder, vars[i].romfs);
+        x->sig = fnv(0, vars[i].romfs, strlen(vars[i].romfs) + 1);
+        if (x->hlen < sizeof x->host) plat_fs_list_stat(x->host, entry, x);
+        w->sig = fnv(w->sig, &x->sig, sizeof x->sig);
+        w->long_paths += x->long_paths;
+        w->oom |= x->oom;
+    }
+    for (int i = 0; nheld > 1 && i < nheld; i++) w->sig = fnv(w->sig, held[i], strlen(held[i]) + 1);
+    int files_n = w->n;
+    for (int i = 0; i < nvars; i++) files_n += over[i] ? over[i]->n : 0;
     if (w->long_paths)
         rt_log("mods: %s: %d file(s) with a path too long to use, neither served nor looked at", folder, w->long_paths);
-    if (!w->n) {   // no files of the game's to change (a mod of settings and features alone): it fits as it is
-        free(w->v);
-        free(w);
+    if (!files_n) {   // no files of the game's to change (a mod of settings and features alone): it fits as it is
+        free_walks(w, over, nvars);
         return 0;
     }
     // its own numbers (names may land elsewhere when the hand-out changes), not the other mods'
@@ -397,12 +515,32 @@ int mod_whole_refused(const char *folder, char *why, size_t cap, int *later, int
         }
     plat_mutex_unlock(&kept_lock);
     if (verdict >= 0 || w->oom) {
-        for (int i = 0; i < w->n; i++) free(w->v[i].key), free(w->v[i].host);
-        free(w->v);
-        free(w);
+        free_walks(w, over, nvars);
         return verdict > 0 ? verdict : 0;   // out of memory: as any mod (the merge says what it leaves out)
     }
     if (w->n) qsort(w->v, (size_t)w->n, sizeof *w->v, by_key);
+    for (int i = 0; i < nvars && !w->oom; i++) w->oom = !overlay(over[i], w);
+    // the variants this start picks, when two or more: together over romfs/, named "a and b" in the line
+    int nover = nvars;
+    char both[sizeof ((Verdict *)0)->first_pass] = "";
+    if (nheld > 1 && !w->oom) {
+        Walk *from[MOD_MANIFEST_VARIANTS];
+        int nfrom = 0;
+        for (int h = 0; h < nheld; h++)
+            for (int i = 0; i < nvars; i++)
+                if (!strcmp(held[h], vars[i].romfs)) {
+                    from[nfrom++] = over[i];
+                    size_t at = strlen(both);
+                    snprintf(both + at, sizeof both - at, "%s%s", h ? " and " : "", held[h]);
+                    break;
+                }
+        Walk *x = over[nover++] = calloc(1, sizeof *x);
+        w->oom = !x || !together(x, from, nfrom) || !overlay(x, w);
+    }
+    if (w->oom) {
+        free_walks(w, over, nover);
+        return 0;
+    }
     Verdict *v = calloc(1, sizeof *v);
     // short of numbers only while they can still come: rows waiting for their table's end (the first table open), or a
     // mod the current hand-out doesn't have (turned on while the game runs). A name that never gets one (a range run
@@ -414,10 +552,17 @@ int mod_whole_refused(const char *folder, char *why, size_t cap, int *later, int
     }
     uint64_t t0 = plat_now_ms();
     int looked = v && look_files(folder, w, v);
+    for (int i = 0; looked && i < nover && !(i == nvars && v->bad); i++) {   // together: only what alone didn't say
+        v->pass = i < nvars ? vars[i].romfs : both;
+        looked = look_files(folder, over[i], v);
+    }
     char line[ROMFS_MOD_WHY] = "";
     if (looked && v->bad) {
         size_t long_by = strlen(v->first) > 120 ? strlen(v->first) - 120 : 0;   // the end of it says which file
         int n = snprintf(line, sizeof line, "romfs/%s%s: %s", long_by ? "..." : "", v->first + long_by, v->why);
+        if (v->first_pass[0] && n > 0 && (size_t)n < sizeof line)   // its file or romfs/'s, with that variant's
+            n += snprintf(line + n, sizeof line - (size_t)n, " (with variant%s %s)",
+                          strstr(v->first_pass, " and ") ? "s" : "", v->first_pass);
         if (v->bad > 1 && n > 0 && (size_t)n < sizeof line)
             snprintf(line + n, sizeof line - (size_t)n, " (and %d more file%s)", v->bad - 1, v->bad == 2 ? "" : "s");
     }
@@ -430,8 +575,8 @@ int mod_whole_refused(const char *folder, char *why, size_t cap, int *later, int
                verdict      ? "a file doesn't fit this game, so none of it is used"
                : v->unsure ? "not told yet"
                            : "every file fits",
-               w->n,
-               w->n == 1 ? "" : "s", (unsigned long long)(plat_now_ms() - t0));
+               files_n,
+               files_n == 1 ? "" : "s", (unsigned long long)(plat_now_ms() - t0));
         if (!verdict && v->unsure)   // let in: the merge at the file's open says what it does
             rt_log("mods: %s: %d file(s) couldn't be looked at (%s); the mod is let in, and looked at again when the "
                    "mods change", folder, v->unsure, v->unsure_why);
@@ -449,9 +594,7 @@ int mod_whole_refused(const char *folder, char *why, size_t cap, int *later, int
         plat_mutex_unlock(&kept_lock);
     unkept:;
     }
-    for (int i = 0; i < w->n; i++) free(w->v[i].key), free(w->v[i].host);
-    free(w->v);
-    free(w);
+    free_walks(w, over, nover);
     free(v);
     return verdict;
 }
@@ -469,7 +612,7 @@ int mod_whole_notice(char *first, size_t cap) {
     size_t w = (size_t)snprintf(set, sizeof set, "%s", rt_port_version);
     for (int i = 0; i < n; i++) {
         int v = romfs_mods_unmet(ids[i], NULL, 0);
-        if (v != ROMFS_MOD_UNFIT && v != ROMFS_MOD_VERSION) continue;
+        if (!romfs_mods_not_applied(v)) continue;
         if (!count++) snprintf(one, sizeof one, "%s", ids[i]);
         if (w < sizeof set) w += (size_t)snprintf(set + w, sizeof set - w, " %s", ids[i]);
     }
@@ -503,6 +646,8 @@ int mod_whole_reason(int unmet, const char *why, char *out, size_t cap) {
         snprintf(out, cap, "its mod.json's game_versions is not a list of versions");
     else if (unmet == ROMFS_MOD_UNFIT)
         snprintf(out, cap, "all or nothing, and not all of it fits this game, so none of it is used: %s", why ? why : "");
+    else if (unmet == ROMFS_MOD_VARIANTS)
+        snprintf(out, cap, "a variant can't be used, so none of it is used: %s", why ? why : "");
     else
         return 0;
     return 1;
@@ -528,18 +673,18 @@ int mod_whole_check_all(void) {
     for (int i = 0; i < n; i++) {
         ModManifest m;
         if (mod_manifest_look(ids[i], &m) != 1) continue;
-        int asks = m.all_or_nothing || m.ngame_versions;
+        int asks = m.all_or_nothing || m.ngame_versions || m.nvariants || m.variants_bad[0];
         mod_manifest_free(&m);
         if (!asks) continue;
         char why[ROMFS_MOD_WHY], line[ROMFS_MOD_WHY + 200];
         int unmet = romfs_mods_unmet(ids[i], NULL, 0);
-        if (unmet && unmet != ROMFS_MOD_VERSION && unmet != ROMFS_MOD_UNFIT) {   // requires, numbers: a start's lines
+        if (unmet && !romfs_mods_not_applied(unmet)) {   // requires, numbers: a start's lines
             printf("left out at a start for another reason (the log of a start says why): %s\n", ids[i]);
             continue;
         }
         int later = 0, v = mod_whole_refused(ids[i], why, sizeof why, &later, 1);
         checked++;
-        if (v && mod_whole_reason(v == MOD_WHOLE_VERSION ? ROMFS_MOD_VERSION : ROMFS_MOD_UNFIT, why, line, sizeof line))
+        if (v && mod_whole_reason(romfs_mods_unmet_of(v), why, line, sizeof line))
             printf("not applied: %s: %s\n", ids[i], line);
         else if (why[0] && ++untold)   // let in, but a file couldn't be told (a name without its number yet: start once)
             printf("can't tell: %s: %s\n", ids[i], why);

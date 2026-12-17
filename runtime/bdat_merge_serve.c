@@ -28,12 +28,13 @@
 
 #include "fs.h"
 #include "mod_ids.h"
+#include "mod_variants.h"
 #include "host.h"
 #include "romfs_mods.h"
 #include "sha256.h"
 #include "platform/platform.h"
 
-#define VERSION "bdat-merge 14"   // part of the cache name: a change to the merge rules makes new files
+#define VERSION "bdat-merge 15"   // part of the cache name: a change to the merge rules makes new files
 #define GIMK_VERSION "gimk-merge 5"   // the same for placement files (bdat_merge_serve_whole) alone
 #define LOG_NOTES 20             // event lines in the log per merge; the report file has all of them
 #define STATUS_CAP 48
@@ -781,8 +782,21 @@ static void hash_ids(Sha256 *s, const BdatId *ids, int n) {
         sha256_update(s, ids[i].label, sizeof ids[i].label);
         sha256_update(s, &ids[i].label_taken, 1);
         if (ids[i].nrefs) sha256_update(s, ids[i].refs, (size_t)ids[i].nrefs * 2 * sizeof *ids[i].refs);
+        // which flag a "@setting:" cell names
+        if (ids[i].answer) sha256_update(s, ids[i].answer, strlen(ids[i].answer) + 1);
     }
     sha256_update(s, "|", 1);
+}
+
+// The "@setting:" values of a mod's settings page (runtime/mod_state.c, mod_state_setting_values;
+// docs/mod-settings.md) are inputs as its files are: another value is another merge, in both keys.
+static void hash_settings(Sha256 *s, const BdatSetting *v, int n) {
+    for (int i = 0; i < n; i++) {
+        int32_t x[3] = {v[i].value, v[i].lo, v[i].hi};
+        sha256_update(s, v[i].name, strlen(v[i].name) + 1);
+        sha256_update(s, x, sizeof x);
+    }
+    if (n) sha256_update(s, "|", 1);   // none: the key a mod without settings always had
 }
 
 // 1 when mod id has no mod.json: its added rows get a caveat (BdatInput.loose).
@@ -797,7 +811,7 @@ static int loose(const char *id) {
 // The quick key as 32 hex digits in out; 0 when a file can't be seen (then there's no quick check).
 static int quick_key(const char *rules, const char *key, const uint8_t *stored, size_t stored_n,
                      const BdatModFiles *mods, int n, BdatId *const *ids, const int *nids, const int *unnamed,
-                     char (*own_ids)[64], char out[33]) {
+                     char (*own_ids)[64], BdatSetting *const *sets, const int *nsets, char out[33]) {
     Sha256 s;
     uint8_t d[32];
     uint64_t g[2] = {xxh64(stored, stored_n), stored_n};
@@ -814,6 +828,7 @@ static int quick_key(const char *rules, const char *key, const uint8_t *stored, 
         hash_ids(&s, ids[k], nids[k]);
         if (unnamed) sha256_update(&s, unnamed[k] ? "l" : "m", 1);
         if (own_ids) sha256_update(&s, own_ids[k], strlen(own_ids[k]) + 1);
+        if (sets) hash_settings(&s, sets[k], nsets[k]);
     }
     sha256_final(&s, d);
     hex(d, 16, out);
@@ -949,8 +964,9 @@ static int serve(const char *mount, const char *key, const BdatModFiles *mods, i
     uint8_t *data[64] = {0};
     uint64_t size[64] = {0};
     BdatJson *json[64] = {0};
-    int njson[64] = {0}, nids[64] = {0};
+    int njson[64] = {0}, nids[64] = {0}, nsets[64] = {0};
     BdatId *ids[64] = {0};
+    BdatSetting *sets[64] = {0};
     char label[64][160];
     labels_of(mods, n, label);
     size_t game_n = 0, merged_n = 0, stored_n = 0;
@@ -969,6 +985,8 @@ static int serve(const char *mount, const char *key, const BdatModFiles *mods, i
     for (int k = 0; k < n; k++) {
         ids[k] = mod_ids_of(mods[k].id, &nids[k]);   // the numbers each was given
         mod_ids_id_of(mods[k].id, own_ids[k]);
+        // its "@setting:" values: only JSON tables can name them, so a whole copy alone keeps its keys
+        if (!raster && mods[k].njson) sets[k] = mod_state_setting_values(mods[k].id, &nsets[k]);
     }
     if (!(stored = game_stored(mount, key, &stored_n, why, sizeof why))) {
         // the game has no such file: a mod's whole copy is served as it is (it fits); tables alone have nothing to go on
@@ -978,7 +996,7 @@ static int serve(const char *mount, const char *key, const BdatModFiles *mods, i
     }
     int unnamed[64];
     for (int k = 0; k < n; k++) unnamed[k] = loose(mods[k].id);
-    if (!check && quick_key(VERSION, key, stored, stored_n, mods, n, ids, nids, unnamed, own_ids, qkey)) {
+    if (!check && quick_key(VERSION, key, stored, stored_n, mods, n, ids, nids, unnamed, own_ids, sets, nsets, qkey)) {
         // "<quick key> <merged file name>": the same inputs as then, and its file still there
         uint64_t qn = 0;
         char *q = (char *)plat_file_read(quick, &qn), *nl = q ? strchr(q, '\n') : NULL;
@@ -1116,6 +1134,7 @@ static int serve(const char *mount, const char *key, const BdatModFiles *mods, i
             hash_ids(&s, ids[k], nids[k]);
             sha256_update(&s, unnamed[k] ? "l" : "m", 1);
             sha256_update(&s, own_ids[k], strlen(own_ids[k]) + 1);
+            hash_settings(&s, sets[k], nsets[k]);
         }
         sha256_final(&s, d);
         hex(d, 16, name);
@@ -1136,7 +1155,7 @@ static int serve(const char *mount, const char *key, const BdatModFiles *mods, i
     BdatInput base = {game, game_n, "game", NULL, 0, NULL, 0}, in[64];
     for (int k = 0; k < n; k++)
         in[k] = (BdatInput){data[k], (size_t)size[k], label[k], json[k], njson[k], ids[k], nids[k], unnamed[k],
-                            own_ids[k]};
+                            own_ids[k], sets[k], nsets[k]};
     BdatSummary sum;
     char line[400];
     if (raster) {   // the world raster: whole copies' changed cells and paint files (docs/region-paint.md)
@@ -1241,6 +1260,7 @@ done:
     for (int k = 0; k < n; k++) {
         free(data[k]);
         free(ids[k]);
+        free(sets[k]);
         for (int x = 0; x < njson[k]; x++) free((void *)json[k][x].data);
         free(json[k]);
         if (reads) {
@@ -1430,7 +1450,7 @@ int bdat_merge_serve_whole(const char *mount, const char *key, const BdatModFile
             empty_n = stored_n;
         }
     }
-    if (quick_key(GIMK_VERSION, key, stored, stored_n, mods, n, ids, nids, NULL, NULL, qkey)) {
+    if (quick_key(GIMK_VERSION, key, stored, stored_n, mods, n, ids, nids, NULL, NULL, NULL, NULL, qkey)) {
         uint64_t qn = 0;
         char *q = (char *)plat_file_read(quick, &qn), *nl = q ? strchr(q, '\n') : NULL;
         if (nl) *nl = 0;

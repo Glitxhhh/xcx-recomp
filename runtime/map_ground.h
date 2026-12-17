@@ -6,11 +6,18 @@
 #include <stddef.h>
 #include <stdint.h>
 
-// A ground file, little-endian: 'XGRD', u32 version (1), u32 tile count, f32 draw distance (m); per tile 24 bytes: f32
-// origin xyz (from the ground line's spot), u32 vertex count, u32 index count, u32 0; then every tile's vertices in
+// A ground file, little-endian: 'XGRD', u32 version (1 or 2), u32 tile count, f32 draw distance (m); per tile 24 bytes:
+// f32 origin xyz (from the ground line's spot), u32 vertex count, u32 index count, u32 0; then every tile's vertices in
 // tile order, 28 bytes each: f32 position xyz (from the tile's origin), f32 uv, s8 normal xyz and a 0, s8 tangent xyz
 // and its handedness; then every tile's triangles, u16 vertex numbers of the tile, counter-clockwise seen from above.
+// Version 2 has levels of detail, coarser triangles over the same vertices for far tiles: after the header u32 level
+// count (1 to 3, the full one not counted) and 3 f32, the distance (m) each is drawn from, rising, below the draw
+// distance (0 past the count); after the tile records, per tile a u32 index count per level (0: the tile has no such
+// level and the one before it goes on); and every tile's levels' triangles follow its full ones. Whoever writes the file
+// keeps a tile's border the same in every level, so that neighbors at different levels meet without a crack.
 #define MAP_GROUND_HEAD 16
+#define MAP_GROUND_HEAD2 32
+#define MAP_GROUND_MAX_LEVELS 3u
 #define MAP_GROUND_TILE 24
 #define MAP_GROUND_VERT 28
 #define MAP_GROUND_MAX_TILES 4096u
@@ -37,11 +44,11 @@ int map_ground_template(const uint8_t *src, size_t n, uint32_t material, uint32_
 typedef struct { uint8_t *d; size_t n; } MapGroundData;   // a vertex data chunk
 
 // Builds what draws ground file g at pos: a prop group chunk, *out (the source chunk with its materials, textures and
-// shaders as they are; its models, LODs, props, instances and render tree replaced by one of each per tile, its stream
-// boxes by one per vertex data chunk), and the vertex data chunks it draws, vd[0] to vd[nvd - 1] (the tiles' vertices in
-// the layout of the material's own meshes), which the caller serves as entries vdi, vdi + 1 ... of the propvd table.
-// nvd: map_ground_chunks(g) as the caller read it; a file that has changed since is refused. lo/hi: the ground's
-// bounds. 1 done (all malloc'd), 0 with why, -1 out of memory.
+// shaders as they are; its props, instances and render tree replaced by one of each per tile, its models and LODs by
+// one per tile and level, its stream boxes by one per vertex data chunk), and the vertex data chunks it draws, vd[0]
+// to vd[nvd - 1] (the tiles' vertices in the layout of the material's own meshes), which the caller serves as entries
+// vdi, vdi + 1 ... of the propvd table. nvd: map_ground_chunks(g) as the caller read it; a file that has changed
+// since is refused. lo/hi: the ground's bounds. 1 done (all malloc'd), 0 with why, -1 out of memory.
 int map_ground_group(const uint8_t *src, size_t n, const uint8_t *svd, size_t svd_n, const uint8_t *g, size_t gn,
                      uint32_t material, const float pos[3], uint32_t vdi, uint32_t nvd, uint8_t **out, size_t *out_n,
                      MapGroundData *vd, float lo[3], float hi[3], char *why, size_t why_cap);
