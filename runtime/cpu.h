@@ -49,6 +49,16 @@ void rt_file_cancel_check(uint64_t holder);   // file_cancel.c: a file holder ma
 void rt_load_menu_update(uint64_t menu);   // load_menu.c: the main menu's Data row (Save and Load)
 int rt_load_menu_handler(Cpu *c);
 int rt_load_menu_label(Cpu *c);
+void rt_coop_controller_update(Cpu *c, uint64_t controller);   // coop_game.c: the co-op session's step
+int rt_coop_start_host(Cpu *c);         // coop_start.c, the co-op session's start: 1 = answered, as in the next five
+int rt_coop_start_join(Cpu *c);
+int rt_coop_start_config(Cpu *c);
+int rt_coop_start_connection(Cpu *c);
+void rt_coop_start_left(Cpu *c);       // and a station that left it
+int rt_coop_start_over(Cpu *c);         // and its end at the title
+int rt_coop_topic_allocator(Cpu *c);    // coop_topic.c, its messages
+int rt_coop_topic_subscribe(Cpu *c);
+int rt_coop_topic_publish(Cpu *c);
 void rt_tutorials_tables(void);                // tutorials.c: our tips in the game's tip tables
 int rt_tutorial_mark(Cpu *c, uint32_t bits, int set);
 int rt_session_test(Cpu *c);            // session_answers.c: 1 = answered the game's session test (x0) for its caller

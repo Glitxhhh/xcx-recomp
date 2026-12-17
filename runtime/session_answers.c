@@ -12,7 +12,9 @@
 // Online, each co-op add-on: any number) register rows, each with an answer: up, down, or keep the game's own.
 //
 // While no add-on's session is on (online_ext_on), session_answer_call answers "keep" at once and the game answers as
-// shipped. While one is, a call's answer is the first row that applies to its check and caller:
+// shipped. An add-on whose room can end before the game's own play session does holds the table (session_answers_hold)
+// for as long as that session is up: the game's test says "up" until then. While one is on or
+// held, a call's answer is the first row that applies to its check and caller:
 //   1. rows marked SESSION_ROW_OWN_CALLS first: they answer only for calls their owner made itself (a when() that is
 //      true only while that owner's own call into the game is running), so they can't take a call from anyone else;
 //   2. then the other rows;
@@ -176,8 +178,12 @@ int session_answer_for(Cpu *c, uint32_t check, uint32_t site, const char **who) 
     return pick ? pick->answer : SESSION_KEEP;
 }
 
+static int held;
+void session_answers_hold(int on) { __atomic_store_n(&held, !!on, __ATOMIC_RELEASE); }
+static int answering(void) { return online_ext_on() || __atomic_load_n(&held, __ATOMIC_ACQUIRE); }
+
 int session_answer_call(Cpu *c, uint32_t check) {
-    if (!online_ext_on()) return SESSION_KEEP;
+    if (!answering()) return SESSION_KEEP;
     const RtLoaded *m = ldr_module(0);
     uint64_t lr = c->x[30];
     if (!m || lr < m->base || lr - m->base >= m->size) return SESSION_KEEP;
@@ -193,7 +199,7 @@ int session_answer_call(Cpu *c, uint32_t check) {
 // The session test's entry hook (recomp/session_test.py): 1 = answered, x0 holds the answer and the function returns
 // to its caller.
 int rt_session_test(Cpu *c) {
-    if (!online_ext_on()) return 0;   // the usual case, kept to one call: session_answer_call checks it too
+    if (!answering()) return 0;   // the usual case, kept to two loads: session_answer_call checks it too
     int a = session_answer_call(c, SESSION_TEST_CHECK);
     if (a == SESSION_KEEP) return 0;
     c->x[0] = (uint64_t)a;

@@ -452,6 +452,8 @@ int session_answer_for(Cpu *c, uint32_t check, uint32_t site, const char **who);
 // A hook on check asks here, at its entry: the answer for this call (its caller from x30), logged once per caller,
 // owner and answer; SESSION_KEEP while no add-on's session is on, or when no row applies.
 int session_answer_call(Cpu *c, uint32_t check);
+void session_answers_hold(int on);                          // the game's own play session is up (1) or has ended (0): the
+                                                            // rows answer until then, also after online_ext_session(0)
 void session_answers_log(void);                             // the rows, in the log
 // Party entries held by a co-op add-on (party_slots.c): entries 0..PARTY_SLOTS-1 of the party at game data +0x1b5dc.
 enum { PARTY_SLOTS = 4 };
