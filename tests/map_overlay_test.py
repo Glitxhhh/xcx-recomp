@@ -171,9 +171,10 @@ def coli_add(shapes, extra=None, move=(), reshape=()):
 class Game:
     """The made-up map: map header + data and nav header + data, and the archive holding them."""
 
-    def __init__(self, folder, coli=None, more_coli=(), env=None):
+    def __init__(self, folder, coli=None, more_coli=(), env=None, area=False):
         """coli: the sea-wide collision file (ma00a_grd) when not the made-up one; more_coli: [(name, bytes)] of other
-        collision files; env: the environment model's chunk (without it the map has no entry for one)."""
+        collision files; env: the environment model's chunk (without it the map has no entry for one);
+        area: with the map's first area, 10 km each way, and one more."""
         self.dir = folder
         folder.mkdir(parents=True)
         # map data: chunks at 4 KB, then a tail that is not 4 KB long
@@ -218,6 +219,10 @@ class Game:
         if env:
             h += struct.pack('<f48xII', 2.5, env_at, len(env))
             struct.pack_into('<II', h, 4 * 12, 1, 800)
+        if area:
+            struct.pack_into('<II', h, 4 * 10, 2, len(h))
+            for half in (10000.0, 700.0):
+                h += struct.pack('<14f32x', *[half] * 3, *[-half] * 3, *[0.0] * 6, 2 * half, 0.0)
         self.hd = bytes(h)
         # nav: 3 tiles of 2048 bytes, 3 grids, cells
         nd = b''.join(bytes([65 + i]) * 2048 for i in range(3)) + b'navtail'
@@ -1119,6 +1124,104 @@ class MapOverlayTest(unittest.TestCase):
         self.assertIn('line! gone: map pieces left out: p.xbc1 is missing or not a file', out)
         self.assertIn('changed 0', out)
         self.assertIn('changed-put 1', out)
+
+    def test_far_land_area(self):
+        # the first area's lines as tools/ground_builder.py writes them for far land, through make --place (no map data
+        # needed). Two such mods ask for the same box, so either order gives it; of two mods with boxes of two sizes the
+        # higher one's counts, the rest of the lower one stays
+        g = Game(self.tmp / 'area-game', area=True)
+        tool = [sys.executable, str(ROOT / 'tools/map_pieces.py')]
+        work = self.tmp / 'area'
+        work.mkdir()
+        at = struct.unpack_from('<I', g.hd, 44)[0]
+        hds = work / 'hds'          # a game folder with the headers alone
+        hds.mkdir()
+        (hds / 'ma9990.wismhd').write_bytes(g.hd)
+        box = {'east': 65000.0, 'west': 65000.0, 'small': 20000.0}
+        for n, (name, half) in enumerate(box.items()):
+            (work / name).mkdir()
+            (work / (name + '.txt')).write_text('# %s\n' % name + '\n'.join(mp.area_lines(half)) + '\n')
+            r = subprocess.run(tool + ['make', str(work / name), '--game', str(hds), '--place', str(work / (name + '.txt'))],
+                               capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            text = (work / name / 'pieces.txt').read_text()
+            self.assertIn('made-from wismhd %d ' % len(g.hd), text)
+            self.assertEqual(text.count('set wismhd t10 0 '), 6)
+            with open(work / name / 'pieces.txt', 'a') as f:       # something of its own, kept whoever has the box
+                f.write('set wismhd terrain %d 0 u32 %d\n' % (min(n, 1), 7 + n))
+        for order in (('east', 'west'), ('west', 'east'), ('small', 'east'), ('east', 'small')):
+            case = '-'.join(order)
+            mods, dirs = work / ('mods-' + case), []
+            for name in order:
+                d = mods / name / 'romfs' / 'map' / 'ma9990.pieces'
+                d.mkdir(parents=True)
+                (d / 'pieces.txt').write_bytes((work / name / 'pieces.txt').read_bytes())
+                dirs.append(str(d))
+            (mods / 'romfs-enabled.txt').write_text(''.join(n + '\n' for n in order))
+            out = self.run_check(mods, self.tmp / ('area-out-' + case), game=g)
+            self.assertIn('state 1', out)
+            heads, _, report, _, _, _ = mp.combine(str(g.dir), dirs)
+            h = (self.tmp / ('area-out-' + case) / 'ma9990.wismhd').read_bytes()
+            self.assertEqual(h, heads['wismhd'])
+            half = box[order[0]]
+            self.assertEqual(struct.unpack_from('<6f', h, at), (half,) * 3 + (-half,) * 3, case)
+            self.assertEqual(h[at + 24:at + 176], g.hd[at + 24:at + 176])      # the rest of the entry, the other area
+            lost = "%s: t10 0 is %s's (a higher mod); %s's change to it is left out" % (order[1], order[0], order[1])
+            self.assertEqual(report, [lost], case)
+            self.assertIn('line! ' + lost, out)
+            for name in order:
+                n = list(box).index(name)
+                self.assertEqual(struct.unpack_from('<I', h, 256 + 76 * min(n, 1))[0], 7 + n, (case, name))
+            # verify checks the box against the file, without a map edit too
+            for other in order:
+                r = subprocess.run(tool + ['verify', str(work / order[0]), '--game', str(g.dir), '--place',
+                                           str(work / (other + '.txt'))], capture_output=True, text=True)
+                self.assertEqual((r.returncode, 'FAIL wismhd t10 0' in r.stdout),
+                                 (0, False) if box[other] == half else (1, True), r.stdout + r.stderr)
+        # a place file with no box for pieces that have one, and a header with no first area for a box
+        (work / 'empty.txt').write_text('# nothing\n')
+        (work / 'nobox').mkdir()
+        for game, pieces, place, why in ((g, 'east', 'empty', 'has no lines for it'),
+                                         (self.game, 'nobox', 'east', 'has no first area')):
+            r = subprocess.run(tool + ['verify', str(work / pieces), '--game', str(game.dir), '--place',
+                                       str(work / (place + '.txt'))], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn(why, r.stdout)
+        # with an edited map header that has a box of its own, the place file's lines count, in make and in verify
+        edited = bytearray(g.hd)
+        struct.pack_into('<6f', edited, at, *[30000.0] * 3, *[-30000.0] * 3)
+        (work / 'hd').write_bytes(edited)
+        (work / 'none').mkdir()
+        more = ['--game', str(g.dir), '--map', str(work / 'hd'), str(work / 'none'), '--place', str(work / 'east.txt')]
+        for cmd in ('make', 'verify'):
+            r = subprocess.run(tool + [cmd, str(work / 'both')] + more, capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(struct.unpack_from('<6f', mp.combine(str(g.dir), [str(work / 'both')])[0]['wismhd'], at),
+                         (65000.0,) * 3 + (-65000.0,) * 3)
+        # the numbers the docs give are those of the box the builder asks for
+        for x in mp.area_lines(65000.0):
+            self.assertIn('\n%s\n' % x, (ROOT / 'docs/map-mods.md').read_text(encoding='utf-8'))
+        # no other set line is taken, and the box only whole, in float bits and no smaller than the game's
+        full, bits = mp.area_lines(65000.0), lambda v: struct.unpack('<I', struct.pack('<f', v))[0]
+        one = 'set wismhd t10 0 0 u32 %d'
+        for lines, why in ((full[:5], 'all six'), (full[:1], 'all six'), (full + full[:1], 'a second line'),
+                           ([one % 65000] + full[1:], 'the bits of a 32-bit float'),
+                           ([one % bits(float('nan'))] + full[1:], 'the bits of a 32-bit float'),
+                           ([one % bits(float('inf'))] + full[1:], 'the bits of a 32-bit float'),
+                           ([one % bits(-65000.0)] + full[1:], 'the bits of a 32-bit float'),
+                           ([one % bits(9999.0)] + full[1:], 'the bits of a 32-bit float')):
+            self.assertIn(why, mp.area_box(lines)[1] or '', lines)
+        self.assertEqual(mp.area_box(mp.area_lines(10000.0)), (struct.pack('<6f', *[10000.0] * 3, *[-10000.0] * 3), None))
+        self.assertEqual(mp.area_box(['sea wismhd 0 0 1 1']), (None, None))
+        for bad in ('set wismhd t10 1 0 u32 5', 'set wismhd t10 0 24 u32 5', 'set wismhd t10 0 2 u32 5', 'set wismhd t10 0 0 u16 5',
+                    'set wismhd t10 0 0 u32 4294967296', 'set wismhd t10 0 0 u32 @t10:0', 'set wismhd terrain 0 0 u32 5',
+                    'set wismhd t10 0 0 u32', 'set wismhd t10 0 0 u32 5 1'):
+            (work / 'bad.txt').write_text(bad + '\n')
+            r = subprocess.run(tool + ['make', str(work / 'nope'), '--game', str(hds), '--place', str(work / 'bad.txt')],
+                               capture_output=True, text=True)
+            self.assertNotEqual(r.returncode, 0, bad)
+            self.assertIn("the first area's box", r.stderr)
+            self.assertFalse((work / 'nope' / 'pieces.txt').exists())
 
     def test_nav_grid_grows(self):
         # wide (made by make from an edited header): grid 0 grown to 5 x 3, a tile added at (4, 2) and game cell (1, 1)
