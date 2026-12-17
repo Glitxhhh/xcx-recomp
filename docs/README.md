@@ -120,6 +120,7 @@ Mods that add new content to the game: regions, enemies, collectibles and more. 
 | [Maxwell and NVN behavior](maxwell.md) | quirks of the Switch GPU that a port has to match |
 | [Game data tables](game-data-tables.md) | finding values in the game's data files |
 | [Main menu rows](menu-rows.md) | changing what the in-game main menu shows and does |
+| [Tutorials of the recomp's features](tutorials.md) | explaining a feature in the game's own tip window |
 | [Creator's 8-row list](creator-layout.md) | making room for an eighth row in the creator's category list |
 | [Simulated online design](sim-online/design.md) | how simulated online plugs into the game |
 
