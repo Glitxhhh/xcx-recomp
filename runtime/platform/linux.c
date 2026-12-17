@@ -1938,20 +1938,29 @@ void plat_gpu_load(PlatLoad *l, float *load_pct, float *game_pct, float *vram_us
     if (read_u64_file(path, &v)) *vram_used_mb = (float)(v >> 20);
 }
 
+static uint64_t system_memory(uint64_t *total) {
+    FILE *f = fopen("/proc/meminfo", "r");
+    if (!f) return 0;
+    char line[128];
+    unsigned long long avail = 0, k;
+    while (fgets(line, sizeof line, f)) {
+        if (total && sscanf(line, "MemTotal: %llu kB", &k) == 1) *total = k;
+        if (sscanf(line, "MemAvailable: %llu kB", &avail) == 1 && (!total || *total)) break;
+    }
+    fclose(f);
+    return avail;
+}
+
+uint64_t plat_memory_available(uint64_t *commit) {
+    *commit = system_memory(NULL) << 10;
+    return *commit;
+}
+
 void plat_mem_info(float *used_mb, float *total_mb, float *proc_mb) {
     *used_mb = *total_mb = *proc_mb = -1;
-    FILE *f = fopen("/proc/meminfo", "r");
-    if (f) {
-        char line[128];
-        unsigned long long total = 0, avail = 0, k;
-        while (fgets(line, sizeof line, f)) {
-            if (sscanf(line, "MemTotal: %llu kB", &k) == 1) total = k;
-            else if (sscanf(line, "MemAvailable: %llu kB", &k) == 1) avail = k;
-        }
-        fclose(f);
-        if (total) *total_mb = (float)(total >> 10), *used_mb = (float)((total - avail) >> 10);
-    }
-    f = fopen("/proc/self/statm", "r");
+    uint64_t total = 0, avail = system_memory(&total);
+    if (total) *total_mb = (float)(total >> 10), *used_mb = (float)((total - avail) >> 10);
+    FILE *f = fopen("/proc/self/statm", "r");
     unsigned long long size, resident;
     if (f && fscanf(f, "%llu %llu", &size, &resident) == 2) *proc_mb = (float)(resident * (uint64_t)sysconf(_SC_PAGESIZE) >> 20);
     if (f) fclose(f);

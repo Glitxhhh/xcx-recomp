@@ -2162,6 +2162,24 @@ void plat_gpu_load(PlatLoad *l, float *load_pct, float *game_pct, float *vram_us
     free(it);
 }
 
+uint64_t plat_memory_available(uint64_t *commit) {
+    MEMORYSTATUSEX ms = {.dwLength = sizeof ms};
+    *commit = 0;
+    if (!GlobalMemoryStatusEx(&ms)) return 0;
+    uint64_t left = ms.ullAvailPageFile;
+    // A launcher can cap this process below what GlobalMemoryStatusEx reports for the system.
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION job;
+    if (QueryInformationJobObject(NULL, JobObjectExtendedLimitInformation, &job, sizeof job, NULL) &&
+        (job.BasicLimitInformation.LimitFlags & JOB_OBJECT_LIMIT_PROCESS_MEMORY)) {
+        PROCESS_MEMORY_COUNTERS_EX pm;
+        if (!GetProcessMemoryInfo(GetCurrentProcess(), (PROCESS_MEMORY_COUNTERS *)&pm, sizeof pm)) return 0;
+        uint64_t cap = job.ProcessMemoryLimit > pm.PrivateUsage ? job.ProcessMemoryLimit - pm.PrivateUsage : 0;
+        if (cap < left) left = cap;
+    }
+    *commit = left;
+    return ms.ullAvailPhys;
+}
+
 void plat_mem_info(float *used_mb, float *total_mb, float *proc_mb) {
     *used_mb = *total_mb = *proc_mb = -1;
     MEMORYSTATUSEX ms = {.dwLength = sizeof ms};

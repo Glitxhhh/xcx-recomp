@@ -359,6 +359,13 @@
 # Drop released textures above this percentage of the GPU memory budget (1 to 100). Restart required.
 # 0 disables periodic budget checks. Cache size limits and allocation failure recovery still apply.
 # tex_vram_pressure = 90
+
+# System memory to leave available when preparing spare Vulkan blocks, in MiB (1 to 1048576).
+# On Windows, device-only blocks on discrete GPUs check commit. Other blocks also check free RAM.
+# A failed system reading or a balance below the reserve releases spare allocations.
+# This can cause more hitches. It has no effect with vram_headroom off and does not cap game memory.
+# 0 disables the system check. Restart required.
+# mem_reserve_mib = 0
 # A new texture created over a live texture's memory starts with that content instead of empty.
 # tex_alias = 1
 # Host zstd decoder in place of the game's (0 = the game's), and a check that decodes every call both ways and logs
