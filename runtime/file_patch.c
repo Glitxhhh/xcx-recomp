@@ -4,14 +4,19 @@
 // once, and the result kept in <profile>/file-patches/ for the game to open in place of its own copy.
 //
 // Layout (little-endian):
-//   0  "XPAT"   4  u32 version (1)
+//   0  "XPAT"   4  u32 version (1, or 2 for a patch with operation 3)
 //   8  u32 size of the game's copy it was made from      12  u64 FNV-1a of that copy
-//   20 u32 size of the result                            24  u64 FNV-1a of the result
-//   32 operations to the end: 1 = copy (u32 offset, u32 length) from the game's copy; 2 = add (u32 length, the bytes)
+//   20 u32 size of the result                            24  u64 FNV-1a of the operations 3, then the result
+//   32 operations to the end: 1 = copy (u32 offset, u32 length) from the game's copy; 2 = add (u32 length, the bytes);
+//      3 = the number handed out for a name of the mod's own (u8 width 2 or 4, u8 order 0 little- or 1 big-endian, u8
+//      length, the name as data tables write it: "@flag:<name>")
+// Numbers differ per installation (runtime/mod_ids.c), so the result is hashed with 0 in each, and the operations that
+// ask for them (whole, in their order) are hashed before it: a damaged name or byte order is refused too.
 #include "file_patch.h"
 #ifndef FILE_PATCH_NO_SERVE
 #include "rom_archive.h"
 #include "host.h"
+#include "mod_ids.h"
 #include "platform/platform.h"
 #endif
 #include <stdio.h>
@@ -24,16 +29,24 @@
 static uint32_t rd32(const uint8_t *p) { uint32_t v; memcpy(&v, p, 4); return v; }
 static uint64_t rd64(const uint8_t *p) { uint64_t v; memcpy(&v, p, 8); return v; }
 
-static uint64_t fnv64(const uint8_t *p, size_t n) {
-    uint64_t h = 0xcbf29ce484222325ull;
+#define FNV_START 0xcbf29ce484222325ull
+static uint64_t fnv64_on(uint64_t h, const uint8_t *p, size_t n) {
     for (size_t i = 0; i < n; i++) h = (h ^ p[i]) * 0x100000001b3ull;
     return h;
+}
+static uint64_t fnv64(const uint8_t *p, size_t n) { return fnv64_on(FNV_START, p, n); }
+
+// A name can be shown in the log: no control bytes (a 0 would also cut it short).
+static int name_sound(const uint8_t *p, size_t n) {
+    for (size_t i = 0; i < n; i++)
+        if (p[i] < 32 || p[i] == 127) return 0;
+    return n > 0;
 }
 
 // 1 when patch is a file patch made from src; else 0 with the reason in why.
 static int fits(const uint8_t *patch, size_t patch_n, const uint8_t *src, size_t src_n, char *why, size_t cap) {
-    if (patch_n < HEAD || memcmp(patch, "XPAT", 4) || rd32(patch + 4) != 1) {
-        snprintf(why, cap, "not a file patch of version 1");
+    if (patch_n < HEAD || memcmp(patch, "XPAT", 4) || (rd32(patch + 4) != 1 && rd32(patch + 4) != 2)) {
+        snprintf(why, cap, "not a file patch of version 1 or 2");
         return 0;
     }
     if (rd32(patch + 8) != src_n || rd64(patch + 12) != fnv64(src, src_n)) {
@@ -43,7 +56,8 @@ static int fits(const uint8_t *patch, size_t patch_n, const uint8_t *src, size_t
     return 1;
 }
 
-// The result of a patch that fits src (checked first with fits): a new buffer, or NULL with the reason in why.
+// The result of a patch that fits src (checked first with fits), 0 where a name's number goes: a new buffer, or NULL
+// with the reason in why.
 static uint8_t *build(const uint8_t *patch, size_t patch_n, const uint8_t *src, size_t src_n, size_t *out_n, char *why,
                       size_t cap) {
     uint32_t want = rd32(patch + 20);
@@ -57,14 +71,18 @@ static uint8_t *build(const uint8_t *patch, size_t patch_n, const uint8_t *src, 
         return NULL;
     }
     size_t at = HEAD, o = 0;
-    while (at < patch_n) {
+    uint64_t hash = FNV_START;
+    int sound = 1;   // of every operation, the last one too: file_patch_serve walks them again without checks
+    while (sound && at < patch_n) {
         uint8_t op = patch[at++];
+        sound = 0;
         if (op == 1 && patch_n - at >= 8) {
             uint32_t off = rd32(patch + at), len = rd32(patch + at + 4);
             at += 8;
             if ((uint64_t)off + len > src_n || len > want - o) break;
             memcpy(out + o, src + off, len);
             o += len;
+            sound = 1;
         } else if (op == 2 && patch_n - at >= 4) {
             uint32_t len = rd32(patch + at);
             at += 4;
@@ -72,11 +90,20 @@ static uint8_t *build(const uint8_t *patch, size_t patch_n, const uint8_t *src, 
             memcpy(out + o, patch + at, len);
             at += len;
             o += len;
-        } else {
-            break;
+            sound = 1;
+        } else if (op == 3 && rd32(patch + 4) == 2 && patch_n - at >= 3) {
+            uint32_t width = patch[at], order = patch[at + 1], len = patch[at + 2];
+            at += 3;
+            if ((width != 2 && width != 4) || order > 1 || len > patch_n - at || width > want - o) break;
+            if (!name_sound(patch + at, len)) break;
+            hash = fnv64_on(hash, patch + at - 4, 4 + (size_t)len);
+            memset(out + o, 0, width);
+            at += len;
+            o += width;
+            sound = 1;
         }
     }
-    if (at != patch_n || o != want || rd64(patch + 24) != fnv64(out, o)) {
+    if (!sound || o != want || rd64(patch + 24) != fnv64_on(hash, out, o)) {
         snprintf(why, cap, "damaged (its operations don't make the file it names)");
         free(out);
         return NULL;
@@ -91,12 +118,58 @@ uint8_t *file_patch_apply(const uint8_t *patch, size_t patch_n, const uint8_t *s
 }
 
 #ifndef FILE_PATCH_NO_SERVE   // tests/file_patch_check.c: the patch alone
+static int has_names(const uint8_t *patch) { return rd32(patch + 4) == 2; }
+
+// Puts the numbers the mod in folder mod was given into res, made by build from patch (so its operations are sound): 1,
+// or 0 with the reason in why when a name has none.
+static int fill(const uint8_t *patch, size_t patch_n, const char *mod, uint8_t *res, char *why, size_t cap) {
+    static const char kind[] = "@flag:";
+    int n = 0, ok = 1;   // ok: of the operations so far
+    BdatId *ids = mod ? mod_ids_of(mod, &n) : NULL;   // by folder: of two mods with one id, only the higher has numbers
+    for (size_t at = HEAD, o = 0; at < patch_n && ok;) {
+        const uint8_t *p = patch + at;
+        if (p[0] == 1) {
+            at += 9;
+            o += rd32(p + 5);
+            continue;
+        }
+        if (p[0] == 2) {
+            at += 5 + (size_t)rd32(p + 1);
+            o += rd32(p + 1);
+            continue;
+        }
+        char name[256];   // its length is a byte
+        uint32_t width = p[1], number = 0;
+        ok = 0;
+        memcpy(name, p + 4, p[3]);
+        name[p[3]] = 0;
+        int known = !strncmp(name, kind, sizeof kind - 1), found = 0;
+        for (int i = 0; known && i < n && !found; i++)
+            if (ids[i].kind == BDAT_ID_FLAG && !strcmp(ids[i].name, name + sizeof kind - 1)) {
+                number = ids[i].number;
+                found = 1;
+            }
+        if (!known) snprintf(why, cap, "it asks for the number of \"%s\", and only @flag: names have one here", name);
+        else if (!found)
+            snprintf(why, cap, "\"%s\" has no number: not a flag of the mod's mod.json, none was free, or another mod "
+                     "with the same id is on", name);
+        else if (width == 2 && number > 0xFFFF) snprintf(why, cap, "the number of \"%s\" doesn't fit 2 bytes", name);
+        else ok = 1;
+        for (uint32_t b = 0; ok && b < width; b++)
+            res[o + (p[2] ? width - 1 - b : b)] = (uint8_t)(number >> (8 * b));
+        at += 4 + (size_t)p[3];
+        o += width;
+    }
+    free(ids);
+    return ok;
+}
+
 // What was served for a key from a patch since the mod map was last rebuilt (romfs_mods.c's rebuild calls
 // file_patch_forget when the list changes or a mod is updated in place, as it forgets its merged tables). The key and
 // the patch's host path both decide. Grows as files are opened, so a key is built once. A failure is kept like a
 // success (the patch can't be read, doesn't fit the game's copy, is damaged, or its result can't be written), so a
-// file that can't be patched costs one try per rebuild; only the archive not being readable yet (not mounted) and out
-// of memory are tried again at the next open.
+// file that can't be patched costs one try per rebuild; only the archive not being readable yet (not mounted) and no
+// memory for the result are tried again at the next open.
 typedef struct { char *key, *patch, *path; } Served;
 static Served *served;
 static int nserved, served_cap;
@@ -171,6 +244,16 @@ static int output_matches(const char *path, const uint8_t *patch) {
     return ok;
 }
 
+// 1 when path already holds exactly res: the result of a patch with names, whose numbers the patch can't tell.
+static int output_is(const char *path, const uint8_t *res, size_t n) {
+    if (plat_file_size(path) != (int64_t)n) return 0;
+    uint64_t have_n = 0;
+    uint8_t *have = plat_file_read(path, &have_n);
+    int same = have && have_n == n && !memcmp(have, res, n);
+    free(have);
+    return same;
+}
+
 int file_patch_serve(const char *key, const char *patch_host, const char *mod, int lower, char *out, size_t cap) {
     const RtConfig *cfg = rt_config();
     if (!key || !patch_host || !out || !cfg || !cfg->profile) return 0;
@@ -208,10 +291,16 @@ again:
         int w = snprintf(path, sizeof path, "%s/file-patches/%s/%s", cfg->profile, mod ? mod : "mod", key);
         if (w <= 0 || (size_t)w >= sizeof path || (size_t)w >= cap) {
             snprintf(why, sizeof why, "its path is too long");
-        } else if (output_matches(path, patch)) {
+        } else if (!has_names(patch) && output_matches(path, patch)) {
             ok = reused = 1;
             res_n = rd32(patch + 20);
-        } else if ((res = build(patch, (size_t)patch_n, src, src_n, &res_n, why, sizeof why))) {
+        } else if (!(res = build(patch, (size_t)patch_n, src, src_n, &res_n, why, sizeof why))) {
+            lasting = strcmp(why, "out of memory") != 0;   // else damaged
+        } else if (has_names(patch) && !fill(patch, (size_t)patch_n, mod, res, why, sizeof why)) {
+            // a name without a number: kept until the mods change, which is when numbers are handed out again
+        } else if (has_names(patch) && output_is(path, res, res_n)) {
+            ok = reused = 1;
+        } else {
             char dir[sizeof path];
             snprintf(dir, sizeof dir, "%s", path);
             *strrchr(dir, '/') = 0;
@@ -231,8 +320,6 @@ again:
             }
             if (plat_file_write_atomic(path, res, res_n)) ok = 1;
             else snprintf(why, sizeof why, "the result can't be written: %s", path);
-        } else {
-            lasting = strcmp(why, "out of memory") != 0;   // else damaged
         }
     }
     free(src);

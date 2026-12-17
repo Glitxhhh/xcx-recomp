@@ -3,7 +3,7 @@ small made-up prop group chunk of tests/map_place_test.py: no game data.
 
 Each case runs the C code through tests/map_ground_check.c and the Python twin on the same files: both must give the
 same group chunk, vertex data chunks and bounds, or refuse with the same reason. Then the result's layout is read back:
-every tile's triangles and vertices, the model, LOD, prop and instance that draw them, the vertex data chunk and buffer
+every tile's triangles and vertices, the models, LODs, prop and instance that draw them, the vertex data chunk and buffer
 each names, a small top level of render nodes, and a stream box per vertex data chunk that reaches the draw distance.
 
     python tests/map_ground_test.py        (needs clang: MSYS2 UCRT64, or XCX_CLANG=<path to clang>)
@@ -61,6 +61,19 @@ def tile(at, n, cell=10.0, seed=0):
             a = j * n + i
             ix += [a, a + n, a + 1, a + 1, a + n, a + n + 1]
     return at, v, struct.pack('<%dH' % len(ix), *ix)
+
+
+def levels_of(t, n, steps):
+    """tile t (of tile()) with a 4th item: the patch again at every 2nd, 4th ... point, per step (0: no such level)."""
+    out = []
+    for s in steps:
+        ix = []
+        for j in range(0, n - 1, s) if s else ():
+            for i in range(0, n - 1, s):
+                a = j * n + i
+                ix += [a, a + s * n, a + s, a + s, a + s * n, a + s * n + s]
+        out.append(struct.pack('<%dH' % len(ix), *ix))
+    return (*t, out)
 
 
 def ground(nt=13, n=5, draw=8000.0):
@@ -127,37 +140,45 @@ class MapGroundTest(unittest.TestCase):
 
     def drawn(self, g, vdi=20, **kw):
         """The ground as built, read back through the group chunk as the game would find it: per tile (position of its
-        instance, its vertices [(position, uv, normal, tangent, color)], its triangles)."""
+        instance, its vertices [(position, uv, normal, tangent, color)], its triangles); self.lods: per tile
+        [(distance, triangles)] of every level."""
         d, vds, lo, hi = self.both(g, vdi=vdi, **kw)
         U = lambda o, n=1: struct.unpack_from('<%dI' % n, d, o)
         mo, vl, vn = U(12)[0], U(40)[0], U(44)[0]
         ml, mc = U(mo + 24, 2)
         _, props, n_prop, lods, n_lod, n_inst, inst = U(B, 7)[0:1] + (U(B + 8)[0], U(B + 12)[0], U(B + 16)[0], U(B + 12)[0],
                                                                       U(B + 20)[0], U(B + 24)[0])
-        self.assertEqual((vn, n_prop, n_lod, U(B + 4)[0]), (mc, mc, mc, mc))
-        self.assertEqual(n_inst, mc)
+        self.assertEqual((vn, n_lod), (mc, mc))
+        self.assertEqual(U(B + 4)[0], n_inst)
         self.assertNotEqual(struct.unpack_from('<I', kw.get('src') or group(), B + 88)[0], 0)
         self.assertEqual(U(B + 88)[0], 0)                        # the source's condition table is not taken over
-        out = []
+        out, self.lods, lod_next = [], [], 0
         for k in range(n_inst):
             r = B + inst + 108 * k
             prop = struct.unpack_from('<H', d, r + 92)[0]
             self.assertEqual(struct.unpack_from('<H', d, r + 102)[0], 0)
             lod, cnt = U(B + props + 8 * prop, 2)
-            self.assertEqual(cnt, 1)
-            model = U(B + lods + 36 * lod + 32)[0]
-            at, count = U(mo + ml + 68 * model, 2)
-            self.assertEqual(count, 1)
-            mesh = mo + at
-            vb, ib = U(mesh + 8, 2)
-            depth = U(mesh + 40)[0]
-            self.assertEqual(struct.unpack_from('<H', d, mesh + 20)[0], 0)
-            v = vds[U(vl + 4 * model)[0] - vdi]
-            vo, vc, io, ic = struct.unpack_from('<4I', v)
-            self.assertLess(vb, vc)
-            self.assertLess(ib, ic)
-            self.assertTrue(0 < depth < ic)                      # 0: the mesh casts no shadow
-            self.assertEqual(v[io + 12 * depth:io + 12 * depth + 12], v[io + 12 * ib:io + 12 * ib + 12])
+            self.assertEqual(lod, lod_next)                      # every LOD belongs to one tile
+            lod_next += cnt
+            self.lods.append([])
+            for j in reversed(range(cnt)):                       # (the full level last: the rest reads its buffers)
+                model = U(B + lods + 36 * (lod + j) + 32)[0]
+                at, count = U(mo + ml + 68 * model, 2)
+                self.assertEqual(count, 1)
+                mesh = mo + at
+                vb, ib = U(mesh + 8, 2)
+                depth = U(mesh + 40)[0]
+                self.assertEqual(struct.unpack_from('<H', d, mesh + 20)[0], 0)
+                v = vds[U(vl + 4 * model)[0] - vdi]
+                vo, vc, io, ic = struct.unpack_from('<4I', v)
+                self.assertLess(vb, vc)
+                self.assertLess(ib, ic)
+                self.assertTrue(0 < depth < ic)                  # 0: the mesh casts no shadow
+                self.assertEqual(v[io + 12 * depth:io + 12 * depth + 12], v[io + 12 * ib:io + 12 * ib + 12])
+                q, ni, tail = struct.unpack_from('<3I', v, io + 12 * ib)
+                self.assertEqual((q % 16, tail), (0, 0x55))
+                self.lods[-1].insert(0, (struct.unpack_from('<f', d, B + lods + 36 * (lod + j) + 28)[0], v[q:q + 2 * ni], vb))
+            self.assertEqual(len({x[2] for x in self.lods[-1]}), 1)   # the levels share the tile's vertices
             p, nv, stride, ao, an, tail = struct.unpack_from('<6I', v, vo + 24 * vb)
             self.assertEqual((stride, [struct.unpack_from('<2H', v, ao + 4 * q) for q in range(an)], tail), (32, ATTRS, 0x77))
             q, ni, tail = struct.unpack_from('<3I', v, io + 12 * ib)
@@ -181,6 +202,58 @@ class MapGroundTest(unittest.TestCase):
             want = [struct.unpack_from('<5f4s4s', v, 28 * i) for i in range(len(v) // 28)]
             self.assertEqual([(*p, *uv, n, t) for p, uv, n, t, _ in verts], want)
             self.assertEqual({c for *_, c in verts}, {b'\xff' * 4})
+
+    def test_levels(self):
+        # three coarser levels, of which some tiles lack some: each level drawn up to where the tile's next one starts
+        n, far, spec = 9, [500.0, 1500.0, 4000.0], [(2, 4, 8), (2, 0, 8), (0, 0, 0), (0, 4, 0), (0, 0, 8)]
+        tiles = [levels_of(tile((300.0 * k, 0.0, 0.0), n, seed=k), n, s) for k, s in enumerate(spec)]
+        g = mp.write_ground(tiles, 8000.0, far)
+        d, vds, got = self.drawn(g)
+        self.assertEqual(len(got), len(spec))
+        for (_, v, ix, more), steps, (_, verts, tri), lods in zip(tiles, spec, got, self.lods):
+            self.assertEqual(tri, ix)
+            self.assertEqual(len(verts), n * n)
+            self.assertEqual([x[1] for x in lods], [ix] + [m for m, s in zip(more, steps) if s])
+            reach = mp.f32(max(sum(c * c for c in p) for p, *_ in verts) ** 0.5)     # the tile's farthest vertex
+            want = [f + reach for f, s in zip(far, steps) if s] + [8000.0]
+            for x, w in zip(lods, want):
+                self.assertAlmostEqual(x[0], w, delta=0.01)
+        # the render tree and the stream boxes are those of the same tiles without levels
+        d1, vds1, got1 = self.drawn(mp.write_ground([t[:3] for t in tiles], 8000.0))
+        self.assertEqual([x[:2] for x in got], [x[:2] for x in got1])
+        # a level that starts past the draw distance once the tile's reach is added never shows
+        self.drawn(mp.write_ground(tiles[:1], 4100.0, far))
+        self.assertEqual([x[0] for x in self.lods[0]][2:], [4100.0, 4100.0])
+
+    def test_levels_split_chunks(self):
+        n = 97
+        tiles = [levels_of(tile((2000.0 * k, 0.0, 0.0), n, cell=8.0, seed=k), n, (2, 8)) for k in range(9)]
+        g = mp.write_ground(tiles, 9000.0, [1000.0, 4000.0])
+        _, vds, got = self.drawn(g)
+        self.assertGreater(len(vds), 1)
+        self.assertEqual([[x[1] for x in t] for t in self.lods], [[t[2], *t[3]] for t in tiles])
+        for v in vds:
+            self.assertLessEqual(len(v), mp.GROUND_CHUNK + 3 * 4096)
+
+    def test_refused_levels(self):
+        n = 5
+        g = mp.write_ground([levels_of(tile((300.0 * k, 0.0, 0.0), n, seed=k), n, (2, 4)) for k in range(3)], 8000.0,
+                            [1000.0, 4000.0])
+        self.assertIsInstance(self.both(g), tuple)
+        counts, odd = 32 + 3 * 24, 'its levels of detail are out of range'
+        ni = [(len(levels_of(tile((0, 0, 0), n), n, (s,))[3][0])) // 2 for s in (1, 2, 4)]
+        iat = counts + 3 * 8 + 3 * 28 * n * n
+        for data, why in [
+                (put(g, 16, '<I', 0), odd), (put(g, 16, '<I', 4), odd), (put(g, 16, '<I', 1), odd), (put(g, 16, '<I', 3), odd),
+                (put(g, 20, '<f', 0.0), odd), (put(g, 20, '<f', float('nan')), odd), (put(g, 24, '<f', 1000.0), odd),
+                (put(g, 24, '<f', 8000.0), odd), (put(g, 28, '<f', 1.0), odd), (g[:88], odd), (g[:counts + 4], odd),
+                (g[:20], 'its tile count or draw distance is out of range'),
+                (put(g, counts + 8, '<I', 4), 'tile 1: a number out of range'),
+                (put(g, counts + 8, '<I', 0x10002), 'tile 1: a number out of range'),
+                (put(g, counts + 8, '<I', 0), "its counts don't add up to its length"),
+                (put(g, iat + 2 * (sum(ni) + ni[0] + ni[1]), '<H', n * n), 'tile 1: a triangle names a vertex it does not have'),
+                (put(g, 4, '<I', 1), 'tile 0: a number out of range')]:
+            self.assertEqual(self.both(data), why)
 
     def test_one_tile(self):
         # one tile, and one tile alone in its vertex data chunk
@@ -244,7 +317,8 @@ class MapGroundTest(unittest.TestCase):
         nan = float('nan')
         for data, why in [
                 (b'', 'not a ground file'), (b'XGRD', 'not a ground file'), (b'XGRE' + g[4:], 'not a ground file'),
-                (put(g, 4, '<I', 2), 'ground format version 2; this build reads version 1'),
+                (put(g, 4, '<I', 3), 'ground format version 3; this build reads versions 1 and 2'),
+                (put(g, 4, '<I', 2), 'its levels of detail are out of range'),
                 (put(g, 8, '<I', 0), 'its tile count or draw distance is out of range'),
                 (put(g, 8, '<I', 5000), 'its tile count or draw distance is out of range'),
                 (put(g, 8, '<I', 4000), 'its tile count or draw distance is out of range'),

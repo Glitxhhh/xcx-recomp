@@ -96,9 +96,15 @@ static uint32_t map_region(const uint8_t *p, size_t n, int patch) {
             if (bdat_region_is_new(p[i])) return p[i];
         return 0;
     }
-    for (size_t i = 32; i < n;) {   // docs/file-patches.md, "Layout": 1 copies (offset, length), 2 adds (length, bytes)
+    // docs/file-patches.md, "Layout": 1 copies (offset, length), 2 adds (length, bytes), 3 is a name's number (width,
+    // order, length, the name)
+    for (size_t i = 32; i < n;) {
         if (p[i] == 1) {
             i += 9;
+            continue;
+        }
+        if (p[i] == 3 && n - i >= 4) {
+            i += 4 + (size_t)p[i + 3];
             continue;
         }
         if (p[i] != 2 || n - i < 5) return 0;   // damaged: not used when it is read
@@ -121,6 +127,11 @@ static uint32_t zones_patch_region(const uint8_t *p, size_t n) {
         if (p[i] == 1 && n - i >= 9) {
             at += rd32(p + i + 5);
             i += 9;
+            continue;
+        }
+        if (p[i] == 3 && n - i >= 4) {
+            at += p[i + 1];
+            i += 4 + (size_t)p[i + 3];
             continue;
         }
         if (p[i] != 2 || n - i < 5) return 0;
