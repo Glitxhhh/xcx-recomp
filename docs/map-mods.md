@@ -679,9 +679,8 @@ the next start, and the Mods tab says so.
   marks them.
 - The game's own sea ends about 21.5 km from the middle of the map. Land past it needs a [sea line](#sea), or its drawn
   coast shows the part that lies under the sea. Sea lines are rectangles along x and z at the game's own height. No
-  edge of the game's sea runs exactly along x or z, so a rectangle beside it leaves a gap. Where the
-  coast shows under the sea, that part can change shape where a level of detail starts: the levels' height error counts
-  over the sea only.
+  edge of the game's sea runs exactly along x or z, so a rectangle beside it leaves a gap. Where the coast shows under
+  the sea, that part can change shape where a level of detail starts: the levels' height error counts over the sea only.
 - Two mods that change the same entry: the lower one's change is left out whole (no record-by-record merge of one
   placement chunk).
 - Collision as pieces covers added bodies and changed game bodies (moved, turned, pointed at a new shape or taken

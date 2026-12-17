@@ -2331,6 +2331,7 @@ void mod_capabilities_builtin(void) {
     mod_capability_set("row-keys", 1);   // the keys of added rows made of names (docs/mod-ids.md, "Row keys")
     mod_capability_set("flag-answers", 1);   // flags the runtime answers, and options (docs/mod-flag-answers.md)
     mod_capability_set("settings-pages", 1);   // settings pages in mod.json, "@setting:" options (docs/mod-settings.md)
+    mod_capability_set("patch-names", 1);   // file patches that ask for a name's number (docs/file-patches.md)
 }
 
 void mod_capability_set(const char *name, int on) {
