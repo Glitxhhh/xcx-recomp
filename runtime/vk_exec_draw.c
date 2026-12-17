@@ -1258,7 +1258,10 @@ static void feedback_written(VkExec *ex, const VkPipeState *s, uint32_t reads) {
 // the previous draw's stops it. Standing in dense grass at grass distance 3, 5160x2160 on the RX 9070 under RADV 26.3:
 // 6.6 ms of GPU time a frame without it, 8.6 ms with it. A by-region barrier that also names the vertex stage as a
 // destination (out of what Vulkan allows inside a pass, but RADV 26.3 then waits before the next draw begins) stopped
-// the flicker too, at 7.7 ms. XCX_VK_DRAW_BARRIER=0/1 forces it off or on; default on RDNA 4.
+// the flicker too, at 7.7 ms.
+// Older AMD cards have the same flicker: on an RX 550 (GCN, issue 251) and on RDNA 3 (issue 310) a new pass at every
+// program change stopped it as well. So the barrier is on by default on every AMD GPU; XCX_VK_DRAW_BARRIER=0/1 forces
+// it off or on.
 // It goes only where a grass draw meets another program: before a grass draw whose program differs from the previous
 // draw's, and before the first draw of another program after a grass draw, so every grass run is ordered against the
 // draws around it as above. A split at every program change cost 3.7 ms a frame in New Los Angeles, where programs
@@ -1271,7 +1274,7 @@ static int draw_barrier_on(void) {
     static int on = -1;
     if (on < 0) {
         const char *e = cfg_get("XCX_VK_DRAW_BARRIER");
-        on = e && *e ? strcmp(e, "0") != 0 : vk_caps.rdna4;
+        on = e && *e ? strcmp(e, "0") != 0 : vk_caps.amd;
         const char *all = cfg_get("XCX_VK_DRAW_BARRIER_ALL");
         if (on && all && *all && strcmp(all, "0") != 0) on = 2;
         rt_log("vk_exec: draw barriers: %s", on == 2 ? "a new pass at each program change in G-buffer passes"
