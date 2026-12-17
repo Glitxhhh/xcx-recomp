@@ -2356,6 +2356,7 @@ void mod_capabilities_builtin(void) {
     // flags answered by "@setting:", and "@setting:" in table cells (docs/mod-settings.md, "Conditions that follow a
     // setting")
     mod_capability_set("setting-flags", 1);
+    mod_capability_set("patch-names", 1);   // file patches that ask for a name's number (docs/file-patches.md)
 }
 
 void mod_capability_set(const char *name, int on) {
