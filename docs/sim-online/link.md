@@ -28,6 +28,10 @@ someone between the members could connect A's link for B with A's link for C, or
 would come up believing the wrong name. With them such a pair derives different keys and is refused. A link of one
 generation cannot meet one of the next, for the same reason.
 
+**What the ids do not do.** They keep a link from being taken for another pair's, not a member from posing as another:
+anyone with the secret can derive every pair's password. The links keep out outsiders, not members; what that means
+for a room is under "What it does not do" in [transport.md](transport.md).
+
 ## The interface
 
 `coop_link_open` makes a link for one pair, `coop_link_receive` takes a datagram, `coop_link_tick` passes time,

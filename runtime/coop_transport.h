@@ -97,7 +97,9 @@ CoopTp *coop_tp_open(const CoopTpConfig *config);
 
 // Sends one message of at most COOP_WIRE_MESSAGE_MAX bytes to member `dst`, or to every other member with dst 0
 // (COOP_WIRE_STATE only). 1 when every datagram of it was handed to the OS; delivery is not promised. 0 before
-// COOP_TP_JOINED, after COOP_TP_ENDED, for a dst that is no member, and for a message too long.
+// COOP_TP_JOINED, after COOP_TP_ENDED, for a dst that is no member, and for a message too long. On dtls a message to
+// one member is 0 while that member's link is not up; a message to all leaves such members out and is 1 when every
+// link that is up took it.
 int coop_tp_send(CoopTp *tp, unsigned dst, unsigned kind, const void *bytes, size_t size);
 
 // How many more of the game's packets `dst` takes in this pass: COOP_TP_BUDGET less the COOP_WIRE_CARRIER messages
