@@ -316,6 +316,9 @@ static const char *const text_en[UI_TEXT_COUNT] = {
                                "Applies at once.",
     [UI_MENU_GRASS_FAR_FULL] = "Full", [UI_MENU_GRASS_FAR_LIGHTER] = "Lighter",
     [UI_MENU_GRASS_FAR_ORIGINAL] = "Grass distance is Original.",
+    [UI_MENU_GRASS_BEND] = "Grass bending",
+    [UI_MENU_GRASS_BEND_DESC] = "Grass leans away from your party, Skells and enemies as they move through it, and rises "
+                                "again behind them over a few seconds. Costs a little GPU time.",
     [UI_MENU_OBJECT_LOD] = "Object detail range",
     [UI_MENU_OBJECT_LOD_DESC] = "How much further from the camera trees, bushes, rocks and other map objects switch to "
                                 "their detailed models. Original keeps the game's distances (under 5 to about 50 m, "
@@ -995,6 +998,9 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
                                "Применяется сразу.",
     [UI_MENU_GRASS_FAR_FULL] = "Полная", [UI_MENU_GRASS_FAR_LIGHTER] = "Облегчённая",
     [UI_MENU_GRASS_FAR_ORIGINAL] = "Дальность травы: «Как в игре».",
+    [UI_MENU_GRASS_BEND] = "Приминание травы",
+    [UI_MENU_GRASS_BEND_DESC] = "Трава отклоняется от вашего отряда, Скеллов и врагов, когда они идут по ней, и за "
+                                "несколько секунд снова поднимается позади них. Немного нагружает видеокарту.",
     [UI_MENU_OBJECT_LOD] = "Дальность детализации объектов",
     [UI_MENU_OBJECT_LOD_DESC] = "Насколько дальше от камеры деревья, кусты и камни получают детальные модели. «Как в игре» — "
                                 "расстояния игры (до 50 м); шаг добавляет метры ко всем. Чем выше, тем больше нагрузка на процессор. "
@@ -1502,6 +1508,8 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_GRASS_15] = "1.5 倍",
     [UI_MENU_GRASS_2] = "2 倍",
     [UI_MENU_GRASS_3] = "3 倍",
+    [UI_MENU_GRASS_BEND] = "草地弯曲",
+    [UI_MENU_GRASS_BEND_DESC] = "队伍、机偶和敌人走过时，草会向两侧倒伏，并在其身后几秒内重新立起。会占用少量 GPU 时间。",
     [UI_MENU_OBJECT_LOD] = "物体细节范围",
     [UI_MENU_OBJECT_LOD_DESC] = "树木、灌木、岩石等地图物件在离镜头多远时才切换为高细节模型。“原始”沿用游戏原有距离（不到 5 米到约 50 米，视物件而定）；每升一档，所有距离都加上相应的米数。档位越高，每帧占用的 CPU 时间越多。立即生效。帧率自适应设为自动时，这是它能提升的上限。",
     [UI_MENU_OBJECT_LOD_ORIGINAL] = "原始",

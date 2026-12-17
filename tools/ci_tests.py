@@ -114,6 +114,8 @@ TESTS = [
      "page, ranges that wrap past the top"),
     (['tests/collectopedia_pictures_test.py', '-v'], BOTH, [],
      "tools/collectopedia_pictures.py's BC7 encoder, DDS files and banner grading, on pictures made in the test"),
+    (['tests/grass_bend_test.py', '-v'], BOTH, [],
+     "the trail bent grass keeps, on paths made in the test, and that the grass shaders read it where it is written"),
 ]
 
 # (test, the OSes it is left out on, why)
