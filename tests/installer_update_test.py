@@ -23,6 +23,9 @@ from installer import cli, ini, runner, state, update  # noqa: E402
 from installer.layout import Layout  # noqa: E402
 
 GAME_EXE = 'xcx.exe' if os.name == 'nt' else 'xcx'
+# Another helper: takes the lock, says so, and holds it until it is killed
+HOLD_LOCK = ('import sys, time; sys.path.insert(0, sys.argv[1]); from installer import update; '
+             'assert update.take_lock(sys.argv[2]) is not None; print("locked", flush=True); time.sleep(60)')
 
 
 class Fake(runner.Step):
@@ -142,7 +145,7 @@ class Bed(unittest.TestCase):
 
     def backups(self):
         folder = self.game / 'update' / 'save-backups'
-        return sorted(p.name for p in folder.iterdir()) if folder.is_dir() else []
+        return sorted(p.name for p in folder.iterdir() if p.is_dir()) if folder.is_dir() else []
 
 
 class ApplyUpdateTest(Bed):
@@ -189,6 +192,7 @@ class ApplyUpdateTest(Bed):
         self.assertEqual(self.cli('0.2.1', '--apply-update', '--dest', str(self.game), '--relaunch'), update.FAILED)
         self.assertEqual(self.exe(), 'exe 0.2.0')
         self.assertEqual((self.result()['error'], self.result()['intact']), ('compile.failed', True))
+        self.assertEqual(self.result()['params'], {'code': '1', 'log': 'x'})   # the message's parameters too
         self.assertEqual(self.relaunched, [self.game])
 
     def test_failure_after_the_new_exe_is_not_intact(self):
@@ -213,9 +217,11 @@ class ApplyUpdateTest(Bed):
     def test_refused_while_the_game_runs(self):
         with mock.patch('installer.steps.game_running', lambda exe: True), \
                 mock.patch.object(update, 'WAIT_SECONDS', 0.2):
-            self.assertEqual(self.cli('0.2.1', '--apply-update', '--dest', str(self.game)), update.REFUSED)
+            self.assertEqual(self.cli('0.2.1', '--apply-update', '--dest', str(self.game), '--relaunch'),
+                             update.REFUSED)
         self.assertEqual(FAKE.ran, [])
         self.assertEqual(self.result()['error'], 'update.game_running')
+        self.assertEqual(self.relaunched, [])   # the game still runs: no second one
 
     def test_not_an_install(self):
         empty = self.base / 'empty'
@@ -235,7 +241,9 @@ class ApplyUpdateTest(Bed):
 
     def test_bad_combinations_are_usage_errors(self):
         for argv in (('--apply-update', '--rollback'), ('--wait-pid', '5'), ('--apply-update', '--keys', 'k'),
-                     ('--apply-update', '--play')):
+                     ('--apply-update', '--play'), ('--apply-update', '--lang', 'de'),
+                     ('--apply-update', '--prepare-shaders=off'), ('--rollback', '--wait-pid', 'x'),
+                     ('--rollback', '--wait-pid', '0')):
             with self.assertRaises(SystemExit) as e:
                 self.cli('0.2.1', *argv, '--dest', str(self.game))
             self.assertEqual(e.exception.code, 2, argv)
@@ -244,12 +252,27 @@ class ApplyUpdateTest(Bed):
 
 class BackupTest(Bed):
     def test_keeps_the_newest_three(self):
-        for _ in range(5):
-            update.backup_profile(self.game, '0.2.0+abc')
-        names = self.backups()
-        self.assertEqual(len(names), 3)
-        self.assertEqual(names, sorted(names, key=lambda n: int(n.rsplit('-', 1)[1]) if n.count('-') > 1 else 1))
-        self.assertTrue(all(n.startswith('0.2.0+abc-') for n in names))
+        made = []
+        for n in range(5):
+            (self.game / 'profile' / 'save' / 'slot1.sav').write_bytes(b'save %d' % n)   # a changed profile each time
+            made.append(update.backup_profile(self.game, '0.2.0+abc').name)
+        self.assertEqual(len(set(made)), 5)
+        # The newest three stay, whether the five runs share one second's stamp (-2, -3, ...) or span two.
+        self.assertEqual(sorted(self.backups()), sorted(made[-3:]))
+        self.assertTrue(all(n.startswith('0.2.0+abc-') for n in made))
+
+    def test_an_unchanged_profile_makes_no_new_backup(self):
+        save = self.game / 'profile' / 'save' / 'slot1.sav'
+        save.write_bytes(b'before')
+        first = update.backup_profile(self.game, '0.2.0+abc')
+        save.write_bytes(b'before')                       # the same bytes written again: a newer time, same contents
+        self.assertEqual(update.backup_profile(self.game, '0.2.0+abc'), first)
+        other = update.backup_profile(self.game, '0.2.1')  # another release makes its own
+        self.assertNotEqual(other, first)
+        save.write_bytes(b'after!')                       # same size, other bytes, maybe the same tick: a new one
+        third = update.backup_profile(self.game, '0.2.1')
+        self.assertNotIn(third, (first, other))
+        self.assertEqual(len(self.backups()), 3)
 
     def test_no_profile_no_backup(self):
         other = self.base / 'other'
@@ -372,7 +395,7 @@ class StageTest(Bed):
                 raise PermissionError('held')
             return real(src, dst)
 
-        with mock.patch('installer.update.os.replace', flaky):
+        with mock.patch('installer.update.rename', flaky):
             self.assertEqual(self.cli('0.2.1', '--apply-staged', str(staged), '--dest', str(self.game),
                                       '--relaunch'), update.FAILED)
         self.assertEqual(self.exe(), 'exe 0.2.0')
@@ -394,6 +417,30 @@ class StageTest(Bed):
         self.assertEqual(self.cli('0.2.2', '--apply-update', '--dest', str(self.game)), 0)
         self.assertFalse((self.game / 'update' / 'previous').exists())
 
+    def test_remove_tree_removes_read_only_files(self):
+        tree = self.base / 'tree'
+        tree.mkdir()
+        (tree / 'slot.sav').write_text('x')
+        os.chmod(tree / 'slot.sav', 0o444)
+        update.remove_tree(tree)
+        self.assertFalse(tree.exists())
+
+    def test_stage_refuses_the_helpers_own_folders(self):
+        for where in ('previous', 'save-backups', 'staged/inner'):
+            self.assertEqual(self.cli('0.2.1', '--stage', str(self.game / 'update' / where), '--dest',
+                                      str(self.game)), update.FAILED, where)
+            self.assertEqual(self.result()['error'], 'update.stage_not_empty')
+        self.assertEqual(FAKE.ran, [])
+
+    def test_a_stage_whose_preparation_was_cut_short_is_prepared_again(self):
+        staged = self.game / 'update' / 'staged'
+        with mock.patch('installer.update.shutil.copy2', mock.Mock(side_effect=OSError('disk full'))):
+            self.assertEqual(self.stage(), update.FAILED)
+        self.assertNotIn('prepared', update.read_json(staged / update.STAGE_MARK))
+        self.assertEqual(self.stage(), 0)
+        self.assertTrue((staged / 'xcx.ini').is_file())   # the copy that failed the first time
+        self.assertTrue(update.read_json(staged / update.STAGE_MARK)['prepared'])
+
     def test_remove_tree_leaves_link_targets_alone(self):
         target = self.base / 'target'
         target.mkdir()
@@ -405,6 +452,411 @@ class StageTest(Bed):
         self.assertFalse((self.base / 'tree').exists())
         self.assertEqual((target / 'keep.txt').read_text(), 'keep')
 
+
+class Crash(BaseException):
+    """A power loss: nothing in the helper catches it."""
+
+
+def failing_replace(fail_at, error=PermissionError, undo_fail_at=()):
+    """os.replace for installer.update that raises error at call number fail_at (1-based), and at the call numbers
+    in undo_fail_at; the others rename. .calls counts them."""
+    real = os.replace
+
+    def replace(src, dst):
+        replace.calls += 1
+        if replace.calls == fail_at or replace.calls in undo_fail_at:
+            raise error('held') if error is not Crash else Crash()
+        return real(src, dst)
+
+    replace.calls = 0
+    return replace
+
+
+class SwapSafetyTest(Bed):
+    def setUp(self):
+        super().setUp()
+        self.staged = self.game / 'update' / 'staged'
+        self.assertEqual(self.cli('0.2.1', '--stage', str(self.staged), '--dest', str(self.game)), 0)
+
+    def apply(self, *more):
+        return self.cli('0.2.1', '--apply-staged', str(self.staged), '--dest', str(self.game), *more)
+
+    def whole_old(self):
+        self.assertEqual(self.exe(), 'exe 0.2.0')
+        self.assertEqual((self.game / 'romfs-index.bin').read_text(), 'index 0.2.0')
+        self.assertEqual(state.load(self.game)['complete'], '0.2.0')
+        self.assertEqual(self.exe(self.staged), 'exe 0.2.1')
+        self.assertFalse((self.game / 'update' / update.JOURNAL).exists())
+
+    def test_a_crash_mid_swap_is_undone_by_the_next_run(self):
+        with mock.patch('installer.update.rename', failing_replace(4, Crash)):
+            with self.assertRaises(Crash):
+                self.apply()
+        self.assertTrue((self.game / 'update' / update.JOURNAL).exists())
+        self.assertFalse((self.game / GAME_EXE).exists() and self.exe() == 'exe 0.2.0'
+                         and (self.game / 'romfs-index.bin').read_text() == 'index 0.2.0')   # really half swapped
+        # the reviewer's case: a rollback retry must not move the swapped names out again
+        self.assertEqual(self.cli('0.2.1', '--rollback', '--dest', str(self.game)), update.FAILED)
+        self.assertEqual(self.result()['error'], 'update.no_previous')
+        self.whole_old()
+        self.assertFalse((self.game / 'update' / 'previous.part').exists())
+        self.assertEqual(self.apply(), 0)   # and the staged build still goes in
+        self.assertEqual(self.exe(), 'exe 0.2.1')
+
+    def test_a_crash_mid_rollback_then_rollback_again(self):
+        self.assertEqual(self.apply(), 0)
+        with mock.patch('installer.update.rename', failing_replace(3, Crash)):
+            with self.assertRaises(Crash):
+                self.cli('0.2.1', '--rollback', '--dest', str(self.game))
+        self.assertEqual(self.cli('0.2.1', '--rollback', '--dest', str(self.game)), 0)
+        self.assertEqual(self.exe(), 'exe 0.2.0')
+        self.assertEqual(state.load(self.game)['complete'], '0.2.0')
+        self.assertEqual(self.exe(self.game / 'update' / 'previous'), 'exe 0.2.1')
+
+    def test_a_crash_after_the_renames_is_finished_by_the_next_run(self):
+        # the renames are done; the crash comes while previous/ is stored (commit phase)
+        real = os.replace
+        calls = []
+
+        def crash_in_commit(src, dst):
+            calls.append(Path(src).name)
+            if Path(src).name == 'previous.part':
+                raise Crash()
+            return real(src, dst)
+
+        with mock.patch('installer.update.rename', crash_in_commit):
+            with self.assertRaises(Crash):
+                self.apply()
+        self.assertIn('previous.part', calls)
+        self.assertEqual(self.exe(), 'exe 0.2.1')   # the new build is in
+        self.assertEqual(update.read_json(self.game / 'update' / update.JOURNAL)['phase'], 'commit')
+        self.assertEqual(self.cli('0.2.1', '--rollback', '--dest', str(self.game)), 0)   # finishes, then rolls back
+        self.assertEqual(self.exe(), 'exe 0.2.0')
+        self.assertFalse((self.game / 'update' / update.JOURNAL).exists())
+
+    def test_a_failed_undo_tries_every_move_and_reports_not_intact(self):
+        # the 6th rename fails; undoing, the first undo attempt fails too: the others must still be tried
+        replace = failing_replace(6, undo_fail_at=(7,))
+        with mock.patch('installer.update.rename', replace):
+            self.assertEqual(self.apply('--relaunch'), update.FAILED)
+        # 5 renames made, the 6th failed; undo: the 5th's (call 7) fails, the 4 before it are still tried
+        self.assertEqual(replace.calls, 6 + 5)
+        r = self.result()
+        self.assertEqual((r['error'], r['intact']), ('update.swap_stuck', False))
+        self.assertEqual(self.relaunched, [])   # not into a half-swapped folder
+        journal = update.read_json(self.game / 'update' / update.JOURNAL)
+        self.assertIsNotNone(journal)   # kept for the next run
+        src, dst = journal['moves'][4]   # the one whose undo failed is still where the swap put it
+        self.assertTrue(Path(dst).exists() and not Path(src).exists())
+        # the next run (any action) finishes the undo, then does its own work
+        self.assertEqual(self.apply(), 0)
+        self.assertEqual(self.exe(), 'exe 0.2.1')
+        self.assertEqual(self.exe(self.game / 'update' / 'previous'), 'exe 0.2.0')
+
+    def test_cancel_during_the_swap_undoes_it(self):
+        with mock.patch('installer.update.rename', failing_replace(4, KeyboardInterrupt)):
+            self.assertEqual(self.apply('--relaunch'), update.CANCELLED)
+        r = self.result()
+        self.assertEqual((r['error'], r['intact']), ('update.cancelled', True))
+        self.whole_old()
+        self.assertEqual(self.relaunched, [self.game])
+
+    def test_storing_previous_failing_still_counts_as_done(self):
+        real = os.replace
+
+        def no_part(src, dst):
+            if Path(src).name == 'previous.part':
+                raise PermissionError('held')
+            return real(src, dst)
+
+        with mock.patch('installer.update.rename', no_part):
+            self.assertEqual(self.apply(), 0)
+        self.assertEqual(self.exe(), 'exe 0.2.1')
+        self.assertEqual(self.cli('0.2.1', '--rollback', '--dest', str(self.game)), 0)   # the next run stores it first
+        self.assertEqual(self.exe(), 'exe 0.2.0')
+
+    def test_rollback_refuses_a_previous_build_of_other_game_files(self):
+        self.assertEqual(self.apply(), 0)
+        st = state.load(self.game)
+        st['steps']['extract']['key'] = 'extract:other'
+        state.save(self.game, st)
+        self.assertEqual(self.cli('0.2.1', '--rollback', '--dest', str(self.game)), update.FAILED)
+        self.assertEqual(self.result()['error'], 'update.previous_stale')
+        self.assertEqual(self.exe(), 'exe 0.2.1')
+
+    def test_the_language_is_read_at_apply_time(self):
+        text = (self.game / 'xcx.ini').read_text(encoding='utf-8')
+        (self.game / 'xcx.ini').write_text(ini.set_language(text, 'de'), encoding='utf-8')   # changed in the game
+        self.assertEqual(self.apply(), 0)
+        self.assertEqual(ini.get_language((self.game / 'xcx.ini').read_text(encoding='utf-8')), 'de')
+
+    def test_the_shader_choice_comes_back_after_the_swap(self):
+        self.assertEqual(state.load(self.staged)['steps']['prepare']['shaders'], 'background')
+        self.assertEqual(update.read_json(self.staged / update.STAGE_MARK)['shaders'], 'now')
+        self.assertEqual(self.apply(), 0)
+        self.assertEqual(state.load(self.game)['steps']['prepare']['shaders'], 'now')
+
+    def test_one_helper_at_a_time(self):
+        lock = self.game / 'update' / update.LOCK
+        before = self.result()
+        holder = subprocess.Popen([sys.executable, '-c', HOLD_LOCK, str(ROOT), str(lock)], stdout=subprocess.PIPE)
+        try:
+            self.assertEqual(holder.stdout.readline().strip(), b'locked')
+            self.assertEqual(self.apply(), update.REFUSED)
+            self.assertEqual(self.result(), before)   # the holder's result file is left alone
+        finally:
+            holder.kill()   # dies holding it, as a crashed helper would
+            holder.stdout.close()
+            holder.wait()
+        self.assertEqual(self.apply(), 0)   # the operating system dropped the dead holder's lock
+        fd = update.take_lock(lock)
+        self.assertIsNotNone(fd)   # and this run let go of it
+        update.release_lock(fd)
+
+    def test_a_stale_pid_in_the_lock_file_does_not_block(self):
+        # a live process's pid left in the file (a pid the system gave out again) means nothing without the lock
+        (self.game / 'update' / update.LOCK).write_text(str(os.getpid()))
+        self.assertEqual(self.apply(), 0)
+
+
+class FailuresTest(Bed):
+    def test_no_folder_links_fails_stage_cleanly(self):
+        staged = self.game / 'update' / 'staged'
+        with mock.patch('installer.update.make_link', mock.Mock(side_effect=OSError('not NTFS'))):
+            self.assertEqual(self.cli('0.2.1', '--stage', str(staged), '--dest', str(self.game)), update.FAILED)
+        self.assertEqual(self.result()['error'], 'update.stage_no_links')
+        self.assertFalse(staged.exists())
+        self.assertEqual(FAKE.ran, [])
+
+    def test_unexpected_errors_become_4_with_a_result(self):
+        staged = self.game / 'update' / 'staged'
+        with mock.patch('installer.update.shutil.copy2', mock.Mock(side_effect=OSError('disk full'))):
+            self.assertEqual(self.cli('0.2.1', '--stage', str(staged), '--dest', str(self.game)), update.FAILED)
+        r = self.result()
+        self.assertEqual((r['error'], r['intact'], r['exit']), ('internal', True, 4))
+        self.assertIn('disk full', r['params']['detail'])
+        fd = update.take_lock(self.game / 'update' / update.LOCK)
+        self.assertIsNotNone(fd)   # let go of
+        update.release_lock(fd)
+
+    def test_a_good_update_stays_good_when_previous_cannot_go(self):
+        with mock.patch('installer.update.remove_tree', mock.Mock(side_effect=PermissionError('held'))):
+            self.assertEqual(self.cli('0.2.1', '--apply-update', '--dest', str(self.game)), 0)
+        self.assertTrue(self.result()['ok'])
+
+    def test_failing_retries_keep_the_backup_from_before_the_update(self):
+        FAKE.fail = 'compile'
+        for _ in range(4):
+            self.assertEqual(self.cli('0.2.1', '--apply-update', '--dest', str(self.game)), update.FAILED)
+            FAKE.fail = 'compile'
+        [only] = self.backups()
+        self.assertTrue(only.startswith('0.2.0-'))
+
+    def test_stage_on_another_disk_makes_no_folder(self):
+        staged = self.base / 'elsewhere' / 'staged'
+        with mock.patch('installer.update.same_disk', lambda a, b: False):
+            self.assertEqual(self.cli('0.2.1', '--stage', str(staged), '--dest', str(self.game)), update.FAILED)
+        self.assertEqual(self.result()['error'], 'update.stage_other_disk')
+        self.assertFalse((self.base / 'elsewhere').exists())
+
+    def test_stage_refuses_a_folder_inside_a_linked_input(self):
+        real = self.base / 'shared-mods'
+        real.mkdir()
+        update.make_link(real, self.game / 'mods')   # mods is a junction, as on a feature instance
+        self.assertTrue(update.is_inside(real / 'staged', self.game / 'mods'))
+        self.assertEqual(self.cli('0.2.1', '--stage', str(real / 'staged'), '--dest', str(self.game)), update.FAILED)
+        self.assertEqual(self.result()['error'], 'update.stage_not_empty')
+        update.unlink(self.game / 'mods')
+
+    def test_relaunch_and_wait_pid_do_not_go_with_stage(self):
+        for argv in (('--relaunch',), ('--wait-pid', '5')):
+            with self.assertRaises(SystemExit) as e:
+                self.cli('0.2.1', '--stage', str(self.game / 'update' / 'staged'), *argv, '--dest', str(self.game))
+            self.assertEqual(e.exception.code, 2)
+
+    def test_play_still_hands_them_to_the_game(self):
+        got = []
+        with mock.patch('installer.cli.plays.run', lambda dest, args: got.append(list(args)) or 0):
+            self.assertEqual(self.cli('0.2.0', '--play', '--dest', str(self.game), '--relaunch', '--wait-pid', '7',
+                                      '--fullscreen'), 0)
+        self.assertEqual(sorted(got[0]), sorted(['--fullscreen', '--relaunch', '--wait-pid', '7']))
+
+
+
+class ReviewFindingsTest(Bed):
+    """The failure paths the pre-PR review traced: each one keeps the install whole or says why not."""
+
+    def setUp(self):
+        super().setUp()
+        self.staged = self.game / 'update' / 'staged'
+        self.assertEqual(self.cli('0.2.1', '--stage', str(self.staged), '--dest', str(self.game)), 0)
+
+    def apply(self, *more):
+        return self.cli('0.2.1', '--apply-staged', str(self.staged), '--dest', str(self.game), *more)
+
+    def rollback(self, *more):
+        return self.cli('0.2.1', '--rollback', '--dest', str(self.game), *more)
+
+    def test_a_quick_refusal_still_waits_for_the_game_first(self):
+        game = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)'])
+        try:
+            with mock.patch.object(update, 'WAIT_PID_SECONDS', 0.5):
+                # no previous build: refused at once in the past, and the game relaunched beside the closing one
+                self.assertEqual(self.rollback('--wait-pid', str(game.pid), '--relaunch'), update.REFUSED)
+        finally:
+            game.kill()
+            game.wait()
+        self.assertEqual(self.result()['error'], 'update.game_running')
+        self.assertEqual(self.relaunched, [])
+
+    def test_staging_leaves_an_unfinished_swap_for_after_the_game(self):
+        with mock.patch('installer.update.rename', failing_replace(4, Crash)):
+            with self.assertRaises(Crash):
+                self.apply()
+        moved = update.read_json(self.game / 'update' / update.JOURNAL)['moves']
+        self.assertEqual(self.cli('0.2.1', '--stage', str(self.staged), '--dest', str(self.game)), update.REFUSED)
+        self.assertEqual(self.result()['error'], 'update.swap_pending')
+        self.assertEqual(update.read_json(self.game / 'update' / update.JOURNAL)['moves'], moved)   # untouched
+        self.assertEqual(self.apply(), 0)   # an action that waits for the game undoes it, then swaps
+        self.assertEqual(self.exe(), 'exe 0.2.1')
+
+    def test_a_failed_manifest_write_undoes_the_swap(self):
+        real = update.write_json
+
+        def write(path, data):
+            if Path(path).name == update.MANIFEST:
+                raise OSError('disk full')
+            return real(path, data)
+
+        with mock.patch('installer.update.write_json', write):
+            self.assertEqual(self.apply('--relaunch'), update.FAILED)
+        r = self.result()
+        self.assertEqual((r['error'], r['intact']), ('update.swap_failed', True))
+        self.assertEqual(self.exe(), 'exe 0.2.0')
+        self.assertFalse((self.game / 'update' / update.JOURNAL).exists())
+        self.assertEqual(self.relaunched, [self.game])
+
+    def test_an_old_previous_that_cannot_be_removed_blocks_nothing(self):
+        self.assertEqual(self.apply(), 0)
+        real = update.remove_tree
+
+        def held(path):
+            if Path(path).name.startswith(('previous.old', 'previous.orphan')):
+                raise PermissionError('held')
+            return real(path)
+
+        with mock.patch('installer.update.remove_tree', held):
+            for exe in ('exe 0.2.0', 'exe 0.2.1', 'exe 0.2.0'):
+                self.assertEqual(self.rollback(), 0)
+                self.assertEqual(self.exe(), exe)
+                self.assertTrue(self.result()['ok'])
+                self.assertFalse((self.game / 'update' / update.JOURNAL).exists())
+        self.assertEqual(self.rollback(), 0)   # released: the leftovers go
+        self.assertEqual([p.name for p in (self.game / 'update').glob('previous.*')], [])
+
+    def test_a_stage_made_from_another_build_is_refused(self):
+        mark = update.read_json(self.staged / update.STAGE_MARK)
+        update.write_json(self.staged / update.STAGE_MARK, {**mark, 'from': '0.1.23'})
+        self.assertEqual(self.apply(), update.FAILED)
+        self.assertEqual(self.result()['error'], 'update.stage_stale')
+        self.assertEqual(self.exe(), 'exe 0.2.0')
+
+    def test_an_update_in_place_drops_the_stage_it_makes_stale(self):
+        self.assertEqual(self.cli('0.2.2', '--apply-update', '--dest', str(self.game)), 0)
+        self.assertFalse(self.staged.exists())
+        self.assertEqual((self.game / 'profile' / 'save' / 'slot1.sav').read_bytes(), b'my save')   # links only
+
+    def test_rollback_moves_only_build_entries(self):
+        self.assertEqual(self.apply(), 0)
+        manifest_path = self.game / 'update' / 'previous' / update.MANIFEST
+        manifest = update.read_json(manifest_path)
+        for names in (['profile', *manifest['names']], ['..', *manifest['names']], manifest['names'][:-1],
+                      [str(self.game / 'romfs'), *manifest['names']], [7, *manifest['names']]):
+            update.write_json(manifest_path, {**manifest, 'names': names})
+            self.assertEqual(self.rollback(), update.FAILED, names)
+            self.assertEqual(self.result()['error'], 'update.no_previous')
+        update.write_json(manifest_path, {**manifest, 'replaced_by': '0.2.2'})   # kept by a swap of another build
+        self.assertEqual(self.rollback(), update.FAILED)
+        self.assertEqual(self.result()['error'], 'update.previous_stale')
+        self.assertEqual(self.exe(), 'exe 0.2.1')
+        self.assertEqual((self.game / 'profile' / 'save' / 'slot1.sav').read_bytes(), b'my save')
+
+    def test_a_folder_rebuilt_by_hand_after_a_cut_swap_is_left_alone(self):
+        with mock.patch('installer.update.rename', failing_replace(4, Crash)):
+            with self.assertRaises(Crash):
+                self.apply()
+        self.install('0.2.0')   # the player runs Setup by hand: a whole build again
+        self.assertEqual(self.rollback(), update.FAILED)   # nothing to roll back to, and nothing undone
+        self.assertEqual(self.result()['error'], 'update.no_previous')
+        self.assertEqual(self.exe(), 'exe 0.2.0')
+        self.assertFalse((self.game / 'update' / update.JOURNAL).exists())
+
+    def test_a_journal_naming_other_places_is_not_followed(self):
+        outside = self.base / 'elsewhere'
+        outside.mkdir()
+        (outside / 'mine.txt').write_text('mine')
+        journal = {'phase': 'renames', 'dest': str(self.game), 'source': str(self.staged),
+                   'record': 'x', 'moves': [[str(outside / 'mine.txt'), str(self.game / 'mine.txt')]]}
+        update.write_json(self.game / 'update' / update.JOURNAL, journal)
+        self.assertEqual(self.apply('--relaunch'), update.FAILED)
+        r = self.result()
+        self.assertEqual((r['error'], r['intact']), ('update.journal_unreadable', False))
+        self.assertEqual((outside / 'mine.txt').read_text(), 'mine')
+        self.assertEqual(self.relaunched, [])
+
+    def test_a_cancel_while_waiting_relaunches_nothing(self):
+        with mock.patch('installer.update.wait_pid', mock.Mock(side_effect=KeyboardInterrupt)), \
+                mock.patch('installer.update.pid_alive', lambda pid: True):
+            self.assertEqual(self.apply('--wait-pid', '1234', '--relaunch'), update.CANCELLED)
+        self.assertTrue(self.result()['intact'])
+        self.assertEqual(self.relaunched, [])   # the old game may still be closing
+
+    def test_a_swap_cut_after_its_last_rename_is_finished(self):
+        real = update.write_json
+
+        def crash(path, data):
+            if Path(path).name == update.MANIFEST:
+                raise Crash()
+            return real(path, data)
+
+        with mock.patch('installer.update.write_json', crash):
+            with self.assertRaises(Crash):
+                self.apply()
+        self.assertEqual(self.exe(), 'exe 0.2.1')   # every rename was made
+        self.assertEqual(self.rollback(), 0)   # the previous build was stored first, so it can come back
+        self.assertEqual(self.exe(), 'exe 0.2.0')
+        self.assertFalse((self.game / 'update' / update.JOURNAL).exists())
+
+    def test_a_staging_folder_left_without_its_record_is_prepared_again(self):
+        (self.staged / state.NAME).unlink()   # a removal that stopped partway
+        self.assertEqual(self.cli('0.2.1', '--stage', str(self.staged), '--dest', str(self.game)), 0)
+        self.assertEqual(self.exe(self.staged), 'exe 0.2.1')
+        self.assertEqual(self.apply(), 0)
+
+    def test_a_staging_folder_whose_removal_stopped_keeps_its_mark(self):
+        real = update.remove_tree
+
+        def stops(path):
+            if Path(path).name == GAME_EXE:   # a file held open: the removal stops there
+                raise PermissionError('held')
+            return real(path)
+
+        self.assertEqual(self.apply(), 0)   # its build went in; the staging folder only holds what stayed
+        (self.staged).mkdir()
+        (self.staged / GAME_EXE).write_text('left')
+        update.write_json(self.staged / update.STAGE_MARK, {'dest': str(self.game), 'prepared': True})
+        with mock.patch('installer.update.remove_tree', stops):
+            update.remove_stage(self.staged)
+        self.assertTrue((self.staged / update.STAGE_MARK).is_file())
+        self.assertEqual(self.cli('0.2.2', '--stage', str(self.staged), '--dest', str(self.game)), 0)
+        self.assertEqual(self.exe(self.staged), 'exe 0.2.2')
+
+    def test_a_file_system_without_locks_runs_unlocked(self):
+        import errno
+        target = 'msvcrt.locking' if os.name == 'nt' else 'fcntl.flock'
+        with mock.patch(target, mock.Mock(side_effect=OSError(errno.ENOLCK, 'no locks'))):
+            self.assertEqual(self.apply(), 0)
+        self.assertEqual(self.exe(), 'exe 0.2.1')
 
 if __name__ == '__main__':
     unittest.main()

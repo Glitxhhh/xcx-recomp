@@ -111,7 +111,7 @@ def main(argv=None):
     ap.add_argument('--apply-staged', type=Path, metavar='DIR', help='swap the build staged in DIR into the install '
                                                                      'folder, keeping the one it replaces')
     ap.add_argument('--rollback', action='store_true', help='swap the build kept by the last --apply-staged back in')
-    ap.add_argument('--wait-pid', type=int, metavar='PID', help='first wait (at most 60 s) for this process to end')
+    ap.add_argument('--wait-pid', metavar='PID', help='first wait (up to 10 minutes) for this process to end')
     ap.add_argument('--relaunch', action='store_true', help='start the game afterwards, when there is one to start')
     argv = list(sys.argv[1:] if argv is None else argv)
     after = []
@@ -125,8 +125,29 @@ def main(argv=None):
         ap.error('--apply-update, --stage, --apply-staged and --rollback go one at a time')
     if updating and (args.play or any(getattr(args, n) for n in ('game', 'base', 'update', 'dlc', 'keys'))):
         ap.error('the update options take no game files and no --play')
+    # an update keeps the folder's language, shader choice and DLSS library (update.options): these would be ignored
+    given = [o for o in ('--lang', '--prepare-shaders', '--dlss-file')
+             if any(a == o or a.startswith(o + '=') for a in argv)]
+    if updating and given:
+        ap.error(f'the update options keep the install folder\'s choices: no {", ".join(given)}')
+    if not updating and args.play:
+        # under --play these two belong to the game's own arguments: handed on unread
+        if args.relaunch:
+            unknown.append('--relaunch')
+        if args.wait_pid is not None:
+            unknown += ['--wait-pid', args.wait_pid]
+        args.wait_pid, args.relaunch = None, False
+    if updating and args.wait_pid is not None:
+        try:
+            args.wait_pid = int(args.wait_pid)
+        except ValueError:
+            args.wait_pid = 0
+        if not 0 < args.wait_pid < 2 ** 31:
+            ap.error('--wait-pid takes a process id')
     if not updating and (args.wait_pid or args.relaunch):
         ap.error('--wait-pid and --relaunch go with --apply-update, --apply-staged or --rollback')
+    if args.stage and (args.wait_pid or args.relaunch):
+        ap.error('--stage runs beside the game: no --wait-pid or --relaunch')
     if unknown and not args.play:
         ap.error(f'unrecognized arguments: {" ".join(unknown)}')
     game_args = unknown + after
@@ -160,10 +181,10 @@ def main(argv=None):
     return EXIT[result]
 
 
-def build(args, layout, dest, also=None, env=None, steps=None):
+def build(args, layout, dest, also=None, env=None):
     """One run of the steps on dest with the options in args: the command line's, or the updater's
     (installer/update.py). also: a stream for the launcher's progress lines besides stdout. env: environment variables
-    set for the run only (None removes one). steps: the steps to run (tests), else all_steps(). Returns (result, reporter): 'ok', 'failed' or 'cancelled', and the
+    set for the run only (None removes one). Returns (result, reporter): 'ok', 'failed' or 'cancelled', and the
     reporter whose error_ids say why."""
     base = args.temp or layout.temp
     temp = temp_folder(base.resolve(), dest) if base else dest / TEMP_IN_DEST
@@ -189,7 +210,7 @@ def build(args, layout, dest, also=None, env=None, steps=None):
             return 'failed', rep
     ctx = Context(layout, dest, temp, rep, args, state=state, verify=args.verify)
     ctx.state['paths'] = paths   # saved with the first finished step
-    steps = steps() if steps else all_steps()
+    steps = all_steps()
     rep.emit('start', release=layout.release, mode=ctx.mode, dev=layout.dev, dest=str(dest), log=str(log),
              steps=[s.id for s in steps])
     # Off Windows the tools' own temp files (TMPDIR: compilers, Python's tempfile) go into the setup's temp folder too,
