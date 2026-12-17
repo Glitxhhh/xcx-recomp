@@ -20,7 +20,8 @@
 
 // Called by the generated C at the entry of the game's flag test (main+0xc96d0: w0 = flag type, w1 = id) and flag
 // set (main+0xc94a0: w0 type, w1 id, w2 value, w3 notify): for a mod flag they answer from the mod state and return 1
-// (the game's function doesn't run), else 0. Nothing is lost by skipping the set's notify: with w3 set the game
+// (the game's function doesn't run); for a game flag a runtime feature hooks (mod_state_game_flag_hook, below) the
+// test may return its answer (1) and the set tells it the value first (0); else 0. Nothing is lost by skipping the set's notify: with w3 set the game
 // notifies only for type 1 ids 1-4097 (a 0 -> 1 change), type 2 ids 1-100, 304-603 and 2105-2904, and type 16 id 1
 // (main+0xc95c0 on), all far below MOD_FLAG_FIRST, so for a mod flag's id the game itself would notify nothing.
 int mod_flag_get(Cpu *c);
@@ -94,6 +95,12 @@ int mod_state_on(void);   // 0 with XCX_MOD_STATE=0: then nothing below keeps an
 void mod_state_owner(const char *id);
 // 1 when an enabled mod names this feature (the top one by priority), its id into owner.
 int mod_state_feature(const char *feature, char *owner, size_t cap);
+// An option the top enabled mod naming the feature gives it in mod.json ("options": {"<feature>": {"<key>": 0.85,
+// "<key2>": [600, 800], "<key3>": null}}): its numbers into v (up to cap), how many it holds (1 for a single number,
+// 0 for null or []: the mod turns that part off), or -1 when that mod gives no such option (the feature's default).
+// Only the top mod's options count, even for keys a lower one gives. The feature checks the values; a value it can't
+// use falls back to its default, logged.
+int mod_state_option(const char *feature, const char *key, double *v, int cap);
 // A runtime value of an owner (an enabled mod or a runtime owner) in the state of the save the game holds; names are
 // at most 95 bytes, no quote, backslash or control character. Setting one for an owner that is off does nothing.
 int mod_state_value(const char *owner, const char *name, uint32_t *v);
@@ -105,6 +112,39 @@ uint32_t mod_state_loads(void);
 // of mods while the game runs from a load.
 uint32_t mod_state_switches(void);
 int mod_state_current(void);
+
+// ---- Answered and heard flags (docs/mod-flag-answers.md)
+// A runtime feature can answer flags itself and hear when the game sets them, so a mod's tables and scripts ask the
+// feature questions and tell it things through the game's own flag test and set (the conditions of FLD_GameCondition
+// included). Register at boot; registrations are never taken back. The callbacks run on the thread that tests or sets
+// the flag, without the mod state's lock, so they may call the functions above; keep them short (the game tests flags
+// many times a frame), and never set the flag a callback is hearing from inside it (that set would come back to it).
+//
+// Mod flags (MOD_IS_FLAG), by the owner and name their mod.json declares:
+// - get: 1 when it answers (the value into *v), 0 to leave the flag to the mod state; set: 1 when it takes the value
+//   (it is then not stored), 0 to store it as usual. The first hook that answers or takes it counts. They see every
+//   mod flag that has no answer, the Collectopedia marks (collect/<row>) and _undeclared ones included, and a mod flag
+//   is a whole number whatever its type. At most 4; 1 when registered.
+typedef int (*ModFlagGet)(const char *owner, const char *name, uint32_t *v);
+typedef int (*ModFlagSet)(const char *owner, const char *name, uint32_t v);
+int mod_state_flag_hook(ModFlagGet get, ModFlagSet set);
+// - A flag a mod.json declares with an "answer" is never stored: {"name": "hide-act1", "type": 1, "answer": "never"}.
+//   "never" reads 0 and "always" 1; "<feature>.<name>" reads what the answer registered under that name gives (get's
+//   1 with *v; its 0 reads 0), and a set goes to its set (the return is ignored) and nowhere else. An answer no feature
+//   of this build registered, or one this build can't read, reads 0 (one log line per answer). It still gets its
+//   number from the mods' flags, so the game's own flags are untouched, and a value the mod state holds at its name or
+//   number is never read for it. Up to 16 answers; the name follows the mod id rule with a '.' in it, and "never" and
+//   "always" are the mod state's own. 1 when registered.
+int mod_state_answer(const char *name, ModFlagGet get, ModFlagSet set);
+//
+// Game flags (below MOD_FLAG_FIRST), by flag type and id: get answers the game's flag test in place of the game's
+// stored value (1, *v, cut to the flag's width for types 1-16: the type is its bits) or leaves it to the game (0);
+// set hears every set of that flag, before the game stores and notifies it as always (the game's own set still runs).
+// Either may be NULL; with several on one flag, the first get that answers counts and every set hears. They work with
+// the mod state off too (XCX_MOD_STATE=0). Up to 16; 1 when registered.
+typedef int (*ModGameFlagGet)(uint32_t type, uint32_t id, uint32_t *v);
+typedef void (*ModGameFlagSet)(uint32_t type, uint32_t id, uint32_t v);
+int mod_state_game_flag_hook(uint32_t type, uint32_t id, ModGameFlagGet get, ModGameFlagSet set);
 
 // ---- Requirements (docs/mod-state.md, "Mods that need a capability")
 // A capability is a name the runtime registers for something a build may or may not have (the mod id rule), on or
