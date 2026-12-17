@@ -181,15 +181,19 @@ static void exit_main(void *unused) {
 static void add_addresses(CoopInvite *invite, unsigned port) {
     const char *set = cfg_get("XCX_COOP_ADDRESS");
     invite->count = 0;
+    // An entry is named by its place in the setting, never by its text: players post their logs, and an entry they
+    // mistyped is usually their own public address.
+    unsigned entry = 0;
     for (const char *p = set ? set : ""; *p;) {
         size_t used = 0, word = strcspn(p, ", ");
         if (word) {
+            entry++;
             uint64_t address = coop_invite_address(p, port, &used);
             if (!address || used != word)
-                rt_log("coop: coop_address: %.*s is no address (a.b.c.d or a.b.c.d:port)", (int)word, p);
+                rt_log("coop: coop_address: entry %u is no address (a.b.c.d or a.b.c.d:port)", entry);
             else if (invite->count == COOP_INVITE_ADDRESSES)
-                rt_log("coop: coop_address: an invite holds %d addresses: %.*s is left out", COOP_INVITE_ADDRESSES,
-                       (int)word, p);
+                rt_log("coop: coop_address: an invite holds %d addresses: entry %u is left out", COOP_INVITE_ADDRESSES,
+                       entry);
             else invite->address[invite->count++] = address;
         }
         p += word + (p[word] != 0);

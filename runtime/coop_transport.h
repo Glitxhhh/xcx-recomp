@@ -29,9 +29,9 @@ enum {
     COOP_TP_PACKET = 1400,    // the packet capacity the game is told: what it fills each of its packets to
     COOP_TP_DATAGRAM = 1200,  // the longest datagram sent, header included; a longer message is split
     COOP_TP_BUDGET = 0x200,   // the game's packets one destination takes per pass (the original's own number)
+    COOP_TP_ALSO = 2,         // the other addresses a joiner may try for the hub (CoopTpConfig's also)
     // Datagrams and room events kept between two polls; more datagrams are dropped and counted. It holds what every
     // other member can send this game in one pass: their full budgets, each packet in two datagrams.
-    COOP_TP_ALSO = 2,
     COOP_TP_QUEUE = (COOP_MAX_PEERS - 1) * COOP_TP_BUDGET * 2,
     // The receive and the send buffer asked of the OS for each socket, in bytes: the same pass. The OS may give less
     // (docs/sim-online/transport.md, "The loopback backend").

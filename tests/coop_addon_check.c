@@ -529,7 +529,8 @@ static void test_invite(void) {
               (!own || invite.address[2] == plat_udp_address(own, (uint16_t)g.port)),
           "the addresses of the setting, with the room's port where they name none, then this computer's (%u)",
           invite.count);
-    CHECK(log_has("10.1.2 is no address"), "and a line for what is none: %s", logged);
+    CHECK(log_has("entry 2 is no address") && !log_has("10.1.2") && !log_has("203.0.113.7"),
+          "and a line for what is none, without the setting's text: %s", logged);
     snprintf(want, sizeof want, "D61:%s:%d:Players::1 / 4 E1 ", passcode, ONLINE_ADDON_MODE_DEFAULT);
     CHECK(!strcmp(told, want) && !clipboard[0], "the card gets the invite: %s", told);
     CHECK(log_has(", by invite") && !log_has(passcode) && !log_has(invite.secret), "the log has no invite: %s", logged);
