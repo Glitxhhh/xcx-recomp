@@ -329,7 +329,8 @@ $ python tools/region_paint.py info ashen-shoal/romfs/zone/zone0001/shoal.json
 ```
 
 The file holds runs of `[row, col, len, region]`, the region by its name. How mods combine, the cell rule and the
-report: [region-paint.md](region-paint.md).
+report: [region-paint.md](region-paint.md). Land more than 10 km from Mira's origin is past the region map: paint it
+on a chart of the mod's own ([region-paint.md](region-paint.md#past-the-world-map)).
 
 ## 5. The land
 
@@ -338,11 +339,15 @@ enemies. A mod ships them as **map pieces**, `romfs/map/ma9990.pieces/`, which t
 at start-up, with every other map mod's pieces ([map-mods.md](map-mods.md)). A region on ground the game has needs none
 of this step.
 
-The recomp has no editor for the land itself: the terrain and props, the navmesh tiles and the collision are made with
-your own tools, as an edited copy of the map header and of its data file with the new chunks appended past the game's
-data (or a folder of just those chunks), and edited collision files. `tools/map_pieces.py make` turns that into pieces,
-and `verify` builds the map the way the game will and checks it against your edit. Each collision file your land touches
-is one `--coli`:
+Walkable ground from a heightfield, its collision and navmesh tiles, comes from `tools/ground_builder.py` ([Ground from
+a heightfield](map-mods.md#ground-from-a-heightfield)), which makes the pieces itself, and with `--draw` the ground the
+player sees (a mod that adds anything below gives the builder's `nav` and `mapcoli` files, and the line and file in its
+`draw` folder through `--place`, to one `make` with the rest, as [Land far from the
+middle](map-mods.md#land-far-from-the-middle) does; land past about 10.5 km needs what that section says). The terrain
+and props, and anything else, are made with your own tools, as an edited copy of the map header and of its data file
+with the new chunks appended past the game's data (or a folder of just those chunks), and edited collision files.
+`tools/map_pieces.py make` turns that into pieces, and `verify` builds the map the way the game will and checks it
+against your edit. Each collision file your land touches is one `--coli`:
 
 ```
 $ python tools/map_pieces.py make ashen-shoal/romfs/map/ma9990.pieces --game game --map edits/ma9990.wismhd edits/map-chunks --nav edits/ma9990.winvhe edits/nav-chunks --coli edits/ma00a_grd.wihkar --coli edits/ma02a_grd.wihkar
@@ -382,7 +387,7 @@ The numbers in it are entries of the game's map and offsets, which the tool writ
 Ashen Shoal because of its cells (step 4).
 
 A build that doesn't know a line of the mod's `pieces.txt` leaves out all of that mod's pieces, not just the line: a
-`grow` or `place` line, or a version 3 bodies file (`make` writes one when the mod changes a game body), needs a build
+`grow`, `place` or `ground` line, or a version 3 bodies file (`make` writes one when the mod changes a game body), needs a build
 that knows it. Ashen Shoal has none of them.
 
 **Collision from fields.** `tools/havok_mesh.py` and `tools/havok_tag.py` write collision bodies and mesh
