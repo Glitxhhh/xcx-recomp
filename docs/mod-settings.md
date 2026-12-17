@@ -141,9 +141,9 @@ answer, the same as `"@flag:al-meets"` (`docs/mod-ids.md`, "Names in place of nu
   { "$name": "flag/al-offer", "<AA0F6D4E>": 1, "<9A0D5941>": "@setting:al=meets", "<F3FAE174>": 1 } ] }
 ```
 
-- The flag must be declared: a cell `"@setting:..."` that no flag of the mod's `mod.json` answers leaves its table out,
-  and the merge's line says which flag to declare. The answer is at most 63 bytes, so the field id (with `=<option>`)
-  is at most 54.
+- The flag must be declared: a cell `"@setting:..."` that no flag of the mod's `mod.json` answers is the field's value
+  when a next-start field has that name ("Table values from a setting" below), and otherwise leaves its table out,
+  with a line that names both fixes. The answer is at most 63 bytes, so the field id (with `=<option>`) is at most 54.
 - The condition row names the flag by its type and number: its type column (`<AA0F6D4E>` above) must be the flag's
   `type`, its flag column (`<9A0D5941>`) holds the `@setting:` text, and `<F3FAE174>` is the lowest value that holds.
   The flag reads the field's value whole, not cut to the bits of its `type`; a value below 0 reads as a large number.

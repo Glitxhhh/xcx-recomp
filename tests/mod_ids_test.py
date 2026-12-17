@@ -230,6 +230,10 @@ class ModIds(unittest.TestCase):
         t, notes = self.merge(game(), [('n', None, jsons)], ids)
         self.assertEqual([r[2] for r in t[mm3(b'SEG_TerminalZone26')].rows], [0xC123, 0xC124])
         self.assertFalse([n for n in notes if 'left out' in n], notes)
+        # the same text names a next-start field too: the declared flag's number wins over the field's value
+        t, notes = self.merge(game(), [('n', None, jsons)], ids, '--setting=n:al=meets:1:0:1', '--setting=n:extra:7:0:9')
+        self.assertEqual([r[2] for r in t[mm3(b'SEG_TerminalZone26')].rows], [0xC123, 0xC124])
+        self.assertFalse([n for n in notes if 'left out' in n], notes)
         jsons = {'hexes': json_of(new, {(0, 2): '@setting:al=absent', (1, 2): '@flag:plain'},
                                   table='SEG_TerminalZone26')}
         t, notes = self.merge(game(), [('n', None, jsons)], ids)
