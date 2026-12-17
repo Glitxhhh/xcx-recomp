@@ -340,12 +340,13 @@ at start-up, with every other map mod's pieces ([map-mods.md](map-mods.md)). A r
 of this step.
 
 Walkable ground from a heightfield, its collision and navmesh tiles, comes from `tools/ground_builder.py` ([Ground from
-a heightfield](map-mods.md#ground-from-a-heightfield)), which makes the pieces itself, and with `--draw` the ground the
-player sees (a mod that adds anything below gives the builder's `nav` and `mapcoli` files, and the line and file in its
-`draw` folder through `--place`, to one `make` with the rest, as [Land far from the
-middle](map-mods.md#land-far-from-the-middle) does; land past about 10.5 km needs what that section says). The terrain
-and props, and anything else, are made with your own tools, as an edited copy of the map header and of its data file
-with the new chunks appended past the game's data (or a folder of just those chunks), and edited collision files.
+a heightfield](map-mods.md#ground-from-a-heightfield)), which makes the pieces itself, with `--draw` the ground the
+player sees, and with `--sea` the water round land past the edge of the game's sea (a mod that adds anything below gives
+the builder's `nav` and `mapcoli` files, and the lines and file in its `draw` folder through `--place`, to one `make`
+with the rest, as [Land far from the middle](map-mods.md#land-far-from-the-middle) shows; for land past 10 km
+the builder also writes the lines that section is about). The terrain and props, and anything else, are made with your
+own tools, as an edited copy of the map header and of its data file with the new chunks appended past the game's data
+(or a folder of just those chunks), and edited collision files.
 `tools/map_pieces.py make` turns that into pieces, and `verify` builds the map the way the game will and checks it
 against your edit. Each collision file your land touches is one `--coli`:
 
@@ -921,8 +922,9 @@ What a region mod can't do yet without the game's own content:
   arrives by a map jump finds none).
 - **Places two mods share.** Names keep two mods' things apart, not their ground: where two paint the same cells, draw
   the same map tile or change the same piece of the map, the higher mod's is used there.
-- **Flags in scripts.** A talk script takes no names: one that reads or sets a flag holds its number, and the number a
-  mod's flag is given isn't the same for every player. Scripts can use the game's flags.
+- **Names in a whole script.** A talk script the mod ships whole takes no names: it can use the game's flags, but the
+  number a mod's own flag is given isn't the same for every player. A file patch of one of the game's scripts can name
+  the mod's flags ([file-patches.md](file-patches.md), "Numbers of the mod's own flags").
 - **Labels without a name form.** A label the mod adds to one of the game's own zones (a collection point, an NPC, a
   treasure box) is shared by all mods: start it with the mod's id, or a short form
   of it, within its 16 characters. Labels in the region's set
