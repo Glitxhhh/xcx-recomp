@@ -175,8 +175,18 @@ std::vector<Run> parse_inline(const std::string &s, bool bold0) {
     return runs;
 }
 
+enum ItemKind { TEXT, DOT, RING };
+
+struct Item {
+    ItemKind kind;
+    float x, y, size;     // TEXT: the top left; DOT / RING: the center and the radius
+    ImU32 col;
+    bool bold;
+    std::string text;
+};
+
 struct Writer {
-    ImDrawList *dl;
+    std::vector<Item> *items;
     const NotesMdLook &look;
     ImFont *font;
     float size, left, right, x, y, line_h, bold_dx;
@@ -184,10 +194,7 @@ struct Writer {
     float width(const char *b, const char *e) const { return font->CalcTextSizeA(size, FLT_MAX, 0, b, e).x; }
 
     void put(const char *b, const char *e, ImU32 col, bool bold) {
-        if (dl) {
-            dl->AddText(font, size, ImVec2(roundf(x), roundf(y)), col, b, e);
-            if (bold) dl->AddText(font, size, ImVec2(roundf(x) + bold_dx, roundf(y)), col, b, e);
-        }
+        items->push_back({TEXT, roundf(x), roundf(y), size, col, bold, std::string(b, e)});
         x += width(b, e) + (bold ? bold_dx : 0);
     }
     void newline() {
@@ -239,11 +246,25 @@ std::string upper(const std::string &s) {
 
 }   // namespace
 
-float notes_md_draw(ImDrawList *dl, const char *md, ImVec2 at, float width, const NotesMdLook &look) {
-    if (!md || !*md) return 0;
+struct NotesMd::Impl {
+    ImFont *font;
+    float bold_dx;
+    std::vector<Item> items;
+};
+
+NotesMd::NotesMd() : impl(new Impl{nullptr, 1, {}}), height(0) {}
+NotesMd::~NotesMd() { delete impl; }
+
+void notes_md_layout(NotesMd &out, const char *md, float width, const NotesMdLook &look) {
+    out.impl->items.clear();
+    out.height = 0;
+    if (!md || !*md) return;
     ImFont *font = look.font ? look.font : ImGui::GetFont();
     const float s = look.scale, size = look.size;
-    Writer w{dl, look, font, size, at.x, at.x + width, at.x, at.y, roundf(size * 1.32f), fmaxf(roundf(0.6f * s), 1.0f)};
+    out.impl->font = font;
+    out.impl->bold_dx = fmaxf(roundf(0.6f * s), 1.0f);
+    std::vector<Item> &items = out.impl->items;
+    Writer w{&items, look, font, size, 0, width, 0, 0, roundf(size * 1.32f), out.impl->bold_dx};
     std::vector<Block> blocks = parse_blocks(md);
     const float bullet_in = roundf(size * 1.15f), sub_in = roundf(size * 1.1f);
     bool first = true;
@@ -253,18 +274,15 @@ float notes_md_draw(ImDrawList *dl, const char *md, ImVec2 at, float width, cons
             continue;
         }
         if (b.kind == HEAD && !first) w.y += roundf(size * 0.35f);   // a little air above a section
-        float left = at.x;
+        float left = 0;
         if (b.kind == BULLET || b.kind == NUMBER) {
-            left = at.x + b.level * sub_in;
+            left = b.level * sub_in;
             float cy = w.y + w.line_h * 0.5f - size * 0.06f;
             if (b.kind == BULLET) {
                 float r = fmaxf(roundf(size * 0.13f), 2.0f);
-                if (dl) {
-                    if (b.level) dl->AddCircle(ImVec2(left + bullet_in * 0.45f, cy), r, look.text, 12, fmaxf(s, 1.0f));
-                    else dl->AddCircleFilled(ImVec2(left + bullet_in * 0.45f, cy), r, look.text, 12);
-                }
-            } else if (dl) {
-                dl->AddText(font, size, ImVec2(roundf(left), roundf(w.y)), look.text, b.mark.c_str());
+                items.push_back({b.level ? RING : DOT, left + bullet_in * 0.45f, cy, r, look.text, false, ""});
+            } else {
+                items.push_back({TEXT, roundf(left), roundf(w.y), size, look.text, false, b.mark});
             }
             left += b.kind == NUMBER ? fmaxf(bullet_in, w.width(b.mark.c_str(), NULL) + size * 0.4f) : bullet_in;
         }
@@ -277,5 +295,21 @@ float notes_md_draw(ImDrawList *dl, const char *md, ImVec2 at, float width, cons
         if (b.kind == HEAD) w.y += roundf(size * 0.1f);
         first = false;
     }
-    return w.y - at.y;
+    out.height = w.y;
+}
+
+void notes_md_paint(ImDrawList *dl, const NotesMd &md, ImVec2 at, float clip_y0, float clip_y1) {
+    const NotesMd::Impl &m = *md.impl;
+    for (const Item &it : m.items) {
+        float y = at.y + it.y;
+        if (y > clip_y1 || y + it.size * 1.4f < clip_y0) continue;   // out of view
+        ImVec2 p(at.x + it.x, y);
+        if (it.kind == DOT) dl->AddCircleFilled(p, it.size, it.col, 12);
+        else if (it.kind == RING) dl->AddCircle(p, it.size, it.col, 12, fmaxf(it.size * 0.35f, 1.0f));
+        else {
+            const char *b = it.text.c_str(), *e = b + it.text.size();
+            dl->AddText(m.font, it.size, p, it.col, b, e);
+            if (it.bold) dl->AddText(m.font, it.size, ImVec2(p.x + m.bold_dx, p.y), it.col, b, e);
+        }
+    }
 }

@@ -21,5 +21,19 @@ struct NotesMdLook {
     bool caps;             // section names in capitals (the Game look, after the game's group names)
 };
 
-// Draws md with its top left at `at`, wrapped to width; dl NULL only measures. Returns the height it takes.
-float notes_md_draw(ImDrawList *dl, const char *md, ImVec2 at, float width, const NotesMdLook &look);
+// Laid-out notes: every piece of text, bullet and number placed at an offset from the top left. Lay out once per text,
+// width and look (notes_md_layout), then paint it each frame (notes_md_paint): the parse, the wrap and the measuring
+// happen only in the layout.
+struct NotesMd {
+    NotesMd();
+    ~NotesMd();
+    NotesMd(const NotesMd &) = delete;
+    NotesMd &operator=(const NotesMd &) = delete;
+    struct Impl;
+    Impl *impl;
+    float height;   // the height the notes take
+};
+
+void notes_md_layout(NotesMd &out, const char *md, float width, const NotesMdLook &look);
+// Paints the layout with its top left at `at`; only what falls between clip_y0 and clip_y1 (screen y) is drawn.
+void notes_md_paint(ImDrawList *dl, const NotesMd &md, ImVec2 at, float clip_y0, float clip_y1);

@@ -31,6 +31,7 @@ extern "C" {
 #include "ui/option_rows.h"
 #include "ui/mods_page.h"
 #include "ui/spoils_panel.h"
+#include "ui/update_ui.h"
 
 extern "C" {
 #include "cfg.h"
@@ -420,7 +421,8 @@ static int fonts_up(float scale) {
         if (!strcmp(code, game_lang)) {
             static const UiTextId entry[] = {UI_SWKBD_TITLE, UI_SWKBD_PROMPT, UI_SWKBD_OK, UI_SWKBD_CANCEL,
                                              UI_SWKBD_SPACE, UI_SWKBD_BACKSPACE, UI_SWKBD_SHIFT,
-                                             UI_SWKBD_MOMENTARY_SHIFT};
+                                             UI_SWKBD_MOMENTARY_SHIFT, UI_UPD_CARD_KIND, UI_UPD_CARD_TITLE,
+                                             UI_UPD_CARD_PRESS, UI_UPD_CARD_IMPORTANT};   // the title screen's update card
             for (UiTextId id : entry) b.AddText(ui_text_in(code, id));
         }
         if (!strcmp(code, "zh-Hans"))
@@ -1055,6 +1057,11 @@ static void tab_game(float scale) {
         if (sim_rows_off) opt_disable_next(sim_unused);
         opt_choice_list("XCX_SIM_ACTIVITY", UI_MENU_SIM_ACTIVITY, act_values, act_names, 3, UI_MENU_SIM_ACTIVITY_DESC);
     }
+    opt_group(UI_UPD_GROUP);   // in-game updates (update_check.c): the daily check at the title screen
+    if (upd_ui_launcher()) opt_disable_next(UI_UPD_LAUNCHER_NOTE);   // the launcher does the updating
+    static const char *const upd_values[] = {"daily", "off"};
+    const char *upd_names[] = {menu_text(UI_UPD_DAILY), menu_text(UI_MENU_OFF)};
+    opt_choice_list("XCX_UPDATE_CHECK", UI_UPD_CHECK, upd_values, upd_names, 2, UI_UPD_CHECK_DESC);
     opt_end();
 }
 
@@ -2449,7 +2456,7 @@ static void menu_version(char *out, size_t n) {
 // prompt or popup has the input. Fills order, sets g_tab_request and the page that takes the cursor; returns how many
 // tabs show.
 static int menu_tabs(bool popup_was_open, int order[TAB_COUNT]) {
-    int step = g_modal || binds_modal() || popup_was_open                                                     ? 0
+    int step = g_modal || binds_modal() || popup_was_open || upd_ui_window_up()                              ? 0
              : ImGui::IsKeyPressed(ImGuiKey_GamepadR1, false) || ImGui::IsKeyPressed(ImGuiKey_E, false) ? 1
              : ImGui::IsKeyPressed(ImGuiKey_GamepadL1, false) || ImGui::IsKeyPressed(ImGuiKey_Q, false) ? -1
                                                                                                          : 0;
@@ -2481,9 +2488,10 @@ static void menu_close_keys(bool popup_was_open) {
     // A list that B shuts (a settings page's choice, ui/mods_page.cpp) is closed by ImGui's NewFrame before the menu
     // looks, so a popup open at the end of the last frame counts too: the press shuts the list and leaves the menu open.
     static bool popup_open_last;
-    bool was_modal = g_modal || binds_modal() || popup_was_open || popup_open_last;
+    bool was_modal = g_modal || binds_modal() || popup_was_open || popup_open_last || upd_ui_window_up();
     popup_open_last = ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId);
     if (g_tab != TAB_ADVANCED) g_modal = false;
+    if (!was_modal) upd_ui_keys(ImGui::GetIO().WantTextInput);   // Y or U: the update window, while a release is out
     if (!was_modal && (ImGui::IsKeyPressed(ImGuiKey_Escape, false) || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false)))
         set_open(0);
 }
@@ -2496,8 +2504,10 @@ static void layout_menu_classic(uint32_t w, uint32_t h, float scale) {
     ImGui::TextColored(ImVec4(0.35f, 0.86f, 0.96f, 1), "%s", menu_text(UI_MENU_TITLE));
     char version[96];   // right-aligned on the title line
     menu_version(version, sizeof version);
-    ImGui::SameLine(ImGui::GetWindowWidth() - ImGui::GetStyle().WindowPadding.x - ImGui::CalcTextSize(version).x);
-    ImGui::TextDisabled("%s", version);
+    if (!upd_ui_plate_classic(version, g_pad_last)) {   // a newer release out (or RecompLauncher): the update plate
+        ImGui::SameLine(ImGui::GetWindowWidth() - ImGui::GetStyle().WindowPadding.x - ImGui::CalcTextSize(version).x);
+        ImGui::TextDisabled("%s", version);
+    }
 
     bool popup_was_open=ImGui::IsPopupOpen(nullptr,ImGuiPopupFlags_AnyPopupId);
     int order[TAB_COUNT];
@@ -2560,10 +2570,13 @@ static float menu_frame(float scale) {
     for (int i = 0; i < 3; i++)   // the small ring marks the game's window headers carry after the title
         dl->AddCircle(ImVec2(a.x + tw + roundf((14 + 13 * i) * scale), a.y + th * 0.5f), 3.5f * scale,
                       IM_COL32(126, 219, 229, 115), 12, 1.0f);
+    ImFont *font = ImGui::GetFont();
+    float fs = ImGui::GetFontSize() * 0.78f;
     char version[96];   // right-aligned on the title line
     menu_version(version, sizeof version);
-    ImFont *font = ImGui::GetFont();
-    float fs = ImGui::GetFontSize() * 0.78f, vw = font->CalcTextSizeA(fs, FLT_MAX, 0, version).x;
+    // a newer release out (or RecompLauncher): the update plate, at the version text's size (ui/update_ui.cpp)
+    if (upd_ui_plate_game(version, b.x - roundf(22 * scale), a.y + th * 0.5f, fs, scale, g_pad_last)) return th;
+    float vw = font->CalcTextSizeA(fs, FLT_MAX, 0, version).x;
     dl->AddText(font, fs, ImVec2(b.x - roundf(22 * scale) - vw, roundf(a.y + (th - fs) * 0.5f)), IM_COL32(159, 176, 191, 255),
                 version);
     return th;
@@ -2639,6 +2652,11 @@ static void hint_line(float x, float cy, float scale) {
         const char *t = menu_text(h.word);
         dl->AddText(ImVec2(x, roundf(cy - ImGui::GetFontSize() * 0.5f)), look::kText, t);
         x += ImGui::CalcTextSize(t).x + roundf(22 * scale);
+    }
+    char see[64];   // while a newer release is out: Y (U) See 0.2.1, the update window
+    if (upd_ui_see(see, sizeof see)) {
+        x += look::cap(dl, x, cy, pad ? "Y" : "U", scale, pad) + gap;
+        dl->AddText(ImVec2(x, roundf(cy - ImGui::GetFontSize() * 0.5f)), look::kText, see);
     }
 }
 
@@ -4006,7 +4024,15 @@ static void plan_after_frame(bool open, const char **shot) {
     }
 }
 
+extern "C" void gfx_fit_rect(int cw, int ch, int dw, int dh, int out[4]);   // gfx_present.c: where the picture sits
+
 static void perf_draw(const MenuTarget *t, float scale) {
+    if (upd_ui_live()) {   // the title screen's update card, flush with the 16:9 picture's left edge
+        int r[4];
+        gfx_fit_rect(16, 9, (int)t->width, (int)t->height, r);
+        upd_ui_card(g_open.load(std::memory_order_relaxed) ? ImGui::GetBackgroundDrawList() : ImGui::GetForegroundDrawList(),
+                    (float)r[0], (float)r[1], (float)r[3], g_pad_last);
+    }
     if (TEST_HOOKS_ON()) plan_draw(scale), perf_step_draw(scale);
     if (g_perf_mode == 2) return perf_full_draw(t, scale);
     float w = (float)t->width;
@@ -4113,6 +4139,7 @@ extern "C" int menu_overlay_frame(uint64_t frame, const MenuTarget *t, const cha
     if (!prep_active(&prep_pct)) prep_pct = -1;
     bool notice = notice_active(open);
     registered_route(open,text);
+    upd_ui_tick(open);   // the title screen starts the day's update check; the title card's clock
 
     if(!open || text || g_failed_flag()){mod_ui_interaction(0);mod_data_pages_flush();}
     if (!open && !text) {
@@ -4123,7 +4150,7 @@ extern "C" int menu_overlay_frame(uint64_t frame, const MenuTarget *t, const cha
             g_tab_request = 0;
             set_open(1);
             open = true;
-        } else if (!g_perf_mode && prep_pct < 0 && !notice && !spoils_panel_live() &&
+        } else if (!g_perf_mode && prep_pct < 0 && !notice && !spoils_panel_live() && !upd_ui_live() &&
                    !spoils_panel_font_old() &&   // the names' font is made as the world loads, not at the first fight
                    !(TEST_HOOKS_ON() && (plan_in_step() || rt_perf_step_status(NULL, 0)))) {
             // nothing to show (no overlay, no preparation progress, no test plan or perf stepper box): the overlay
@@ -4228,7 +4255,12 @@ extern "C" int menu_overlay_frame(uint64_t frame, const MenuTarget *t, const cha
     } else if (open) {
         if (g_style_game) ImGui::GetStyle() = g_game_scaled;   // the Menu style is the menu's own
         if (g_quit.load()) layout_quit(t->width, t->height);
-        else layout_menu(t->width, t->height, scale);
+        else {
+            layout_menu(t->width, t->height, scale);
+            char version[96];
+            menu_version(version, sizeof version);
+            upd_ui_window(version, t->width, t->height, scale, g_pad_last);   // the update window over F1, while up
+        }
         ImGui::GetStyle() = g_base_scaled;
     }
     spoils_panel_draw((int)t->width, (int)t->height, open);
