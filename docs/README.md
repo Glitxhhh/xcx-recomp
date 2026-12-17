@@ -100,6 +100,7 @@ Mods that add new content to the game: regions, enemies, collectibles and more. 
 | [Enemy Index stages](enemy-index-stages.md) | Enemy Index entries that fill in as you defeat an enemy, as in the original release |
 | [Mod state](mod-state.md) | how a mod remembers events, discoveries and collectibles in your save |
 | [Collectopedia pictures](collectopedia-pictures.md) | giving each new collectible its own picture |
+| [Mod status lines](mod-status.md) | a short line under a mod's row in the Mods tab about the save you have loaded |
 | [Mod IDs](mod-ids.md) | how IDs are assigned so mods don't clash |
 | [All or nothing](mod-all-or-nothing.md) | a mod used whole or not at all, and only on the game versions it names |
 | [Merging data tables](bdat-merge.md) | what happens when several mods change the same game data |

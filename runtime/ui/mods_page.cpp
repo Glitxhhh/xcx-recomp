@@ -13,6 +13,7 @@ extern "C" {
 #include "bdat_merge.h"
 #include "mod_ids.h"
 #include "map_overlay.h"
+#include "mod_status.h"
 #include "ui_text.h"
 // host.h is C only: the one the page needs, as declared there
 int rt_restart_game(void);
@@ -36,6 +37,7 @@ static char lib_groups[16][100],lib_group_state[16][64];static ImVec2 lib_group_
 static float lib_box_height,lib_box_max;
 static ImGuiID lib_on_id;   // the picked mod's On box
 static char lib_pane_mod[65];static int lib_wrapped;   // the mod the pane shows; rows whose title takes two lines
+static char lib_status[16][MOD_STATUS_TEXT],lib_status_row[16][65],lib_pane_status[MOD_STATUS_TEXT],lua_page_status[MOD_STATUS_TEXT];static int lib_status_count;   // status lines drawn (mod_status.h): rows, pane, Lua page
 static float lib_focus_line_bottom,lib_box_bottom;   // the focused row's line under its name; the list box's view
 // the Mod priority section as drawn (tests/mods_priority_check.cpp): each line and how it looks (P a priority row,
 // H the merges' heading, R the restart line, O left out, Y caveat, G grey, N a summary; M the Merge now button, W
@@ -206,6 +208,13 @@ static void library_row(const ModLibRow &r,int i,int &index,char *picked,size_t 
         if(state==UI_MODS_STATE_UPDATE)ImGui::TextDisabled("%s",menu_text(state));
     }else{
         ImGui::TextDisabled("%s",menu_text(state));
+    }
+    char status[MOD_STATUS_TEXT];   // a feature's line about the save held (mod_status.h), while the mod is on
+    if(r.installed&&r.enabled&&mod_status_line(r.id,status,sizeof status)){
+        ImGui::PushTextWrapPos(0);ImGui::TextDisabled("%s",status);ImGui::PopTextWrapPos();
+#ifdef XCX_MOD_UI_TESTING
+        if(lib_status_count<16){snprintf(lib_status[lib_status_count],sizeof lib_status[0],"%s",status);snprintf(lib_status_row[lib_status_count++],sizeof lib_status_row[0],"%s",r.id);}
+#endif
     }
     keep_row_in_view(id,top,back);ImGui::Spacing();ImGui::PopID();
 }
@@ -562,6 +571,15 @@ static bool library(float scale,bool focus_first) {
         snprintf(lib_pane_mod,sizeof lib_pane_mod,"%s",r.id);
 #endif
         ImGui::TextUnformatted(r.name[0]?r.name:r.id);
+        {   // the row's status line again, at the top of its pane, under its name (mod_status.h)
+            char status[MOD_STATUS_TEXT];
+            if(r.installed&&r.enabled&&mod_status_line(r.id,status,sizeof status)){
+                ImGui::PushTextWrapPos(0);ImGui::TextDisabled("%s",status);ImGui::PopTextWrapPos();
+#ifdef XCX_MOD_UI_TESTING
+                snprintf(lib_pane_status,sizeof lib_pane_status,"%s",status);
+#endif
+            }
+        }
         if(r.author[0])ImGui::TextDisabled(menu_text(UI_MODS_BY),r.author);
         {   // the mod's description in the menu language when its library.ini has one (built-in mods carry all three)
             const char *lang=menu_lang(),*d=r.description;
@@ -650,7 +668,7 @@ static void nav_trace(const char *where,bool first) {
 void mods_page(float scale,float bottom,bool focus_first) {
     if(TEST_HOOKS_ON())nav_trace("start",focus_first);
 #ifdef XCX_MOD_UI_TESTING
-    mods_widget_count=0;mods_retry_visible=false;mods_button_count=0;prio_count=0;memset(prio_off_shown,0,sizeof prio_off_shown);lib_row_count=0;lib_group_count=0;lib_wrapped=0;
+    mods_widget_count=0;mods_retry_visible=false;mods_button_count=0;prio_count=0;memset(prio_off_shown,0,sizeof prio_off_shown);lib_row_count=0;lib_group_count=0;lib_wrapped=0;lib_status_count=0;lib_pane_status[0]=0;lua_page_status[0]=0;
 #endif
     mod_ui_interaction(1);
     static ModSnapshot snapshot;mod_ui_snapshot(&snapshot);
@@ -708,6 +726,15 @@ void mods_page(float scale,float bottom,bool focus_first) {
             }
             ImGui::TableNextColumn();const ModView &mod=snapshot.mods[index];ImGui::PushID(mod.id);
             ImGui::TextUnformatted(mod.name[0]?mod.name:mod.id);ImGui::TextDisabled("%s  %s",mod.id,mod.version);
+            {   // its status line (mod_status.h), as the library row's: only while the mod runs
+                char status[MOD_STATUS_TEXT];
+                if(mod.status==MOD_LOADED&&mod_status_line(mod.id,status,sizeof status)){
+                    ImGui::PushTextWrapPos(0);ImGui::TextDisabled("%s",status);ImGui::PopTextWrapPos();
+#ifdef XCX_MOD_UI_TESTING
+                    snprintf(lua_page_status,sizeof lua_page_status,"%s",status);
+#endif
+                }
+            }
             ImGui::Text("Status: %s",status_name(mod.status));
             if(mod.diagnostic[0])ImGui::TextWrapped("%s",mod.diagnostic);
             if(mod.title[0]) {ImGui::Separator();ImGui::TextUnformatted(mod.title);}
