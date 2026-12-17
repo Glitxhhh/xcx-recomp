@@ -398,8 +398,9 @@ python tools/ground_builder.py check OUT
 `GAME` holds the player's `ma9990.winvhe`, `ma9990.winvda` and the collision file the bodies go in (`--coli`, default
 `ma00a_grd`), as for `map_pieces.py`. The field goes into the world with `--chart CX,CZ,C` (turned C degrees and
 mirrored, its origin at CX, CZ) or, for a part of it, `--window FX0,FY0,FX1,FY1 --at X,Z` (that window's center at X, Z;
-`--turn` sets C, 0 without it). `build` writes `OUT/ma9990.pieces` through `map_pieces.py make`; copy it to
-`<mod>/romfs/map/ma9990.pieces`.
+`--turn` sets C, 0 without it). `--chart` here is the field's placement, not the region chart of
+[region-paint.md](region-paint.md#past-the-world-map), whose `origin` is a corner. `build` writes `OUT/ma9990.pieces`
+through `map_pieces.py make`; copy it to `<mod>/romfs/map/ma9990.pieces`.
 
 - **Collision:** a right-triangulated irregular network over the field's corners, within `--tol` meters of the field
   at each corner, cut into square blocks that each become one static body written by `havok_mesh.py` and
@@ -492,6 +493,9 @@ python tools/map_pieces.py make <mod>/romfs/map/ma9990.pieces --game GAME --map 
 A build with `--draw` or `--sea` also needs `--place OUT/draw/lines.txt` there, the lines of its ground and sea.
 `--place` takes one file: a mod with place lines of its own puts those lines in with them and `ground.xgm` beside the
 file.
+
+The world's region map ends 10 km from the middle too, and land past it counts as the region at the map's edge. A mod
+gives its land regions of its own with a chart ([region-paint.md](region-paint.md#past-the-world-map)).
 
 ## Combining
 

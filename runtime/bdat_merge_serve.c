@@ -33,7 +33,7 @@
 #include "sha256.h"
 #include "platform/platform.h"
 
-#define VERSION "bdat-merge 13"   // part of the cache name: a change to the merge rules makes new files
+#define VERSION "bdat-merge 14"   // part of the cache name: a change to the merge rules makes new files
 #define GIMK_VERSION "gimk-merge 5"   // the same for placement files (bdat_merge_serve_whole) alone
 #define LOG_NOTES 20             // event lines in the log per merge; the report file has all of them
 #define STATUS_CAP 48
