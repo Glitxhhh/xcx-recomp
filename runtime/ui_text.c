@@ -33,6 +33,7 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_MODS_DOWNLOADING] = "Installing %s: %.1f of %.1f MB",
     [UI_MODS_WORKING] = "Working on %s...",
     [UI_MODS_REFRESH] = "Refresh",
+    [UI_MODS_STATUS_NO_SAVE] = "No save loaded",
     [UI_MODS_INSTALL] = "Install",
     [UI_MODS_UPDATE] = "Update",
     [UI_MODS_REMOVE] = "Remove",
@@ -46,6 +47,13 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_MODS_NEEDS] = "On, not loaded: needs %s",
     [UI_MODS_NEEDS_BAD] = "On, not loaded: the requires list in its mod.json is not a list of names",
     [UI_MODS_NUMBERED] = "On, not loaded: what it adds must go by name alone. %s",
+    // all or nothing (runtime/mod_whole.c): the first file that doesn't fit and why, in English as the merge says it
+    [UI_MODS_NOT_APPLIED] = "On, not applied: all or nothing, and not all of it fits this game, so none of it is used. %s",
+    [UI_MODS_WRONG_VERSION] = "On, not applied: made for game version %s; this game is %s",
+    [UI_MODS_VERSIONS_BAD] = "On, not applied: its mod.json's game_versions is not a list of versions",
+    // the start notice, once per build and set of mods left out (ui/menu.cpp)
+    [UI_MODS_NOTICE_ONE] = "Mod %s was not applied: it doesn't fit this game. See Mods in the F1 menu.",
+    [UI_MODS_NOTICE_MANY] = "%d mods were not applied: they don't fit this game. See Mods in the F1 menu.",
     [UI_MODS_STATE_PARTS] = "%d of %d parts on",
     [UI_MODS_SETTINGS] = "Settings",
     [UI_MODS_SETTINGS_OFF] = "Turn %s on to change these. Its values are kept.",
@@ -320,6 +328,9 @@ static const char *const text_en[UI_TEXT_COUNT] = {
                                "Applies at once.",
     [UI_MENU_GRASS_FAR_FULL] = "Full", [UI_MENU_GRASS_FAR_LIGHTER] = "Lighter",
     [UI_MENU_GRASS_FAR_ORIGINAL] = "Grass distance is Original.",
+    [UI_MENU_GRASS_BEND] = "Grass bending",
+    [UI_MENU_GRASS_BEND_DESC] = "Grass leans away from your party, Skells and enemies as they move through it, and rises "
+                                "again behind them over a few seconds. Costs a little GPU time.",
     [UI_MENU_OBJECT_LOD] = "Object detail range",
     [UI_MENU_OBJECT_LOD_DESC] = "How much further from the camera trees, bushes, rocks and other map objects switch to "
                                 "their detailed models. Original keeps the game's distances (under 5 to about 50 m, "
@@ -654,8 +665,8 @@ static const char *const text_en[UI_TEXT_COUNT] = {
                                 "older, which applies alpha to coverage while it is set off, on elsewhere.",
     [UI_MENU_VK_DRAW_BARRIER] = "Barrier between draws",
     [UI_MENU_VK_DRAW_BARRIER_DESC] = "In the scene's G-buffer pass, where a grass draw meets a draw with other shaders, a new "
-                                     "pass starts and waits for the draws before it. Stops grass flickering black on RDNA 4 "
-                                     "(RX 9000) cards, where it is on by default.",
+                                     "pass starts and waits for the draws before it. Stops grass flickering black on AMD "
+                                     "cards, where it is on by default.",
     [UI_MENU_VK_SUBGROUP_PIN] = "Pin subgroup size", [UI_MENU_VK_SUBGROUP_PIN_DESC] = "Fixes the shader subgroup size.",
     [UI_MENU_TRACE] = "Performance log", [UI_MENU_TRACE_DESC] = "Writes frame timings to a file.",
     [UI_MENU_FLIGHT] = "Flight recorder",
@@ -715,6 +726,7 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MODS_DOWNLOADING] = "Установка %s: %.1f из %.1f МБ",
     [UI_MODS_WORKING] = "%s: выполняется...",
     [UI_MODS_REFRESH] = "Обновить список",
+    [UI_MODS_STATUS_NO_SAVE] = "Сохранение не загружено",
     [UI_MODS_INSTALL] = "Установить",
     [UI_MODS_UPDATE] = "Обновить",
     [UI_MODS_REMOVE] = "Удалить",
@@ -728,6 +740,11 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MODS_NEEDS] = "Включён, не загружен: нужно %s",
     [UI_MODS_NEEDS_BAD] = "Включён, не загружен: список requires в его mod.json не является списком имён",
     [UI_MODS_NUMBERED] = "Включён, не загружен: добавленное им можно задавать только именами. %s",
+    [UI_MODS_NOT_APPLIED] = "Включён, не применён: мод «всё или ничего», а к этой игре подходит не всё, поэтому не используется ничего. %s",
+    [UI_MODS_WRONG_VERSION] = "Включён, не применён: сделан для версии игры %s, а у этой игры %s",
+    [UI_MODS_VERSIONS_BAD] = "Включён, не применён: game_versions в его mod.json — не список версий",
+    [UI_MODS_NOTICE_ONE] = "Мод %s не применён: не подходит к этой игре. Подробности во вкладке «Моды» меню F1.",
+    [UI_MODS_NOTICE_MANY] = "Не применено модов: %d — не подходят к этой игре. Подробности во вкладке «Моды» меню F1.",
     [UI_MODS_STATE_PARTS] = "Включено частей: %d из %d",
     [UI_MODS_SETTINGS] = "Настройки",
     [UI_MODS_SETTINGS_OFF] = "Включите «%s», чтобы изменить эти настройки. Их значения сохраняются.",
@@ -1003,6 +1020,9 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
                                "Применяется сразу.",
     [UI_MENU_GRASS_FAR_FULL] = "Полная", [UI_MENU_GRASS_FAR_LIGHTER] = "Облегчённая",
     [UI_MENU_GRASS_FAR_ORIGINAL] = "Дальность травы: «Как в игре».",
+    [UI_MENU_GRASS_BEND] = "Приминание травы",
+    [UI_MENU_GRASS_BEND_DESC] = "Трава отклоняется от вашего отряда, Скеллов и врагов, когда они идут по ней, и за "
+                                "несколько секунд снова поднимается позади них. Немного нагружает видеокарту.",
     [UI_MENU_OBJECT_LOD] = "Дальность детализации объектов",
     [UI_MENU_OBJECT_LOD_DESC] = "Насколько дальше от камеры деревья, кусты и камни получают детальные модели. «Как в игре» — "
                                 "расстояния игры (до 50 м); шаг добавляет метры ко всем. Чем выше, тем больше нагрузка на процессор. "
@@ -1331,7 +1351,7 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MENU_VK_DRAW_BARRIER] = "Барьер между отрисовками",
     [UI_MENU_VK_DRAW_BARRIER_DESC] = "В проходе G-буфера сцены там, где отрисовка травы соседствует с отрисовкой с другими "
                                      "шейдерами, начинается новый проход, который ждёт завершения предыдущих. Убирает "
-                                     "чёрное мерцание травы на картах RDNA 4 (RX 9000), где включено по умолчанию.",
+                                     "чёрное мерцание травы на картах AMD, где включено по умолчанию.",
     [UI_MENU_VK_SUBGROUP_PIN] = "Фиксировать размер подгруппы",
     [UI_MENU_VK_SUBGROUP_PIN_DESC] = "Фиксирует размер подгруппы шейдера.",
     [UI_MENU_TRACE] = "Журнал производительности", [UI_MENU_TRACE_DESC] = "Пишет время кадров в файл.",
@@ -1510,6 +1530,8 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_GRASS_15] = "1.5 倍",
     [UI_MENU_GRASS_2] = "2 倍",
     [UI_MENU_GRASS_3] = "3 倍",
+    [UI_MENU_GRASS_BEND] = "草地弯曲",
+    [UI_MENU_GRASS_BEND_DESC] = "队伍、机偶和敌人走过时，草会向两侧倒伏，并在其身后几秒内重新立起。会占用少量 GPU 时间。",
     [UI_MENU_OBJECT_LOD] = "物体细节范围",
     [UI_MENU_OBJECT_LOD_DESC] = "树木、灌木、岩石等地图物件在离镜头多远时才切换为高细节模型。“原始”沿用游戏原有距离（不到 5 米到约 50 米，视物件而定）；每升一档，所有距离都加上相应的米数。档位越高，每帧占用的 CPU 时间越多。立即生效。帧率自适应设为自动时，这是它能提升的上限。",
     [UI_MENU_OBJECT_LOD_ORIGINAL] = "原始",
@@ -1887,7 +1909,7 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_VK_DYN_A2C_DESC] = "强制开启动态 Alpha 转覆盖。默认：AMD RDNA 2 及更早架构的驱动上为关（该驱动在关闭时仍会应用），其他平台为开。",
     [UI_MENU_VK_DRAW_BARRIER] = "绘制间屏障",
     [UI_MENU_VK_DRAW_BARRIER_DESC] = "在场景的 G 缓冲通道中，草地绘制与使用其他着色器的绘制相邻处会开启新的通道，并等待之前的绘制完成。可消除 "
-                                     "RDNA 4（RX 9000）显卡上草地闪黑的问题，这些显卡默认开启。",
+                                     "AMD 显卡上草地闪黑的问题，这些显卡默认开启。",
     [UI_MENU_VK_SUBGROUP_PIN] = "固定子组大小",
     [UI_MENU_VK_SUBGROUP_PIN_DESC] = "固定着色器子组大小。",
     [UI_MENU_TRACE] = "性能日志",
@@ -1967,6 +1989,7 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MODS_DOWNLOADING] = "正在安装 %s：%.1f/%.1f MB",
     [UI_MODS_WORKING] = "正在处理 %s…",
     [UI_MODS_REFRESH] = "刷新",
+    [UI_MODS_STATUS_NO_SAVE] = "未载入存档",
     [UI_MODS_INSTALL] = "安装",
     [UI_MODS_UPDATE] = "更新",
     [UI_MODS_REMOVE] = "移除",
@@ -1980,6 +2003,11 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MODS_NEEDS] = "已开启，未加载：需要 %s",
     [UI_MODS_NEEDS_BAD] = "已开启，未加载：其 mod.json 中的 requires 不是名称列表",
     [UI_MODS_NUMBERED] = "已开启，未加载：它新增的内容只能用名称标识。%s",
+    [UI_MODS_NOT_APPLIED] = "已开启，未应用：此模组要求全部生效，但并非全部与此游戏相符，因此整个模组都未使用。%s",
+    [UI_MODS_WRONG_VERSION] = "已开启，未应用：它为游戏版本 %s 制作，而此游戏为 %s",
+    [UI_MODS_VERSIONS_BAD] = "已开启，未应用：其 mod.json 的 game_versions 不是版本列表",
+    [UI_MODS_NOTICE_ONE] = "模组 %s 未应用：与此游戏不符。详见 F1 菜单的“模组”页。",
+    [UI_MODS_NOTICE_MANY] = "%d 个模组未应用：与此游戏不符。详见 F1 菜单的“模组”页。",
     [UI_MODS_BY] = "作者：%s",
     [UI_MODS_SOURCE] = "安装会从作者页面下载 %.1f MB（%s），并与模组库校验。",
     [UI_MODS_KIND_ROMFS] = "游戏文件。切换后作用于游戏接下来加载的内容（新区域、菜单、进入视野的模型）；修改数据表的模组需重启后生效。使用模组保存的存档，在移除该模组后可能丢失其添加的任务或物品。",

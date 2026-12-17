@@ -92,6 +92,9 @@
 # memory than full).
 # Changes take effect at once.
 # grass_far = full
+# 1: grass leans away from the party, Skells and enemies as they move through it and rises again behind them over a few
+# seconds. 0: the game's grass, which nothing bends. Takes effect after a restart.
+# grass_bend = 0
 # How many metres further from the camera trees, bushes, rocks and other map objects switch to their detailed models:
 # 0 (the game's distances, under 5 to about 50 m depending on the object), 10, 20, 30, 50, 75, 100, 150, 200, 300,
 # 500, 750 or 1000. Those are the menu's steps; here any value from 0 to 1000 works, and the menu then shows it in
@@ -135,7 +138,7 @@
 # locale = en-US
 # lang = en-US
 # Settings and overlay language (live). Leave unset to follow the system UI language.
-# en, ru, zh-Hans. Regional variants use the same menu text.
+# en, ru, zh-Hans, zh-Hant, ja, ko. Regional variants use the same menu text.
 # Chinese, Japanese and Korean require a matching system font. Without one the menu uses English.
 # This setting does not change the game's text or voices.
 # menu_lang = en
@@ -405,8 +408,8 @@
 # which applies alpha to coverage while the dynamic state says off.
 # vk_dyn_a2c = 1
 # Barrier between draws, 0 or 1: in the scene's G-buffer pass, where a grass draw meets a draw with other shaders, a new
-# pass starts and waits for the draws before it. Default: on for AMD RDNA 4 (RX 9000), where grass flickered black without
-# it; off elsewhere.
+# pass starts and waits for the draws before it. Default: on for AMD cards, where grass flickered black without it; off
+# elsewhere.
 # vk_draw_barrier = 0
 # Pin the shader subgroup size to 32 when the GPU allows it.
 # vk_subgroup_pin = 1

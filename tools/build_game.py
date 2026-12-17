@@ -320,6 +320,8 @@ def runtime_object(out, src):
     """obj/runtime/<path below runtime>.o, so platform/win32.c cannot collide with a top-level win32.c."""
     src = Path(src)
     rel = src.relative_to(RUNTIME) if src.is_relative_to(RUNTIME) else Path(src.name)
+    if src.is_relative_to(ROOT / 'deps' / 'mbedtls'):   # its sha256.c and ours would be one member of libxcxrt.a
+        rel = Path('mbedtls_' + src.name)
     return out / 'obj' / 'runtime' / rel.with_suffix('.o')
 
 
@@ -403,6 +405,7 @@ def ninja_file(gen, out, mods, pool_depth, skip=(), prebuilt=False, runtime_lib=
     except INSTALL_SIDE. make_lib: build only that library, from the runtime objects except INSTALL_SIDE."""
     lua = None
     if not runtime_lib:
+        import mbedtls_units
         from prepare_lua import prepare
         lua = prepare(out / 'lua')
     inc = f'-I {cmd_path(RUNTIME)} -I {cmd_path(gen)}'
@@ -411,6 +414,7 @@ def ninja_file(gen, out, mods, pool_depth, skip=(), prebuilt=False, runtime_lib=
     rt_inc = f'{inc} -I {cmd_path(out)} -I {vma} -I {imgui}'   # romfs_config.h, vk_mem_alloc.h (+ deps headers), imgui.h
     if lua:
         rt_inc += f' -I {cmd_path(lua)}'
+        rt_inc += ''.join(f' -I {cmd_path(d)}' for d in mbedtls_units.INCLUDES)   # runtime/coop_link.c
     libs = [f'-L {cmd_path(DEPS / "lib")}'] + (LLVM_LINK_LIBS if WIN else LINK_LIBS) if DEPS else LINK_LIBS
     ldflags = list(LINK_FLAGS)
     ld_script = None
@@ -470,6 +474,7 @@ def ninja_file(gen, out, mods, pool_depth, skip=(), prebuilt=False, runtime_lib=
     if lua:
         sources += sorted(p for p in lua.glob('*.c') if p.name not in {'lua.c', 'luac.c', 'linit.c'}
                           and (not p.name.endswith('lib.c') or p.name in lua_libs))
+        sources += mbedtls_units.units()
     if make_lib:
         sources = [p for p in sources if p.name not in INSTALL_SIDE]
     elif runtime_lib:

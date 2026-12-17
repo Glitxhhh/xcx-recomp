@@ -279,7 +279,7 @@ class ModsWindow:
             text += '\n' + self.cat('mods.lua_restart')
         if target and target.get('builtin'):
             text += '\n' + self.cat('mods.builtin_note')
-        if not many and target.get('needs'):   # the whole line: the State column may cut it short
+        if not many and (target.get('needs') or target.get('unfit')):   # the whole line: State may cut it short
             text += ('\n' if text else '') + self.state_text(target)
         self.detail.configure(text=text)
         if e.get('homepage'):
@@ -295,9 +295,9 @@ class ModsWindow:
     @staticmethod
     def bare(e):
         """A library entry as the index lists it, without the window's state."""
-        out = {k: v for k, v in e.items() if k not in ('installed', 'enabled', 'update', 'needs')}
+        out = {k: v for k, v in e.items() if k not in ('installed', 'enabled', 'update', 'needs', 'unfit')}
         if out.get('parts'):
-            out['parts'] = [{k: v for k, v in p.items() if k not in ('installed', 'enabled', 'update', 'needs', 'mid')}
+            out['parts'] = [{k: v for k, v in p.items() if k not in ('installed', 'enabled', 'update', 'needs', 'unfit', 'mid')}
                             for p in out['parts']]
         return out
 
