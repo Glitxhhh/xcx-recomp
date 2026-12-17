@@ -42,10 +42,11 @@ class ModWhole(unittest.TestCase):
             stub = ['-I%s' % (b / 'sdl'), str(b / 'sdl/stub.c')]
         cls.exe = b / ('mod_whole_check' + ('.exe' if os.name == 'nt' else ''))
         subprocess.run([clang(), '-std=gnu11', '-O1', '-Wall',
-                        '-DFILE_PATCH_NO_SERVE', '-I%s' % rt, '-I%s' % (rt / 'platform'), *stub,
-                        str(ROOT / 'tests/mod_whole_check.c'),
+                        '-DFILE_PATCH_NO_SERVE', '-DXCX_MOD_PAGES_TESTING', '-I%s' % rt, '-I%s' % (rt / 'platform'),
+                        *stub, str(ROOT / 'tests/mod_whole_check.c'),
                         *(str(rt / f) for f in ('mod_whole.c', 'mod_state.c', 'mod_ids.c', 'bdat_merge.c', 'gimk_merge.c',
-                                                'file_patch.c', 'platform/common.c', 'platform/%s.c' % plat)),
+                                                'file_patch.c', 'mod_data_pages.c', 'mod_page.c', 'mod_settings.c',
+                                                'platform/common.c', 'platform/%s.c' % plat)),
                         *libs, '-o', str(cls.exe)], check=True)
         cls.game = b / 'game'
         (cls.game / 'chr').mkdir(parents=True)
@@ -64,12 +65,13 @@ class ModWhole(unittest.TestCase):
         self.mods = Path(tmp.name)
 
     def mod(self, files, manifest):
+        """files: paths in romfs/, or in the mod's folder for those starting with 'variants/'"""
         d = self.mods / ('m%d' % len([p for p in self.mods.iterdir() if p.is_dir()]))
         d.mkdir()
         if manifest is not None:
             (d / 'mod.json').write_text(manifest if isinstance(manifest, str) else json.dumps(manifest))
         for rel, data in files.items():
-            p = d / 'romfs' / rel
+            p = d / rel if rel.startswith('variants/') else d / 'romfs' / rel
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_bytes(data if isinstance(data, bytes) else (data if isinstance(data, str) else json.dumps(data)).encode())
         return d.name
@@ -259,6 +261,168 @@ class ModWhole(unittest.TestCase):
     def test_records_of_a_zone_the_game_lacks_have_nothing_to_miss(self):
         files = {'gimmick/9999/arrangement_locationdata/a.json': {'records': [{'label': 'NEW', 'x': 1.5}]}}
         self.assertEqual(self.judge(files, {'id': 'm', 'all_or_nothing': True})[0], 0)
+
+    # ---- variants (docs/mod-settings.md, "Variants")
+
+    PAGE = {'version': 2, 'id': 'options', 'title': 'Options', 'fields': [
+        {'id': 'timer', 'type': 'enum', 'default': 'de', 'label': 'Timer', 'applies': 'next-start',
+         'options': [{'id': 'de', 'label': 'DE'}, {'id': 'wiiu', 'label': 'Wii U'}]},
+        {'id': 'scene', 'type': 'bool', 'default': False, 'label': 'Scene', 'applies': 'next-start'},
+        {'id': 'live', 'type': 'bool', 'default': True, 'label': 'Live'},
+        {'id': 'level', 'type': 'integer', 'min': 0, 'max': 3, 'default': 1, 'label': 'Level', 'applies': 'next-start'}]}
+
+    def variant_mod(self, variants, whole=True, extra=None):
+        return {'id': 'm', 'all_or_nothing': whole, 'settings': self.PAGE, 'variants': variants, **(extra or {})}
+
+    def test_every_variant_is_looked_at_picked_or_not(self):
+        """timer is "de", so the wiiu variant is not picked: its file that doesn't fit still refuses the mod"""
+        files = {'bdat/common/a.json': {'patch': True, 'rows': []},
+                 'variants/wiiu/bdat/common/a.json': '{"patch": true, "rows": [{"$id": "doesnt-fit"}]}'}
+        v, _, why = self.judge(files, self.variant_mod([{'when': 'timer=wiiu', 'romfs': 'variants/wiiu'}]))
+        self.assertEqual((v, why), (2, 'romfs/bdat/common/: its row "x" is not in the game\'s table (with variant '
+                                       'variants/wiiu)'))
+
+    def test_each_variant_over_romfs(self):
+        """each variant is merged with romfs/'s tables it has no copy of, and its own in place of romfs/'s"""
+        files = {'bdat/common/a.json': {'patch': True, 'rows': []}, 'bdat/common/b.json': {'patch': True, 'rows': []},
+                 'chr/thing.bin.xpatch': file_patch.make(GAME_FILE, GAME_FILE + b'more'),
+                 'variants/wiiu/bdat/common/a.json': {'patch': True, 'rows': []},
+                 'variants/scene/bdat/us/x/m.json': {'patch': True, 'rows': []}}
+        v, _, why = self.judge(files, self.variant_mod([{'when': 'timer=wiiu', 'romfs': 'variants/wiiu'},
+                                                        {'when': 'scene=true', 'romfs': 'variants/scene'}]))
+        self.assertEqual((v, why), (0, ''), self.out)
+        self.assertEqual(sorted(self.tables()), ['table bdat/common.bdat 0 2', 'table bdat/common.bdat 0 2',
+                                                 'table bdat/us/x.bdat 0 1'],
+                         'romfs/ alone, then each variant over it: only the tables a variant has a file of')
+        self.assertTrue(any('every file fits (5 files' in x for x in self.out), self.out)
+
+    def test_a_file_of_romfs_is_told_once_whatever_the_variants(self):
+        files = {'chr/thing.bin.xpatch': file_patch.make(OTHER_COPY, b'x'), 'variants/a/chr/other.bin': b'a',
+                 'variants/b/chr/other.bin': b'b'}
+        v, _, why = self.judge(files, self.variant_mod([{'when': 'timer=wiiu', 'romfs': 'variants/a'},
+                                                        {'when': 'scene=true', 'romfs': 'variants/b'}]))
+        self.assertEqual(v, 2)
+        self.assertTrue(why.startswith('romfs/chr/thing.bin.xpatch: made from another copy'), why)
+        self.assertNotIn('more file', why)
+        self.assertNotIn('with variant', why)
+
+    TOGETHER = {'id': 'm', 'all_or_nothing': True, 'settings': {'version': 2, 'id': 'options', 'title': 'Options', 'fields': [
+        {'id': 'a', 'type': 'bool', 'default': True, 'label': 'A', 'applies': 'next-start'},
+        {'id': 'b', 'type': 'bool', 'default': True, 'label': 'B', 'applies': 'next-start'},
+        {'id': 'c', 'type': 'bool', 'default': True, 'label': 'C', 'applies': 'next-start'}]}}
+
+    def test_the_variants_picked_together_are_looked_at_together(self):
+        """each fits over romfs/ alone; picked at once their tables clash, so the mod is refused, naming both"""
+        files = {'variants/a/bdat/common/a.json': '{"patch": true, "rows": [{"Id": "clash"}]}',
+                 'variants/b/bdat/common/b.json': '{"patch": true, "rows": [{"Id": "clash"}]}',
+                 'variants/c/chr/c.bin': b'c'}
+        variants = [{'when': 'a=true', 'romfs': 'variants/a'}, {'when': 'b=true', 'romfs': 'variants/b'},
+                    {'when': 'c=true', 'romfs': 'variants/c'}]
+        v, _, why = self.judge(files, dict(self.TOGETHER, variants=variants))
+        self.assertEqual((v, why), (2, 'romfs/bdat/common/: two of its tables add the same row (with variants '
+                                       'variants/a and variants/b and variants/c)'))
+        variants[1]['when'] = 'b=false'   # not picked now: each alone fits
+        v, _, why = self.judge(files, dict(self.TOGETHER, variants=variants))
+        self.assertEqual((v, why), (0, ''), self.out)
+
+    def test_a_variant_patch_that_doesnt_fit(self):
+        files = {'chr/thing.bin.xpatch': file_patch.make(GAME_FILE, GAME_FILE + b'more'),
+                 'variants/wiiu/chr/thing.bin.xpatch': file_patch.make(OTHER_COPY, b'x')}
+        v, _, why = self.judge(files, self.variant_mod([{'when': 'timer=wiiu', 'romfs': 'variants/wiiu'}]))
+        self.assertEqual(v, 2)
+        self.assertTrue(why.startswith('romfs/chr/thing.bin.xpatch: made from another copy') and
+                        why.endswith('(with variant variants/wiiu)'), why)
+
+    def test_a_bad_variant_folder_refuses_the_mod(self):
+        """for every mod, all or nothing or not, and without looking at the files"""
+        for whole in (True, False):
+            v, _, why = self.judge({}, self.variant_mod([{'when': 'timer=wiiu', 'romfs': 'variants/gone'}], whole),
+                                   mode='versions')
+            self.assertEqual((v, why), (3, 'variant variants/gone: the mod has no such folder'), whole)
+
+    def test_a_when_the_page_cant_answer_refuses_the_mod(self):
+        cases = {
+            'timer=pc': 'variant variants/v: when "timer=pc": field timer has no option pc',
+            'gone=x': 'variant variants/v: when "gone=x": its settings page has no field gone',
+            'live=true': 'variant variants/v: when "live=true": field live applies live; a variant is read at the start, '
+                         'so its field says "applies": "next-start"',
+            'scene=yes': 'variant variants/v: when "scene=yes": bool field scene takes =true or =false',
+            'level=high': 'variant variants/v: when "level=high": integer field level can\'t pick a variant (a bool or an '
+                       'enum can)',
+        }
+        for when, want in cases.items():
+            v, _, why = self.judge({'variants/v/chr/x.bin': b'x'},
+                                   self.variant_mod([{'when': when, 'romfs': 'variants/v'}], False), mode='versions')
+            self.assertEqual((v, why), (3, want), when)
+        v, _, why = self.judge({'variants/v/chr/x.bin': b'x'},
+                               {'id': 'm', 'variants': [{'when': 'timer=wiiu', 'romfs': 'variants/v'}]}, mode='versions')
+        self.assertEqual((v, why), (3, 'variant variants/v: when "timer=wiiu": its mod.json has no settings page'))
+
+    def test_variants_this_build_cant_read_refuse_the_mod(self):
+        cases = [
+            ('"variants/v"', "its mod.json's variants: it is not a list"),
+            ('[{"when": "timer", "romfs": "variants/v"}]', 'variant 1\'s when "timer" is not "<field>=<option>"'),
+            ('[{"when": "timer=wiiu", "romfs": "../other"}]', 'variant 1\'s romfs "../other" is not a folder '
+             'variants/<name> (lower case, at most 4 parts)'),
+            ('[{"when": "timer=wiiu", "romfs": "romfs/v"}]', None),
+            ('[{"when": "timer=wiiu", "romfs": "other/v"}]', None),   # installers keep variants/ alone (MOD_ROOT)
+            ('[{"when": "timer=wiiu", "romfs": "variants"}]', None),
+            ('[{"when": "timer=wiiu", "romfs": "variants/aux"}]', None),   # a Windows device name
+            ('[{"when": "timer=wiiu", "romfs": "variants/com1.x"}]', None),
+            ('[{"when": "timer=wiiu", "romfs": "Variants/V"}]', None),
+            ('[{"when": "timer=wiiu", "romfs": "variants/v/"}]', None),
+            ('[{"when": "timer=wiiu"}]', 'variant 1 needs both when and romfs'),
+            ('[{"when": "timer=wiiu", "romfs": "variants/v", "files": 1}]',
+             'variant 1 has "files", which is not when or romfs'),
+            ('[%s]' % ', '.join(['{"when": "timer=wiiu", "romfs": "variants/v"}'] * 9), 'more than 8 variants'),
+        ]
+        for text, want in cases:
+            manifest = '{"id": "m", "settings": %s, "variants": %s, "version": "1"}' % (json.dumps(self.PAGE), text)
+            v, _, why = self.judge({'variants/v/chr/x.bin': b'x'}, manifest, mode='versions')
+            self.assertEqual(v, 3, text)
+            if want and not want.startswith('its'):
+                want = "its mod.json's variants: " + want
+            if want:
+                self.assertEqual(why, want, text)
+        eight = ', '.join('{"when": "timer=wiiu", "romfs": "variants/v%d"}' % i for i in range(8))
+        manifest = '{"id": "m", "settings": %s, "variants": [%s]}' % (json.dumps(self.PAGE), eight)
+        files = {'variants/v%d/chr/x%d.bin' % (i, i): b'x' for i in range(8)}
+        self.assertEqual(self.judge(files, manifest, mode='versions'), (0, False, ''), 'eight variants are taken')
+        ok = '[{"when": "timer=wiiu", "romfs": "variants/v", "x-note": "harder"}]'
+        manifest = '{"id": "m", "settings": %s, "variants": %s}' % (json.dumps(self.PAGE), ok)
+        self.assertEqual(self.judge({'variants/v/chr/x.bin': b'x'}, manifest, mode='versions'), (0, False, ''),
+                         'x- keys are the author\'s own')
+
+    def test_the_setting_values_a_table_merge_gets(self):
+        """runtime/mod_state.c, mod_state_setting_values: the next-start fields as they started, each with every value it
+        can hold; a live field gives none (docs/mod-settings.md, "Table values from a setting")"""
+        page = json.loads(json.dumps(self.PAGE))
+        page['fields'][3].update({'default': 3, 'min': -2, 'max': 9})
+        name = self.mod({}, {'id': 'm', 'settings': page})
+        got = [x for x in self.run_check('settings', name) if x.startswith('setting')]
+        self.assertEqual(got, ['setting timer 0 0 1', 'setting timer=de 1 0 1', 'setting timer=wiiu 0 0 1',
+                               'setting scene 0 0 1', 'setting scene=true 0 0 1', 'setting scene=false 1 0 1',
+                               'setting level 3 -2 9', 'settings 7'])
+        name = self.mod({}, {'id': 'm'})
+        self.assertEqual(self.run_check('settings', name)[-1], 'settings 0', 'no page')
+        page['fields'][0]['type'] = 'colour'   # a page version 2 refuses
+        name = self.mod({}, {'id': 'm', 'settings': page})
+        self.assertEqual(self.run_check('settings', name)[-1], 'settings 0', 'a refused page')
+        v, _, why = self.judge({'variants/v/chr/x.bin': b'x'},
+                               dict(self.variant_mod([{'when': 'timer=wiiu', 'romfs': 'variants/v'}], False),
+                                    settings=page), mode='versions')
+        self.assertEqual(v, 3)
+        self.assertTrue(why.startswith('variant variants/v: when "timer=wiiu": its settings page is refused ('), why)
+
+    def test_check_mods_lists_a_mod_with_variants(self):
+        self.mod({'variants/v/chr/x.bin': b'x'}, self.variant_mod([{'when': 'timer=wiiu', 'romfs': 'variants/v'}], False))
+        self.mod({}, self.variant_mod([{'when': 'timer=wiiu', 'romfs': 'variants/gone'}], False))
+        (self.mods / 'romfs-enabled.txt').write_text('m0\nm1\n')
+        self.run_check('check-all')
+        self.assertIn('ok: m0', self.out)
+        self.assertIn('not applied: m1: a variant can\'t be used, so none of it is used: variant variants/gone: the mod '
+                      'has no such folder', self.out)
+        self.assertEqual(self.out[-1], 'exit 1')
 
     # ---- the start notice and --check-mods
 

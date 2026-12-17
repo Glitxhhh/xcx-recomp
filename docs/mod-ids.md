@@ -67,8 +67,9 @@ of numbers", below), and its cells say `"@kind:name"`.
 In a JSON table ([bdat-merge.md](bdat-merge.md), "Tables as JSON", a table of only some rows included), an integer
 cell may hold **`"@kind:name"`** instead of a number (`"@region:reef"`, `"@flag:discovered/reef"`,
 `"@reward:reef/5"`, `"@row:name/reef"`, `"@site:relay"`, `"@set:shoal"`): the number that name was
-given. A JSON table may also say which table it is with a **`"table"`** key, the name in which may end in a name of
-the same kind: `"table": "SEG_TerminalZone@region:reef"` is the table `SEG_TerminalZone26` when `reef` was
+given. `"@setting:<field>[=<option>]"` is the number of the flag the `mod.json` declares with that text as its
+`answer` ([mod-settings.md](mod-settings.md), "Conditions that follow a setting"). A JSON table may also say which
+table it is with a **`"table"`** key, the name in which may end in a name of the same kind: `"table": "SEG_TerminalZone@region:reef"` is the table `SEG_TerminalZone26` when `reef` was
 given 26. A table named that way that the game doesn't have is a new table of the mod ([bdat-merge.md](bdat-merge.md),
 "New tables"). A name neither the mod's `mod.json` nor a row of its own tables (below) has leaves that table out,
 with a line.
@@ -361,6 +362,9 @@ Before anything is compared, in each mod's copy of each data table:
   game's links staying in theirs, higher priority first; a link that no longer fits (four per site) is left out with a
   line. Two mods linking to the same game site then both keep their links.
 
+In a file patch ([file-patches.md](file-patches.md), "Numbers of the mod's own flags"), a script for example, each
+`@flag:name` gets its number when the game opens the file.
+
 ### What has no name
 
 - **Spare game rows** (an unused site, location, vein or probe list row of the game's, a camp slot) that an older mod
@@ -393,12 +397,13 @@ Before anything is compared, in each mod's copy of each data table:
   copy of its region's last hexagon (the same cell and flags): it draws and opens with it, and the survey rate doesn't
   change. A row number far past a table's end means as many gap rows in every copy of it; past 1024 the merge report
   has a caveat line.
-- Only data tables, the paint files of the world raster and of a chart past it, and placement records take names. A
-  script, a model, a map file or a whole placement file of a game zone (an added enemy in a spawn group) that holds such
-  a number keeps it, and the check for numbers doesn't look in them. The same holds for a label: a whole location file
-  of a game zone with labels of its own is not looked at (the location's row in `FLD_Location` is), nor is a spare row
-  of the game's given another key or label in a whole copy. A set's item list is told by its spelled name
-  (`Litemlist20005`), not by its hash as a file name.
+- Only data tables, the paint files of the world raster and of a chart past it, and placement records take names, and
+  file patches those of flags ([file-patches.md](file-patches.md), "Numbers of the mod's own flags"). A whole script, a
+  model, a map file or a whole placement file of a game zone (an added enemy in a spawn group) that holds such a number
+  keeps it, and the check for numbers doesn't look in them. The same holds for a label: a whole location file of a game
+  zone with labels of its own is not looked at (the location's row in `FLD_Location` is), nor is a spare row of the
+  game's given another key or label in a whole copy. A set's item list is told by its spelled name (`Litemlist20005`),
+  not by its hash as a file name.
 - XCX Setup's Mods window doesn't make this check: it shows a mod left out for its numbers or keys as on.
 - A flag or row number in a column the check doesn't list is not noticed ("Only names for what a mod adds").
 - A mod without a `mod.json` may still number its region sets (`FLD_RegionSet<id>`, a `gimmick/<number>/` folder,

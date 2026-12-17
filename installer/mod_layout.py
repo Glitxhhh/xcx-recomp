@@ -49,7 +49,8 @@ MOD_ROOT = ('mod.json',    # its names for regions, flags, rewards, rows (runtim
             'cheats/',     # Atmosphere cheat files for the Cheats tab (runtime/cheats.c, load_mod)
             'minimap/',    # its tiles for the field minimap (runtime/minimap_tiles.c)
             'mapscreen/',  # its tiles for the field map screen (runtime/minimap_tiles.c)
-            'collectopedia/')   # its collectibles' pictures and region banners (runtime/collect_sheets.c)
+            'collectopedia/',   # its collectibles' pictures and region banners (runtime/collect_sheets.c)
+            'variants/')   # file sets its settings page picks (runtime/romfs_mods.c, runtime/mod_state.c)
 
 
 class LayoutError(Exception):

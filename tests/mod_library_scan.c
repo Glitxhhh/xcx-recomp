@@ -8,6 +8,7 @@
 //   mod_library_scan.exe <id> rom:/<path>
 #include <stdarg.h>
 #include "../runtime/mod_library.c"
+#include "../runtime/mod_ids.h"   // MOD_VARIANT_PATH, for the variants stub
 
 void rt_log(const char *fmt, ...) { (void)fmt; }
 void rt_mods_shutdown(void) {}
@@ -104,6 +105,16 @@ int mod_whole_refused(const char *folder, char *why, size_t cap, int *later, int
     (void)folder; (void)files;
     if (why && cap) why[0] = 0;
     if (later) *later = 0;
+    return 0;
+}
+// nor variants (runtime/mod_state.c)
+int mod_state_variants(const char *folder, char (*romfs)[MOD_VARIANT_PATH], int cap, char *why, size_t wcap) {
+    (void)folder, (void)romfs, (void)cap;
+    if (why && wcap) why[0] = 0;
+    return 0;
+}
+int mod_state_variant_dir(const char *dir, const char *folder, const char *romfs) {
+    (void)dir, (void)folder, (void)romfs;
     return 0;
 }
 int bdat_merge_prepare(const char *mount, const char *key, const BdatModFiles *mods, int n) {
