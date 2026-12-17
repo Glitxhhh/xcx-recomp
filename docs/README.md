@@ -46,6 +46,7 @@ Each page covers one group of settings in the F1 menu: what each option does and
 
 | Page | What it covers |
 |---|---|
+| [Ultrawide](ultrawide.md) | game resolution, interface proportions and picture shape |
 | [World detail](world-detail.md) | how far out grass, objects and crowds appear |
 | [Day and night](day-and-night.md) | how long a day lasts, dawn and dusk, how dark the night gets |
 | [Effects](effects.md) | ambient occlusion, bloom, rain on the camera, depth of field |
@@ -55,6 +56,7 @@ Each page covers one group of settings in the F1 menu: what each option does and
 | [Battle music](battle-music.md) | keeping the field music playing through ordinary fights |
 | [Surround sound](surround-sound.md) | stereo or 5.1 speakers |
 | [Cheats](cheats.md) | the Cheats tab, with the built-in cheats and any your mods add |
+| [Menu style](menu-style.md) | the F1 menu in the look of the game's own menus, or its earlier look |
 | [Simulated online settings](sim-online/settings.md) | every Online mode setting |
 
 ## Playing
@@ -91,15 +93,17 @@ Mods that add new content to the game: regions, enemies, collectibles and more. 
 | Page | What it covers |
 |---|---|
 | [Map regions](regions.md) | adding regions beyond the game's own |
-| [Region paint](region-paint.md) | marking which part of Mira belongs to your region |
+| [Region paint](region-paint.md) | marking which part of Mira, or of land past it, belongs to your region |
 | [Map mods in pieces](map-mods.md) | changing the world map without shipping the whole map |
 | [Placement files](placement-files.md) | letting several mods place things in the same zone |
 | [Custom enemies](mod-enemies.md) | new kinds of enemies, where they spawn and their Enemy Index entries |
+| [Enemy Index stages](enemy-index-stages.md) | Enemy Index entries that fill in as you defeat an enemy, as in the original release |
 | [Mod state](mod-state.md) | how a mod remembers events, discoveries and collectibles in your save |
 | [Collectopedia pictures](collectopedia-pictures.md) | giving each new collectible its own picture |
 | [Mod IDs](mod-ids.md) | how IDs are assigned so mods don't clash |
 | [Merging data tables](bdat-merge.md) | what happens when several mods change the same game data |
 | [File patches](file-patches.md) | changing a game file without shipping a copy of it |
+| [Built-in mods](builtin-mods.md) | the mods that come with XCX Recomp, and how to make one |
 
 ## How it works
 
@@ -121,6 +125,7 @@ Mods that add new content to the game: regions, enemies, collectibles and more. 
 | [Building from source](building.md) | the tools you need, the steps, quick dev builds and checks |
 | [Tester guide](tester-guide.md) | running the build on your own GPU |
 | [Test hooks](testing.md) | automated runs that play the game without anyone at the controller |
+| [Releases and patches](releasing.md) | version numbers, release branches and how a fix reaches the last release |
 
 ## Work in progress
 
