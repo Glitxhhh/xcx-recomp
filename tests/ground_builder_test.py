@@ -9,10 +9,12 @@ import argparse
 import collections
 import math
 import os
+import random
 import struct
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 import numpy as np
 
@@ -41,7 +43,8 @@ def made_up_field():
 def args(**kw):
     a = argparse.Namespace(tol=0.5, fine_tol=0.15, body_cells=64, max_leg_cells=8, nav_tol=0.5, max_slope=0.6,
                            min_piece_m2=2000.0, nav_margin=1, sea_tiles=1, zip=False, detail_t=[],
-                           grid_t=(-2100.0, -2100.0, 14, 14), draw_t=(1, 0, 50.0, 8000.0), shelf_t=(0.0, 40.0))
+                           grid_t=(-2100.0, -2100.0, 14, 14), draw_t=(1, 0, 50.0, 8000.0), shelf_t=(0.0, 40.0),
+                           levels_t=[])
     for k, v in kw.items():
         setattr(a, k, v)
     return a
@@ -97,12 +100,13 @@ class GroundBuilderTest(unittest.TestCase):
             self.assertEqual(blob[24:29], bytes([7, 2, 4, 0, blob[28]]))
 
     def drawn(self, a):
-        """The drawn ground's triangles in game space (corners to the centimeter), through the ground file."""
+        """The drawn ground's triangles in game space (corners to the centimeter), through the ground file. self.tiles:
+        per tile, those of each of its levels, [full, ...], the finer one's where it lacks a level."""
         blob, spot, st = GB.build_draw(self.F, self.P, self.win, a)
         draw, tiles = map_pieces.read_ground('ground.xgm', blob)
         self.assertEqual((draw, len(tiles)), (8000.0, st['tiles']))
-        out = []
-        for at, nv, va, ni, ia in tiles:
+        out, self.tiles = [], []
+        for at, nv, va, ni, ia, more in tiles:
             v = np.frombuffer(blob, np.dtype([('p', '<f4', 3), ('uv', '<f4', 2), ('n', 'i1', 4), ('t', 'i1', 4)]), nv, va)
             p = v['p'].astype(np.float64) + at + spot
             for q, axis in ((0, 0), (1, 2)):           # a texture unit every 50 m of game x and z, whole repeats aside
@@ -113,11 +117,19 @@ class GroundBuilderTest(unittest.TestCase):
             self.assertLess(np.abs(np.linalg.norm(n, axis=1) - 1).max(), 0.02)
             self.assertLess(np.abs((n * t).sum(axis=1)).max(), 0.03)
             self.assertGreater(v['n'][:, 1].min(), 0)
-            ix = np.frombuffer(blob, '<u2', ni, ia).reshape(-1, 3)
-            self.assertEqual(len(np.unique(ix)), nv)
-            a_, b_, c_ = p[ix[:, 0]], p[ix[:, 1]], p[ix[:, 2]]
-            self.assertGreater(np.cross(b_ - a_, c_ - a_)[:, 1].min(), 0)      # counter-clockwise from above
-            out += [tuple(map(tuple, np.round(tri, 2))) for tri in p[ix]]
+            self.assertLess(np.abs((p - at - spot)[:, [0, 2]].min(axis=0) + (p - at - spot)[:, [0, 2]].max(axis=0)).max(),
+                            1.01)                                               # the origin is the tile's middle
+            levels = {0.0: np.frombuffer(blob, '<u2', ni, ia).reshape(-1, 3)}
+            levels.update((d, np.frombuffer(blob, '<u2', c, i).reshape(-1, 3)) for d, c, i in more)
+            self.assertEqual(len(np.unique(np.concatenate(list(levels.values())))), nv)
+            for ix in levels.values():
+                a_, b_, c_ = p[ix[:, 0]], p[ix[:, 1]], p[ix[:, 2]]
+                self.assertGreater(np.cross(b_ - a_, c_ - a_)[:, 1].min(), 0)  # counter-clockwise from above
+            tris = {d: [tuple(map(tuple, np.round(tri, 2))) for tri in p[ix]] for d, ix in levels.items()}
+            self.tiles.append([tris[0.0]])
+            for _, d in a.levels_t:
+                self.tiles[-1].append(tris.get(d, self.tiles[-1][-1]))
+            out += tris[0.0]
         self.assertEqual(len(out), st['triangles'])
         return out, st
 
@@ -153,6 +165,100 @@ class GroundBuilderTest(unittest.TestCase):
         near = [np.abs(want - m).max(axis=1).min() for m in got[::7]]
         self.assertLess(max(near), 0.11)
 
+    def levels_meet(self, a):
+        """Tiles at levels of their own, at random: still one mesh without cracks, and coarser than the full one."""
+        land, st = self.drawn(a)
+        self.assertEqual([sum(len(t[q + 1]) for t in self.tiles) for q in range(len(a.levels_t))],
+                         [x['triangles'] for x in st['levels']])
+        r = random.Random(3)
+        for _ in range(4):
+            self.no_cracks([tri for t in self.tiles for tri in r.choice(t)])
+        for q in range(1, len(a.levels_t) + 1):
+            self.no_cracks([tri for t in self.tiles for tri in t[q]])
+        return land, st
+
+    def test_levels(self):
+        a = args(levels_t=[(10.0, 500.0), (30.0, 1500.0), (100.0, 4000.0)])     # (the field's ridge is 120 m high)
+        one, _ = self.drawn(args())
+        land, st = self.levels_meet(a)
+        self.assertEqual(sorted(land), sorted(one))                 # the full level is the ground without levels
+        n = [st['triangles']] + [x['triangles'] for x in st['levels']]
+        self.assertTrue(n[1] < n[0] and n[2] < 0.5 * n[0] and n[3] < 0.6 * n[2], n)
+        self.errors_hold(a)
+
+    def test_levels_on_a_rough_coast(self):
+        """The height error holds beside the sea too, for land drawn too low and for sea drawn as land."""
+        r, n, cell = np.random.default_rng(1), 256, 7.0
+        k = np.hypot(*np.meshgrid(np.fft.fftfreq(n), np.fft.fftfreq(n)))
+        h = np.fft.ifft2(np.fft.fft2(r.standard_normal((n, n))) / (k + 0.01) ** 2).real
+        h = (h - h.mean()) / h.std() * 60
+        self.F = GB.Field(np.maximum(h, -40).astype(np.float32), cell, -n * cell / 2, -n * cell / 2, [])
+        a = args(levels_t=[(2.0, 500.0), (12.0, 1500.0), (32.0, 4000.0)])
+        real, seen = GB.coarser, []
+
+        def coarser(D, *rest):
+            seen.append((D, real(D, *rest)))
+            return seen[-1][1]
+
+        with mock.patch.object(GB, 'coarser', coarser):
+            self.drawn(a)
+        self.errors_hold(a)
+        # the same for the whole mesh, so that no land is lost in the triangles left out as sea
+        (D, levels), = seen
+        for (tol, _), (ax, ay, bx, by, _, _) in zip(a.levels_t, levels):
+            on = ((ax + bx) % 2 == 0) & ((ay + by) % 2 == 0)
+            ax, ay, bx, by = ax[on], ay[on], bx[on], by[on]
+            mid = np.maximum((D[ay, ax] + D[by, bx]) / 2, 0)
+            self.assertLess(np.abs(np.maximum(D[(ay + by) // 2, (ax + bx) // 2], 0) - mid).max(), tol + 0.02)
+
+    def errors_hold(self, a):
+        """Each level's height error holds where a triangle could have been split: the middle of its longest side.
+        Heights under the sea don't count."""
+        for q, (tol, _) in enumerate(a.levels_t, 1):
+            c = np.array([tri for t in self.tiles for tri in t[q]])
+            side = np.linalg.norm((c - np.roll(c, 1, axis=1))[:, :, [0, 2]], axis=2)
+            k, n = side.argmax(axis=1), np.arange(len(c))
+            mid = (c[n, k] + c[n, k - 1]) / 2
+            h = self.F.sample(*self.P.to_field(mid[:, 0], mid[:, 2]))
+            on = side.max(axis=1) > 1.5 * self.F.cell
+            self.assertGreater(on.sum(), 500)
+            self.assertLess(np.abs(np.maximum(h, 0) - np.maximum(mid[:, 1] - GB.SEA_Y, 0))[on].max(), tol + 0.02)
+
+    def test_levels_with_shelf_and_detail(self):
+        levels = [(2.0, 500.0), (16.0, 1500.0)]
+        self.levels_meet(args(levels_t=levels, shelf_t=(100.0, 20.0)))
+        # a detail square has no levels of its own, and the land round it meets it at the same points in every level
+        self.drawn(args(levels_t=levels, detail_t=[('camp', 8, 0.05, 32)]))
+        square = self.tiles.pop()
+        self.assertEqual(square[0], square[2])
+        sx, sy = self.P.to_field(*np.array([(p[0], p[2]) for tri in square[0] for p in tri]).T)
+        rims = []
+        for q in range(3):
+            pts = {p for t in self.tiles for tri in t[q] for p in tri}
+            f = {p: self.P.to_field(p[0], p[2]) for p in pts}
+            rims.append({p for p, (x, y) in f.items() if sx.min() - 0.1 < x < sx.max() + 0.1 and
+                         sy.min() - 0.1 < y < sy.max() + 0.1})
+        self.assertEqual(len(rims[0]), 4 * 32)                      # single cells all round
+        self.assertEqual(rims[1], rims[0])
+        self.assertEqual(rims[2], rims[0])
+
+    def test_levels_of_split_tiles(self):
+        # blocks with more triangles than a tile holds are cut into quarters, which meet at any level too
+        most = map_pieces.GROUND_MAX_INDICES
+        a = args(levels_t=[(10.0, 500.0), (30.0, 1500.0)])
+        blocks = self.drawn(a)[1]['tiles']
+        try:
+            map_pieces.GROUND_MAX_INDICES = 3 * 400
+            one, st = self.levels_meet(a)
+            self.assertGreater(st['tiles'], blocks)
+            self.assertLessEqual(max(len(t[0]) for t in self.tiles), 400)
+            self.assertLess(st['levels'][1]['triangles'], 0.8 * st['triangles'])
+            # triangles as long as a block: those tiles can't be cut so, and are drawn in full at any distance
+            map_pieces.GROUND_MAX_INDICES = 3 * 60
+            self.levels_meet(args(levels_t=a.levels_t, max_leg_cells=1024, tol=20.0, fine_tol=20.0))
+        finally:
+            map_pieces.GROUND_MAX_INDICES = most
+
     def test_shelf(self):
         land, _ = self.drawn(args())
         tris, st = self.drawn(args(shelf_t=(100.0, 20.0)))
@@ -169,7 +275,17 @@ class GroundBuilderTest(unittest.TestCase):
                           (['--draw', '38:1,100,50'], 'a prop group'), (['--draw', '38:nan'], 'finite'),
                           (['--draw', '38:inf'], 'finite'), (['--draw', '38:70000'], 'a prop group'),
                           (['--draw', '\u00b2:1'], 'a prop group'), (['--draw', '38:1', '--shelf', '0,40'], 'WIDTH'),
-                          (['--draw', '38:1', '--shelf', 'a'], 'expected')):
+                          (['--draw', '38:1', '--shelf', 'a'], 'expected'), (['--levels', '2:500'], 'only with --draw'),
+                          (['--draw', '38:1', '--levels', '2'], 'expected'),
+                          (['--draw', '38:1', '--levels', '2:x'], 'expected'),
+                          (['--draw', '38:1', '--levels', '2:500,8:400'], 'rising'),
+                          (['--draw', '38:1', '--levels', '8:500,2:900'], 'rising'),
+                          (['--draw', '38:1', '--levels', '2:1200,12:1200.00001'], 'rising'),
+                          (['--draw', '38:1', '--levels', '2:8000'], 'below the draw'),
+                          (['--draw', '38:1', '--levels', '2:7999.9999'], 'below the draw'),
+                          (['--draw', '38:1,100,1200.00001', '--levels', '2:1200'], 'below the draw'),
+                          (['--draw', '38:1', '--levels', '0:500'], 'TOL'),
+                          (['--draw', '38:1', '--levels', '1:1,2:2,3:3,4:4'], 'at most 3')):
             with self.assertRaises(SystemExit) as e:
                 GB.main(base + more)
             self.assertIn(why, str(e.exception))
@@ -288,6 +404,75 @@ class GroundBuilderTest(unittest.TestCase):
                 with self.assertRaises(SystemExit):
                     GB.load_field(p)
 
+    def test_sea(self):
+        # the land's box and REACH round it, in whole meters; refused where the game's own sea would be under it
+        land = GB.land_box(self.F, self.P, self.win)
+        self.assertTrue(land[0] < land[2] and land[1] < land[3], land)
+        at = lambda x, z: (x - 1000.4, z - 500.0, x + 1000.0, z + 500.4)     # noqa: E731
+        self.assertEqual(GB.sea_round(at(40000.0, -3000.0), 14000), (24999, -17500, 55000, 11501))
+        GB.sea_round(at(23000.0, 0.0), 200)
+        GB.sea_round(at(-19000.0, 16000.0), 1000)       # past a corner of the octagon
+        for land, reach, why in ((at(23000.0, 0.0), 2000, "the game's own sea"), (at(-19000.0, 16000.0), 5000, "the game's own sea"),
+                                 (at(0.0, 0.0), 0, "the game's own sea"), (at(100000.0, 0.0), 50000, 'low corner first')):
+            with self.assertRaises(SystemExit) as e:
+                GB.sea_round(land, reach)
+            self.assertIn(why, str(e.exception))
+
+    def test_far_land_area(self):
+        # land past 10 km asks for the one first area every far build asks for, which holds all the land a grown grid
+        # can; nearer land asks for none
+        for k in range(2):
+            self.assertLess(GB.GRID0[k] + map_pieces.NAV_GROW_MAX * 300.0, GB.AREA_FAR)
+            self.assertGreater(GB.GRID0[k], -GB.AREA_FAR)
+        with tempfile.TemporaryDirectory() as d:
+            field, game = os.path.join(d, 'f.npz'), os.path.join(d, 'game')
+            np.savez(field, h=self.F.h, cell=self.F.cell, x0=self.F.x0, y0=self.F.y0)
+            os.makedirs(game)
+            os.makedirs(os.path.join(d, 'out'))
+            for name in ('ma9990.winvhe', 'ma9990.winvda', 'map__mapcoli__ma00a_grd.wihkar'):
+                open(os.path.join(game, name), 'wb').close()
+            got = {}
+
+            def outputs(*a):
+                got['area'] = a[8]
+                return {'shapes_bytes': 0, 'nav_bytes': 0}
+
+            def build(*place):
+                got.clear()
+                with mock.patch.object(GB, 'build_collision', lambda *a: ([], {})), \
+                        mock.patch.object(GB, 'build_nav', lambda *a: ({}, {'polygons_land': 1})), \
+                        mock.patch.object(GB, 'make_pieces', lambda *a: ('', '')), \
+                        mock.patch.object(GB, 'write_outputs', outputs), mock.patch('builtins.print'):
+                    GB.main(['build', os.path.join(d, 'out'), '--game', game, '--field', field] + list(place))
+                return got['area']
+            far = ['--grid', '-12000,-12000,255,81']
+            self.assertIsNone(build('--chart', '9000,0,0', '--zip'))
+            with self.assertRaises(SystemExit) as e:        # the area's line needs the map's header
+                build('--chart', '40000,0,0', *far)
+            self.assertIn('ma9990.wismhd', str(e.exception))
+            open(os.path.join(game, 'ma9990.wismhd'), 'wb').close()
+            for x in ('9500', '40000', '62000'):
+                self.assertEqual(build('--chart', x + ',0,0', '--zip', *far), GB.AREA_FAR, x)
+            self.assertEqual(build('--chart', '-9500,0,0', '--zip'), GB.AREA_FAR)
+            self.assertEqual(build('--chart', '0,-9500,0', '--zip'), GB.AREA_FAR)
+            # and write_outputs puts the area in the lines make is given, alone or after the ground's and the sea's
+            os.makedirs(os.path.join(d, 'w'))
+            with mock.patch.object(GB.havok_tag, 'load', lambda *a: (b'', [], None)), \
+                    mock.patch.object(GB.havok_tag, 'add_bodies', lambda *a: b''), \
+                    mock.patch.object(GB, 'nav_header', lambda *a: (b'', b'', 0)):
+                def lines(**kw):
+                    r = GB.write_outputs(os.path.join(d, 'w'), game, 'ma00a_grd', [], {}, None, **kw)
+                    if 'lines' not in r:
+                        return None
+                    with open(r['lines']) as f:
+                        return f.read().splitlines()
+                self.assertIsNone(lines())
+                six = map_pieces.area_lines(GB.AREA_FAR)
+                self.assertEqual(lines(area=GB.AREA_FAR), six)
+                got = lines(draw=(b'', (1.0, 2.0, 3.0), (38, 1, 0, 0)), sea=(0, 0, 200, 200), area=GB.AREA_FAR)
+                self.assertEqual([x.split()[0] for x in got[:2]], ['ground', 'sea'])
+                self.assertEqual(got[2:], six)
+
     def test_option_checks(self):
         # every wrong number stops with a message that names the option, before the field is built
         with tempfile.TemporaryDirectory() as d:
@@ -297,7 +482,8 @@ class GroundBuilderTest(unittest.TestCase):
             chart = ['--chart', '-1000,0,0', '--zip']
             for more in (['--tol', 'nan'], ['--fine-tol', 'nan'], ['--nav-tol', '0'], ['--max-slope', 'nan'],
                          ['--min-piece-m2', 'nan'], ['--min-piece-m2', '-1'], ['--max-leg-cells', '0'],
-                         ['--nav-margin', '-1'], ['--sea-tiles', '1000000000'], ['--body-cells', '1048576'],
+                         ['--nav-margin', '-1'], ['--sea', 'nan'], ['--sea', '-1'], ['--sea', '60000'],
+                         ['--sea-tiles', '1000000000'], ['--body-cells', '1048576'],
                          ['--body-cells', '3'], ['--turn', 'inf'], ['--pad', 'a0:nan,10'], ['--pad', 'a0:1e6,10'],
                          ['--pad', 'a0:10,0'], ['--pad', 'a0:10,10,nan'], ['--pad', 'a0:10,10', '--ramp', 'a0:0,10,nan'],
                          ['--pad', 'a0:10,10', '--ramp', 'a0:0,10,0.3,0'], ['--carve', 'a0:-5,8,20,16,0'],

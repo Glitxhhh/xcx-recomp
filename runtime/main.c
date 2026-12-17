@@ -1,4 +1,5 @@
 #include "mods.h"
+#include "mod_data_pages.h"
 // xcx.exe entry: reserves the guest address space, parses the command line and runs one mode.
 //
 //   xcx.exe [--exefs DIR] [--romfs DIR] [--profile DIR] [--set KEY=VALUE]... [--fullscreen | --windowed] <mode>
@@ -1356,6 +1357,7 @@ int main(int argc, char **argv) {
     if (!mode) {
         profile_fallback(&cfg);
         cfg.boot = cfg.seconds > 0;   // --seconds starts the game like --boot, with its checkpoints
+        mod_data_pages_install();   // before the Lua mods: their register asks whether a mod.json has the page
         if (!cfg.shot && !cfg.seconds) rt_mods_start();
         coop_addon_init();   // after the mods (an add-on a mod registered keeps the place), before the Online mode applies
         rt_boot();
@@ -1387,8 +1389,14 @@ int main(int argc, char **argv) {
     if (!strcmp(mode, "--warm-shaders")) return vk_pipeline_warm_shaders();
     if (!strcmp(mode, "--check-mods")) {   // as a start: its numbers come from the profile the game uses
         profile_fallback(&cfg);
+        mod_data_pages_install();   // a mod's variants and "@setting:" table values read its settings page
         return mod_whole_check_all();
     }
-    if (!strcmp(mode, "--boot")) { cfg.boot = 1; rt_boot(); return 0; }
+    if (!strcmp(mode, "--boot")) {
+        cfg.boot = 1;
+        mod_data_pages_install();   // as a start: mod.json pages, which variants and "@setting:" cells read
+        rt_boot();
+        return 0;
+    }
     return usage(argv[0]);
 }

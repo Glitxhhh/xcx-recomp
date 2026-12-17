@@ -1,7 +1,7 @@
 """The F1 Mods tab's library install, runtime/mod_zip.c mod_zip_unpack_romfs, through tests/mod_zip_check.c on zips
 built here: game files below the romfs folder go to romfs/, the mod's own files (MOD_ROOT: mod.json, cheats/, minimap/,
-mapscreen/, collectopedia/) from the folder that holds the romfs folder go beside it in the game's spelling, as Setup's
-planner (installer/mod_layout.py) places them; a zip with several romfs folders keeps none; root files alone are no mod;
+mapscreen/, collectopedia/, variants/) from the folder that holds the romfs folder go beside it in the game's spelling,
+as Setup's planner (installer/mod_layout.py) places them; a zip with several romfs folders keeps none; root files alone are no mod;
 the same file twice in any case, unsafe names (by Setup's own rule, installer/archive.py safe_name), another game's
 title id, paths too deep and links refuse the zip. The cases that install plain names are checked against
 installer/mod_layout.py's plan of the same names. No game files.
@@ -107,6 +107,14 @@ class ModZip(unittest.TestCase):
                        'cheats/EC4E.txt': 'cheats/EC4E.txt', 'minimap/6_34.dds': 'Minimap/6_34.dds',
                        'mapscreen/44_7.dds': 'MAPSCREEN/44_7.dds',
                        'collectopedia/items/melon.dds': 'Collectopedia/items/melon.dds'})
+
+    def test_variants_beside_romfs(self):
+        """a mod's variants (docs/mod-settings.md, "Variants"): the folder variants/ and all below it, as Setup places it"""
+        self.installs(['romfs/bdat/a.bdat', 'mod.json', 'variants/timer-wiiu/bdat/common/BTL_Arts.json',
+                       'Variants/scene/chr/x.bin'],
+                      {'romfs/bdat/a.bdat': 'romfs/bdat/a.bdat', 'mod.json': 'mod.json',
+                       'variants/timer-wiiu/bdat/common/BTL_Arts.json': 'variants/timer-wiiu/bdat/common/BTL_Arts.json',
+                       'variants/scene/chr/x.bin': 'Variants/scene/chr/x.bin'})
 
     def test_nested_folder_any_case(self):
         # the mod's folder is the parent of the romfs folder; the entries get the game's spelling, the rest stays
