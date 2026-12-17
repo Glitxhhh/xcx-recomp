@@ -39,12 +39,18 @@ uint64_t rt_mod_menu_label(uint64_t view,uint64_t level,uint64_t visible,uint64_
 uint64_t rt_mod_menu_message(uint64_t view,uint64_t level,uint64_t span,uint64_t offset,uint64_t original);
 int rt_battle_results_ask(Cpu *c);             // battle_results.c: 1 = answered "is a notice still up" for the game
 int rt_battle_results_hold(Cpu *c);            // 1 = this notice piece stands still this frame
+int rt_battle_spoils_step(Cpu *c);             // battle_spoils.c: the spoils window without showing it
+int rt_battle_spoils_open(Cpu *c);
+int rt_battle_spoils_busy(Cpu *c);
+int rt_battle_spoils_hud(Cpu *c);
 void rt_battle_music_pick(Cpu *c);             // battle_music.c: before the game picks the music layer to play
 void rt_battle_music_lock(Cpu *c, int start);  // battle_music.c: before a battle lock starts or ends
 void rt_file_cancel_check(uint64_t holder);   // file_cancel.c: a file holder may only cancel its own read
 void rt_load_menu_update(uint64_t menu);   // load_menu.c: the main menu's Data row (Save and Load)
 int rt_load_menu_handler(Cpu *c);
 int rt_load_menu_label(Cpu *c);
+void rt_tutorials_tables(void);                // tutorials.c: our tips in the game's tip tables
+int rt_tutorial_mark(Cpu *c, uint32_t bits, int set);
 int rt_session_test(Cpu *c);            // session_answers.c: 1 = answered the game's session test (x0) for its caller
 void rt_dev_warp_frame(Cpu *c);         // dev_warp.c: makes XCX_DEV_WARP's and requested warps, on the game thread
 void dev_grant_frame(Cpu *c);           // dev_grant.c: XCX_DEV_GRANT's grants, from rt_dev_warp_frame behind TEST_HOOKS_ON()

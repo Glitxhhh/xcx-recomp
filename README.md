@@ -29,6 +29,16 @@ Report problems as issues, following [CONTRIBUTING.md](CONTRIBUTING.md). Ideas a
 
 XCX Recomp is more than a port. It fills in what a PC version would otherwise lose, and adds things you won't find in any other version of the game. **[See everything it adds](docs/README.md)**.
 
+## Menu languages
+
+**F1 → Game → Menu language** changes the settings and performance overlay immediately.
+Automatic follows the system language. The game text, keyboard and voices remain independent.
+Missing entries use English. Chinese, Japanese and Korean need a system font. On Ubuntu install
+`fonts-noto-cjk`. If a font is missing, the menu uses English without changing your preference.
+
+Additional menu translations are machine-assisted. Corrections are welcome, especially from native speakers.
+Please include the language, the setting and the wording you suggest.
+
 ## Experimental source mods
 
 This feature branch supports explicitly enabled Lua source packages, settings/actions in F1/Esc → Mods, optional trusted native providers and one checked Online-menu shortcut to the existing Mods page. Start with the [mod-author guide](docs/mods/README.md). Linux candidate tests are recorded in the [reviewer guide](docs/review/lua-mod-support.md); native Windows acceptance for these additions is pending. This is separate from emulator asset mods and does not expose gameplay APIs or game-native content windows.
@@ -69,7 +79,7 @@ Loading can take longer and some scenes may stutter. Total memory still depends 
 **Collaborators**
 
 - [jmars125](https://github.com/jmars125): Started XCX Recomp and leads it: the recompiler and the Vulkan renderer, DLSS and the upscalers, HDR, ultrawide, XCX Setup (installs from NSP, NSZ or a game folder, updates, Play), the mod manager and the mods library, loose game-file mods, code cheats, crash and bug reports, and most of the original settings
-- [TechnoOerba](https://github.com/TechnoOerba): Mods that work together: Nexus Mods installs, mods merged at run time (data tables, map pieces, file patches), and mods that add regions, enemies and collectibles of their own, with the region mod guide. Simulated online and the Online modes. Draw distance (grass, objects, crowds), ambient occlusion, bloom, depth of field, rain droplets, day and night, shader preparation, stick dead zones, battle results and battle music, and frame-rate fixes above 30 fps. Test hooks that let scripts drive the game: menus, warps, weather, time of day, game state and performance
+- [TechnoOerba](https://github.com/TechnoOerba): Mods that work together: Nexus Mods installs, mods merged at run time (data tables, map pieces, file patches), and mods that add regions, enemies and collectibles of their own, with the region mod guide. Simulated online and the Online modes. Draw distance (grass, objects, crowds), ambient occlusion, bloom, depth of field, rain droplets, day and night, shader preparation, stick dead zones, battle results, battle spoils and battle music, and frame-rate fixes above 30 fps. Test hooks that let scripts drive the game: menus, warps, weather, time of day, game state and performance
 - [WarpedEdge](https://github.com/WarpedEdge): Co-op from its first working version, the co-op add-on, and Lua mod support with hooks into the game's own Online and squad screens. The name entry and controller keyboard, button icons and their styles, Data > Load in the F1 menu, hair sparkle fixes, and the character creator's hairstyles and facial hair, with the modify tool hair/facial for more user customization
 
 **Contributors**
@@ -87,7 +97,8 @@ Loading can take longer and some scenes may stutter. Total memory still depends 
 - [tuwary](https://github.com/tuwary): An alpha-to-coverage fix for older AMD GPUs
 - [h-a-forster](https://github.com/h-a-forster): A large CPU saving on Linux: each thread asks for its id once, not on every lock
 - [simonwjackson](https://github.com/simonwjackson): Linux builds from folders with special characters in their path
-- [ShannoonRuaaa](https://github.com/ShannoonRuaaa): Settings menu contributions
+- [ShannoonRuaaa](https://github.com/ShannoonRuaaa): Low memory mode, the frame queue, Vulkan memory diagnostics and screen-space ray ambient occlusion
+- [HK47196](https://github.com/HK47196): Wayland HDR10 surface format fix
 
 Each setting in the F1 menu names who added it under its description; the Credits tab lists the people above, the authors whose mods the mod library lists, the projects below and the community cheat list's authors.
 

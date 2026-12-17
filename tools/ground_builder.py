@@ -6,7 +6,8 @@ A heightfield of our own (heights over the sea on a square grid, plus where it i
   - navmesh: 300 m tiles of convex polygons (3-6 vertices) from the same kind of mesh at ~4.7 m, flat parts merged
     into bigger polygons, walls (too steep) left out; both layers (A, B); shipped as tile pieces;
   - with --draw, the ground the player sees: the collision's triangles in a ground file (map_pieces.write_ground), drawn
-    in a material of one of the game's prop groups by the pieces' ground line, far tiles in coarser levels (--levels).
+    in a material of one of the game's prop groups by the pieces' ground line, far tiles in coarser levels (--levels);
+  - with --sea, the water round land past the edge of the game's own sea, by the pieces' sea line.
 All are made through `tools/map_pieces.py make`, so the mod holds only our own records, shapes and tiles. Nothing of
 the game's is copied: body and shape headers are written from our own field values (havok_tag.py, havok_mesh.py); the
 game's files are read at build time on the player's own machine for type numbers, the body array, the navmesh tile
@@ -18,7 +19,7 @@ table and (zip) to check that the tiles round our land are plain sea squares, wh
       x0, y0 (the first texel's corner in the field plane) and optionally anchors ([n, 4]: x, y, radius, 0; named a0,
       a1, ... for --carve and --detail).
       GAME: the game's ma9990.winvhe, ma9990.winvda and map__mapcoli__<name>.wihkar (as for map_pieces.py), and for
-      --draw ma9990.wismhd.
+      --draw and --sea ma9990.wismhd.
   python tools/ground_builder.py check OUT   validate a build offline (shapes read back, tile links, heights, paths)
 
 Placement (field plane meters (fx, fy) -> game (x, z); game y = SEA_Y + height):
@@ -52,6 +53,7 @@ SEA_Y = -80.0
 LEVELS = '2:1200,12:4000,32:9000'  # the drawn ground's coarser levels: height error (m) : distance (m) drawn from
 DRAW_FILE = 'ground.xgm'           # the drawn ground's file in the pieces folder
 NAV_CELLS = 64                      # nav lattice cells a tile side (300 m / 64 = 4.69 m)
+GAME_SEA = (21720.0, 30820.0)       # where the game's sea ends, an octagon: |x| or |z|, and |x| + |z| (the farthest of each)
 AREA0 = 10000.0                     # the map's first area, each way from its middle (wismhd t10 entry 0)
 GRID0 = (-12000.0, -12000.0, 81, 81)   # the world grid: first tile corner x, z, cols, rows (a grow keeps the corner)
 SQUARE = [(0, 3000), (3000, 3000), (3000, 0), (0, 0)]   # a plain sea tile's corners, its edges +z, +x, -z, -x
@@ -1177,7 +1179,7 @@ def nav_header(game_h, dlen, parts, grid):
     return h, chunk, dlen
 
 
-def write_outputs(out, game, coli_name, bodies, parts, grid, draw=None):
+def write_outputs(out, game, coli_name, bodies, parts, grid, draw=None, sea=None):
     os.makedirs(out, exist_ok=True)
     res = {}
     # collision: the game's file + our bodies (map_pieces make turns the edit into bodies-<name>.bin)
@@ -1207,14 +1209,20 @@ def write_outputs(out, game, coli_name, bodies, parts, grid, draw=None):
     with open(os.path.join(nav_dir, 'ma9990.winvhe'), 'wb') as f:
         f.write(h)
     res['nav_bytes'] = len(chunk)
+    lines = ''
     if draw:      # the ground file and its pieces line
         blob, spot, (group, material, _, _) = draw
         os.makedirs(os.path.join(out, 'draw'), exist_ok=True)
         with open(os.path.join(out, 'draw', DRAW_FILE), 'wb') as f:
             f.write(blob)
+        lines += 'ground wismhd group %d %d %s %.1f %.1f %.1f\n' % (group, material, DRAW_FILE, *spot)
+    if sea:
+        lines += 'sea wismhd %.1f %.1f %.1f %.1f\n' % sea
+    if lines:
+        os.makedirs(os.path.join(out, 'draw'), exist_ok=True)
         res['lines'] = os.path.join(out, 'draw', 'lines.txt')
         with open(res['lines'], 'w', encoding='ascii', newline='\n') as f:
-            f.write('ground wismhd group %d %d %s %.1f %.1f %.1f\n' % (group, material, DRAW_FILE, *spot))
+            f.write(lines)
     return res
 
 
@@ -1288,8 +1296,11 @@ def parse_args(argv):
                         'those within the draw distance)'
                         % LEVELS)
     b.add_argument('--shelf', metavar='WIDTH,DEPTH',
-                   help='with --draw: also draw sea floor round the land, falling DEPTH m over WIDTH m (off: where the '
-                        "game draws no water, as 40 km out, the floor would show bare)")
+                   help='with --draw: also draw sea floor round the land, falling DEPTH m over WIDTH m (off: where '
+                        'there is no water, as 40 km out without --sea, the floor would show bare)')
+    b.add_argument('--sea', type=float, metavar='REACH',
+                   help="also draw sea round the land, REACH m past it each way: for land past the edge of the game's own sea, "
+                        'about 21.5 km from the middle of the map')
     b.add_argument('--path', action='append', default=[], metavar='NAME:FX,FY:FX,FY',
                    help='a test path in field meters, checked offline (check) and kept in report.json')
     c = sub.add_parser('check')
@@ -1338,20 +1349,36 @@ def placement_of(a, F):
     return Placement(A, (gx - mc[0], gz - mc[1])), window
 
 
-def land_reach(F, P, window):
-    """How far the land in the window goes from the middle of the map, in x or z (m); stops when there is none."""
+def land_box(F, P, window):
+    """Where the land in the window lies in the game: (x0, z0, x1, z1) (m); stops when there is none."""
     i = np.arange(F.n) + 0.5
     fx, fy = F.x0 + i * F.cell, F.y0 + i * F.cell
     fx, fy = fx[(fx >= window[0]) & (fx <= window[2])], fy[(fy >= window[1]) & (fy <= window[3])]
-    far = 0.0
+    xs, zs = [], []
     for y in fy:                  # (row by row: a big field's points would be gigabytes at once)
         x = fx[F.sample(fx, np.full(fx.shape, y)) > 0]
         if len(x):
             gx, gz = P.to_game(x, np.full(x.shape, y))
-            far = max(far, float(np.abs(gx).max()), float(np.abs(gz).max()))
-    if not far:
+            xs += [float(gx.min()), float(gx.max())]
+            zs += [float(gz.min()), float(gz.max())]
+    if not xs:
         raise SystemExit('no ground (heights above 0) in the window')
-    return far
+    return min(xs), min(zs), max(xs), max(zs)
+
+
+def sea_round(land, reach):
+    """The --sea rectangle: REACH m round the land's box, in whole meters; stops where the game leaves it out."""
+    x0, z0, x1, z1 = (math.floor(land[0] - reach), math.floor(land[1] - reach), math.ceil(land[2] + reach),
+                      math.ceil(land[3] + reach))
+    x, z = max(x0, -x1, 0), max(z0, -z1, 0)            # its point nearest the middle of the map
+    if max(x, z) < GAME_SEA[0] and x + z < GAME_SEA[1]:
+        raise SystemExit("--sea %g: that would go into the game's own sea or too near it (it ends about 21.5 km from the middle of the "
+                         'map, 30.8 km in x and z together across its corners): a smaller REACH, or none where the game '
+                         'draws its sea already' % reach)
+    _, why = map_pieces.sea_line(['sea', 'wismhd'] + ['%.1f' % v for v in (x0, z0, x1, z1)])
+    if why:
+        raise SystemExit('--sea %g: %s' % (reach, why))
+    return x0, z0, x1, z1
 
 
 def clear_build(out, coli):
@@ -1446,6 +1473,9 @@ def cmd_build(a):
         a.shelf_t = tuple(numbers('--shelf', a.shelf, 'WIDTH,DEPTH', 2))
         within('--shelf %s: WIDTH' % a.shelf, a.shelf_t[0], 0.1, 5000)
         within('--shelf %s: DEPTH' % a.shelf, a.shelf_t[1], 1, 1000)
+    if a.sea is not None:
+        within('--sea', a.sea, 0, 50000)
+        find_game(a.game, 'ma9990.wismhd')         # (make needs it)
     if a.draw is not None:
         n = map_pieces.table_at(map_pieces.readb(find_game(a.game, 'ma9990.wismhd')), 'group')[0]    # (make needs it too)
         if a.draw_t[0] >= n:
@@ -1460,7 +1490,9 @@ def cmd_build(a):
         raise SystemExit('--grid %s: grid 0, the corner %g,%g, from %d x %d up to %d x %d' % (
             a.grid, GRID0[0], GRID0[1], GRID0[2], GRID0[3], map_pieces.NAV_GROW_MAX, map_pieces.NAV_GROW_MAX))
     nav_block(F, P, window, a)      # (stops when the navmesh can't go there)
-    far = land_reach(F, P, window)
+    land = land_box(F, P, window)
+    far = max(abs(v) for v in land)
+    sea = sea_round(land, a.sea) if a.sea is not None else None
     for name in ('ma9990.winvhe', 'ma9990.winvda', 'mapcoli/%s.wihkar' % a.coli):
         find_game(a.game, name)
     clear_build(a.out, a.coli)
@@ -1475,7 +1507,7 @@ def cmd_build(a):
         blob, spot, dstats = build_draw(F, P, window, a)
         draw = (blob, spot, a.draw_t)
     t2 = time.time()
-    res = write_outputs(a.out, a.game, a.coli, bodies, parts, a.grid_t, draw)
+    res = write_outputs(a.out, a.game, a.coli, bodies, parts, a.grid_t, draw, sea)
     pieces, log = make_pieces(a.out, a.game, a.coli, res.get('lines'))
     t3 = time.time()
     report = {'field': os.path.basename(a.field), 'window': window, 'placement': {'A': P.A.tolist(), 't': P.t.tolist()},
@@ -1485,6 +1517,8 @@ def cmd_build(a):
               'args': {k: v for k, v in vars(a).items() if k not in ('cmd',)}}
     if dstats:
         report['draw'] = dstats
+    if sea:
+        report['sea'] = sea
     report['carves'] = []      # each carve in field meters, and its key points in game x, z (y) as placed
     for c in F.carves:
         def g(p):
@@ -1524,7 +1558,7 @@ def cmd_build(a):
                                 [round(float(ends[1][0]), 1), round(float(ends[1][1]), 1)]))
     with open(os.path.join(a.out, 'report.json'), 'w') as f:
         json.dump(report, f, indent=1)
-    print(json.dumps({k: report[k] for k in ('collision', 'nav', 'draw') if k in report}, indent=1))
+    print(json.dumps({k: report[k] for k in ('collision', 'nav', 'draw', 'sea') if k in report}, indent=1))
     print(log.strip().splitlines()[-1] if log.strip() else '')
     if not nstats['polygons_land']:
         print('note: no navmesh on the land, so enemies can\'t walk there: it is all steeper than --max-slope or in pieces '

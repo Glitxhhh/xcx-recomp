@@ -12,6 +12,7 @@
 #define MOD_ID_SPOT 160    // a region's "after"/"before" value's bytes, with its NUL ("<mod id>/<name>" at most)
 #define MOD_ID_REFS 8      // (table, column) pairs a row may name
 #define MOD_ID_DECLS 4096  // entries one mod.json may declare (the rest are left out, logged)
+#define MOD_ID_ANSWER 64   // a flag's "answer", with its NUL (mod_state.h, "Answered and heard flags")
 
 // FrontierNav site numbers handed out: a site's number is its FnetVeinList row, and the game's FrontierNav manager
 // holds 144 sites (rows 0-143; the game's own are 0-109).
@@ -45,6 +46,7 @@ typedef struct {
     char name[MOD_ID_NAME];
     uint32_t local;            // the number the mod's own files use for it
     uint32_t type;             // a flag's type (the game's flag test's first argument)
+    char answer[MOD_ID_ANSWER];   // a flag the runtime answers: its "answer" ("": a flag kept in the mod state)
     uint32_t table;            // a row: its table's name hash
     // a row without a number of its own (no "id"): the first row id it may be given, past the game's rows of its table
     // and every row other mods add there without declaring rows of that table (mod_ids_rows_end); 0 not known yet
@@ -63,12 +65,29 @@ typedef struct {
 } ModIdPlace;
 
 #define MOD_MANIFEST_FEATURES 8   // features a mod.json may name (mod_state_feature)
+#define MOD_OPTION_VALUES 16      // numbers one option may hold
+#define MOD_OPTIONS 32            // options a mod.json may give its features
+
+// One option a mod gives a feature it names ("options": {"<feature>": {"<key>": 0.85 | [..] | null}}): n numbers in
+// v (a single number is one; null is none, n = 0).
+// A value "@setting:<field>" or "@setting:<field>=<option>" names a field of the mod's own settings page instead
+// (runtime/mod_data_pages.h): setting holds "<field>" or "<field>=<option>", page the mod's folder, and the value is
+// looked up when the feature asks (mod_state_option).
+typedef struct {
+    char feature[64], key[32];
+    int n;
+    double v[MOD_OPTION_VALUES];
+    char setting[132], page[65];
+} ModFeatureOption;
 #define MOD_MANIFEST_REGIONS 16   // regions a mod.json may name
+#define MOD_MANIFEST_VERSIONS 8   // game versions a mod.json may name
 
 typedef struct {
     char id[64], version[32];
     char features[MOD_MANIFEST_FEATURES][64];
     int nfeatures;
+    ModFeatureOption *options; // malloc'd: "options" (mod_state_option)
+    int noptions;
     ModIdDecl *decls;          // malloc'd
     int n;
     // regions under 24 (rows of the game's region list a mod takes, docs/regions.md): used as they are, never
@@ -80,6 +99,13 @@ typedef struct {
     // the first number the file gives something the mod adds, and what to write instead ("" none): such a mod is left
     // out whole (runtime/mod_strict.c)
     char numbered[200];
+    // "all_or_nothing": true: every file of the mod fits the game's or none of it is used (runtime/mod_whole.c); -1
+    // when it is neither true nor false: the mod is then left out
+    int all_or_nothing;
+    // "game_versions": the game versions the mod is made for ("1.0.1", "2.0.0"); none listed: any. -1 when it is there
+    // but not a list of such strings: the mod is then left out, as for a requires that is not a list of names
+    char game_versions[MOD_MANIFEST_VERSIONS][12];
+    int ngame_versions;
     int quiet;   // mod_manifest_look: no log lines
 } ModManifest;
 

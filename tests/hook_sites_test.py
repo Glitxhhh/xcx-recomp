@@ -18,16 +18,20 @@ sys.path.insert(0, str(ROOT / 'recomp'))
 import avatar_beard  # noqa: E402
 import avatar_hair  # noqa: E402
 import battle_results  # noqa: E402
+import battle_spoils  # noqa: E402
 import battle_music  # noqa: E402
 import file_cancel  # noqa: E402
+import grass_empty  # noqa: E402
 import hook_checks  # noqa: E402
 import render_lists  # noqa: E402
 import mod_state  # noqa: E402
+import enemy_index  # noqa: E402
 import layout_files  # noqa: E402
 import native_ui  # noqa: E402
 import regions  # noqa: E402
 import romfs_mods  # noqa: E402
 import session_test  # noqa: E402
+import tutorials  # noqa: E402
 
 BASE = 0x7000000000
 
@@ -77,7 +81,8 @@ class HookSites(unittest.TestCase):
         self.assertTrue(hooks.verified(mod))
         hooked = set()
         for a in addresses(hooks):
-            if hooks.entry(mod, BASE + a) or (hasattr(hooks, 'after') and hooks.after(mod, BASE + a)):
+            entry_hook = hasattr(hooks, 'entry') and hooks.entry(mod, BASE + a)
+            if entry_hook or (hasattr(hooks, 'after') and hooks.after(mod, BASE + a)):
                 hooked.add(a)
             if hasattr(hooks, 'call'):
                 w = hooks.WORDS.get(a)
@@ -118,9 +123,31 @@ class HookSites(unittest.TestCase):
         self.refuses(avatar_beard, avatar_beard.WORDS)
         self.assertIn(f'{avatar_beard.LOADED:#x}', hook_checks.refusal({avatar_beard.LOADED}))
 
+    def test_grass_empty(self):
+        self.check(grass_empty)
+        self.mismatch(grass_empty)
+        self.refuses(grass_empty, {*grass_empty.WORDS, *(a for r in grass_empty.COPIED for a in r)})
+        self.assertIn(f'{grass_empty.MISS:#x}', hook_checks.refusal({grass_empty.MISS}))
+        mod = FakeModule(grass_empty)
+        entry, end = BASE + grass_empty.ENTRY, BASE + grass_empty.MISS + 0x200
+        self.assertEqual(grass_empty.edges(mod, entry, end),
+                         tuple((BASE + a, BASE + b) for a, b in grass_empty.JUMPS))
+        self.assertEqual(grass_empty.edges(mod, entry + 4, end), ())   # another function
+        with self.assertRaises(ValueError):   # the loader cut short: a jump would leave the function
+            grass_empty.edges(mod, entry, BASE + grass_empty.LOOP)
+        for site in (grass_empty.BOUNDS, grass_empty.MISS):   # an empty block's slots, the probing one too: no marker
+            hook = grass_empty.after(mod, BASE + site)
+            self.assertIn(grass_empty.NEXT_RELOAD, hook)
+            self.assertIn(f'goto L_{BASE + grass_empty.NEXT:x};', hook)
+        self.assertIn(f'goto L_{BASE + grass_empty.LOOP:x};', grass_empty.after(mod, BASE + grass_empty.HIT))
+
     def test_battle_results(self):
         self.check(battle_results)
         self.mismatch(battle_results)
+
+    def test_battle_spoils(self):
+        self.check(battle_spoils)
+        self.mismatch(battle_spoils)
 
     def test_battle_music(self):
         self.check(battle_music)
@@ -141,6 +168,12 @@ class HookSites(unittest.TestCase):
     def test_session_test(self):
         self.check(session_test)
         self.mismatch(session_test)
+
+    def test_tutorials(self):
+        self.check(tutorials)
+        self.mismatch(tutorials)
+        self.refuses(tutorials, tutorials.WORDS)
+        self.assertIn(f'{tutorials.OPEN_LIST:#x}', hook_checks.refusal({tutorials.OPEN_LIST}))
 
     def test_session_test_patch_guard(self):
         # a patch on the session test's first instruction would drop the hook; one elsewhere is fine
@@ -242,6 +275,11 @@ class HookSites(unittest.TestCase):
         self.check(layout_files)
         self.mismatch(layout_files)
         self.refuses(layout_files, layout_files.HOOKS)
+
+    def test_enemy_index(self):
+        self.check(enemy_index)
+        self.mismatch(enemy_index)
+        self.refuses(enemy_index, enemy_index.WORDS)
 
 
 if __name__ == '__main__':

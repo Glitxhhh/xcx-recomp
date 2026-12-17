@@ -4,6 +4,7 @@ tests/mod_state_check.c plays the game's side (flag test and set, the reward gra
 from a script; these tests check the answers and the files. Needs clang (MSYS2 UCRT64 on Windows).
 """
 import json
+import re
 import os
 import random
 import shutil
@@ -52,6 +53,8 @@ class ModState(unittest.TestCase):
             stub = [f'-I{sdl}', str(sdl / 'sdl_stub.c')]
         subprocess.run([clang(), '-O1', '-Wall', '-Wextra', '-Werror=implicit-function-declaration', f'-I{rt}',
                         f'-I{rt / "platform"}', *stub, str(ROOT / 'tests/mod_state_check.c'), str(rt / 'collect_box.c'),
+                        # "@setting:" options read the mod's settings page (runtime/mod_data_pages.c)
+                        str(rt / 'mod_data_pages.c'), str(rt / 'mod_page.c'), str(rt / 'mod_settings.c'),
                         str(rt / f'platform/{plat}.c'), str(rt / 'platform/common.c'), *libs, '-o', str(cls.exe)],
                        check=True)
 
@@ -1013,6 +1016,15 @@ class ModState(unittest.TestCase):
 
     # ---- the discovery flag of a region whose row names none: 0xFE00 + its id (runtime/regions.c region_flag)
 
+    def test_an_answer_on_a_flag_named_like_a_discovery_flag_is_the_regions_too(self):
+        found = 0xFE00
+        self.mod('isle', {'id': 'isle', 'regions': [{'name': 'isle', 'id': 24}],
+                          'flags': [{'name': 'discovered/isle', 'type': 1, 'answer': 'always'}]})
+        self.enable('isle')
+        out, _ = self.handed(f'get 1 {found + 24}', f'set 1 {found + 24} 0', f'get 1 {found + 24}', *self.save())
+        self.assertEqual(self.answers(out, 'get'), [['1', '1'], ['1', '1']])
+        self.assertEqual(self.state()['mods']['isle']['flags'], {})
+
     def test_a_regions_own_discovery_flag_follows_its_name(self):
         found = 0xFE00
         for m in ('isle', 'reef', 'cove'):   # each wants 24
@@ -1431,6 +1443,102 @@ class RuntimeValues(ModState):
         self.mod('extras', {'id': 'extras', 'version': '1', 'features': ['example.extra-rules']})
         self.enable('isle', 'extras')
 
+    def test_options_of_the_top_mod_naming_the_feature(self):
+        self.mod('extras', {'id': 'extras', 'version': '1', 'features': ['example.extra-rules'],
+                            'options': {'example.extra-rules': {'pace': 0.5, 'caps': [600, 800, 9999], 'seed': None,
+                                                                'none': []},
+                                        'other': {'pace': 2}}})
+        self.mod('tuned', {'id': 'tuned', 'version': '1', 'features': ['example.extra-rules'],
+                           'options': {'example.extra-rules': {'caps': [1]}}})
+        out = self.run_script(*[f'option example.extra-rules {k}' for k in ('pace', 'caps', 'seed', 'none', 'gone')],
+                              'option other pace')
+        # pace, three caps, null, an empty list (none either), not given; a feature the mod doesn't name: none
+        self.assertEqual(self.answers(out, 'option'),
+                         [['1', '0.5'], ['3', '600', '800', '9999'], ['0'], ['0'], ['-1'], ['-1']])
+        self.assertIn('option other.pace left out', '\n'.join(out))
+        self.enable('isle', 'tuned', 'extras')   # the top mod's options alone, even for keys only the lower one has
+        out = self.run_script('option example.extra-rules caps', 'option example.extra-rules pace')
+        self.assertEqual(self.answers(out, 'option'), [['1', '1'], ['-1']])
+        self.enable('isle')   # no mod names it: none
+        out = self.run_script('option example.extra-rules pace')
+        self.assertEqual(self.answers(out, 'option'), [['-1']])
+
+    def test_an_option_past_the_limits_is_left_out(self):
+        many = {f'k{i}': i for i in range(40)}
+        self.mod('extras', {'id': 'extras', 'version': '1', 'features': ['example.extra-rules'],
+                            'options': {'example.extra-rules': {'long': list(range(17)), **many}}})
+        out = self.run_script('option example.extra-rules long', 'option example.extra-rules k0',
+                              'option example.extra-rules k31', 'option example.extra-rules k32')
+        self.assertEqual(self.answers(out, 'option'), [['-1'], ['1', '0'], ['1', '31'], ['-1']])
+        text = '\n'.join(out)
+        self.assertIn('option example.extra-rules.long left out (16 numbers at most)', text)
+        self.assertIn('option example.extra-rules.k32 left out (32 options at most)', text)
+
+    def test_options_this_build_cant_read_are_left_out(self):
+        # the rest of the file counts: the feature, the other options, its flags
+        cases = [{'example.extra-rules': {'pace': bad, 'seed': 7}} for bad in
+                 ('fast', '@setting:Pace', '@setting:', '@setting:pace=', {'a': 1}, [1, 'x'], [[1]], True, float('nan'), float('inf'),
+                  'LIT:1e400', 'LIT:-1e400', 'LIT:' + '1' * 80)]
+        cases += [{'example.extra-rules': 3, 'Bad Id': {'pace': 1}}, {'example.extra-rules': {'k' * 32: 1, 'seed': 7}},
+                  None, [], 5]
+        for options in cases:
+            text = json.dumps({'id': 'extras', 'version': '1', 'features': ['example.extra-rules'], 'options': options,
+                               'flags': [{'name': 'gate', 'type': 1, 'id': FLAG + 30}]})
+            # numbers too large or too long for this build, written as JSON numbers
+            self.mod('extras', re.sub(r'"LIT:([^"]*)"', r'\1', text))
+            out = self.run_script('feature example.extra-rules', 'option example.extra-rules pace',
+                                  'option example.extra-rules seed', f'set 1 {FLAG + 30} 1', *self.save())
+            self.assertEqual(self.answers(out, 'feature'), [['1', 'extras']], options)
+            self.assertEqual(self.answers(out, 'option')[0], ['-1'], options)
+            seed = self.answers(out, 'option')[1]
+            self.assertEqual(seed, ['1', '7'] if isinstance(options, dict) and 'seed' in str(options) else ['-1'],
+                             options)
+            self.assertIn('left out', '\n'.join(out), options)
+            self.assertEqual(self.state()['mods']['extras']['flags'], {'gate': 1}, options)
+
+    def test_options_from_the_mods_settings_page(self):
+        settings = Path(self.tmp.name) / 'mod-settings'
+        page = {'version': 2, 'id': 'options', 'title': 'Extras', 'fields': [
+            {'id': 'pace', 'type': 'enum', 'default': 'calm', 'label': 'Pace',
+             'options': [{'id': 'calm', 'label': 'Calm'}, {'id': 'brisk', 'label': 'Brisk'}, {'id': 'wild', 'label': 'Wild'}]},
+            {'id': 'caps', 'type': 'bool', 'default': True, 'label': 'Caps', 'applies': 'next-start'},
+            {'id': 'level', 'type': 'integer', 'min': 0, 'max': 99, 'default': 40, 'label': 'Level'},
+            {'id': 'l' * 63 + '2', 'type': 'integer', 'min': 0, 'max': 9, 'default': 5, 'label': 'Long id'}]}
+        opts = {'pace': '@setting:pace', 'brisk': '@setting:pace=brisk', 'caps': '@setting:caps',
+                'nocaps': '@setting:caps=false', 'level': '@setting:level', 'gone': '@setting:gone',
+                'bad': '@setting:level=x', 'badbool': '@setting:caps=yes', 'plain': 7,
+                'long': '@setting:' + 'l' * 63 + '2'}   # a field id at its longest (64 bytes), ending in a digit
+        self.mod('extras', {'id': 'extras', 'version': '1', 'features': ['example.extra-rules'],
+                            'options': {'example.extra-rules': opts}, 'settings': page})
+        keys = list(opts)
+        script = [f'option example.extra-rules {k}' for k in keys]
+        env = {'XCX_TEST_MOD_SETTINGS': str(settings)}
+        out = self.run_script(*script, env=env)
+        self.assertEqual(self.answers(out, 'option'), [['1', '0'], ['1', '0'], ['1', '1'], ['1', '0'], ['1', '40'],
+                                                       ['-1'], ['-1'], ['-1'], ['1', '7'], ['1', '5']])
+        text = '\n'.join(out)
+        self.assertIn('option example.extra-rules.gone ("@setting:gone") left out: its settings page has no such field',
+                      text)
+        self.assertIn('an integer field takes no =<option>', text)
+        self.assertIn('a bool field takes =true or =false', text)
+        self.assertEqual(text.count('example.extra-rules.gone'), 1)   # said once
+        # the values the Mods tab saved (mod-settings/<folder>.ini) are read at the next start
+        settings.mkdir(exist_ok=True)
+        (settings / 'extras.ini').write_text('version=1\npace=e:wild\ncaps=b:0\nlevel=i:7\n')
+        out = self.run_script(*script[:5], env=env)
+        self.assertEqual(self.answers(out, 'option'), [['1', '2'], ['1', '0'], ['1', '0'], ['1', '1'], ['1', '7']])
+        # a mod renamed by its mod.json ("id") still reads its folder's page
+        self.mod('extras', {'id': 'renamed', 'version': '1', 'features': ['example.extra-rules'],
+                            'options': {'example.extra-rules': opts}, 'settings': page})
+        out = self.run_script('option example.extra-rules level', env=env)
+        self.assertEqual(self.answers(out, 'option'), [['1', '7']])
+
+    def test_an_option_of_16_numbers_and_a_key_given_twice(self):
+        self.mod('extras', '{"id": "extras", "version": "1", "features": ["example.extra-rules"], "options": '
+                           '{"example.extra-rules": {"caps": %s, "pace": 1, "pace": 2}}}' % list(range(16)))
+        out = self.run_script('option example.extra-rules caps', 'option example.extra-rules pace')
+        self.assertEqual(self.answers(out, 'option'), [['16', *map(str, range(16))], ['1', '2']])
+
     def test_a_feature_is_on_with_its_mod(self):
         out = self.run_script('feature example.extra-rules', 'feature other')
         self.assertEqual(self.answers(out, 'feature'), [['1', 'extras'], ['0', '-']])
@@ -1532,10 +1640,175 @@ class RuntimeValues(ModState):
         self.assertEqual(self.answers(out, 'vget'), [['1', '2']])
 
 
-# RuntimeValues reuses ModState's helpers, not its tests (its mods folder is another).
-for _name in [n for n in dir(ModState) if n.startswith('test_')]:
-    if _name not in RuntimeValues.__dict__:
-        setattr(RuntimeValues, _name, None)
+@unittest.skipUnless(clang(), 'needs clang (MSYS2 UCRT64)')
+class AnsweredFlags(ModState):
+    """Flags the runtime answers and hears (mod_state.h, "Answered and heard flags")."""
+    HIDE, SHOW, ASKED, LOST = FLAG + 20, FLAG + 21, FLAG + 22, FLAG + 23
+
+    def setUp(self):
+        super().setUp()
+        self.ending()
+        self.enable('isle', 'ending')
+
+    def ending(self, **answers):
+        flags = [{'name': 'hide', 'type': 1, 'id': self.HIDE, 'answer': 'never'},
+                 {'name': 'show', 'type': 1, 'id': self.SHOW, 'answer': 'always'},
+                 {'name': 'asked', 'type': 1, 'id': self.ASKED, 'answer': 'ending.class'},
+                 {'name': 'lost', 'type': 1, 'id': self.LOST, 'answer': 'ending.nobody'}]
+        for f in flags:
+            if f['name'] in answers:
+                if answers[f['name']] is None:
+                    del f['answer']
+                else:
+                    f['answer'] = answers[f['name']]
+        self.mod('ending', {'id': 'ending', 'version': '1', 'features': ['ending'], 'flags': flags})
+
+    def test_never_and_always_are_answered_and_never_stored(self):
+        out = self.run_script(f'get 1 {self.HIDE}', f'get 1 {self.SHOW}', f'set 1 {self.HIDE} 1',
+                              f'set 1 {self.SHOW} 0', f'get 1 {self.HIDE}', f'get 1 {self.SHOW}', f'get 2 {self.HIDE}',
+                              f'set 1 {FLAG} 3', *self.save())
+        self.assertEqual(self.answers(out, 'get'), [['1', '0'], ['1', '1'], ['1', '0'], ['1', '1'], ['1', '0']])
+        self.assertEqual(self.answers(out, 'set'), [['1', '0'], ['1', '1'], ['1', '0']])   # x8: the answer
+        mods = self.state()['mods']
+        self.assertEqual(mods['ending']['flags'], {})   # nothing of it stored
+        self.assertEqual(mods['isle']['flags'], {'seen': 3})
+        self.assertIn('ending (ending, version 1): 0 flag(s) and reward(s) in the mod state, 0 region(s), 1 feature(s), '
+                      '0 option(s), 4 answered flag(s)', '\n'.join(out))
+
+    def test_a_stale_value_at_the_flags_name_or_number_is_never_read(self):
+        # an older version of the mod kept it as a plain flag, and its number was another mod's that is gone now
+        self.ending(hide=None)
+        self.run_script(f'set 1 {self.HIDE} 1', *self.save())
+        self.assertEqual(self.state()['mods']['ending']['flags'], {'hide': 1})
+        self.enable('isle')
+        self.run_script(*self.load(), f'set 1 {self.HIDE} 1', *self.save())
+        self.assertEqual(self.state()['mods']['_undeclared']['flags'], {f'flag/1/{self.HIDE}': 1})
+        self.ending()
+        self.enable('isle', 'ending')
+        out = self.run_script(*self.load(), f'get 1 {self.HIDE}', *self.save())
+        self.assertEqual(self.answers(out, 'get'), [['1', '0']])
+        self.assertEqual(self.state()['mods']['ending']['flags'], {'hide': 1})   # kept as it was, never read
+
+    def test_an_answered_flag_named_like_a_collectopedia_mark_is_answered(self):
+        flags = [{'name': 'collect/gate', 'type': 1, 'id': FLAG + 24, 'answer': 'never'}]
+        self.mod('marks', {'id': 'marks', 'version': '1', 'flags': flags})
+        self.run_script(f'set 1 {FLAG + 24} 1', *self.save())   # another owner of the number left a 1
+        self.assertEqual(self.state()['mods']['_undeclared']['flags'], {f'flag/1/{FLAG + 24}': 1})
+        self.enable('isle', 'marks')
+        out = self.run_script(*self.load(), f'get 1 {FLAG + 24}')
+        self.assertEqual(self.answers(out, 'get')[-1], ['1', '0'])
+
+    def test_answers_follow_the_mods_switched_while_the_game_runs(self):
+        # a mod ahead of ending with answers of its own (one ending's too): every flag keeps its own answer, and the
+        # line about an answer nobody registered comes once per read of the mods
+        self.mod('aaa', {'id': 'aaa', 'version': '1', 'flags': [
+            {'name': 'x', 'type': 1, 'id': FLAG + 40, 'answer': 'aaa.none'},
+            {'name': 'y', 'type': 1, 'id': FLAG + 41, 'answer': 'ending.class'}]})
+        flags = (self.HIDE, self.SHOW, self.ASKED, self.LOST)
+        out = self.run_switching(['on ending', 'answer ending.class 1', *[f'get 1 {f}' for f in flags],
+                                  f'get 1 {self.LOST}', 'on aaa', 'present 60', *[f'get 1 {f}' for f in flags],
+                                  f'get 1 {FLAG + 40}', f'get 1 {FLAG + 41}', f'get 1 {FLAG + 40}'])
+        self.assertEqual(self.answers(out, 'get'),
+                         [['1', '0'], ['1', '1'], ['1', '1'], ['1', '0'], ['1', '0'],
+                          ['1', '0'], ['1', '1'], ['1', '1'], ['1', '0'], ['1', '0'], ['1', '1'], ['1', '0']])
+        text = '\n'.join(out)
+        self.assertEqual(text.count('no feature of this build answers "ending.nobody"'), 2)
+        self.assertEqual(text.count('no feature of this build answers "aaa.none"'), 1)
+
+    def test_a_registered_answer_is_asked_and_hears_the_sets(self):
+        out = self.run_script('answer ending.class 1', f'get 1 {self.ASKED}', f'set 1 {self.ASKED} 5',
+                              f'get 1 {self.ASKED}', *self.save())
+        self.assertEqual(self.answers(out, 'answer'), [['1']])
+        self.assertEqual(self.answers(out, 'get'), [['1', '1'], ['1', '1']])
+        self.assertEqual(self.answers(out, 'set'), [['1', '1']])
+        self.assertEqual([line for line in out if line.startswith('heard')],
+                         ['heard answer ending.class ending/asked 5'])
+        self.assertEqual(self.state()['mods']['ending']['flags'], {})   # nothing stored
+
+    def test_an_answer_that_declines_or_nobody_registered_reads_0(self):
+        out = self.run_script('answer ending.class -', f'get 1 {self.ASKED}', f'get 1 {self.LOST}',
+                              f'set 1 {self.LOST} 1', f'get 1 {self.LOST}')
+        self.assertEqual(self.answers(out, 'get'), [['1', '0'], ['1', '0'], ['1', '0']])
+        text = '\n'.join(out)
+        self.assertIn('mods: ending/lost: no feature of this build answers "ending.nobody"; it reads 0', text)
+        self.assertEqual(text.count('no feature of this build answers'), 1)   # once per answer
+
+    def test_answer_names_are_checked(self):
+        long_ok, too_long = 'ending.' + 'x' * 56, 'ending.' + 'x' * 57   # 63 and 64 bytes
+        out = self.run_script('answer never 1', 'answer always 1', 'answer nodot 1', 'answer Ending.x 1',
+                              'answer ending. 1', f'answer {too_long} 1', 'answer ending.class 1',
+                              'answer ending.class 0', f'answer {long_ok} 1', f'get 1 {self.ASKED}')
+        self.assertEqual(self.answers(out, 'answer'), [['0'], ['0'], ['0'], ['0'], ['0'], ['0'], ['1'], ['0'], ['1']])
+        self.assertEqual(self.answers(out, 'get'), [['1', '1']])   # the first registration counts
+
+    def test_answers_past_16_are_not_registered(self):
+        out = self.run_script(*[f'answer ending.a{i} 1' for i in range(17)])
+        self.assertEqual(self.answers(out, 'answer'), [['1']] * 16 + [['0']])
+        self.assertIn('answer "ending.a16" not registered (16 at most)', '\n'.join(out))
+
+    def test_an_answer_this_build_cant_read_reads_0_and_is_never_stored(self):
+        for bad in ('Hide', 'nodot', 'ending.', 5, None, ['never'], {'a': 1}, '@setting:al=meets', 'x' * 64):
+            self.ending(hide=bad if bad is not None else 'x')
+            if bad is None:   # JSON null
+                (self.mods / 'ending' / 'mod.json').write_text(
+                    (self.mods / 'ending' / 'mod.json').read_text().replace('"answer": "x"', '"answer": null'))
+            out = self.run_script('feature ending', f'set 1 {self.HIDE} 1', f'get 1 {self.HIDE}', f'get 1 {self.SHOW}',
+                                  *self.save())
+            self.assertEqual(self.answers(out, 'feature'), [['1', 'ending']], bad)   # the rest of the file counts
+            self.assertEqual(self.answers(out, 'get'), [['1', '0'], ['1', '1']], bad)
+            self.assertEqual(self.state()['mods']['ending']['flags'], {}, bad)
+            self.assertIn('flag "hide": its answer is not', '\n'.join(out), bad)
+
+    def test_the_flag_hooks_answer_and_take_any_mod_flag(self):
+        out = self.run_script('hook isle seen 4', f'get 1 {FLAG}', f'set 1 {FLAG} 9', f'get 1 {FLAG}',
+                              f'set 1 {FLAG + 1} 2', f'get 1 {FLAG + 1}', *self.save())
+        self.assertEqual(self.answers(out, 'get'), [['1', '4'], ['1', '4'], ['1', '2']])
+        self.assertEqual(self.answers(out, 'set'), [['1', '4'], ['1', '0']])   # x8: what the test read
+        self.assertEqual([line for line in out if line.startswith('heard')], ['heard hook isle/seen 9'])
+        self.assertEqual(self.state()['mods']['isle']['flags'], {'boss': 2})   # the taken sets are not stored
+
+    def test_the_first_flag_hook_counts_and_past_4_none_is_registered(self):
+        out = self.run_script('hook isle seen 4', 'hook2 isle seen 5', 'hook2 isle boss 6', 'hookn 3',
+                              f'get 1 {FLAG}', f'get 1 {FLAG + 1}', f'set 1 {FLAG} 1', f'set 1 {FLAG + 1} 1')
+        self.assertEqual(self.answers(out, 'get'), [['1', '4'], ['1', '6']])
+        self.assertEqual([line for line in out if line.startswith('heard')],
+                         ['heard hook isle/seen 1', 'heard hook2 isle/boss 1'])
+        self.assertEqual(self.answers(out, 'hookn'), [['1', '1', '0']])
+        self.assertIn('a flag hook left out (4 at most)', '\n'.join(out))
+
+    def test_a_hook_that_declines_leaves_the_flag_as_stored(self):
+        out = self.run_script('hookn 1', f'set 1 {FLAG} 5', f'get 1 {FLAG}', f'set 1 {FLAG} 7')
+        self.assertEqual(self.answers(out, 'get'), [['1', '5']])
+        self.assertEqual(self.answers(out, 'set'), [['1', '0'], ['1', '5']])   # x8: the stored value
+
+    def test_game_flags_are_answered_and_heard(self):
+        for env in ({}, {'XCX_MOD_STATE': '0'}):
+            out = self.run_script('gamehook 8 100 5', 'gamehook 8 101 -', 'gamehook 8 101 -', 'gamehook 1 102 5',
+                                  f'gamehook 1 {FLAG} 1', 'gamehook 1 65535 1', 'gamehook 1 65536 1',
+                                  'get 8 100', 'get 2 100', 'get 8 101', 'get 8 103', 'get 1 102', 'set 8 100 1',
+                                  'set 8 101 7', 'set 2 101 1', env=env)
+            self.assertEqual(self.answers(out, 'gamehook'), [['1'], ['1'], ['1'], ['1'], ['0'], ['0'], ['0']], env)
+            # answered (cut to the flag's width: type 1 is 1 bit); another type, a listener and an id nobody hooks
+            # are the game's (handled 0, x0 as it was)
+            self.assertEqual(self.answers(out, 'get'), [['1', '5'], ['0', '2'], ['0', '8'], ['0', '8'], ['1', '1']],
+                             env)
+            self.assertEqual(self.answers(out, 'set'), [['0', '0'], ['0', '0'], ['0', '0']], env)   # the game stores
+            # every hook on a flag hears it
+            self.assertEqual([line for line in out if line.startswith('heard')],
+                             ['heard game 8:100 1', 'heard game 8:101 7', 'heard game 8:101 7'], env)
+
+    def test_game_flag_hooks_past_16_are_not_registered(self):
+        out = self.run_script(*[f'gamehook 1 {200 + i} -' for i in range(17)])
+        self.assertEqual(self.answers(out, 'gamehook'), [['1']] * 16 + [['0']])
+        self.assertIn('game flag hook 1:216 left out (16 at most)', '\n'.join(out))
+
+
+# RuntimeValues and AnsweredFlags reuse ModState's helpers, not its tests (their mods folders are others).
+for _cls in (RuntimeValues, AnsweredFlags):
+    for _name in [n for n in dir(ModState) if n.startswith('test_')]:
+        if _name not in _cls.__dict__:
+            setattr(_cls, _name, None)
+del _cls, _name   # left at module level, unittest would find AnsweredFlags a second time under the name _cls
 
 
 if __name__ == '__main__':
