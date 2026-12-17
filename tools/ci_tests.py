@@ -97,6 +97,8 @@ TESTS = [
     (['tests/coop_hub_test.py', '-v'], BOTH, [], "the co-op hub: a room's members and the forwarding between them"),
     (['tests/coop_transport_test.py', '-v'], BOTH, [],
      'the co-op transport on loopback: four games join, send, split, leave; the budget; the hub on its own thread'),
+    (['tests/coop_link_test.py', '-v'], BOTH, [],
+     'the encrypted link between two co-op members: secrets, altered and repeated datagrams, bad networks'),
     (['tests/coop_session_test.py', '-v'], BOTH, [],
      'the co-op session and roster on a fake transport, then on loopback: join late, drop, a second generation'),
     (['tests/coop_addon_test.py', '-v'], BOTH, [],
