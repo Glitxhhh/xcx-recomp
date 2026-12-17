@@ -22,9 +22,11 @@
 #include "dev_warp.h"
 #include "fs.h"
 #include "romfs_mods.h"
+#include "builtin_mods.h"
 #include "collect_sheets.h"
 #include "gfx.h"
 #include "minimap_tiles.h"
+#include "tutorials.h"
 #include "mod_state.h"
 #include "nvn_api.h"
 #include "test_hooks.h"
@@ -538,6 +540,7 @@ void rt_boot(void) {
     ldr_load(rt_config()->exefs);
     rt_patches_init();
     rt_dawn_dusk_init();
+    builtin_mods_install();   // the mods that come with the build into the mods folder, before any game-file mod is read
     sim_online_init();   // host functions on the patch page before the seal below (sim_online.c)
     rt_native_ui_route_fixed();   // the Online mode is applied: who owns the squad screen cards is fixed (native_ui_adapter.c)
     rt_aniso_init();
@@ -556,11 +559,12 @@ void rt_boot(void) {
         test_perf_init();          // the perf stepper, plan lines "perf" and "perfstep"
     }
     voice_lang_init();
+    tutorials_init();   // tutorials of our features in the game's tip window (runtime/tutorials.c)
     minimap_tiles_init();   // the minimap's and map screen's grids and tiles for mods' tiles (runtime/minimap_tiles.c)
     romfs_mods_claim_also(collect_sheets_claims);   // the Collectopedia's picture sheets (runtime/collect_sheets.c)
     cheats_start();
     achievements_start();
-    mod_capability_set("row-keys", 1);   // the keys of added rows made of names (docs/mod-ids.md, "Row keys")
+    mod_capabilities_builtin();   // the build's own capabilities (runtime/mod_state.c)
     // the capabilities registered so far (mod_capability_set), for XCX Setup's Mods window (mods/capabilities.txt)
     mod_capabilities_publish();
     dev_state_start();

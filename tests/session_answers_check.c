@@ -106,6 +106,10 @@ int main(void) {
     CHECK(ask(B + main_mod.size, &x0) == 0);
     ext_on = 0;
     CHECK(ask(B + 0x100, &x0) == 0 && x0 == 0xdead);       // no add-on session: the game answers, rows or not
+    session_answers_hold(1);
+    CHECK(ask(B + 0x200, &x0) == 1 && x0 == 0);            // the room is gone, the game's own session is still up
+    session_answers_hold(0);
+    CHECK(ask(B + 0x200, &x0) == 0 && x0 == 0xdead);
     ext_on = 1;
 
     // Each caller is logged once per answer it gets.

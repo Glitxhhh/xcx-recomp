@@ -20,6 +20,7 @@
 #include <string.h>
 
 #include "cfg.h"
+#include "coop_game.h"
 #include "coop_invite.h"
 #include "coop_session.h"
 #include "host.h"
@@ -140,6 +141,7 @@ static void on_session(void *context, int started, unsigned reason) {
         g.show_invite = 0;
         g.told_on = 1;
         online_ext_session(1);
+        coop_game_room(1, me ? me->station : 0);
         return;
     }
     rt_log("coop: session ended: %s (reason %u), room on port %u", reason_words(reason), reason, g.port);
@@ -149,7 +151,10 @@ static void on_session(void *context, int started, unsigned reason) {
     } else if (g.told_on && !g.leaving) {
         online_addon_toast(reason == COOP_HUB_KICKED ? "You were removed from the squad." : "The squad has ended.");
     }
-    if (g.told_on) online_ext_session(0);
+    if (g.told_on) {
+        coop_game_room(0, 0);
+        online_ext_session(0);
+    }
     g.told_on = 0;
     g.port = 0;
     atomic_store(&g.live, 0);
@@ -163,7 +168,15 @@ static void on_peer(void *context, const CoopPeer *peer, int joined, unsigned re
     else
         rt_log("coop: peer %u left station %u: %s (reason %u): %u in the room", peer->id, peer->station,
                reason_words(reason), reason, coop_roster_count(g.session));
+    coop_game_member(peer, joined);
     show_count();
+}
+
+static void on_message(void *context, const CoopPeer *from, unsigned kind, const uint8_t *bytes, size_t size,
+                       int to_all) {
+    (void)context;
+    (void)to_all;
+    coop_game_message(from, kind, bytes, size);
 }
 
 static void exit_main(void *unused) {
@@ -224,6 +237,7 @@ static int begin(int create, const Room *room, unsigned wait) {
         if (!g.session) return 0;
         coop_on_session(g.session, on_session, NULL);
         coop_on_peer(g.session, on_peer, NULL);
+        coop_on_message(g.session, on_message, NULL);
     }
     if (!(create ? coop_session_create(g.session, &config) : coop_session_join(g.session, &config))) return 0;
     g.wait = wait;
@@ -351,6 +365,7 @@ void coop_addon_init(void) {
         .start = addon_start,
     };
     g.registered = online_addon_register(&addon);
+    if (g.registered) coop_game_register(addon_name);
 }
 
 // The setting coop_start, read once at the first controller read: "create", or the passcode of a room to join. It
@@ -388,6 +403,35 @@ void coop_addon_poll(void) {
     if (g.session) coop_session_poll(g.session);
     plat_mutex_unlock(&g.lock);
 }
+
+int coop_addon_send(unsigned station, unsigned kind, const void *bytes, size_t size) {
+    plat_mutex_lock(&g.lock);
+    const CoopPeer *peer = g.session ? coop_peer_at_station(g.session, station) : NULL;
+    int ok = peer && !peer->self && coop_session_send(g.session, peer->id, kind, bytes, size);
+    plat_mutex_unlock(&g.lock);
+    return ok;
+}
+
+unsigned coop_addon_budget(unsigned station) {
+    plat_mutex_lock(&g.lock);
+    const CoopPeer *peer = g.session ? coop_peer_at_station(g.session, station) : NULL;
+    unsigned n = peer && !peer->self ? coop_session_budget(g.session, peer->id) : 0;
+    plat_mutex_unlock(&g.lock);
+    return n;
+}
+
+// Leaves the room with the toast an end gets that the player did not ask for (g.leaving stays 0).
+static void drop(const char *why) {
+    if (!atomic_load(&g.live)) return;
+    plat_mutex_lock(&g.lock);
+    if (g.session && coop_session_state(g.session) != COOP_SESSION_IDLE) {
+        rt_log("coop: leaving the room on port %u: %s", g.port, why);
+        coop_session_leave(g.session);
+    }
+    plat_mutex_unlock(&g.lock);
+}
+void coop_addon_give_up(const char *why) { drop(why); }
+void coop_addon_title(void) { drop("back at the title"); }
 
 void coop_addon_close(void) {
     plat_mutex_lock(&g.lock);

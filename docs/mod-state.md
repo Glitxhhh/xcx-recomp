@@ -39,11 +39,14 @@ still there when they are turned on again.
   name, so a later version of the mod keeps the player's progress as long as the names stay. `mod.json` may also name
   new rows and FrontierNav sites (`rows`, `sites`, [mod-ids.md](mod-ids.md)), and a region of the game's it takes over
   (`"game": 20`). `requires` names what the build must have for the mod to load ("Mods that need a capability" below).
+  `all_or_nothing` and `game_versions` make the mod load whole or not at all, and only on the game builds it names
+  ([mod-all-or-nothing.md](mod-all-or-nothing.md)).
   `id` defaults to the folder's name; like folder ids it is lower case letters, digits, `.`, `_` and `-`, at most 63
   bytes. Names are at most 95 bytes, with no quote, backslash or control character (UTF-8 is fine). `regions` lists
   the map regions that are the mod's own land (see "Leaving a mod's land"), up to 16, by the numbers they were given; a
   region's `set` names the region set its field objects are in ([regions.md](regions.md), "Region sets"), of which the
-  mod state keeps nothing. `type` is the game's flag type (the first argument of its flag test). A mod.json that breaks
+  mod state keeps nothing. `type` is the game's flag type (the first argument of its flag test). A flag with an
+  `answer` is answered by the runtime and never stored ([mod-flag-answers.md](mod-flag-answers.md)). A mod.json that breaks
   a rule, or isn't JSON (nested at most 32 deep), is left out with a log line; its saved state is kept.
 - A name declared twice in one mod: the second is left out, with a log line. A `mod.json` with regions as names needs a
   build with the hand-out: an older one reads it as not JSON and uses none of it. An older build skips rows and sites,
@@ -116,7 +119,10 @@ that a player turns off like any other:
   the mod id rule, up to 8). A feature is on while an enabled mod names it. If several do, the one highest in the
   priority list owns it (`mod_state_feature` in `runtime/mod_state.h`). The mod needs no game files. To tune the
   feature, it can change the game tables the feature reads, which the bdat merge combines like any other change
-  ([bdat-merge.md](bdat-merge.md)).
+  ([bdat-merge.md](bdat-merge.md)). One is `enemy-index-stages` ([enemy-index-stages.md](enemy-index-stages.md)).
+- **Options and answered flags.** A mod can give the features it names numbers in `mod.json` (`"options"`), and the
+  feature can answer the mod's flags and hear them being set, so the mod's tables and scripts talk with it through the
+  game's own flag calls ([mod-flag-answers.md](mod-flag-answers.md)).
 - **Values.** Runtime code keeps per-save numbers of its own in a `values` object inside a section
   (`mod_state_value`, `mod_state_set_value`), in one of two places:
   - Under the id of the mod that turns the feature on. While that mod is off, the values stay dormant like its flags,
@@ -140,10 +146,12 @@ may lack, or has switched off. Such a mod says so in its `mod.json`:
 - **Capabilities** are names the runtime's own code registers, on or off (`mod_capability_set` in
   `runtime/mod_state.h`); a name follows the mod id rule, and a build has at most 32. Which ones a build has, and when
   each is on, is up to the code that registers it, at boot before the game opens its first file (`runtime/boot.c` is
-  the place). The mod loader keeps no list of its own. This build registers one, always on: `row-keys`
-  ([mod-ids.md](mod-ids.md), "Row keys"). Capabilities are not other mods: `requires` here names no mod (unlike
-  `requires=` in a Lua mod's `mod.ini`, which lists the mods it needs), and a mod id written there is a capability no
-  build has, so the mod is never loaded.
+  the place). The mod loader keeps no list of its own. This build registers these, always on: `row-keys`
+  ([mod-ids.md](mod-ids.md), "Row keys"), `flag-answers` ([mod-flag-answers.md](mod-flag-answers.md)),
+  `settings-pages`, `setting-flags` and `setting-variants` ([mod-settings.md](mod-settings.md)), and `patch-names`
+  ([file-patches.md](file-patches.md), "Numbers of the mod's own flags"). Capabilities are not other mods: `requires`
+  here names no mod (unlike `requires=` in a Lua mod's `mod.ini`, which lists the mods it needs), and a mod id written
+  there is a capability no build has, so the mod is never loaded.
 - **A mod whose requirement is unknown to this build, or off, is left out as if it were turned off.** Each time
   `runtime/romfs_mods.c` builds its map of the mods' files (a change of the enabled mods, a mod updated in place, or a
   capability switched), it asks each enabled mod once (`mod_requires_unmet`) and keeps the answer; everything else
@@ -261,7 +269,8 @@ when the in-game menu's Data > Load loads a save. `runtime/boot.c` calls it once
 
 ## Cost
 
-- A flag test or set of the game's own flags: one comparison. A mod flag: a lock and a search of the enabled mods'
+- A flag test or set of the game's own flags: one comparison and one bit test (flags the runtime hooks,
+  [mod-flag-answers.md](mod-flag-answers.md)). A mod flag: a lock and a search of the enabled mods'
   declarations and of the stored values (a few microseconds with a few hundred of each).
 - Collectibles, while a mod names some: once a frame a lock, a pass over the box's list (up to 300 + the mods' entries
   of 12 bytes) and two compares of the save's 3.6 KB block; a value is written to the mod state only when a mod's

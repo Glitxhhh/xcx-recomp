@@ -12,6 +12,17 @@
 #define plat_clipboard_set test_clipboard_set
 #include "../runtime/coop_addon.c"
 
+// the game adapter, as this file plays it: what the add-on told it
+static int game_registered, game_rooms, game_station, game_members, game_messages, game_message_from, game_message_kind;
+static int game_message_byte;
+int coop_game_register(const char *owner) { return game_registered += !strcmp(owner, "co-op"); }
+void coop_game_room(int on, unsigned station) { game_rooms += on ? 1 : -1, game_station = (int)station, game_members = 0; }
+void coop_game_member(const CoopPeer *peer, int joined) { (void)peer, game_members += joined ? 1 : -1; }
+void coop_game_message(const CoopPeer *from, unsigned kind, const uint8_t *bytes, size_t size) {
+    game_messages++, game_message_from = from->station, game_message_kind = (int)kind;
+    game_message_byte = size ? bytes[0] : -1;
+}
+
 static int failures, checks;
 #define CHECK(cond, ...)                                                                                              \
     do {                                                                                                              \
@@ -200,6 +211,7 @@ static int addon_idle(void) { return !g.session || coop_session_state(g.session)
 static unsigned want_count;
 static int addon_counts(void) { return addon_active() && coop_roster_count(g.session) == want_count; }
 static int other0_active(void) { return coop_session_state(other[0]) == COOP_SESSION_ACTIVE; }
+static int other0_knows_two(void) { return other0_active() && coop_roster_count(other[0]) == 2; }
 static int two_active(void) { return other0_active() && coop_session_state(other[1]) == COOP_SESSION_ACTIVE; }
 static int count_is(unsigned n) { return want_count = n, until(addon_counts); }
 
@@ -632,6 +644,43 @@ static void test_close(void) {
 // The exit hook's leave. In the game it runs on any thread, also on one that holds the add-on's lock (a crash inside
 // a poll), so it must come back either way.
 static atomic_int exit_returned;
+
+static int heard_kind, heard_size;
+static void other_hears(void *context, const CoopPeer *from, unsigned kind, const uint8_t *bytes, size_t size, int to_all) {
+    (void)context, (void)bytes, (void)to_all;
+    if (from->station == 1) heard_kind = (int)kind, heard_size = (int)size;
+}
+static int other_heard(void) { return heard_kind != 0; }
+static int game_heard(void) { return game_messages != 0; }
+
+// The game adapter's side: it is told of the room, the members and their messages; it sends by station; and it, or the
+// way back to the title, ends the room with the toast of an end the player did not ask for.
+static void test_game_side(void) {
+    new_run("1", "0", "create");
+    game_registered = game_rooms = game_messages = 0;
+    coop_addon_title();
+    CHECK(!logged[0], "the title with no room: %s", logged);
+    coop_addon_init();
+    CHECK(game_registered == 1, "the adapter was not registered");
+    CHECK(until(addon_active) && game_rooms == 1 && game_station == 1, "told of the room as station %d", game_station);
+    CoopTpConfig c = other_config(g.port);
+    CHECK(coop_session_join(other_new(0), &c) && count_is(2) && until(other0_active) && game_members == 1, "a member");
+    heard_kind = 0;
+    coop_on_message(other[0], other_hears, NULL);
+    CHECK(until(other0_knows_two), "the member knows this game");
+    CHECK(coop_addon_budget(2) == COOP_TP_BUDGET && !coop_addon_budget(1) && !coop_addon_budget(3), "the budgets");
+    CHECK(coop_addon_send(2, COOP_WIRE_CARRIER, "abc", 3) && until(other_heard) && heard_kind == COOP_WIRE_CARRIER &&
+          heard_size == 3, "a packet to station 2: kind %d, %d bytes", heard_kind, heard_size);
+    CHECK(!coop_addon_send(1, COOP_WIRE_CARRIER, "abc", 3) && !coop_addon_send(3, COOP_WIRE_CARRIER, "abc", 3),
+          "a packet to this game, or to nobody");
+    CHECK(coop_session_send(other[0], 1, COOP_WIRE_STATE, "x", 1) && until(game_heard) && game_message_from == 2 &&
+          game_message_kind == COOP_WIRE_STATE && game_message_byte == 'x', "a message from station %d", game_message_from);
+    host_clear();
+    coop_addon_title();
+    CHECK(game_rooms == 0 && strstr(told, "T:The squad has ended. E0") && log_has("back at the title"), "%s|%s", told, logged);
+    others_free();
+}
+
 static void exit_thread(void *unused) {
     (void)unused;
     coop_addon_exit();
@@ -731,6 +780,7 @@ int main(int argc, char **argv) {
     test_wait_closed();
     test_start_setting();
     test_invite();
+    test_game_side();
     test_close();
     test_exit();
     new_run(NULL, NULL, NULL);

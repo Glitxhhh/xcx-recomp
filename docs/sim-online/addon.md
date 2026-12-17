@@ -2,12 +2,13 @@
 
 `runtime/coop_addon.c` is the co-op add-on that comes with the recomp: native code that registers with the Online
 routing table ([coop.md](coop.md), "The registration call") and makes or joins a co-op room when the player uses the
-game's own Online cards. It is step 3b of jmars125/xcx-recomp#396, the piece between the screens and the session
-([session.md](session.md)).
+game's own Online cards. It is the piece between the screens, the session ([session.md](session.md)) and the game
+([provider.md](provider.md)); the plan is jmars125/xcx-recomp#396.
 
 **What a room is so far.** Its session and roster: who is in it, with which peer id and game station, and who the
-owner is. The log and the details screen show that. Nothing of the game's world is shared, no player of another game
-appears, and no game object is read or written by this file. Sharing the world starts with the next step (4b).
+owner is, and the game's own play session between its members ([provider.md](provider.md)). The log and the details
+screen show that. Nothing of the game's world is shared and no player of another game appears yet. No game object is
+read or written by this file.
 
 It is off unless asked for, and the game runs as before without it.
 
@@ -72,15 +73,13 @@ Leave ends it.
 answer, and `online_ext_session(0)` when the session ends, whichever way it ends. The creator is in its room alone
 until someone joins; the game's screens see a squad from the start.
 
-**The room across the title.** Going back to the title, or loading another save, does not end a room yet: the session
-and `online_ext_session(1)` stay on into the save loaded next. While a room shares nothing that changes nothing in the
-game. From step 4b on, when a room has players in the world, the return to the title ends the session, as the plan in
-jmars125/xcx-recomp#396 has it.
+**The room across the title.** Going back to the title leaves the room (`coop_addon_title`, called by
+`runtime/sim_online.c` where it notices the title), with the toast of a room that ended.
 
 **The words.** A room that does not answer, or a create or join that fails any other way, reports no text, so the
 failure window shows the game's own message in the game's language. Five texts are the add-on's and English only so
 far: "The squad is full.", the two toasts ("The squad has ended.", "You were removed from the squad."), the details
-screen's label "Players:" and its "Copied". They get their words in the game's nine languages with step 4b.
+screen's label "Players:" and its "Copied".
 
 ## A room from the settings
 
@@ -147,6 +146,8 @@ a room are sessions the test opens beside the add-on's. No game files.
 - a wait that timed out is answered nothing, and a room that came up after its wait closed is on and can be left;
 - `coop_start`: create and join, read once, ignored with a log line outside Co-op and Hybrid, when the add-on was let
   go and for a value that is neither;
+- the game adapter's side: it is told of the room, the members and their messages, sends by station, and the return to
+  the title leaves the room;
 - the game's end tells the members: by the close, and by the exit hook in a process that ends through `plat_exit`, with
   code 0 and with a crash's; an exit during a poll waits its turn, and one on the thread that holds the lock comes back
   after half a second.

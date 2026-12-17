@@ -1,0 +1,97 @@
+# The co-op provider: the game's own play session in a co-op room
+
+When the built-in co-op add-on ([addon.md](addon.md)) is in a room, the game runs its own play session with the other
+members: the one it opens for an online mission, on a network backend of ours in place of the online service's. The
+game's session, packet builder, reliable channel and shared clock are the game's own code. This is the first piece of
+step 4b of jmars125/xcx-recomp#396.
+
+**What a room shares so far.** The session itself, with each member as a station in it. The other players do not appear
+in the world yet, and enemies, quests and time are each game's own. Without `coop_addon = 1` and a room, nothing here
+runs.
+
+## The parts
+
+| File | What it does |
+|---|---|
+| `runtime/coop_game.c` | the adapter: the room on one side, the game's online controller on the other; decides when a session starts and ends |
+| `runtime/coop_start.c` | starts and ends the session through the game's own functions |
+| `runtime/coop_provider.c` | the backend object the session talks to: stations, packets out and in, its state |
+| `runtime/coop_topic.c` | the service behind the session's messages |
+| `runtime/coop_guest.c` | reading the game's memory, calling its functions, objects the game shares ownership of |
+| `recomp/coop_hooks.py` | the sites in the game's code, checked against the 2.0.0 build |
+
+The provider knows stations, not peer ids. Station 1 is the room's creator, who is the host of the game's session. It
+does not read the game's packets, and no size here is smaller than the game's: a packet may have 1,400 bytes
+(`COOP_TP_PACKET`), and the game is told how many packets each station takes in a pass (`coop_addon_budget`).
+
+## Start and end
+
+Each member tells every other one, four times a second, whether its player stands in the world and whether its session
+is up.
+
+1. The creator starts the session once its own player has stood in the world for two seconds and another member's
+   world is up.
+2. Another member starts its own once its player has stood for two seconds and the creator's session is up.
+3. A member is shown to the game as a station once both sessions are up. Packets that come from it earlier wait, in
+   order, up to a bound.
+
+| What ends it | What follows |
+|---|---|
+| a member leaves or is lost | its station is removed; the session goes on for the others |
+| the room ends, or the player leaves it | the session is closed with the game's own close |
+| the player goes back to the title | this game leaves the room, with the toast of a room that ended |
+| the game does not build the session, or it is not up within 30 seconds | this game leaves the room, with the toast; the reason is in the log |
+| the game closes the session by itself | the same |
+
+After a close the game may still hold parts of the session for a moment. They are freed when it lets go of them, and
+until then every hook goes on answering for the session, however long that takes: the game may end it as late as at the
+title. After ten seconds a log line says so, and a new room is left with the toast until the old session is gone.
+
+Messages the game cannot take yet, from a member it has not been shown, wait in memory: up to 512 for each station, so
+one station cannot use up another's place. Of a repeated session message only the latest waits.
+
+## The session messages
+
+Beside its packets, the game's session has one message topic on the online service's messaging, with three settings of
+the session in it, and the session is not ready without it. `coop_topic.c` answers the topic's three functions for our
+session only, on the thread of the online controller, where the game subscribes and publishes. A value the game
+publishes goes to each member, again every 250 ms until that member has answered, and a member that comes later gets the
+value as it is then.
+
+## The sites
+
+| Site | What the game does there | What we do |
+|---|---|---|
+| 0x45fd80 | the online controller's update calls its session step | the call, then `rt_coop_controller_update` |
+| 0x3bb5f0, 0x3bbe90 | build a session around the library's backend, as host or joining | the same building steps around ours |
+| 0x4df2a0 | the online service's configuration | an answer during our own start |
+| 0x3b5fbc | "is the network there?" | yes for our session |
+| 0x1017e50, 0x1017ce0, 0xbef940 | a messaging topic's allocator, subscribe and publish | answered for our topic |
+| 0x44663c, 0x446664 | a station left: its character and Skell are looked up by party entry, to be removed | the lookup gets a number without an entry |
+| 0x446e78 | the session is over: a part of the world is told | left out when there is no world, after a return to the title |
+
+While the session is up, the game's session test (main+0x45e710) says yes everywhere, and some of its callers would
+then treat the open world as a mission. Seven get the answer "no" through the answer table ([coop.md](coop.md), "The
+answer table for the game's online checks"): experience (0x6aa04), class points (0x6b5a8) and base experience
+(0xfec64) for a defeated enemy, the quest manager (0xcff80), and for a party entry that is a story member its character
+model (0xc3b70), its Skell's model (0xc3fd8) and its stand-in for scenes (0xc5b20).
+
+The game's session ends a little after the room does, and a story member can come back to its party entry in between.
+The adapter therefore holds the table (`session_answers_hold`) from its start of the session to the session's end.
+Without that the member would be built as a mission's character, whose weapon files are not loaded, and the game would
+stop.
+
+## Cost
+
+Without a room the controller's update has one more call, which returns after one atomic load, and each hooked function
+has one call that returns at once. No site is in a path that runs per draw or per object.
+
+## What is tested
+
+`tests/coop_game_test.py` builds `tests/coop_game_check.c`: the files above with stand-ins for the game's functions and
+for the add-on, and up to three other members whose messages the test hands in. It covers the start's conditions as host
+and as joiner, stations that come, leave and come back, the order of packets, sends and budgets per station, the session
+messages with repeats and a late member, a start that is refused or never up, a session the game closes or does not let
+go of, the bound on each station's waiting packets, the hooks on another thread, and that what was allocated is freed.
+
+It does not show that the game accepts the session. That needs two copies of the game.
