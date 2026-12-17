@@ -6,6 +6,7 @@
 #include "mod_native_ui.h"
 #include "mod_text.h"
 #include "mod_page.h"
+#include "mod_game.h"
 #include "lua.h"
 #include "lauxlib.h"
 #include "lualib.h"
@@ -24,6 +25,9 @@ typedef struct {
     int action_field;
     char action_id[65],action_text[65];unsigned action_wait;ModServiceEvent service_event;
     int refs[6], failed, initialized, phase, instructions, logs;
+    int game_refs[MOD_GAME_KINDS];   // api=2: the "game.<event>" handlers (LUA_NOREF: none)
+    ModGameEvent game_event;         // the event being delivered (phase 12)
+    int game_fault;                  // it stopped in a game event (phase 12): back at the next save load (revive)
 } ModState;
 struct ModRuntime {
     ModPlan *plan;
@@ -32,6 +36,7 @@ struct ModRuntime {
     ModLog log;
     ModState states[MOD_LIMIT];
     int order[MOD_LIMIT], count, aggregate, event_cursor;unsigned service_cursor,lane;
+    uint32_t loads_seen;   // mod_game_loads when game events last looked
 };
 static void sync_view(ModState *m);
 static void retire_native(ModState *m) {
@@ -41,7 +46,7 @@ static void retire_native(ModState *m) {
     }
     sync_view(m);mod_ui_publish(&m->view);
 }
-static const char *phase_names[]={"state","setup","load","chunk","descriptor","init","event","shutdown","close","settings","action","provider"};
+static const char *phase_names[]={"state","setup","load","chunk","descriptor","init","event","shutdown","close","settings","action","provider","game"};
 static ModState *owner(lua_State *L) { return *(ModState **)lua_getextraspace(L); }
 static void message(ModState *m,const char *kind,const char *s,size_t n) {
     char line[512];
@@ -51,7 +56,7 @@ static void message(ModState *m,const char *kind,const char *s,size_t n) {
     line[at]=0; m->runtime->log(line);
     if(!strcmp(kind,"error")) {m->view.status=MOD_FAULTED;snprintf(m->view.diagnostic,sizeof m->view.diagnostic,"%s",line);mod_ui_publish(&m->view);}
 }
-static void fail(ModState *m,const char *s) { message(m,"error",s,strlen(s)); m->failed=1; retire_native(m); }
+static void fail(ModState *m,const char *s) { message(m,"error",s,strlen(s)); m->failed=1; m->game_fault|=m->phase==12; retire_native(m); }
 static void *allocate(void *context,void *ptr,size_t old,size_t n) {
     ModState *m=context; Allocation *block=ptr?(Allocation *)ptr-1:NULL;
     size_t capacity=block?block->capacity:0; (void)old;
@@ -89,6 +94,7 @@ static int provider_status(lua_State *L);
 static int provider_submit(lua_State *L);
 static int ui_status(lua_State *L);
 static int ui_enable(lua_State *L);
+static int flag_get(lua_State *L);static int action_flag(lua_State *L);static int action_give(lua_State *L);static int action_toast(lua_State *L);
 static void sync_view(ModState *m) {
     ModServiceView v;mod_provider_view(m->runtime->providers,(uint64_t)(m->package-m->runtime->plan->mods)+1,&v);
     m->view.provider_available=v.available;m->view.provider_pending=v.pending;snprintf(m->view.provider_note,sizeof m->view.provider_note,"%s",v.text);
@@ -118,7 +124,11 @@ static int setup(lua_State *L) {
     lua_newtable(L);lua_pushcfunction(L,menu_register);lua_setfield(L,-2,"register");lua_setfield(L,-2,"menu");
     lua_newtable(L);lua_pushcfunction(L,native_ui_report);lua_setfield(L,-2,"report");lua_pushcfunction(L,native_ui_details_status);lua_setfield(L,-2,"details_status");lua_pushcfunction(L,native_ui_toast);lua_setfield(L,-2,"toast");lua_setfield(L,-2,"native_ui");
     lua_newtable(L);lua_pushcfunction(L,online_register_addon);lua_setfield(L,-2,"register_addon");lua_setfield(L,-2,"online");
-    lua_pushinteger(L,1); lua_setfield(L,-2,"api"); lua_pushstring(L,owner(L)->package->id); lua_setfield(L,-2,"id"); lua_setglobal(L,"host");
+    if(owner(L)->package->api>=2){ // api=2: actions on the game, all checked and queued (mod_game.h), and the package's own flags
+        lua_newtable(L);lua_pushcfunction(L,action_flag);lua_setfield(L,-2,"flag");lua_pushcfunction(L,action_give);lua_setfield(L,-2,"give");lua_pushcfunction(L,action_toast);lua_setfield(L,-2,"toast");lua_setfield(L,-2,"action");
+        lua_pushcfunction(L,flag_get);lua_setfield(L,-2,"flag");
+    }
+    lua_pushinteger(L,owner(L)->package->api>=2?2:1); lua_setfield(L,-2,"api"); lua_pushstring(L,owner(L)->package->id); lua_setfield(L,-2,"id"); lua_setglobal(L,"host");
     return 0;
 }
 static int load(lua_State *L) {
@@ -134,7 +144,9 @@ static int discover(lua_State *L) {
     lua_pushnil(L);
     while (lua_next(L,-2)) {
         size_t size=0; const char *name=lua_type(L,-2)==LUA_TSTRING?lua_tolstring(L,-2,&size):NULL;
-        if (!name || !((size==12 && !memcmp(name,"host.started",12)) || (size==16 && !memcmp(name,"settings.changed",16)) || (size==9 && !memcmp(name,"ui.action",9)) || (size==14 && !memcmp(name,"provider.event",14)))) return luaL_error(L,"unsupported event name");
+        int game=name && m->package->api>=2 && size>5 && size<29 && !memcmp(name,"game.",5)?mod_game_kind(name+5):0;
+        if (!name || !(game || (size==12 && !memcmp(name,"host.started",12)) || (size==16 && !memcmp(name,"settings.changed",16)) || (size==9 && !memcmp(name,"ui.action",9)) || (size==14 && !memcmp(name,"provider.event",14)))) return luaL_error(L,"unsupported event name");
+        if (game) { luaL_checktype(L,-1,LUA_TFUNCTION); lua_pushvalue(L,-1); m->game_refs[game]=luaL_ref(L,LUA_REGISTRYINDEX); mod_game_want(game); }
         lua_pop(L,1);
     }
     lua_pushliteral(L,"host.started"); lua_rawget(L,-2); luaL_checktype(L,-1,LUA_TFUNCTION); m->refs[1]=luaL_ref(L,LUA_REGISTRYINDEX);
@@ -145,7 +157,14 @@ static int discover(lua_State *L) {
     return 0;
 }
 static int invoke(lua_State *L) {
-    ModState *m=owner(L); int slot=m->phase==5?0:m->phase==6?1:m->phase==9?3:m->phase==10?4:m->phase==11?5:2;
+    ModState *m=owner(L);
+    if(m->phase==12){ // a game event: its handler gets a table of the event's name and fields
+        ModGameEvent *e=&m->game_event;lua_rawgeti(L,LUA_REGISTRYINDEX,m->game_refs[e->kind]);lua_newtable(L);
+        lua_pushstring(L,e->name);lua_setfield(L,-2,"name");
+        for(int i=0;i<e->n;++i){lua_pushinteger(L,e->value[i]);lua_setfield(L,-2,e->field[i]);}
+        lua_call(L,1,0);return 0;
+    }
+    int slot=m->phase==5?0:m->phase==6?1:m->phase==9?3:m->phase==10?4:m->phase==11?5:2;
     lua_rawgeti(L,LUA_REGISTRYINDEX,m->refs[slot]);
     if (slot==1) { lua_newtable(L); lua_newtable(L);lua_pushcfunction(L,menu_register);lua_setfield(L,-2,"register");lua_setfield(L,-2,"menu");
     lua_newtable(L);lua_pushcfunction(L,online_register_addon);lua_setfield(L,-2,"register_addon");lua_setfield(L,-2,"online");
@@ -173,7 +192,7 @@ static int call(ModState *m,lua_CFunction fn,int args,int results,int phase) {
     int status=lua_pcall(m->L,args,results,0); lua_sethook(m->L,NULL,0,0);
     if (status!=LUA_OK) {
         size_t n=0; const char *s=lua_type(m->L,-1)==LUA_TSTRING?lua_tolstring(m->L,-1,&n):NULL;
-        message(m,"error",s?s:"non-string error",s?n:16); m->failed=1; lua_pop(m->L,1); retire_native(m);
+        message(m,"error",s?s:"non-string error",s?n:16); m->failed=1; m->game_fault|=phase==12; lua_pop(m->L,1); retire_native(m);
     }
 #ifdef XCX_MOD_TESTING
     char line[160]; snprintf(line,sizeof line,"alloc %s %s attempts=%zu denied=%zu",m->package->id,phase_names[phase],m->attempts,m->denied); m->runtime->log(line);
@@ -186,6 +205,7 @@ static int unavailable(ModRuntime *rt,ModState *m) {
 }
 ModRuntime *mod_runtime_start(ModPlan *plan,ModLog log,ModCancelled cancelled) {
     ModRuntime *rt=calloc(1,sizeof *rt); if (!rt) { log("mods: runtime allocation failed"); mod_ui_start_failed("Native mod runtime allocation failed; restart to retry."); return NULL; }
+    rt->loads_seen=mod_game_loads();
     rt->plan=plan; rt->log=log;rt->cancelled=cancelled;
     rt->providers=mod_providers_start(plan,log);
     unsigned processed=0;
@@ -194,6 +214,7 @@ ModRuntime *mod_runtime_start(ModPlan *plan,ModLog log,ModCancelled cancelled) {
         strcpy(m->view.id,m->package->id);strcpy(m->view.version,m->package->version);snprintf(m->view.name,sizeof m->view.name,"%s",m->package->name[0]?m->package->name:m->package->id);
         m->view.status=m->failed?MOD_INCOMPATIBLE:MOD_STARTING;
         for (int r=0;r<6;++r) m->refs[r]=LUA_NOREF;
+        for (int r=0;r<MOD_GAME_KINDS;++r) m->game_refs[r]=LUA_NOREF;
         if (m->failed) processed|=1u<<i;
     }
     for (int step=0;step<plan->count;++step) {
@@ -264,6 +285,27 @@ static int action_intent(ModRuntime *rt,const ModIntent *intent) {
         }
     }return 0;
 }
+// A package that stopped in a game event (an error, or past its budget) comes back when a save loads: the game's
+// outcome was never changed by it, the Mods tab showed why it stopped, and its game.save.loaded handler hears the load
+// first. What it registered at start (Mods-page parts, native UI) stays retired until the next start.
+static void revive(ModRuntime *rt) {
+    for(int n=0;n<rt->count;++n){ModState *m=&rt->states[rt->order[n]];
+        if(!m->game_fault||!m->failed||!m->initialized)continue;
+        m->failed=0;m->game_fault=0;m->view.status=MOD_LOADED;m->view.diagnostic[0]=0;sync_view(m);mod_ui_publish(&m->view);
+        char line[160];snprintf(line,sizeof line,"mods: %s back after a save load (it had stopped in a game event)",m->package->id);rt->log(line);
+    }
+}
+// A game event (mod_game.h) to every package with a handler for it, in start-up order.
+static int game_delivery(ModRuntime *rt) {
+    ModGameEvent e;if(!mod_game_take(&e))return 0;
+    uint32_t loads=mod_game_loads();if(loads!=rt->loads_seen){rt->loads_seen=loads;revive(rt);}
+    for(int n=0;n<rt->count&&rt->aggregate>=100;++n){ModState *m=&rt->states[rt->order[n]];
+        if(m->failed||!m->initialized||m->game_refs[e.kind]==LUA_NOREF)continue;
+        if(m->package->json&&!mod_game_let_in(m->package->id))continue; // left out as a data mod: its script sleeps
+        if(unavailable(rt,m)){m->phase=12;fail(m,"dependency unavailable");continue;}
+        m->game_event=e;rt->aggregate-=100;call(m,invoke,0,0,12);
+    }mod_game_delivered(&e);return 1;
+}
 static int provider_delivery(ModRuntime *rt) {
     for(int n=0;n<rt->count;++n){int i=rt->service_cursor++%rt->count;ModState *m=&rt->states[rt->order[i]];
         if(m->failed||!m->initialized)continue;if(unavailable(rt,m)){m->phase=11;fail(m,"dependency unavailable");continue;}
@@ -275,10 +317,11 @@ int mod_runtime_actions(ModRuntime *rt,ModCancelled cancelled) {
     if(!rt||rt->stopping||(cancelled&&cancelled()))return 0;rt->aggregate=DISPATCH_BUDGET;int processed=0;mod_provider_pump(rt->providers);
     for(int i=0;i<rt->count;++i){ModState *m=&rt->states[rt->order[i]];if(!m->failed&&m->initialized){if(unavailable(rt,m)){m->phase=11;fail(m,"dependency unavailable");}else{sync_view(m);mod_ui_publish(&m->view);}}}
     while(processed<8 && rt->aggregate>=100 && !(cancelled&&cancelled())) {
-        int work=0;for(int try=0;try<3&&!work;++try){int lane=rt->lane++%3;
+        int work=0;for(int try=0;try<4&&!work;++try){int lane=rt->lane++%4;
             if(lane==0){ModAction a;if(mod_ui_pop(&a)){apply_action(rt,&a);work=1;}}
             else if(lane==1){ModIntent a;if(mod_ui_intent_pop(&a)){action_intent(rt,&a);work=1;}}
-            else work=provider_delivery(rt);
+            else if(lane==2) work=provider_delivery(rt);
+            else work=game_delivery(rt);
         }if(!work)break;++processed;
     }return processed;
 }
@@ -295,7 +338,8 @@ void mod_runtime_stop(ModRuntime *rt) {
             m->phase=8; m->attempts=m->denied=0; lua_close(m->L); m->L=NULL;
         }
         for (int r=0;r<6;++r) m->refs[r]=LUA_NOREF;
-        char line[192]; snprintf(line,sizeof line,"mods: %s closed bytes=%zu callbacks=0",m->package->id,m->used); rt->log(line);
+        for (int r=0;r<MOD_GAME_KINDS;++r) m->game_refs[r]=LUA_NOREF;
+        char line[192]; snprintf(line,sizeof line,"mods: %s closed bytes=%zu callbacks=0 peak=%zu",m->package->id,m->used,m->peak); rt->log(line);
         if (m->used) rt->log("mods: allocator accounting violation");
     }
     free(rt);
@@ -595,3 +639,12 @@ static int online_register_addon(lua_State *L){
  if(error){lua_pushnil(L);lua_pushstring(L,error);return 2;}
  lua_pushboolean(L,1);return 1;
 }
+// api=2 (mod_game.h): actions the game does at its next safe point. Numbers are whole, 0 to 4294967295; an action
+// that is refused returns false (the reason is in the log).
+static int let_in(ModState *m){return !m->package->json||mod_game_let_in(m->package->id);}
+static uint32_t whole(lua_State *L,int i){lua_Integer v=luaL_checkinteger(L,i);if(v<0||v>4294967295LL)luaL_error(L,"a whole number from 0 to 4294967295");return (uint32_t)v;}
+static int action_flag(lua_State *L){ModState *m=owner(L);const char *name=luaL_checkstring(L,1);uint32_t v=whole(L,2);lua_pushboolean(L,let_in(m)&&mod_game_flag(m->package->id,name,v));return 1;}
+static int action_give(lua_State *L){ModState *m=owner(L);uint32_t t=whole(L,1),id=whole(L,2),n=whole(L,3);lua_pushboolean(L,let_in(m)&&mod_game_give(m->package->id,t,id,n));return 1;}
+static int action_toast(lua_State *L){ModState *m=owner(L);size_t n;const char *text=luaL_checklstring(L,1,&n);if(!n||n>95||!mod_text_valid(text,n))return luaL_error(L,"a toast is 1 to 95 bytes of text");lua_pushboolean(L,let_in(m)&&mod_game_toast(m->package->id,text));return 1;}
+// api=2: the package's own flags (declared in its mod.json), read back; nil when it has no such one.
+static int flag_get(lua_State *L){ModState *m=owner(L);uint32_t v;if(!mod_game_flag_get(m->package->id,luaL_checkstring(L,1),&v))lua_pushnil(L);else lua_pushinteger(L,v);return 1;}

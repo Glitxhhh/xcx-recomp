@@ -1,6 +1,6 @@
 # Lua source mods — initial Linux interface
 
-You can enable unpacked Lua packages that use the logging/lifecycle interface below. Each package runs in its own Lua state. F1/Esc → Mods displays host-owned package status and basic script-declared settings. Networking, game-state access and gameplay ticks remain unavailable. Native Windows acceptance is pending.
+You can enable unpacked Lua packages that use the logging/lifecycle interface below. Each package runs in its own Lua state. F1/Esc → Mods displays host-owned package status and basic script-declared settings. Networking, direct game-state access and gameplay ticks remain unavailable; with `api=2` a package hears game events and asks for actions through the host (below). Native Windows acceptance is pending.
 
 ## Package and activation
 
@@ -28,7 +28,7 @@ version=0.1.0
 requires=
 ```
 
-`id` must match the enabled ID/directory. `version` is three dot-separated numeric components, at most 31 bytes. `api` is exactly `1`; `language` is exactly `lua55-basic-v1`. Required packages are comma-separated IDs in `requires`, without spaces or duplicates, up to 16. V1 has no dependency version ranges: release/package compatibility beyond the host API/language must be documented explicitly by package authors. No downloads or inter-mod service bus are provided.
+`id` must match the enabled ID/directory. `version` is three dot-separated numeric components, at most 31 bytes. `api` is `1`, or `2` for the game events and actions below; `language` is exactly `lua55-basic-v1`. Required packages are comma-separated IDs in `requires`, without spaces or duplicates, up to 16. V1 has no dependency version ranges: release/package compatibility beyond the host API/language must be documented explicitly by package authors. No downloads or inter-mod service bus are provided.
 
 `main.lua` is at most 65,536 bytes and is loaded in text-only mode. Bytecode and native Lua modules are unavailable. The native host validates enabled packages and reads source into owned snapshots before executing any script. Parsing/execution use those bytes, not a later filesystem read. Updates become visible after process restart.
 
@@ -51,13 +51,73 @@ return {
 }
 ```
 
-All three callback fields and the `events` table shown above are required. Unknown event names are rejected. `host.id` is the package ID; `host.api` is `1`. The host retains each callback in an owner-scoped registry reference. Changing the original descriptor later does not replace a registered callback. Shutdown is captured before other fields so partial discovery/init failures can still clean up when that function was captured successfully.
+All three callback fields and the `events` table shown above are required. Unknown event names are rejected. `host.id` is the package ID; `host.api` is the package's api, `1` or `2`. The host retains each callback in an owner-scoped registry reference. Changing the original descriptor later does not replace a registered callback. Shutdown is captured before other fields so partial discovery/init failures can still clean up when that function was captured successfully.
 
 `host.started` is delivered once after mod initialization, before guest boot. Its API number and phase are copied into a fresh per-mod Lua table. Mutating it affects only that state. It means that the host mod layer started, not that the game world, renderer or a guest thread is ready. It is not a gameplay update callback.
 
 `host.log(string)` accepts at most 256 bytes, with 16 printed messages per mod lifetime. The host adds identity/phase and sanitizes control characters. Oversized messages fault the caller; excess message count is suppressed. Errors are reported individually with bounded text. No arbitrary printf arguments or private engine objects cross this interface.
 
-Initialization order is topological, with lexical ID tie-breaking. Missing/disabled/rejected dependencies and cycles quarantine affected packages, preserving unrelated valid ones. Failed initialization prevents dependent startup. A later event fault prevents that mod and its dependents from further event delivery. Cleanup still runs in reverse initialization order, including captured cleanup after partial initialization. No callback retry or transactional rollback is promised.
+Initialization order is topological, with lexical ID tie-breaking. Missing/disabled/rejected dependencies and cycles quarantine affected packages, preserving unrelated valid ones. Failed initialization prevents dependent startup. A later event fault prevents that mod and its dependents from further event delivery. A fault in a game event (`api=2`: an error, or a handler past its step budget)
+lasts until the next save load: the game's outcome was never changed by the mod, the Mods tab shows why it stopped, and at
+the load it hears game events again, its `game.save.loaded` handler first. What it registered at start stays off until
+the next start. Cleanup still runs in reverse initialization order, including captured cleanup after partial initialization. No callback retry or transactional rollback is promised.
+
+## Game events and actions (api=2)
+
+A package with `api=2` also hears the game's events and can ask for actions ([mod-logic.md](mod-logic.md)). `api=1` packages see none of this, and `game.` event names are rejected for them.
+
+```lua
+local visited = {}
+return {
+  init = function() end,
+  events = {
+    ['host.started'] = function() end,
+    ['game.save.loaded'] = function(e) visited = {} end,
+    ['game.zone.entered'] = function(e)
+      visited[e.zone] = true
+      local n = 0
+      for _ in pairs(visited) do n = n + 1 end
+      if n == 5 and host.flag('wanderer') == 0 then
+        host.action.flag('wanderer', 1)
+        host.action.toast('Wanderer: five areas')
+      end
+    end,
+  },
+  shutdown = function() end,
+}
+```
+
+- **Events** are the ones in [mod-logic.md](mod-logic.md) with `game.` in front (`game.enemy.defeated`, ...). The
+  handler gets a fresh table with `name` and the event's fields. The game thread copies each event into a queue of
+  64 and wakes the mod thread only if that needs no wait; when the queue is full, new events are dropped and the log
+  counts them. Events reach handlers in the order they happened, a frame or so later. Game events share the mod
+  thread's per-batch budget with the other lanes.
+- **Lua state lives until the game closes**, across save loads. Reset what belongs to one save on `game.save.loaded`;
+  keep what must stay with the save in its flags.
+- `host.action.flag(name, value)`, `host.action.give(type, id, count)` and `host.action.toast(text)` queue an action
+  (1 to 95 bytes of text for a toast). They return `false` when it is refused (not declared, queue full, a game build
+  other than 2.0.0); the log says why.
+- `host.flag(name)` reads a flag the package's `mod.json` declares; `nil` when there is no such one. A flag set by `host.action.flag` reads its new value once the action is applied.
+- Numbers are whole, 0 to 4294967295; anything else is an error.
+
+A package may also be described by the `mod.json` in its folder instead of `mod.ini`, so one folder holds the mod's
+data and script:
+
+```json
+{"id": "wanderer", "version": "1.0.0", "name": "Wanderer", "script": "main.lua",
+ "flags": [{"name": "wanderer", "type": 1}]}
+```
+
+The folder has no `mod.ini`. `script` names the Lua file (lower-case letters, digits, `_` and `-`, ending in `.lua`).
+`id`, when given, must be the folder's ID; `version` is three numbers, or one (`"2"` reads as `2.0.0`); `name` is
+the display label; `api` is `1` or `2` and defaults to `2`. Only these top-level members are read; strings with escapes
+are refused. The package is still enabled through `enabled.txt`; the game's Mods tab and XCX Setup list it as a Lua
+mod (as a game-file mod when the folder also has a `romfs` folder), and turning it on or off there switches its script
+(`enabled.txt`) and its data (`romfs-enabled.txt`) together. A script starts with the game, so one switched off while
+the game runs keeps running until the next start, hearing no game event, and its actions are refused. The same holds
+when the folder is left out as a data mod (its `requires`, `game_versions` or all or nothing; `docs/mod-state.md`),
+so a mod is never half on. A mod whose data needs its script puts `"requires": ["game-events"]` in its `mod.json`, so
+a build without game events leaves its data out too.
 
 ## Language profile
 

@@ -47,7 +47,7 @@ class Production(unittest.TestCase):
         self.assertIn('beta initialized',self.run_host())
     def test_manifest_rejections_keep_unrelated(self):
         path=self.root/'alpha/mod.ini'; original=path.read_text()
-        for bad in [original.replace('api=1','api=2'),original.replace('version=0.1.0','version=bad'),original+'api=1\n',original.replace('id=alpha','id=wrong')]:
+        for bad in [original.replace('api=1','api=3'),original.replace('version=0.1.0','version=bad'),original+'api=1\n',original.replace('id=alpha','id=wrong')]:
             path.write_text(bad,encoding='utf-8'); out=self.run_host()
             self.assertIn('alpha:',out); self.assertIn('beta initialized',out)
     def test_missing_disabled_and_cyclic_dependencies(self):
