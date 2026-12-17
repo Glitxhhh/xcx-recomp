@@ -126,6 +126,8 @@ TESTS = [
      "tools/collectopedia_pictures.py's BC7 encoder, DDS files and banner grading, on pictures made in the test"),
     (['tests/grass_bend_test.py', '-v'], BOTH, [],
      "the trail bent grass keeps, on paths made in the test, and that the grass shaders read it where it is written"),
+    (['tests/deck_keys_test.py', '-v'], BOTH, [],
+     "when the Steam Deck Desktop Layout tip is due: a Deck the game was not started on by Steam, once a run"),
 ]
 
 # (test, the OSes it is left out on, why)
