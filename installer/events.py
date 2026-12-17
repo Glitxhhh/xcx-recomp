@@ -42,10 +42,14 @@ def render(catalog, id, params=None):
 
 
 class Reporter:
-    def __init__(self, out=None, log_path=None, lines=False):
+    def __init__(self, out=None, log_path=None, lines=False, also=None):
         self.out = out or sys.stdout
         # lines: print "progress <0 to 1> <text>" lines for a launcher instead of JSON events (--progress-lines)
         self.lines = lines
+        # also: a second stream that gets the launcher's lines whatever out gets (the updater's progress file,
+        # installer/update.py)
+        self.also = also
+        self.error_ids = []   # the ids of the error events so far, in order
         self.step_ids = []
         self.step_share = {}
         self.t0 = time.monotonic()
@@ -74,6 +78,12 @@ class Reporter:
             with self.lock:
                 self.out.write(text + '\n')
                 self.out.flush()
+        if self.also:
+            line = text if self.lines else self.launcher_line(event)
+            if line:
+                with self.lock:
+                    self.also.write(line + '\n')
+                    self.also.flush()
         self.log(self.describe(event))
         return event
 
@@ -143,6 +153,7 @@ class Reporter:
         return self.emit('warning', id=id, params=params)
 
     def error(self, id, params, step=None):
+        self.error_ids.append(id)
         fields = {'id': id, 'params': params}
         if step:
             fields['step'] = step
