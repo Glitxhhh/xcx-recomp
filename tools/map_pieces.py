@@ -3283,11 +3283,13 @@ def place_group(src, places):
 
 
 # ---- ground of the mod's own, drawn (runtime/map_ground.c, the same steps and the same bytes)
-# A ground file, little-endian: 'XGRD', u32 version 1, u32 tile count, f32 draw distance (meters); per tile 24 bytes:
+# A ground file, little-endian: 'XGRD', u32 version (1 or 2), u32 tile count, f32 draw distance (m); per tile 24 bytes:
 # f32 origin xyz (from the ground line's spot), u32 vertex count, u32 index count, u32 0; then every tile's vertices in
 # tile order (28 bytes: f32 position xyz from the tile's origin, f32 uv, s8 normal xyz 0, s8 tangent xyz and its
-# handedness), then every tile's triangles (u16 vertex numbers, counter-clockwise seen from above).
-GROUND_HEAD, GROUND_TILE, GROUND_VERT = 16, 24, 28
+# handedness), then every tile's triangles (u16 vertex numbers, counter-clockwise seen from above). Version 2 adds levels
+# of detail (runtime/map_ground.h).
+GROUND_HEAD, GROUND_HEAD2, GROUND_TILE, GROUND_VERT = 16, 32, 24, 28     # (HEAD2: version 2's, with levels of detail)
+GROUND_MAX_LEVELS = 3          # levels of detail coarser than the full one
 GROUND_MAX_TILES = 4096
 GROUND_MAX_VERTS = 0xffff       # a tile's vertices (u16 indices)
 GROUND_MAX_INDICES = 0xffff     # and its indices (the game's biggest mesh: 65,532)
@@ -3304,17 +3306,25 @@ class GroundError(Exception):
     pass
 
 
-def write_ground(tiles, draw):
-    """A ground file: tiles [(origin xyz, vertices bytes, indices bytes)], draw: the draw distance."""
-    head = bytearray(b'XGRD') + struct.pack('<IIf', 1, len(tiles), draw)
-    for at, v, ix in tiles:
+def write_ground(tiles, draw, levels=()):
+    """A ground file: tiles [(origin xyz, vertices bytes, indices bytes)], draw: the draw distance. levels: the distances
+    coarser levels of detail are drawn from (rising, at most 3); a tile then has a 4th item, its indices bytes for each
+    (empty: it hasn't got that level). Without levels the file is version 1, which every build with ground lines reads."""
+    head = bytearray(b'XGRD') + struct.pack('<IIf', 2 if levels else 1, len(tiles), draw)
+    if levels:
+        head += struct.pack('<I3f', len(levels), *levels, *[0.0] * (GROUND_MAX_LEVELS - len(levels)))
+    for at, v, ix, *_ in tiles:
         head += struct.pack('<3f3I', *at, len(v) // GROUND_VERT, len(ix) // 2, 0)
-    return bytes(head) + b''.join(t[1] for t in tiles) + b''.join(t[2] for t in tiles)
+    for t in tiles if levels else ():
+        head += struct.pack('<%dI' % len(levels), *(len(x) // 2 for x in t[3]))
+    return bytes(head) + b''.join(t[1] for t in tiles) + b''.join(
+        x for t in tiles for x in (t[2], *(t[3] if levels else ())))
 
 
 def read_ground(name, b):
     """runtime/map_ground.c map_ground_check: (draw distance, [(origin, vertex count, vertices at, index count, indices
-    at)]) of ground file b, or GroundError(why)."""
+    at, [(distance drawn from, index count, indices at) of each coarser level the tile has])]) of ground file b, or
+    GroundError(why)."""
     import math
     if len(b) > GROUND_MAX_DATA:
         raise GroundError('%s: over %d MB' % (name, GROUND_MAX_DATA >> 20))
@@ -3322,48 +3332,70 @@ def read_ground(name, b):
         raise GroundError('%s: not a ground file' % name)
     ver, nt = struct.unpack_from('<2I', b, 4)
     draw = struct.unpack_from('<f', b, 12)[0]
-    if ver != 1:
-        raise GroundError('%s: ground format version %d; this build reads version 1' % (name, ver))
+    if ver not in (1, 2):
+        raise GroundError('%s: ground format version %d; this build reads versions 1 and 2' % (name, ver))
     if not 1 <= nt <= GROUND_MAX_TILES or not GROUND_DRAW[0] <= draw <= GROUND_DRAW[1] or \
             len(b) < GROUND_HEAD + GROUND_TILE * nt:
         raise GroundError('%s: its tile count or draw distance is out of range' % name)
+    head, nl, levels = GROUND_HEAD, 0, ()
+    if ver == 2:
+        good = len(b) >= GROUND_HEAD2 and 1 <= u32(b, 16) <= GROUND_MAX_LEVELS
+        if good:
+            head, nl = GROUND_HEAD2, u32(b, 16)
+            levels = struct.unpack_from('<%df' % nl, b, 20)
+            good = all(a < c for a, c in zip((0.0, *levels), (*levels, draw))) and \
+                not any(b[20 + 4 * nl:GROUND_HEAD2]) and len(b) >= head + (GROUND_TILE + 4 * nl) * nt
+        if not good:
+            raise GroundError('%s: its levels of detail are out of range' % name)
     tiles, nv, ni = [], 0, 0
     for k in range(nt):
-        x, y, z, v, i, zero = struct.unpack_from('<3f3I', b, GROUND_HEAD + GROUND_TILE * k)
+        x, y, z, v, i, zero = struct.unpack_from('<3f3I', b, head + GROUND_TILE * k)
         if not all(math.isfinite(q) and abs(q) <= GROUND_MAX_AT for q in (x, y, z)) or \
                 not 3 <= v <= GROUND_MAX_VERTS or not 3 <= i <= GROUND_MAX_INDICES or i % 3 or zero:
             raise GroundError('%s: tile %d: a number out of range' % (name, k))
-        tiles.append(((x, y, z), v, nv, i, ni))
-        nv += v
+        i0, more = ni, []
         ni += i
-    vat = GROUND_HEAD + GROUND_TILE * nt
+        for d, c in zip(levels, struct.unpack_from('<%dI' % nl, b, head + GROUND_TILE * nt + 4 * nl * k)):
+            if c > GROUND_MAX_INDICES or c % 3:
+                raise GroundError('%s: tile %d: a number out of range' % (name, k))
+            if c:
+                more.append((d, c, ni))
+            ni += c
+        tiles.append(((x, y, z), v, nv, i, i0, more))
+        nv += v
+    vat = head + (GROUND_TILE + 4 * nl) * nt
     iat = vat + GROUND_VERT * nv
     if iat + 2 * ni != len(b):
         raise GroundError("%s: its counts don't add up to its length" % name)
     if ground_size(tiles) > GROUND_MAX_DATA:
         raise GroundError('%s: its vertex data would pass %d MB' % (name, GROUND_MAX_DATA >> 20))
     out = []
-    for k, (at, v, v0, i, i0) in enumerate(tiles):
+    for k, (at, v, v0, i, i0, more) in enumerate(tiles):
         for q in struct.iter_unpack('<5f8x', b[vat + GROUND_VERT * v0:vat + GROUND_VERT * (v0 + v)]):
             if not all(-GROUND_MAX_POS <= c <= GROUND_MAX_POS for c in q):   # (a NaN fails too)
                 raise GroundError('%s: tile %d: a vertex out of range' % (name, k))
-        if max(struct.unpack_from('<%dH' % i, b, iat + 2 * i0)) >= v:
+        if max(struct.unpack_from('<%dH' % (i + sum(c for _, c, _ in more)), b, iat + 2 * i0)) >= v:
             raise GroundError('%s: tile %d: a triangle names a vertex it does not have' % (name, k))
-        out.append((at, v, vat + GROUND_VERT * v0, i, iat + 2 * i0))
+        out.append((at, v, vat + GROUND_VERT * v0, i, iat + 2 * i0, [(d, c, iat + 2 * c0) for d, c, c0 in more]))
     return draw, out
+
+
+def ground_tile_size(t):
+    """runtime/map_ground.c tile_size: a tile's vertex data as built, at 32 bytes a vertex."""
+    return 32 * t[1] + 2 * t[3] + 64 + sum(2 * c + 32 for _, c, _ in t[5])
 
 
 def ground_size(tiles):
     """runtime/map_ground.c map_ground_size: the tiles' vertex data as built, at 32 bytes a vertex."""
-    return sum(32 * v + 2 * i + 64 for _, v, _, i, _ in tiles)
+    return sum(map(ground_tile_size, tiles))
 
 
 def ground_chunks(tiles):
     """runtime/map_ground.c map_ground_chunks: the tiles' vertex data in chunks, [(first tile, count)]: tiles in file
     order, as many as fit GROUND_CHUNK at 32 bytes a vertex (the biggest layout a ground fills)."""
     out, size = [], 0
-    for k, (_, v, _, i, _) in enumerate(tiles):
-        s = 32 * v + 2 * i + 64
+    for k, t in enumerate(tiles):
+        s = ground_tile_size(t)
         if not out or size + s > GROUND_CHUNK:
             out.append([k, 0])
             size = 0
@@ -3463,14 +3495,18 @@ def ground_group(src, svd, ground, material, pos, vdi):
             tex.append(g)
     draw, tiles = read_ground('the ground', ground)
     nt = len(tiles)
-    # the vertex data: one vertex buffer and one index buffer per tile, in the template's layout
+    # the vertex data: one vertex buffer per tile in the template's layout, and one index buffer per level it has
     chunks, vds, boxes, where = ground_chunks(tiles), [], [], []   # where: per tile (chunk, buffer number in it, its tiles)
+    models_of = []      # per model, a tile's level: (tile, index buffer, the distance it is drawn to)
     if vdi + len(chunks) > 0xffff:
         raise GroundError('its vertex data passes entry 65534 of the map')
     for c, (c0, cn) in enumerate(chunks):
-        # tile 0's index buffer is listed again last, as its depth pass's: that can't be number 0 (no depth pass)
-        v = bytearray(60 + 36 * cn)
-        struct.pack_into('<4I', v, 0, 48, cn, 48 + 24 * cn, cn + 1)
+        # tile 0's index buffer is listed again after the tiles', as its depth pass's: that can't be number 0 (no depth
+        # pass); then come the coarser levels'
+        ibn = cn + 1 + sum(len(t[5]) for t in tiles[c0:c0 + cn])
+        v = bytearray(48 + 24 * cn + 12 * ibn)
+        struct.pack_into('<4I', v, 0, 48, cn, 48 + 24 * cn, ibn)
+        ibn = cn + 1
 
         def vput(blob, align):
             v.extend(bytes(-len(v) % align))
@@ -3479,7 +3515,7 @@ def ground_group(src, svd, ground, material, pos, vdi):
             return at
         attr_at = vput(svd[ao:ao + 4 * an], 4)
         vput(b'', 4096)
-        for k, (_, nv, va, ni, ia) in enumerate(tiles[c0:c0 + cn]):
+        for k, (_, nv, va, ni, ia, more) in enumerate(tiles[c0:c0 + cn]):
             lo, hi, far, out = [math.inf] * 3, [-math.inf] * 3, 0.0, bytearray(stride * nv)
             for i in range(nv):
                 e = ground[va + GROUND_VERT * i:va + GROUND_VERT * (i + 1)]
@@ -3495,6 +3531,12 @@ def ground_group(src, svd, ground, material, pos, vdi):
             struct.pack_into('<6I', v, 48 + 24 * k, vput(out, 16), nv, stride, attr_at, an, vtail)
             struct.pack_into('<3I', v, 48 + 24 * cn + 12 * k, vput(ground[ia:ia + 2 * ni], 16), ni,
                              itail)
+            ends = [f32(min(f32(dist + boxes[-1][2]), draw)) for dist, _, _ in more] + [draw]
+            models_of.append((len(boxes) - 1, k, ends[0]))
+            for (_, li, la), end in zip(more, ends[1:]):
+                struct.pack_into('<3I', v, 48 + 24 * cn + 12 * ibn, vput(ground[la:la + 2 * li], 16), li, itail)
+                models_of.append((len(boxes) - 1, ibn, end))
+                ibn += 1
         v[48 + 36 * cn:60 + 36 * cn] = v[48 + 24 * cn:60 + 24 * cn]
         vput(b'', 4096)
         vds.append(bytes(v))
@@ -3509,27 +3551,32 @@ def ground_group(src, svd, ground, material, pos, vdi):
         d.extend(blob)
         return at
     tmesh, depth = bytearray(src[mesh:mesh + 64]), U(mesh + 40)
-    meshes = put(bytes(64 * nt), 16)
-    for k in range(nt):
-        bn = where[k][1]
-        struct.pack_into('<2I', tmesh, 8, bn, bn)
+    nm = len(models_of)
+    meshes = put(bytes(64 * nm), 16)
+    for m, (k, ib, _) in enumerate(models_of):
+        struct.pack_into('<2I', tmesh, 8, where[k][1], ib)
         if depth:   # the depth and shadow pass's index buffer
-            struct.pack_into('<I', tmesh, 40, bn or where[k][2])
-        d[meshes + 64 * k:meshes + 64 * k + 64] = tmesh
-    models = put(bytes(68 * nt), 16)
+            struct.pack_into('<I', tmesh, 40, ib or where[k][2])
+        d[meshes + 64 * m:meshes + 64 * m + 64] = tmesh
+    models = put(bytes(68 * nm), 16)
     all_lo, all_hi = [math.inf] * 3, [-math.inf] * 3
-    for k, (lo, hi, far) in enumerate(boxes):
+    for m, (k, _, _) in enumerate(models_of):
+        lo, hi, far = boxes[k]
         r = bytearray(src[model:model + 68])
-        struct.pack_into('<2I', r, 0, meshes + 64 * k - M.mo, 1)
+        struct.pack_into('<2I', r, 0, meshes + 64 * m - M.mo, 1)
         struct.pack_into('<7f', r, 12, *hi, *lo, far)
-        d[models + 68 * k:models + 68 * k + 68] = r
+        d[models + 68 * m:models + 68 * m + 68] = r
         for q in range(3):
             all_lo[q], all_hi[q] = min(all_lo[q], lo[q]), max(all_hi[q], hi[q])
     struct.pack_into('<6f', d, M.mo, *all_hi, *all_lo)
-    struct.pack_into('<2I', d, M.mo + 24, models - M.mo, nt)
-    struct.pack_into('<2I', d, 40, put(b''.join(struct.pack('<I', vdi + c) for c, *_ in where), 4), nt)
-    lod_at = put(bytes(36 * nt), 4)
-    prop_at = put(b''.join(struct.pack('<2I', k, 1) for k in range(nt)), 4)
+    struct.pack_into('<2I', d, M.mo + 24, models - M.mo, nm)
+    struct.pack_into('<2I', d, 40, put(b''.join(struct.pack('<I', vdi + where[k][0]) for k, *_ in models_of), 4), nm)
+    lod_at = put(bytes(36 * nm), 4)
+    first, m = [], 0
+    for t in tiles:
+        first.append(m)
+        m += 1 + len(t[5])
+    prop_at = put(b''.join(struct.pack('<2I', m, 1 + len(t[5])) for m, t in zip(first, tiles)), 4)
     inst = put(bytes(PLACE_REC * nt), 16)
     tinst = bytearray(src[B + io:B + io + PLACE_REC])
     struct.pack_into('<I', tinst, 96, 0)
@@ -3541,7 +3588,8 @@ def ground_group(src, svd, ground, material, pos, vdi):
         c = [f32((lo[q] + hi[q]) / 2) for q in range(3)]
         h = [f32((hi[q] - lo[q]) / 2) for q in range(3)]
         rad = f32(math.sqrt(h[0] * h[0] + h[1] * h[1] + h[2] * h[2]))
-        struct.pack_into('<8fI', d, lod_at + 36 * k, *c, *h, rad, draw, k)
+        for m in range(first[k], first[k] + 1 + len(t[5])):
+            struct.pack_into('<8fI', d, lod_at + 36 * m, *c, *h, rad, models_of[m][2], m)
         p = [f32(pos[q] + t[0][q]) for q in range(3)]
         w = [f32(p[q] + c[q]) for q in range(3)]
         struct.pack_into('<16f', tinst, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, *p, 1)
@@ -3572,7 +3620,7 @@ def ground_group(src, svd, ground, material, pos, vdi):
         d[sbox + PLACE_BOX * c:sbox + PLACE_BOX * (c + 1)] = box
     table = put(struct.pack('<7I', la - B, nc, lb - B, ntx, sbox - B, nc, nc), 4)
     put(b'', 16)
-    struct.pack_into('<6I', d, B + 4, nt, prop_at - B, nt, lod_at - B, nt, inst - B)
+    struct.pack_into('<6I', d, B + 4, nt, prop_at - B, nm, lod_at - B, nt, inst - B)
     struct.pack_into('<3I', d, B + 36, total, nodes - B, top)
     if U(B + 56) == U(B + 76):   # as place_group
         struct.pack_into('<I', d, B + 56, table - B)

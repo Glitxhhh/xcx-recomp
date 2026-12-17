@@ -248,27 +248,50 @@ A ground file is little-endian:
 
 | Part | Holds |
 |---|---|
-| header, 16 bytes | `XGRD`, u32 version (1), u32 tile count (up to 4,096), f32 distance in meters the ground is drawn to (100 to 60,000) |
+| header, 16 bytes | `XGRD`, u32 version (1, or 2 with levels of detail, below), u32 tile count (up to 4,096), f32 distance in meters the ground is drawn to (100 to 60,000) |
 | per tile, 24 bytes | f32 x, y, z of the tile's origin from the line's spot (each within 1,000,000 m), u32 vertex count, u32 index count (each 3 to 65,535, the indices a multiple of 3), u32 0 |
 | every tile's vertices, 28 bytes each | f32 position x, y, z from the tile's origin, f32 texture u, v (each within 100,000), s8 normal x, y, z and a 0, s8 tangent x, y, z (along u) and its handedness (127 or -127) |
 | every tile's triangles | u16 vertex numbers of the tile, counter-clockwise seen from above |
 
+Version 2 is the same with levels of detail: coarser triangles over the same vertices, drawn for tiles far away.
+
+| Part | Holds |
+|---|---|
+| after the header, 16 bytes | u32 number of levels past the full one (1 to 3), three f32: the distance in meters each is drawn from, rising and below the draw distance (0 past the number) |
+| after the tile records | per tile, one u32 index count per level (0 to 65,535, a multiple of 3; 0: the tile hasn't got that level and goes on with the one before) |
+| each tile's triangles | the full ones, then each level's |
+
 Normals and tangents are unit vectors times 127. `write_ground` in `tools/map_pieces.py` writes a file from tiles in
-this layout; a build refuses a file of a newer version, and with it the mod's pieces.
+this layout, version 1 when it has no levels; a build refuses a file of a newer version than it reads, and with it the
+mod's pieces. `tools/ground_builder.py` writes version 2 unless `--levels none` is given: a build that reads only version
+1 leaves such a mod's pieces out, collision and navmesh included (`ground format version 2; this build reads version 1`).
 
 Vertices are local to their tile, so ground 40 km from the map's middle is as exact as ground at home; keep tiles to
-about a kilometer. Each tile is drawn or skipped as a whole, by its distance and by whether it is in view.
+about a kilometer, with the origin in the tile's middle: the game measures a tile's distance to its origin. Each tile is
+drawn or skipped as a whole, by its distance and by whether it is in view.
+
+Each tile picks its level on its own, by its distance, so two tiles side by side are often at different levels. They
+meet without a crack only if every level of a tile has the same points along the tile's border;
+`tools/ground_builder.py` sees to that, and a file from elsewhere must too. A level's distance counts from the tile's
+nearest ground: the build adds the tile's farthest vertex to it, so no part of a tile closer than that is coarse. The
+player's Object detail range setting (off by default) adds its meters to these distances and to the draw distance, as it
+does for the game's own props.
+
+How far land shows depends on its height more than on the draw distance: the game's haze looks to lie low. Seen at noon
+in clear weather from 100 m above the sea, peaks of 400 m were gone at 6 km, peaks of 800 m were faint at 10 km, and
+peaks of 2,500 m stood clear at 14 km. There is a limit farther out: a 2,500 m peak 15 km away had its top cut off flat,
+and peaks 16 to 30 km away didn't show at all. Why is not traced, so don't count on land past about 14 km.
 
 What the game builds at the start, for each ground line: one new group entry, whose chunk is the source group's chunk
-with one model, LOD, prop and instance per tile in place of its own, and new `propvd` entries with the tiles' vertices
-and triangles laid out as the material's own meshes are. Those are cut into chunks of at most about 2.5 MB (the game's
-biggest is 2.8 MB), each with a stream box that reaches the draw distance past its tiles, so the game loads and drops
-them one by one. The group entry's own distance, 500 to 1,500 m for most of the game's groups, is raised to the draw
-distance. The log and the Mods tab name each ground: `<mod>: ground <file> (<n> tiles) drawn at (<x>, <z>) with
-material <m> of group <g> as group <n>`. A ground that can't be built (a material the group hasn't or whose vertices
-don't fit, a group chunk this build doesn't read, sites past 512 MB together) is left out on its own with a line that
-ends `group <n> draws nothing`. A ground file that is missing, broken or too big, a group the game doesn't have or more
-than 16 sites leave the mod's pieces out, like any bad piece.
+with one prop and instance per tile, and one model and LOD per tile and level, in place of its own, and new `propvd`
+entries with the tiles' vertices and triangles laid out as the material's own meshes are. Those are cut into chunks of
+at most about 2.5 MB (the game's biggest is 2.8 MB), each with a stream box that reaches the draw distance past its
+tiles, so the game loads and drops them one by one. The group entry's own distance, 500 to 1,500 m for most of the
+game's groups, is raised to the draw distance. The log and the Mods tab name each ground: `<mod>: ground <file> (<n>
+tiles) drawn at (<x>, <z>) with material <m> of group <g> as group <n>`. A ground that can't be built (a material the
+group hasn't or whose vertices don't fit, a group chunk this build doesn't read, sites past 512 MB together) is left out
+on its own with a line that ends `group <n> draws nothing`. A ground file that is missing, broken or too big, a group
+the game doesn't have or more than 16 sites leave the mod's pieces out, like any bad piece.
 
 A build that doesn't know the `ground` line leaves such a mod's pieces out (`unknown line "ground"` in the log and the
 Mods tab), collision and navmesh included; its other files load as before.
@@ -412,10 +435,12 @@ through `map_pieces.py make`; copy it to `<mod>/romfs/map/ma9990.pieces`.
   bigger `--grid`: the header's grid 0 is grown to that size and the new cells get tile entries, so `make` writes the
   `grow` line ([Navmesh grid](#navmesh-grid)). Land past about 10.5 km from the middle of the map also needs the map's
   first area made bigger ([Land far from the middle](#land-far-from-the-middle)); the build says so.
-- **Drawn ground** (`--draw`): the collision's own triangles as a ground file and its `ground` line
-  ([Drawn ground](#drawn-ground)), one tile per collision body (a body with too many triangles for one tile
-  gives more), so what is seen is what is walked on. Its texture coordinates follow the game's x and z, so the texture
-  runs on from tile to tile. The edge of the land goes at most 40 m under the sea. `GAME` needs `ma9990.wismhd` too.
+- **Drawn ground** (`--draw`): the collision's own triangles as a ground file and its `ground` line ([Drawn
+  ground](#drawn-ground)), one tile per collision body (a body with too many triangles for one tile gives more), so
+  what is seen is what is walked on. Its texture coordinates follow the game's x and z, so the texture runs on from
+  tile to tile. The edge of the land goes at most 40 m under the sea. Far tiles are drawn in coarser levels
+  (`--levels`), which on land use only points of the collision mesh (under the sea, at the coast, they may reach up to
+  about 100 m farther out) and keep all of those along the tiles' borders. `GAME` needs `ma9990.wismhd` too.
 - **Sea** (`--sea`): the `sea` line ([Sea](#sea)) of a rectangle round the land, for land past the edge of the game's own
   sea. `GAME` needs `ma9990.wismhd` too.
 - **Changes at anchors:** door spots, pad heights and volumes, and each change's key points in game coordinates go in
@@ -439,6 +464,7 @@ through `map_pieces.py make`; copy it to `<mod>/romfs/map/ma9990.pieces`.
 | `--pad ANCHOR:RADIUS,RIM[,HEIGHT]` | | a level disk blended into the ground over RIM m, at HEIGHT or at the mean of the ground under it |
 | `--ramp ANCHOR:BEARING,WIDTH,SLOPE[,SHOULDER]` | | a road from the pad at ANCHOR down or up to the ground, with SHOULDER m (8) of blend each side |
 | `--draw GROUP:MATERIAL[,UV,DISTANCE]` | off; 100, 8000 | also draw the ground, in that material of the game's prop group: UV meters per repeat of the texture, drawn to DISTANCE m |
+| `--levels TOL:DISTANCE,...` | `2:1200,12:4000,32:9000` | with `--draw`: up to 3 coarser levels of the drawn ground, each drawn from DISTANCE m on, with a height error (over the sea) of TOL m where a triangle could be split (by default those within the draw distance); one that starts within a tile's reach of the draw distance never shows; `none` draws every triangle at any distance |
 | `--shelf WIDTH,DEPTH` | off | with `--draw`: also draw sea floor round the land, falling DEPTH m (1 to 1,000) over WIDTH m (up to 5,000), for a coast with water over it: the game's sea, or one of `--sea` |
 | `--sea REACH` | off | also draw sea round the land, REACH m past it each way (up to 50,000); refused where that meets the game's own sea or comes too near it. The reach is the same on every side: for land too near the game's sea for that, write the line by hand |
 | `--path NAME:FX,FY:FX,FY` | | a test path in field meters for `check` |
@@ -588,14 +614,22 @@ the next start, and the Mods tab says so.
   the source's district does (hundreds of MB).
 - Drawn ground, at the start: the ground file read twice (when the mod is checked and when it is built), its source
   group's chunk and the material's vertex data read and unpacked, and its chunks built and packed. Measured for a
-  landmass of 196 tiles and 587,000 triangles (a 13 MB file): about 8 ms to check and convert it, without the reads
-  and the packing; the whole map pieces build took 82 and 135 ms without it, 111 and 127 ms with it. In memory: its
-  vertex data as served (32 bytes a vertex and 6 a triangle in the usual layout; 14.6 MB for that landmass) and one
-  copy of its source group's chunk, counted in the sites' 512 MB. While a ground is built, its file and up to two more
-  copies of its vertex data are in memory too (about 0.5 GB for the biggest ground file).
-- Drawn ground, per frame: that landmass filling the lower half of the view at 1440p on an RTX 4090, the game held at
-  60 fps: GPU time 1.9-2.0 ms without it and 2.5-2.7 ms with it (medians of two runs each; single readings 1.9-2.6 and
-  2.4-2.8). The render thread's recording did not change (1.0 to 1.1 ms).
+  landmass of 196 tiles and 587,000 triangles without levels of detail (a 13 MB file): about 8 ms to check and convert
+  it, without the reads and the packing; the whole map pieces build took 82 and 135 ms without it, 111 and 127 ms with
+  it. In memory: its vertex data as served (32 bytes a vertex and 6 a triangle of every level in the usual layout; 14.5
+  MB for that landmass, 17.1 MB with the two default levels, whose file is 16 MB) and one copy of its source group's
+  chunk, counted in the sites' 512 MB. While a ground is built, its file and up to two more copies of its vertex data
+  are in memory too (about 0.5 GB for the biggest ground file).
+- Drawn ground, per frame, without levels of detail: that landmass filling the lower half of the view at 1440p on an RTX
+  4090, the game held at 60 fps: GPU time 1.9-2.0 ms without it and 2.5-2.7 ms with it (medians of two runs each; single
+  readings 1.9-2.6 and 2.4-2.8). The render thread's recording did not change (1.0 to 1.1 ms).
+- Drawn ground's levels of detail, per frame: the same landmass on a Steam Deck OLED, the game held at 40 fps, GPU time
+  in three views (two runs each, at most 0.12 ms apart): 6.1, 6.6 and 6.0 ms without the ground, 7.7, 7.8 and 7.3 ms
+  with every tile at full detail, 7.3, 7.5 and 6.7 ms with the default levels. So the levels save 0.3 to 0.5 ms, a
+  quarter to two fifths of what the ground costs. Drawn to 14 km with the third level they save about the same. On an
+  RTX 4090 at 1440p and 360 fps the whole ground costs 0.1 to 0.2 ms in the same views, and the levels save nothing
+  that can be measured. The render thread and the game's memory showed no difference beyond the spread between runs.
+  Levels save drawing, not memory: every level of a tile is loaded with it.
 - Sea, at the start, when a used mod has a sea line: the environment model's chunk read and unpacked (1.8 MB to 4.5 MB,
   about 17 ms) and built again with the rectangles in it (about 2 ms, for one rectangle or sixteen); 4.5 MB in memory
   for the run.
@@ -631,14 +665,15 @@ the next start, and the Mods tab says so.
   make more is left out whole, its other pieces too (the log and the Mods tab say so). A site that would take the sites'
   chunks past 512 MB draws nothing (a ground's vertex data counts at 32 bytes a vertex there too).
 - Drawn ground: each ground line is a site, counted in the 16; a ground file is at most 192 MB, as is the vertex data
-  built from it (at 32 bytes a vertex). One material per ground line and one level of detail: far tiles draw every
-  triangle, and the texture's repeat shows from high up. Two ground lines in two materials meet in a hard edge.
+  built from it (at 32 bytes a vertex). One material per ground line, and the texture's repeat shows from high
+  up. Two ground lines in two materials meet in a hard edge.
 - Drawn ground stays hidden in the material of some prop groups: those whose entry has an id at 36 or the flag 0x80000 at
   60 (groups 12, 28 and 30 tried; groups 2, 8, 21, 34, 37 and 38 showed it). Why is not traced; `props --materials`
   marks them.
 - The game's own sea ends about 21.5 km from the middle of the map. Land past it needs a [sea line](#sea), or its drawn
   coast shows the part that lies under the sea. Sea lines are rectangles along x and z at the game's own height. No
-  edge of the game's sea runs exactly along x or z, so a rectangle beside it leaves a gap.
+  edge of the game's sea runs exactly along x or z, so a rectangle beside it leaves a gap. Where the coast shows under
+  the sea, that part can change shape where a level of detail starts: the levels' height error counts over the sea only.
 - Two mods that change the same entry: the lower one's change is left out whole (no record-by-record merge of one
   placement chunk).
 - Collision as pieces covers added bodies and changed game bodies (moved, turned, pointed at a new shape or taken

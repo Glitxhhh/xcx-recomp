@@ -11,6 +11,10 @@
 // buffer list offset, 3 count. A vertex buffer is 24 bytes: data offset, vertex count, stride, attribute list offset,
 // attribute count, a word kept; an attribute is two u16, type and size, laid one after the other in the vertex. An
 // index buffer is 12 bytes: data offset, index count, a word kept.
+//
+// A prop's LODs are tried in order: the game draws the first one whose distance (+28, plus objlod.c's margin) the camera
+// is within, measured to the instance's position (+64), here the tile's origin. So a level's distance in the file, which counts from the
+// tile's nearest ground, is written as that plus the tile's farthest vertex.
 #include "map_ground.h"
 
 #include <math.h>
@@ -45,35 +49,63 @@ static const struct { uint32_t type, size; int from; } fills[] = {
 };
 #define NFILLS (sizeof fills / sizeof fills[0])
 
+// Where a checked ground file's parts are: its levels past the full one, its tile records, its vertices.
+static uint32_t level_count(const uint8_t *g) { return rd32(g + 4) == 2 ? rd32(g + 16) : 0; }
+static size_t head_size(const uint8_t *g) { return rd32(g + 4) == 2 ? MAP_GROUND_HEAD2 : MAP_GROUND_HEAD; }
+static const uint8_t *tile_at(const uint8_t *g, uint32_t k) { return g + head_size(g) + MAP_GROUND_TILE * (size_t)k; }
+static uint32_t level_indices(const uint8_t *g, uint32_t k, uint32_t level) {   // level: from 0, the first coarser one
+    return rd32(tile_at(g, rd32(g + 8)) + 4 * ((size_t)level_count(g) * k + level));
+}
+static size_t verts_at(const uint8_t *g) {
+    return head_size(g) + (MAP_GROUND_TILE + 4 * (size_t)level_count(g)) * rd32(g + 8);
+}
+
 int map_ground_check(const uint8_t *b, size_t n, char *why, size_t why_cap) {
     int ok = 0;
     if (n > MAP_GROUND_MAX_DATA) FAIL("over %u MB", (unsigned)(MAP_GROUND_MAX_DATA >> 20));
     if (n < MAP_GROUND_HEAD || memcmp(b, "XGRD", 4)) FAIL("not a ground file");
-    if (rd32(b + 4) != 1) FAIL("ground format version %u; this build reads version 1", rd32(b + 4));
-    uint32_t nt = rd32(b + 8);
+    uint32_t version = rd32(b + 4), nt = rd32(b + 8);
+    if (version != 1 && version != 2) FAIL("ground format version %u; this build reads versions 1 and 2", version);
     float draw = rdf(b + 12);
     if (nt < 1 || nt > MAP_GROUND_MAX_TILES || !(draw >= DRAW_MIN && draw <= DRAW_MAX) ||
         n < MAP_GROUND_HEAD + (size_t)MAP_GROUND_TILE * nt)
         FAIL("its tile count or draw distance is out of range");
-    uint64_t nv = 0, ni = 0;   // at most 4096 x 65535: no overflow
+    if (version == 2) {
+        int good = n >= MAP_GROUND_HEAD2 && rd32(b + 16) >= 1 && rd32(b + 16) <= MAP_GROUND_MAX_LEVELS;
+        float last = 0;
+        for (uint32_t j = 0; good && j < MAP_GROUND_MAX_LEVELS; j++) {
+            float from = rdf(b + 20 + 4 * j);
+            good = j < rd32(b + 16) ? from > last && from < draw : rd32(b + 20 + 4 * j) == 0;
+            last = from;
+        }
+        if (!good || n < verts_at(b)) FAIL("its levels of detail are out of range");
+    }
+    const uint32_t nl = level_count(b);
+    uint64_t nv = 0, ni = 0;   // at most 4096 x 4 x 65535: no overflow
     for (uint32_t k = 0; k < nt; k++) {
-        const uint8_t *t = b + MAP_GROUND_HEAD + (size_t)MAP_GROUND_TILE * k;
+        const uint8_t *t = tile_at(b, k);
         uint32_t v = rd32(t + 12), i = rd32(t + 16);
         if (!within(rdf(t), MAX_AT) || !within(rdf(t + 4), MAX_AT) || !within(rdf(t + 8), MAX_AT) || v < 3 ||
             v > MAP_GROUND_MAX_VERTS || i < 3 || i > MAP_GROUND_MAX_INDICES || i % 3 || rd32(t + 20))
             FAIL("tile %u: a number out of range", k);
         nv += v;
         ni += i;
+        for (uint32_t j = 0; j < nl; j++) {
+            uint32_t li = level_indices(b, k, j);
+            if (li > MAP_GROUND_MAX_INDICES || li % 3) FAIL("tile %u: a number out of range", k);
+            ni += li;
+        }
     }
-    uint64_t vat = MAP_GROUND_HEAD + (uint64_t)MAP_GROUND_TILE * nt, iat = vat + MAP_GROUND_VERT * nv;
+    uint64_t vat = verts_at(b), iat = vat + MAP_GROUND_VERT * nv;
     if (iat + 2 * ni != n) FAIL("its counts don't add up to its length");
     if (map_ground_size(b) > MAP_GROUND_MAX_DATA)
         FAIL("its vertex data would pass %u MB", (unsigned)(MAP_GROUND_MAX_DATA >> 20));
     const uint8_t *vp = b + vat, *ip = b + iat;
     for (uint32_t k = 0; k < nt; k++) {
-        const uint8_t *t = b + MAP_GROUND_HEAD + (size_t)MAP_GROUND_TILE * k;
+        const uint8_t *t = tile_at(b, k);
         uint32_t v = rd32(t + 12), i = rd32(t + 16), top = 0;
         int good = 1;
+        for (uint32_t j = 0; j < nl; j++) i += level_indices(b, k, j);
         for (uint32_t q = 0; q < v; q++, vp += MAP_GROUND_VERT)
             for (int c = 0; c < 5; c++) good &= within(rdf(vp + 4 * c), MAX_POS);
         if (!good) FAIL("tile %u: a vertex out of range", k);
@@ -86,10 +118,15 @@ done:
     return ok;
 }
 
-// Tile k of g: its vertices and triangles as built, at 32 bytes a vertex, and what lists them.
+// Tile k of g: its vertices and its levels' triangles as built, at 32 bytes a vertex, and what lists them.
 static uint32_t tile_size(const uint8_t *g, uint32_t k) {
-    const uint8_t *t = g + MAP_GROUND_HEAD + MAP_GROUND_TILE * (size_t)k;
-    return 32 * rd32(t + 12) + 2 * rd32(t + 16) + 64;
+    const uint8_t *t = tile_at(g, k);
+    uint32_t size = 32 * rd32(t + 12) + 2 * rd32(t + 16) + 64;
+    for (uint32_t j = 0; j < level_count(g); j++) {
+        uint32_t li = level_indices(g, k, j);
+        if (li) size += 2 * li + 32;
+    }
+    return size;
 }
 
 uint64_t map_ground_size(const uint8_t *g) {
@@ -165,8 +202,8 @@ int map_ground_template(const uint8_t *src, size_t n, uint32_t material, uint32_
 }
 
 // A tile's vertices: their box, the farthest from its origin; the vertex data chunk they are in and their buffers'
-// number in it, and that chunk's tiles.
-typedef struct { float lo[3], hi[3], far_; uint32_t chunk, buf, tiles; } TileBox;
+// number in it, that chunk's tiles, and the index buffer of each coarser level (0: the tile hasn't got it).
+typedef struct { float lo[3], hi[3], far_; uint32_t chunk, buf, tiles, level[MAP_GROUND_MAX_LEVELS]; } TileBox;
 typedef struct { float lo[3], hi[3]; } Box3;
 
 int map_ground_group(const uint8_t *src, size_t n, const uint8_t *svd, size_t svd_n, const uint8_t *g, size_t gn,
@@ -233,28 +270,37 @@ int map_ground_group(const uint8_t *src, size_t n, const uint8_t *svd, size_t sv
     }
     if (!map_ground_check(g, gn, why, why_cap)) goto done;
     const uint32_t nt = rd32(g + 8);
+    const uint32_t nl = level_count(g);
     const float draw = rdf(g + 12);
     if (map_ground_chunks(g) != nvd) FAIL("it has changed since it was checked");
     if ((uint64_t)vdi + nvd > 0xffff) FAIL("its vertex data passes entry 65534 of the map");
-    size_t gv = MAP_GROUND_HEAD + (size_t)MAP_GROUND_TILE * nt, gi = gv, data = 0;   // the next vertex, the next index
-    for (uint32_t k = 0; k < nt; k++) gi += (size_t)MAP_GROUND_VERT * rd32(g + MAP_GROUND_HEAD + MAP_GROUND_TILE * (size_t)k + 12);
+    size_t gv = verts_at(g), gi = gv, data = 0;   // the next vertex, the next index
+    uint32_t nm = nt;                             // models: one per tile and level the tile has
+    for (uint32_t k = 0; k < nt; k++) {
+        gi += (size_t)MAP_GROUND_VERT * rd32(tile_at(g, k) + 12);
+        for (uint32_t j = 0; j < nl; j++) nm += level_indices(g, k, j) != 0;
+    }
     box = malloc(sizeof *box * nt);
     sph = malloc(sizeof *sph * 4 * nt);
     dvs = malloc(sizeof *dvs * nt);
     cbox = malloc(sizeof *cbox * nvd);
     if (!box || !sph || !dvs || !cbox) NOMEM();
     // the vertex data chunks: one vertex buffer and one index buffer per tile, in the template's layout, then tile 0's
-    // index buffer listed again as its depth pass's, which can't be number 0 (no depth pass)
+    // index buffer listed again as its depth pass's, which can't be number 0 (no depth pass), then the coarser levels'
     for (uint32_t c = 0, first = 0; c < nvd; c++) {
         const uint32_t cn = chunk_tiles(g, first);
+        uint32_t ibn = cn + 1;   // index buffers
+        for (uint32_t k = 0; k < cn; k++)
+            for (uint32_t j = 0; j < nl; j++) ibn += level_indices(g, first + k, j) != 0;
         size_t attr_at, p;
         const size_t il = 48 + 24 * (size_t)cn;   // the index buffer list, after the vertex buffer list
-        if (!put(&v, NULL, il + 12 * ((size_t)cn + 1), 1, NULL) || !put(&v, svd + ao, 4 * (size_t)an, 4, &attr_at) ||
+        if (!put(&v, NULL, il + 12 * (size_t)ibn, 1, NULL) || !put(&v, svd + ao, 4 * (size_t)an, 4, &attr_at) ||
             !put(&v, NULL, 0, 4096, NULL))
             NOMEM();
-        wr32(v.d, 48), wr32(v.d + 4, cn), wr32(v.d + 8, (uint32_t)il), wr32(v.d + 12, cn + 1);
+        wr32(v.d, 48), wr32(v.d + 4, cn), wr32(v.d + 8, (uint32_t)il), wr32(v.d + 12, ibn);
+        ibn = cn + 1;
         for (uint32_t k = 0; k < cn; k++) {
-            const uint8_t *t = g + MAP_GROUND_HEAD + MAP_GROUND_TILE * (size_t)(first + k);
+            const uint8_t *t = tile_at(g, first + k);
             uint32_t nv = rd32(t + 12), ni = rd32(t + 16);
             TileBox *x = &box[first + k];
             double far2 = 0;
@@ -288,6 +334,16 @@ int map_ground_group(const uint8_t *src, size_t n, const uint8_t *svd, size_t sv
             memcpy(r + 8, tib + 8, 4);
             gv += MAP_GROUND_VERT * (size_t)nv;
             gi += 2 * (size_t)ni;
+            for (uint32_t j = 0; j < nl; j++) {
+                uint32_t li = level_indices(g, first + k, j);
+                x->level[j] = li ? ibn++ : 0;
+                if (!li) continue;
+                if (!put(&v, g + gi, 2 * (size_t)li, 16, &p)) NOMEM();
+                r = v.d + il + 12 * (size_t)x->level[j];
+                wr32(r, (uint32_t)p), wr32(r + 4, li);
+                memcpy(r + 8, tib + 8, 4);
+                gi += 2 * (size_t)li;
+            }
         }
         memcpy(v.d + il + 12 * (size_t)cn, v.d + il, 12);
         if (!put(&v, NULL, 0, 4096, NULL)) NOMEM();
@@ -299,37 +355,42 @@ int map_ground_group(const uint8_t *src, size_t n, const uint8_t *svd, size_t sv
     }
     // the group: the source's chunk with its own models, LODs, props, instances, render tree and stream box
     size_t meshes, models, vds, lod_at, prop_at, inst, nodes;
-    if (!put(&b, src, n, 1, NULL) || !put(&b, NULL, 64 * (size_t)nt, 16, &meshes) ||
-        !put(&b, NULL, 68 * (size_t)nt, 16, &models))
+    if (!put(&b, src, n, 1, NULL) || !put(&b, NULL, 64 * (size_t)nm, 16, &meshes) ||
+        !put(&b, NULL, 68 * (size_t)nm, 16, &models))
         NOMEM();
     float all_lo[3] = {INFINITY, INFINITY, INFINITY}, all_hi[3] = {-INFINITY, -INFINITY, -INFINITY};
-    for (uint32_t k = 0; k < nt; k++) {
-        uint8_t *r = b.d + meshes + 64 * (size_t)k;
-        memcpy(r, s.mesh, 64);
-        wr32(r + 8, box[k].buf), wr32(r + 12, box[k].buf);
-        if (rd32(r + 40)) wr32(r + 40, box[k].buf ? box[k].buf : box[k].tiles);
-        r = b.d + models + 68 * (size_t)k;
-        memcpy(r, s.model, 68);
-        wr32(r, (uint32_t)(meshes + 64 * (size_t)k - s.mo)), wr32(r + 4, 1);
+    for (uint32_t k = 0, m = 0; k < nt; k++) {
+        for (uint32_t j = 0; j <= nl; j++) {   // 0: the full level
+            if (j && !box[k].level[j - 1]) continue;
+            uint32_t ibuf = j ? box[k].level[j - 1] : box[k].buf;
+            uint8_t *r = b.d + meshes + 64 * (size_t)m;
+            memcpy(r, s.mesh, 64);
+            wr32(r + 8, box[k].buf), wr32(r + 12, ibuf);
+            if (rd32(r + 40)) wr32(r + 40, ibuf ? ibuf : box[k].tiles);
+            r = b.d + models + 68 * (size_t)m;
+            memcpy(r, s.model, 68);
+            wr32(r, (uint32_t)(meshes + 64 * (size_t)m - s.mo)), wr32(r + 4, 1);
+            for (int q = 0; q < 3; q++) wrf(r + 12 + 4 * q, box[k].hi[q]), wrf(r + 24 + 4 * q, box[k].lo[q]);
+            wrf(r + 36, box[k].far_);
+            m++;
+        }
         for (int q = 0; q < 3; q++) {
-            wrf(r + 12 + 4 * q, box[k].hi[q]), wrf(r + 24 + 4 * q, box[k].lo[q]);
             if (box[k].lo[q] < all_lo[q]) all_lo[q] = box[k].lo[q];
             if (box[k].hi[q] > all_hi[q]) all_hi[q] = box[k].hi[q];
         }
-        wrf(r + 36, box[k].far_);
     }
     for (int q = 0; q < 3; q++) wrf(b.d + s.mo + 4 * q, all_hi[q]), wrf(b.d + s.mo + 12 + 4 * q, all_lo[q]);
-    wr32(b.d + s.mo + 24, (uint32_t)(models - s.mo)), wr32(b.d + s.mo + 28, nt);
-    if (!put(&b, NULL, 4 * (size_t)nt, 4, &vds) || !put(&b, NULL, 36 * (size_t)nt, 4, &lod_at) ||
+    wr32(b.d + s.mo + 24, (uint32_t)(models - s.mo)), wr32(b.d + s.mo + 28, nm);
+    if (!put(&b, NULL, 4 * (size_t)nm, 4, &vds) || !put(&b, NULL, 36 * (size_t)nm, 4, &lod_at) ||
         !put(&b, NULL, 8 * (size_t)nt, 4, &prop_at) || !put(&b, NULL, REC * (size_t)nt, 16, &inst))
         NOMEM();
-    wr32(b.d + 40, (uint32_t)vds), wr32(b.d + 44, nt);
+    wr32(b.d + 40, (uint32_t)vds), wr32(b.d + 44, nm);
     for (int q = 0; q < 3; q++) {
         lo[q] = INFINITY, hi[q] = -INFINITY;
         for (uint32_t c = 0; c < nvd; c++) cbox[c].lo[q] = INFINITY, cbox[c].hi[q] = -INFINITY;
     }
-    for (uint32_t k = 0; k < nt; k++) {
-        const uint8_t *t = g + MAP_GROUND_HEAD + MAP_GROUND_TILE * (size_t)k;
+    for (uint32_t k = 0, m = 0; k < nt; k++) {
+        const uint8_t *t = tile_at(g, k);
         float c[3], h[3], at3[3];
         for (int q = 0; q < 3; q++) {
             c[q] = (float)(((double)box[k].lo[q] + box[k].hi[q]) / 2);
@@ -337,15 +398,25 @@ int map_ground_group(const uint8_t *src, size_t n, const uint8_t *svd, size_t sv
             at3[q] = (float)((double)pos[q] + rdf(t + 4 * q));
         }
         float rad = (float)sqrt((double)h[0] * h[0] + (double)h[1] * h[1] + (double)h[2] * h[2]);
-        wr32(b.d + vds + 4 * (size_t)k, vdi + box[k].chunk);
-        wr32(b.d + prop_at + 8 * (size_t)k, k), wr32(b.d + prop_at + 8 * (size_t)k + 4, 1);
-        uint8_t *l = b.d + lod_at + 36 * (size_t)k, *r = b.d + inst + REC * (size_t)k;
+        const uint32_t m0 = m;
+        for (uint32_t j = 0; j <= nl; j++) {
+            if (j && !box[k].level[j - 1]) continue;
+            uint32_t next = j;   // the next level the tile has: this one is drawn up to where that one starts
+            while (next < nl && !box[k].level[next]) next++;
+            float to = next < nl ? (float)((double)rdf(g + 20 + 4 * next) + box[k].far_) : draw;
+            uint8_t *l = b.d + lod_at + 36 * (size_t)m;
+            for (int q = 0; q < 3; q++) wrf(l + 4 * q, c[q]), wrf(l + 12 + 4 * q, h[q]);
+            wrf(l + 24, rad), wrf(l + 28, to < draw ? to : draw), wr32(l + 32, m);
+            wr32(b.d + vds + 4 * (size_t)m, vdi + box[k].chunk);
+            m++;
+        }
+        wr32(b.d + prop_at + 8 * (size_t)k, m0), wr32(b.d + prop_at + 8 * (size_t)k + 4, m - m0);
+        uint8_t *r = b.d + inst + REC * (size_t)k;
         memcpy(r, src + B + io, REC);
         memset(r, 0, 64);
         for (int q = 0; q < 4; q++) wrf(r + 20 * q, 1);   // no turn, no scale
         for (int q = 0; q < 3; q++) {
             float ce = (float)((double)at3[q] + c[q]);
-            wrf(l + 4 * q, c[q]), wrf(l + 12 + 4 * q, h[q]);
             wrf(r + 48 + 4 * q, at3[q]), wrf(r + 64 + 4 * q, at3[q]), wrf(r + 76 + 4 * q, ce);
             sph[4 * (size_t)k + q] = ce;
             float a0 = (float)((double)at3[q] + box[k].lo[q]), a1 = (float)((double)at3[q] + box[k].hi[q]);
@@ -355,7 +426,6 @@ int map_ground_group(const uint8_t *src, size_t n, const uint8_t *svd, size_t sv
             if (a0 < cb->lo[q]) cb->lo[q] = a0;
             if (a1 > cb->hi[q]) cb->hi[q] = a1;
         }
-        wrf(l + 24, rad), wrf(l + 28, draw), wr32(l + 32, k);
         wrf(r + 88, rad);
         r[92] = (uint8_t)k, r[93] = (uint8_t)(k >> 8);
         wr32(r + 96, 0);   // no script id (map_place.c)
@@ -391,7 +461,7 @@ int map_ground_group(const uint8_t *src, size_t n, const uint8_t *svd, size_t sv
     if (!put(&b, tab, 28, 4, &table) || !put(&b, NULL, 0, 16, NULL)) NOMEM();
     if (b.n > 0xffffffffu) FAIL("the chunk would pass 4 GB");
     uint8_t *W = b.d + B;
-    wr32(W + 4, nt), wr32(W + 8, (uint32_t)(prop_at - B)), wr32(W + 12, nt), wr32(W + 16, (uint32_t)(lod_at - B));
+    wr32(W + 4, nt), wr32(W + 8, (uint32_t)(prop_at - B)), wr32(W + 12, nm), wr32(W + 16, (uint32_t)(lod_at - B));
     wr32(W + 20, nt), wr32(W + 24, (uint32_t)(inst - B));
     wr32(W + 36, (uint32_t)total), wr32(W + 40, (uint32_t)(nodes - B)), wr32(W + 44, (uint32_t)top);
     if (rd32(W + 56) == rd32(W + 76)) wr32(W + 56, (uint32_t)(table - B));   // these words: as map_place_group
