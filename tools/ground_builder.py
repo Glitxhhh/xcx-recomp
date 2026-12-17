@@ -7,7 +7,9 @@ A heightfield of our own (heights over the sea on a square grid, plus where it i
     into bigger polygons, walls (too steep) left out; both layers (A, B); shipped as tile pieces;
   - with --draw, the ground the player sees: the collision's triangles in a ground file (map_pieces.write_ground), drawn
     in a material of one of the game's prop groups by the pieces' ground line, far tiles in coarser levels (--levels);
-  - with --sea, the water round land past the edge of the game's own sea, by the pieces' sea line.
+  - with --sea, the water round land past the edge of the game's own sea, by the pieces' sea line;
+  - for land past 10 km from the middle of the map, the map's first area made bigger, by the pieces' set lines: the game
+    keeps collision only inside it.
 All are made through `tools/map_pieces.py make`, so the mod holds only our own records, shapes and tiles. Nothing of
 the game's is copied: body and shape headers are written from our own field values (havok_tag.py, havok_mesh.py); the
 game's files are read at build time on the player's own machine for type numbers, the body array, the navmesh tile
@@ -19,7 +21,7 @@ table and (zip) to check that the tiles round our land are plain sea squares, wh
       x0, y0 (the first texel's corner in the field plane) and optionally anchors ([n, 4]: x, y, radius, 0; named a0,
       a1, ... for --carve and --detail).
       GAME: the game's ma9990.winvhe, ma9990.winvda and map__mapcoli__<name>.wihkar (as for map_pieces.py), and for
-      --draw and --sea ma9990.wismhd.
+      --draw, --sea and land past 10 km ma9990.wismhd.
   python tools/ground_builder.py check OUT   validate a build offline (shapes read back, tile links, heights, paths)
 
 Placement (field plane meters (fx, fy) -> game (x, z); game y = SEA_Y + height):
@@ -56,6 +58,9 @@ NAV_CELLS = 64                      # nav lattice cells a tile side (300 m / 64 
 GAME_SEA = (21720.0, 30820.0)       # where the game's sea ends, an octagon: |x| or |z|, and |x| + |z| (the farthest of each)
 AREA0 = 10000.0                     # the map's first area, each way from its middle (wismhd t10 entry 0)
 GRID0 = (-12000.0, -12000.0, 81, 81)   # the world grid: first tile corner x, z, cols, rows (a grow keeps the corner)
+# the first area for land past AREA0: every build asks for the same one, round all the land a grown grid can hold, since
+# of two mods that set it only the higher one's counts
+AREA_FAR = 65000.0
 SQUARE = [(0, 3000), (3000, 3000), (3000, 0), (0, 0)]   # a plain sea tile's corners, its edges +z, +x, -z, -x
 SQUARE_EDGE = {1: 0, 0: 1, 3: 2, 2: 3}                  # side -> that square's edge on it
 
@@ -1179,7 +1184,7 @@ def nav_header(game_h, dlen, parts, grid):
     return h, chunk, dlen
 
 
-def write_outputs(out, game, coli_name, bodies, parts, grid, draw=None, sea=None):
+def write_outputs(out, game, coli_name, bodies, parts, grid, draw=None, sea=None, area=None):
     os.makedirs(out, exist_ok=True)
     res = {}
     # collision: the game's file + our bodies (map_pieces make turns the edit into bodies-<name>.bin)
@@ -1218,6 +1223,8 @@ def write_outputs(out, game, coli_name, bodies, parts, grid, draw=None, sea=None
         lines += 'ground wismhd group %d %d %s %.1f %.1f %.1f\n' % (group, material, DRAW_FILE, *spot)
     if sea:
         lines += 'sea wismhd %.1f %.1f %.1f %.1f\n' % sea
+    if area:
+        lines += ''.join(x + '\n' for x in map_pieces.area_lines(area))
     if lines:
         os.makedirs(os.path.join(out, 'draw'), exist_ok=True)
         res['lines'] = os.path.join(out, 'draw', 'lines.txt')
@@ -1492,6 +1499,9 @@ def cmd_build(a):
     nav_block(F, P, window, a)      # (stops when the navmesh can't go there)
     land = land_box(F, P, window)
     far = max(abs(v) for v in land)
+    area = AREA_FAR if far > AREA0 else None
+    if area:
+        find_game(a.game, 'ma9990.wismhd')         # (make needs it)
     sea = sea_round(land, a.sea) if a.sea is not None else None
     for name in ('ma9990.winvhe', 'ma9990.winvda', 'mapcoli/%s.wihkar' % a.coli):
         find_game(a.game, name)
@@ -1507,7 +1517,7 @@ def cmd_build(a):
         blob, spot, dstats = build_draw(F, P, window, a)
         draw = (blob, spot, a.draw_t)
     t2 = time.time()
-    res = write_outputs(a.out, a.game, a.coli, bodies, parts, a.grid_t, draw, sea)
+    res = write_outputs(a.out, a.game, a.coli, bodies, parts, a.grid_t, draw, sea, area)
     pieces, log = make_pieces(a.out, a.game, a.coli, res.get('lines'))
     t3 = time.time()
     report = {'field': os.path.basename(a.field), 'window': window, 'placement': {'A': P.A.tolist(), 't': P.t.tolist()},
@@ -1519,6 +1529,8 @@ def cmd_build(a):
         report['draw'] = dstats
     if sea:
         report['sea'] = sea
+    if area:
+        report['area'] = area
     report['carves'] = []      # each carve in field meters, and its key points in game x, z (y) as placed
     for c in F.carves:
         def g(p):
@@ -1563,9 +1575,9 @@ def cmd_build(a):
     if not nstats['polygons_land']:
         print('note: no navmesh on the land, so enemies can\'t walk there: it is all steeper than --max-slope or in pieces '
               'smaller than --min-piece-m2')
-    if far > AREA0:
-        print('note: the land goes %.1f km from the middle of the map, and the game keeps collision only to about 10.5 km '
-              'until a mod makes the map\'s first area bigger: docs/map-mods.md, "Land far from the middle"' % (far / 1000))
+    if area:
+        print('the land goes %.1f km from the middle of the map: the pieces make the map\'s first area, which the game keeps '
+              'collision in, %g km each way' % (far / 1000, area / 1000))
 
 
 def main(argv=None):

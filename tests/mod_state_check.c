@@ -30,6 +30,7 @@
 //   publish                  writes mods/capabilities.txt (mod_capabilities_publish): "publish"
 //   loads                    "loads <mod_state_loads()> <mod_state_current()>"
 //   option <feature> <key>   "option <count> <numbers...>" (mod_state_option: -1 not given, 0 null)
+//   pageset <folder> <field> <v>  the Mods tab sets a field of a mod.json settings page (with XCX_TEST_MOD_SETTINGS)
 // Answered and heard flags (mod_state.h): every hook the commands register prints "heard ..." when it hears a set.
 //   answer <name> <v|->      registers an answer (mod_state_answer) that reads v ('-': declines, get returns 0)
 //   hook <owner> <name> <v>  the flag hooks (mod_state_flag_hook, registered at the first) answer that flag v and
@@ -424,6 +425,12 @@ int main(int argc, char **argv) {
             for (int i = 0; i < n; i++)
                 if (ids[i].label[0]) printf("label %s %s %d\n", ids[i].name, ids[i].label, ids[i].label_taken);
             free(ids);
+        } else if (!strcmp(cmd, "answers") && sscanf(line, "%*s %127s", a) == 1) {   // flags' answers, as the merge takes them
+            int n = 0;
+            BdatId *ids = mod_ids_of(a, &n);
+            for (int i = 0; i < n; i++)
+                if (ids[i].kind == BDAT_ID_FLAG) printf("answers %s %s\n", ids[i].name, ids[i].answer ? ids[i].answer : "-");
+            free(ids);
         } else if (!strcmp(cmd, "idof") && sscanf(line, "%*s %127s", a) == 1) {
             char id[64];
             int is = mod_ids_id_of(a, id);
@@ -470,6 +477,10 @@ int main(int argc, char **argv) {
             printf("option %d", n);
             for (int i = 0; i < n; i++) printf(" %g", v[i]);
             printf("\n");
+        } else if (!strcmp(cmd, "pageset") && sscanf(line, "%*s %127s %127s %lu", a, b, &u1) == 3) {
+            // the Mods tab changes a field of a mod.json settings page (runtime/mod_data_pages.c)
+            extern int mod_data_page_set(const char *folder, const char *field, int value, int done);
+            printf("pageset %d\n", getenv("XCX_TEST_MOD_SETTINGS") ? mod_data_page_set(a, b, (int)u1, 1) : 0);
         } else if (!strcmp(cmd, "answer") && sscanf(line, "%*s %127s %127s", a, b) == 2) {
             int i = t_nanswers < 4 ? t_nanswers : 3;
             snprintf(t_answers[i].name, sizeof t_answers[i].name, "%s", a);

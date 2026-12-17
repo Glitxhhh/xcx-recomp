@@ -148,7 +148,7 @@ may lack, or has switched off. Such a mod says so in its `mod.json`:
   each is on, is up to the code that registers it, at boot before the game opens its first file (`runtime/boot.c` is
   the place). The mod loader keeps no list of its own. This build registers these, always on: `row-keys`
   ([mod-ids.md](mod-ids.md), "Row keys"), `flag-answers` ([mod-flag-answers.md](mod-flag-answers.md)),
-  `settings-pages` and `setting-variants` ([mod-settings.md](mod-settings.md)), and `patch-names`
+  `settings-pages`, `setting-flags` and `setting-variants` ([mod-settings.md](mod-settings.md)), and `patch-names`
   ([file-patches.md](file-patches.md), "Numbers of the mod's own flags"). Capabilities are not other mods: `requires`
   here names no mod (unlike `requires=` in a Lua mod's `mod.ini`, which lists the mods it needs), and a mod id written
   there is a capability no build has, so the mod is never loaded.

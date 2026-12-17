@@ -681,8 +681,7 @@ class BdatMerge(unittest.TestCase):
         self.assertEqual(s['leftout'], '0', notes)
         cases = {
             '"Count": "@setting:big"': '"@setting:big" can hold 0 to 300, which its column can\'t',
-            '"Count": "@setting:gone"': 'it names "@setting:gone", which is no field (or option) of its mod\'s settings '
-                                        'page that applies at the next start',
+            '"Count": "@setting:gone"': 'and no next-start field of its page has that name',
             '"Id": "@setting:timer=wiiu"': '"@setting:timer=wiiu" stands in a column of text or hashes',
             '"<55555555>": "@setting:level"': '"@setting:level" stands in a column of text or hashes',   # a text column
         }
@@ -694,7 +693,7 @@ class BdatMerge(unittest.TestCase):
             self.assertEqual(out[0].rows[1], g[0].rows[1], 'the row as the game has it')
         out, notes, s = self.merge_json(g, ('m', None, [('T0', '{"patch": true, "rows": [{"$id": 2, '
                                                                  '"Count": "@setting:timer=wiiu"}]}')]))
-        self.has(notes, 'left out', 'no field (or option)')   # a mod with no settings: none to name
+        self.has(notes, 'left out', 'no next-start field')   # a mod with no settings: none to name
 
     def test_a_table_of_only_some_rows_on_the_mods_own_copy(self):
         g = named(game())

@@ -90,6 +90,7 @@ enum { K_FLAG, K_REWARD, K_VALUE, K_COLLECT, K_COLLECT_REWARD };
 typedef struct { char owner[64], name[96]; uint8_t kind; uint32_t type, id, answer; } Decl;
 typedef struct {
     char id[64], version[32], features[MAX_FEATURES][64];
+    char folder[65];   // its folder in the mods folder: where its settings page is ("@setting:" answers)
     uint32_t regions[MAX_REGIONS];
     int nregions, nfeatures, noptions, capoptions;
     ModFeatureOption *options;   // malloc'd: what mod.json's "options" gives the features it names
@@ -477,11 +478,23 @@ void mod_manifest_free(ModManifest *m) {
     m->nplaces = 0;
 }
 
-// A flag's "answer" (mod_state.h, "Answered and heard flags"): "never" (reads 0), "always" (reads 1), or the name of
-// an answer runtime code registers (mod_state_answer): the mod id rule with a '.' in it, "<feature>.<what>". Any
-// other answer still makes the flag answered, reading 0 (manifest_read).
+static int page_id_ok(const char *s, int n);
+static ModSettingValue setting_value;   // runtime/mod_data_pages.c's mod_data_page_value, once installed
+// "@setting:<field>" or "@setting:<field>=<option>" (s, n bytes), as an option value or a flag's answer names a field
+// of the mod's own settings page. 1 when it has that shape.
+static int setting_ok(const char *s, int n) {
+    if (n <= 9 || memcmp(s, "@setting:", 9)) return 0;
+    s += 9, n -= 9;
+    int eq = 0;
+    while (eq < n && s[eq] != '=') eq++;
+    return page_id_ok(s, eq) && (eq == n || page_id_ok(s + eq + 1, n - eq - 1));
+}
+// A flag's "answer" (mod_state.h, "Answered and heard flags"): "never" (reads 0), "always" (reads 1), the name of
+// an answer runtime code registers (mod_state_answer): the mod id rule with a '.' in it, "<feature>.<what>", or
+// "@setting:<field>[=<option>]" (the mod's settings page, read at each test). Any other answer still makes the flag
+// answered, reading 0 (manifest_read).
 static int answer_ok(const char *s, int n) {
-    if (jeq(s, n, "never") || jeq(s, n, "always")) return 1;
+    if (jeq(s, n, "never") || jeq(s, n, "always") || setting_ok(s, n)) return 1;
     return mod_id_ok(s, n) && memchr(s, '.', (size_t)n) && s[n - 1] != '.';
 }
 
@@ -521,11 +534,7 @@ static int page_id_ok(const char *s, int n) {
 static int read_option_setting(J *j, ModFeatureOption *o, const char *folder) {
     const char *s;
     int n;
-    if (!jstr(j, &s, &n) || n <= 9 || memcmp(s, "@setting:", 9)) return -1;
-    s += 9, n -= 9;
-    int eq = 0;
-    while (eq < n && s[eq] != '=') eq++;
-    if (!page_id_ok(s, eq) || (eq < n && !page_id_ok(s + eq + 1, n - eq - 1)) || !jcopy(o->setting, sizeof o->setting, s, n) ||
+    if (!jstr(j, &s, &n) || !setting_ok(s, n) || !jcopy(o->setting, sizeof o->setting, s + 9, n - 9) ||
         !jcopy(o->page, sizeof o->page, folder, (int)strlen(folder))) return -1;
     o->n = 1;
     return 1;
@@ -863,8 +872,9 @@ static int manifest_read(const char *folder, ModManifest *m, int quiet) {
                 }
                 if (j.bad) break;
                 if (d.answer[0] && !answer_ok(d.answer, (int)strlen(d.answer)) && plain(d.name, (int)strlen(d.name)))
-                    say(m, "mods: %s/mod.json: flag \"%s\": its answer is not \"never\", \"always\" or "
-                        "\"<feature>.<name>\"; the flag reads 0 and is never stored", folder, d.name);
+                    say(m, "mods: %s/mod.json: flag \"%s\": its answer is not \"never\", \"always\", "
+                        "\"<feature>.<name>\" or \"@setting:<field>[=<option>]\" (at most %d bytes); the flag reads 0 "
+                        "and is never stored", folder, d.name, MOD_ID_ANSWER - 1);
                 if (key && kind == BDAT_ID_REGION && d.local < 24)
                     numbered(m, "region \"%s\": write \"game\": %u instead of \"id\" to take over a game region", d.name,
                              d.local);
@@ -977,6 +987,7 @@ static void read_manifest(const char *folder) {
     memset(&m, 0, sizeof m);
     snprintf(m.id, sizeof m.id, "%s", mf.id);
     snprintf(m.version, sizeof m.version, "%s", mf.version);
+    snprintf(m.folder, sizeof m.folder, "%s", folder);
     if (mod_on(m.id)) {
         rt_log("mods: %s/mod.json: id %s is another enabled mod's; this one's state is left out", folder, m.id);
         mod_manifest_free(&mf);
@@ -1079,8 +1090,13 @@ static void read_manifest(const char *folder) {
         decls[ndecls++] = d;
     }
     mod_manifest_free(&mf);
-    int answered = 0;
-    for (int i = before; i < ndecls; i++) answered += decls[i].answer != 0;
+    int answered = 0, from_page = 0;
+    for (int i = before; i < ndecls; i++) {
+        answered += decls[i].answer != 0;
+        from_page |= decls[i].answer && !strncmp(answer_names[decls[i].answer - 1].name, "@setting:", 9);
+    }
+    // a flag answered from the settings page: the page is read now, with the mods, not at the game's first test of it
+    if (from_page && setting_value) setting_value(folder, "", NULL, NULL, NULL, 0);
     // a region's own discovery flag shares the value of a flag the mod declares by that name (region_found_flag): an
     // answer that flag has is the region flag's too
     for (int i = before; i < ndecls; i++)
@@ -1314,16 +1330,22 @@ static void answer_said(const char *owner, const char *name, const char *answer)
             answer_names[i].logged = 1;
         }
     plat_mutex_unlock(&lock);
-    if (first) rt_log("mods: %s/%s: no feature of this build answers \"%s\"; it reads 0", owner, name, answer);
+    if (!first) return;
+    if (!strncmp(answer, "@setting:", 9))
+        rt_log("mods: %s/%s: its answer \"%s\" names no field of the mod's settings page, or an =<option> its field "
+               "doesn't take, or the page isn't available; it reads 0", owner, name, answer);
+    else rt_log("mods: %s/%s: no feature of this build answers \"%s\"; it reads 0", owner, name, answer);
 }
 
 // A mod flag's answered value, without the lock held: a flag with an answer gets it; any other flag the hooks may
 // answer. 1 when answered (*v set); *nobody: 1 when the answer is one no feature registered (it reads 0).
+static int setting_flag(const char *owner, const char *answer, uint32_t *v);
 static int flag_answer(const char *owner, const char *name, const char *answer, uint32_t *v, int *nobody) {
     *nobody = 0;
     if (answer[0]) {
         *v = 0;
         if (!strcmp(answer, "always")) *v = 1;
+        else if (!strncmp(answer, "@setting:", 9)) *nobody = !setting_flag(owner, answer, v);
         else if (strcmp(answer, "never")) {
             int n = __atomic_load_n(&nanswers, __ATOMIC_ACQUIRE), i = 0;
             while (i < n && strcmp(answers[i].name, answer)) i++;
@@ -2416,6 +2438,9 @@ void mod_capabilities_builtin(void) {
     mod_capability_set("row-keys", 1);   // the keys of added rows made of names (docs/mod-ids.md, "Row keys")
     mod_capability_set("flag-answers", 1);   // flags the runtime answers, and options (docs/mod-flag-answers.md)
     mod_capability_set("settings-pages", 1);   // settings pages in mod.json, "@setting:" options (docs/mod-settings.md)
+    // flags answered by "@setting:", and "@setting:" in table cells (docs/mod-settings.md, "Conditions that follow a
+    // setting")
+    mod_capability_set("setting-flags", 1);
     mod_capability_set("setting-variants", 1);   // variants and "@setting:" table values (docs/mod-settings.md)
     mod_capability_set("patch-names", 1);   // file patches that ask for a name's number (docs/file-patches.md)
 }
@@ -2547,22 +2572,43 @@ int mod_state_feature(const char *feature, char *owner, size_t cap) {
 // An option naming a setting ("@setting:<field>[=<option>]"): its value now. A field alone gives a bool's 0 or 1, an
 // integer's value or an enum's option index; "=<option>" gives 1 when the field holds that option (true or false for a
 // bool), else 0. -1 (the feature's default) when the page or field is missing or doesn't fit, logged once.
-static ModSettingValue setting_value;   // runtime/mod_data_pages.c's mod_data_page_value, once installed
 void mod_state_setting_source(ModSettingValue value) { setting_value = value; }
-static int setting_option(const ModFeatureOption *o, double *v, int cap) {
+// setting ("<field>" or "<field>=<option>") on the page of mod folder page, now: NULL with the value in *got, else why
+// it can't be read.
+static const char *setting_now(const char *page, const char *setting, double *got) {
     char field[65], want[65] = "", opt[65];
-    const char *eq = strchr(o->setting, '=');
-    snprintf(field, sizeof field, "%.*s", eq ? (int)(eq - o->setting) : 64, o->setting);
+    const char *eq = strchr(setting, '=');
+    snprintf(field, sizeof field, "%.*s", eq ? (int)(eq - setting) : 64, setting);
     if (eq) snprintf(want, sizeof want, "%s", eq + 1);
     int type, value;
-    const char *why = NULL;
-    double got = 0;
-    if (!setting_value || !setting_value(o->page, field, &type, &value, opt, sizeof opt))
-        why = "its settings page has no such field";
-    else if (!eq) got = value;
-    else if (type == MOD_ENUM) got = !strcmp(opt, want);
-    else if (type == MOD_BOOL && (!strcmp(want, "true") || !strcmp(want, "false"))) got = value == !strcmp(want, "true");
-    else why = type == MOD_BOOL ? "a bool field takes =true or =false" : "an integer field takes no =<option>";
+    *got = 0;
+    if (!setting_value || !setting_value(page, field, &type, &value, opt, sizeof opt))
+        return "its settings page has no such field";
+    if (!eq) *got = value;
+    else if (type == MOD_ENUM) *got = !strcmp(opt, want);
+    else if (type == MOD_BOOL && (!strcmp(want, "true") || !strcmp(want, "false"))) *got = value == !strcmp(want, "true");
+    else return type == MOD_BOOL ? "a bool field takes =true or =false" : "an integer field takes no =<option>";
+    return NULL;
+}
+// A flag answered by "@setting:..." (flag_answer, without the lock held): 1 with the field's value now in *v, 0 when
+// the owner's page can't give it (the flag then reads 0).
+// Each test reads the page anew (mod_data_page_value): no copy here that a change on the Mods tab would have to reach.
+// The pages' lock is also held while the Mods tab looks at a shown mod's mod.json (a stat once a second, a read when it
+// changed), so a test can wait on that look; accepted: tests of such flags are few, and the look is short.
+static int setting_flag(const char *owner, const char *answer, uint32_t *v) {
+    char folder[65] = "";
+    plat_mutex_lock(&lock);
+    const Mod *m = mod_on(owner);
+    if (m) snprintf(folder, sizeof folder, "%s", m->folder);
+    plat_mutex_unlock(&lock);
+    double got;
+    if (!folder[0] || setting_now(folder, answer + 9, &got)) return 0;
+    *v = (uint32_t)(int32_t)got;   // an integer field below 0 reads as the flag's whole number would
+    return 1;
+}
+static int setting_option(const ModFeatureOption *o, double *v, int cap) {
+    double got;
+    const char *why = setting_now(o->page, o->setting, &got);
     if (why) {
         static char said[16][200];
         static int nsaid;
