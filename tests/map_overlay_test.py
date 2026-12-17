@@ -447,6 +447,28 @@ class MapOverlayTest(unittest.TestCase):
         self.assertNotIn('FAIL', r.stdout, r.stdout + r.stderr)
         return r.stdout + r.stderr if log else r.stdout
 
+    def with_first_area(self, g):
+        """Gives the made-up map a first area, 10 km each way from its middle (the header's t10 table, words 10/11), in
+        its header file and in the archive."""
+        h = bytearray(g.hd)
+        struct.pack_into('<II', h, 40, 1, len(h))
+        h += struct.pack('<6f64x', *[10000.0] * 3, *[-10000.0] * 3)
+        arh, ard = (g.dir / 'sts.arh').read_bytes(), (g.dir / 'sts.ard').read_bytes()
+        new_arh, new_ard, at = bytearray(arh[:16]), bytearray(), 0
+        for k in range(16, len(arh), 16):
+            key, n, un = struct.unpack_from('<QII', arh, k)
+            data = ard[at:at + n]
+            at += n + -n % 16
+            if key == mp.xxh64(b'/map/ma9990.wismhd'):
+                data, un = bytes(h), len(h)
+            new_arh += struct.pack('<QII', key, len(data), un)
+            new_ard += data + bytes(-len(data) % 16)
+        (g.dir / 'sts.arh').write_bytes(new_arh)
+        (g.dir / 'sts.ard').write_bytes(new_ard)
+        (g.dir / 'ma9990.wismhd').write_bytes(h)
+        g.hd = bytes(h)
+        return g
+
     def setUp(self):
         if not self.exe and self._testMethodName != 'test_chunk_numbers':
             self.skipTest('needs clang (MSYS2 UCRT64, or XCX_CLANG)')
@@ -466,6 +488,69 @@ class MapOverlayTest(unittest.TestCase):
         struct.pack_into('<I', bad, 44, 10 ** 6)
         self.assertNotIn('propvd', [t for _, t, w in mp.chunk_numbers('group', xbc1(bytes(bad)))[1] if w == 4])
         self.assertEqual(mp.chunk_numbers('light', group_chunk(5))[1], [])
+
+    def test_can_load(self):
+        # where a save past the game's own land can load: in the built first area or up to 600 m past it, on a cell of
+        # the built grid 0 with a tile. Grid 0 here: 2 x 2 cells of 300 m from (-300, -300), grown to 5 x 3 with a tile
+        # in cell (4, 2)
+        def area(half):
+            return ''.join('set wismhd t10 0 %d u32 %d\n' % (4 * k, struct.unpack('<I', struct.pack(
+                '<f', half if k < 3 else -half))[0]) for k in range(6))
+        g = self.with_first_area(Game(self.tmp / 'load-game'))
+        made = {f: 'made-from %s %d %016x\n' % (f, len(h), mp.xxh64(h)) for f, h in (('wismhd', g.hd), ('winvhe', g.vh))}
+        box = made['wismhd'] + area(500.0)
+        ground = made['winvhe'] + 'grow winvhe grid 0 5 3\nset winvhe cells0 14 0 u16 1\n'
+        small = made['wismhd'] + area(250.0)
+        taker = made['winvhe'] + 'set winvhe grid 0 0 u32 2\n'
+        spots = '900,300 1099,599 1101,300 899,300 900,299 -301,0 -300,-300'
+        none = '0 0 0 0 0 0 0'
+        whole = self.tmp / 'load-whole'
+        whole.mkdir()
+        for n, (case, lines, files, want) in enumerate((
+                ('land', {'land': box + ground}, 0, '1 1 0 0 0 0 1'),
+                ('two mods', {'a': box, 'b': ground}, 0, '1 1 0 0 0 0 1'),
+                ('box lost to a higher mod', {'small': small, 'land': box + ground}, 0, '0 0 0 0 0 0 1'),
+                ('grid lost to a higher mod', {'taker': taker, 'land': box + ground}, 0, '0 0 0 0 0 0 1'),
+                ('no box', {'ground': ground}, 0, none),
+                ('no ground', {'box': box}, 0, none),
+                ('no mods', {}, 0, none),
+                ('whole copies', {}, 2, '1 1 0 0 0 0 1'),
+                ('whole header, navmesh pieces', {'b': ground}, 1, '1 1 0 0 0 0 1'))):
+            mods = self.tmp / ('load-mods-%d' % n)
+            for name, text in lines.items():
+                d = mods / name / 'romfs' / 'map' / 'ma9990.pieces'
+                d.mkdir(parents=True)
+                (d / 'pieces.txt').write_text('xcx-map-pieces 1\n' + text)
+            mods.mkdir(exist_ok=True)
+            (mods / 'romfs-enabled.txt').write_text(''.join(m + '\n' for m in lines))
+            extra = {'SPOTS': spots}
+            if files:
+                shutil.rmtree(whole)
+                whole.mkdir()
+                for f in ('wismhd', 'winvhe')[:files]:
+                    (whole / ('ma9990.' + f)).write_bytes((self.tmp / 'load-out-0' / ('ma9990.' + f)).read_bytes())
+                extra['WHOLE'] = str(whole)
+            out = self.run_check(mods, self.tmp / ('load-out-%d' % n), game=g, extra=extra)
+            self.assertIn('can-load ' + want + '\n', out, case)
+        # whole copies cut short or with wild tables have no land; packed ones, and ones that can't be read, aren't
+        # looked into
+        hd, vh = ((self.tmp / 'load-out-0' / ('ma9990.' + f)).read_bytes() for f in ('wismhd', 'winvhe'))
+        grid = struct.unpack_from('<I', vh, 16)[0]
+        def put(b, at, v):
+            return b[:at] + struct.pack('<I', v) + b[at + 4:]
+        for n, (h, v, want) in enumerate((
+                (hd[:20], vh, none), (hd, vh[:20], none), (hd, vh[:grid + 30], none), (put(hd, 44, 2 ** 32 - 8), vh, none),
+                (put(hd, 40, 0), vh, none), (hd, put(vh, 16, 2 ** 32 - 8), none), (hd, put(vh, grid, 2 ** 32 - 1), none),
+                (hd, put(vh, grid + 36, 2 ** 32 - 2), none), (hd, put(vh, grid + 8, 0x7fc00000), none),
+                (b'xbc1' + hd, b'xbc1' + vh, '1 1 1 1 1 1 1'))):
+            (whole / 'ma9990.wismhd').write_bytes(h)
+            (whole / 'ma9990.winvhe').write_bytes(v)
+            out = self.run_check(self.tmp / 'load-mods-6', self.tmp / ('load-bad-%d' % n), game=g, extra=extra)
+            self.assertIn('can-load ' + want + '\n', out, n)
+        for f in ('wismhd', 'winvhe'):
+            (whole / ('ma9990.' + f)).unlink()
+        out = self.run_check(self.tmp / 'load-mods-6', self.tmp / 'load-unreadable', game=g, extra=dict(extra, UNREADABLE='1'))
+        self.assertIn('can-load 1 1 1 1 1 1 1\n', out)
 
     def test_no_pieces_leaves_the_map_alone(self):
         mods = self.tmp / 'none'
