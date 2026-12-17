@@ -115,6 +115,7 @@ enum {
     COOP_HUB_DROP_NOT_CREATOR,  // KICK from another member than the creator
     COOP_HUB_DROP_HELLO,        // HELLO with a new nonce from an address that holds a seat; it is answered FULL
     COOP_HUB_DROP_ENDED,        // the room has ended
+    COOP_HUB_DROP_HOST_WAITS,   // HELLO from a host (host_mask) that already has a provisional seat
     COOP_HUB_DROP_COUNT
 };
 
@@ -134,6 +135,9 @@ typedef struct {
                              // the creator's game and can tell that the pair link is up)
     uint8_t challenge;       // 1: a HELLO takes a seat only with the cookie its address was sent, so a HELLO with a
                              // made-up source address takes none (every backend that reads from a network)
+    uint64_t host_mask;      // with confirm_seats, not 0: addresses equal under this mask are one host, which may
+                             // have one provisional seat at a time: a HELLO from another address of a host whose
+                             // seat still waits is not answered, so one host cannot hold every seat that waits
     uint16_t generation;     // the room's session generation
     uint32_t datagram_max;   // a longer datagram is dropped; at least COOP_HUB_CONTROL_MAX
     uint32_t loss_ms;        // a member silent this long has left; not 0

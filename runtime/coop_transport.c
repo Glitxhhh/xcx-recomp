@@ -710,6 +710,7 @@ CoopTp *coop_tp_open(const CoopTpConfig *config) {
                               .generation = config->generation_set ? config->generation : (uint16_t)random64(NULL),
                               .loss_ms = tp->config.loss_ms, .hold_ms = tp->config.hold_ms,
                               .challenge = (uint8_t)dtls, .confirm_seats = (uint8_t)dtls,
+                              .host_mask = dtls ? ~(uint64_t)0xffff : 0,   // plat_udp_address: IPv4 above the port
                               .seat_ms = tp->config.loss_ms,
                               .creator_address = plat_udp_address(own_ip4, plat_udp_port(tp->socket)),
                               .creator_nonce = tp->net.nonce, .send = room_send, .context = tp, .token = random64};
@@ -777,11 +778,13 @@ int coop_tp_send(CoopTp *tp, unsigned dst, unsigned kind, const void *bytes, siz
     if (!encrypted(tp)) {
         parts = coop_wire_split(&h, bytes, size, COOP_TP_DATAGRAM, emit, tp, &tp->game.sequence[dst]);
     } else {
-        // No key is shared by all: a message to all goes through each member's link, as the same datagrams.
+        // No key is shared by all: a message to all goes through each member's link, as the same datagrams. A member
+        // whose link is being opened again is left out of it, as a game not yet seated is: a message to all counts as
+        // sent when every link that is up took it (transport.md, "The `dtls` backend").
         uint32_t used = 0, next;
-        int failed = 0;
-        for (unsigned peer = 1; peer <= COOP_MAX_PEERS; peer++) {
-            if (dst ? peer != dst : !member(tp, peer)) continue;
+        int failed = size > COOP_WIRE_MESSAGE_MAX;   // refused whole, as coop_wire_split refuses it
+        for (unsigned peer = 1; peer <= COOP_MAX_PEERS && size <= COOP_WIRE_MESSAGE_MAX; peer++) {
+            if (dst ? peer != dst : !member(tp, peer) || pair_state(&tp->pair[peer - 1]) != COOP_LINK_UP) continue;
             parts = coop_wire_split(&h, bytes, size, COOP_LINK_MESSAGE, emit_encrypted, &tp->pair[peer - 1], &next);
             if (!parts) failed = 1;
             if (next - h.sequence > used) used = next - h.sequence;

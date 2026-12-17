@@ -172,6 +172,14 @@ static void hello(CoopHub *hub, CoopHubSeat *bound, uint64_t from, const uint8_t
         }
         return;
     }
+    for (unsigned k = 0; hub->config.confirm_seats && hub->config.host_mask && k < COOP_MAX_PEERS; k++)
+        if (hub->seat[k].state == COOP_HUB_SEAT_PROVISIONAL &&
+            (hub->seat[k].address & hub->config.host_mask) == (from & hub->config.host_mask)) {
+            // One seat that waits per host. The HELLO is not answered, so its game keeps asking and gets a seat once
+            // the other one is confirmed or taken back; two players behind one router join one after the other.
+            hub->dropped[COOP_HUB_DROP_HOST_WAITS]++;
+            return;
+        }
     unsigned i = 0;
     while (i < hub->config.capacity && hub->seat[i].state != COOP_HUB_SEAT_FREE) i++;
     if (i == hub->config.capacity) {

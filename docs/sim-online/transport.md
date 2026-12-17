@@ -181,7 +181,9 @@ network of the computer), to join, the address it is at.
 pair's link. Inside is a whole co-op datagram as `loopback` sends it, with its own header. The receiver takes the
 sender from the link, and drops a datagram whose inner header names another sender, another generation or another
 destination. So the hub can drop or delay what it forwards, and change nothing. A message to all is sent once per
-member, because no key is shared by more than two.
+member, because no key is shared by more than two. A member whose link is not up (still joining, or being opened
+again after it fell silent) is left out of a message to all, and `coop_tp_send` reports such a message as sent when
+every link that is up took it; a message to that member alone reports 0 until its link is up.
 
 **Joining.**
 
@@ -204,6 +206,12 @@ The creator then does not hear that IPv4 address for 250 ms, twice as long after
 no link up, 32 seconds at most, until one does. The last 64 addresses are remembered. Players behind one router share
 an address and so share the wait. This limits guessing the secret; it is no protection against a flood.
 
+**One seat that waits per address.** While a joiner's seat waits for its link, a `HELLO` from another port of the same
+IPv4 address gets no answer, so its game keeps asking and is seated once the first seat is confirmed or taken back
+(`host_mask` in the hub's config). Somebody with the room's address but not its secret can therefore hold one seat
+for `loss_ms`, not every free one, and guesses once per seat. Two players behind one router join one after the other,
+the second a moment later.
+
 **Links that fail.** Each end says one byte through each link every `alive_ms`. A link silent for `loss_ms` is
 `PEER_LEFT` (lost) for the game and is begun again for as long as the hub lists the member, so two members that could
 not reach each other for a while find each other again, with the same peer ids. A link that breaks off is begun again
@@ -220,6 +228,9 @@ twice and hold as many back, 40 rooms of three each: 0.7 s on average until ever
 - Somebody who can send from a member's or the hub's address can keep a join from succeeding, and somebody on the way
   can drop everything. They cannot read, change or add to what members say.
 - A member that has the secret is trusted with what any member can do. There is no kick yet.
+- The links keep out everyone without the secret, not members. Every member can derive every pair's password, and all
+  traffic between two joiners passes the creator's hub, so the creator, or a member that sits on the path between two
+  others, can stand between them and read or change what they send each other.
 - No router is asked to open a port. The creator's port has to be reachable from the joiners.
 - Two computers have not been tried yet, and no frame rate was measured. The tests run on one computer.
 
