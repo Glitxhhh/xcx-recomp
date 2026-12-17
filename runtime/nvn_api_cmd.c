@@ -686,8 +686,8 @@ NVN_API(nvnCommandBufferBindVertexBuffer) {
 static _Thread_local int ui_on_output, ui_in_rect;
 static _Thread_local uint64_t ui_pages[8];   // ui_readable's 64 KiB pages, plus one so that 0 means none
 
-// Whether a guest stack frame can be read. The walks below ask often, so each thread remembers the last pages it asked
-// about until the render target changes.
+// Whether a guest stack frame or interface object can be read. The walks below ask often, so each thread remembers the
+// last pages it asked about until the render target changes.
 static int ui_readable(uint64_t a, uint64_t n) {
     static _Thread_local unsigned next;
     uint64_t first = (a >> 16) + 1, last = ((a + n - 1) >> 16) + 1;
@@ -764,12 +764,15 @@ static int ui_caller(const Cpu *c) {
 #define UI_LIST_LR (MOD_MAIN_BASE + 0xa3b8cc)   // a node reached through the parent's list: made at run time, world labels
 #define UI_CHILD_LR (MOD_MAIN_BASE + 0xa3b878)  // an element's children, drawn in order
 static _Thread_local int ui_list_item;   // ui_node's last node is an item of a run-time list
+static _Thread_local uint64_t ui_top;    // the top component the last node hangs off: what the root loop draws
 static uint64_t ui_node(const Cpu *c) {
     uint64_t a = c->x[29], below = 0, item = 0, lr = 0, lr2 = 0;
-    ui_list_item = 0;
+    ui_list_item = 0, ui_top = 0;
     for (int d = 0; d < 16 && a && ui_readable(a, 0x48); d++) {
         const uint64_t *q = (const uint64_t *)(uintptr_t)a;
         if (q[1] == UI_ROOT_LR) {
+            // The loop's x19 is the component's list link at +0x20.
+            if (ui_readable(a + 0x58, 8) && q[11] > 0x20) ui_top = q[11] - 0x20;
             if (lr != UI_LIST_LR) return below;
             // The list item's saved register sits one frame further from the loop than a node's.
             ui_list_item = lr2 == UI_CHILD_LR && item;
@@ -779,6 +782,20 @@ static uint64_t ui_node(const Cpu *c) {
         a = q[0];
     }
     return 0;
+}
+
+// Whether the game places the last node itself. A screen of the HUD or a menu hangs off a top component as large as the
+// canvas, and the pieces inside it have their places from the layout. (The map and the Affinity Chart scroll a layer
+// two thirds as wide.) A damage number, a status text, a target marker, a Soul Voice balloon or the map's cursor is a
+// top component of its own, under a third of the canvas wide and moved to its place, mostly a projected position that
+// uifit (patches-upd.txt) already spreads to the whole frame. Narrowing lands it there, so it never goes to a side:
+// near the 16:9 border it would pass for a piece of that edge and jump outward (#526). Its bounds are in canvas widths.
+#define UI_COMPONENT (MOD_MAIN_BASE + 0x1c948b0)   // the component class's table
+#define UI_TOP_PLACED 0.5f
+static int ui_placed(void) {
+    if (!ui_top || (ui_top & 7) || !ui_readable(ui_top, 0x1d0) || *(const uint64_t *)(uintptr_t)ui_top != UI_COMPONENT) return 0;
+    const float *b = (const float *)(uintptr_t)(ui_top + 0x1c0);   // max x, max y, min x, min y
+    return b[0] - b[2] < UI_TOP_PLACED;
 }
 
 // What a node's elements add to their clip-space x once narrowed. The median of the node's element centres in the last
@@ -799,7 +816,7 @@ static uint64_t ui_node(const Cpu *c) {
 // within UI_EDGE_REACH of that side's canvas edge: the HUD that belongs on a side (the minimap, the party list, the Hint
 // and info boxes, the button prompts) ends on the canvas edge, while pieces the game places from the centre or the world
 // do not, and they moved to an edge when the median of their centres passed the side line: the right half of the battle
-// arts palette, the weapon change prompt, the Morale gauge and a targeted enemy part's marker (#121).
+// arts palette, the weapon change prompt and the Morale gauge (#121). A node the game places itself stays (ui_placed).
 #define UI_EDGE_REACH 0.85f
 #define UI_EDGE_STAY 0.25f
 #define UI_EDGE_BAND 0.2f
@@ -837,7 +854,7 @@ static float ui_shift(uint64_t node, float lo, float hi, float k) {
         uint64_t node;
         uint32_t frame, centred;   // the frame drawn last, the first frame of its current run at the centre
         float c[UI_NODE_CENTRES], lw, rw, lo, hi;   // lo, hi: the leftmost and rightmost element ends
-        int n, have, side, hold;
+        int n, have, side, hold, placed;
     } seen[32];
     int list = ui_list_item;
     static _Thread_local unsigned next;
@@ -849,9 +866,11 @@ static float ui_shift(uint64_t node, float lo, float hi, float k) {
         i = next++ % 32;
         memset(&seen[i], 0, sizeof seen[i]);
         seen[i].node = node, seen[i].frame = seen[i].centred = frame, seen[i].lo = 1, seen[i].hi = -1;
+        seen[i].placed = ui_placed();
     }
     if (seen[i].frame != frame) {   // the node's last frame decides its side for this one
         int stale = frame - seen[i].frame > UI_NODE_STALE;
+        seen[i].placed = ui_placed();
         seen[i].have = !stale && seen[i].n > 0;
         if (stale) seen[i].side = seen[i].hold = 0, seen[i].centred = frame;
         if (seen[i].have) {
@@ -865,6 +884,7 @@ static float ui_shift(uint64_t node, float lo, float hi, float k) {
         }
         seen[i].frame = frame, seen[i].n = 0, seen[i].lw = seen[i].rw = 0, seen[i].lo = 1, seen[i].hi = -1;
     }
+    if (seen[i].placed) return 0;
     float centre = (lo + hi) / 2;
     if (seen[i].n < UI_NODE_CENTRES) seen[i].c[seen[i].n++] = centre;
     if (centre < -UI_EDGE_SIDE && hi - lo > seen[i].lw) seen[i].lw = hi - lo;
