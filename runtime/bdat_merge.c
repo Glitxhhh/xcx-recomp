@@ -2623,8 +2623,21 @@ static void set_ival(uint8_t *p, uint8_t ty, int64_t v) {
 }
 
 // '@kind:name' (s, n bytes) -> the number in's entry of that kind and name was given; 0 with the reason in why.
+// "@setting:<field>[=<option>]" is the flag the mod.json declares with that text as its "answer".
 static int resolve(const BdatInput *in, const char *s, size_t n, uint32_t *out, char *why, size_t cap) {
     const char *colon = n > 1 ? memchr(s + 1, ':', n - 1) : NULL;
+    if (n > 9 && !memcmp(s, "@setting:", 9)) {
+        for (int i = 0; in && i < in->nids; i++) {
+            const BdatId *e = &in->ids[i];
+            if (e->kind == BDAT_ID_FLAG && e->answer && strlen(e->answer) == n && !memcmp(e->answer, s, n)) {
+                *out = e->number;
+                return 1;
+            }
+        }
+        snprintf(why, cap, "it names %.*s, but no flag its mod.json declares has that answer (\"answer\": \"%.*s\")",
+                 (int)(n > 100 ? 100 : n), s, (int)(n > 100 ? 100 : n), s);
+        return 0;
+    }
     if (colon) {
         size_t kn = (size_t)(colon - s - 1), nn = n - (size_t)(colon - s) - 1;
         for (int i = 0; in && i < in->nids; i++) {
@@ -4743,9 +4756,10 @@ BdatId *bdat_merge_ids_from_json(const uint8_t *data, size_t size, const char *m
         // one block: the entries, then the refs, then the names
         size_t refs = 0, names = 0;
         for (size_t i = 0; i < list->len; i++) {
-            const JNode *e = list->items[i], *rf = jget(e, "refs", 4), *nm = jget(e, "name", 4);
+            const JNode *e = list->items[i], *rf = jget(e, "refs", 4), *nm = jget(e, "name", 4), *an = jget(e, "answer", 6);
             refs += rf && rf->type == J_ARR ? rf->len : 0;
             names += nm && nm->type == J_STR ? nm->len + 1 : 1;
+            names += an && an->type == J_STR ? an->len + 1 : 0;
         }
         size_t at_refs = list->len * sizeof *out, at_names = at_refs + 2 * refs * sizeof(uint32_t);
         uint8_t *blk = calloc(1, at_names + names);
@@ -4771,6 +4785,12 @@ BdatId *bdat_merge_ids_from_json(const uint8_t *data, size_t size, const char *m
                     d->local = (uint32_t)v->i;
                 }
                 if ((v = jget(e, "number", 6)) && v->type == J_NUM && v->isint) d->number = (uint32_t)v->i;
+                if ((v = jget(e, "answer", 6)) && v->type == J_STR) {
+                    d->answer = np;
+                    memcpy(np, v->s, v->len);
+                    np += v->len;
+                    *np++ = 0;
+                }
                 if ((v = jget(e, "table", 5)) && v->type == J_STR) d->table = hashname(v->s, v->len);
                 if (bdat_is_location(d->kind, d->table)) {   // as runtime/mod_ids.c gives them
                     bdat_label_of(mod, d->name, d->label);

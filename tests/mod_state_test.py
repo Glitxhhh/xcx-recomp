@@ -1747,7 +1747,8 @@ class AnsweredFlags(ModState):
         self.assertIn('answer "ending.a16" not registered (16 at most)', '\n'.join(out))
 
     def test_an_answer_this_build_cant_read_reads_0_and_is_never_stored(self):
-        for bad in ('Hide', 'nodot', 'ending.', 5, None, ['never'], {'a': 1}, '@setting:al=meets', 'x' * 64):
+        for bad in ('Hide', 'nodot', 'ending.', 5, None, ['never'], {'a': 1}, '@setting:', '@setting:Al',
+                    '@setting:al=', '@setting:' + 'a' * 55, 'x' * 64):
             self.ending(hide=bad if bad is not None else 'x')
             if bad is None:   # JSON null
                 (self.mods / 'ending' / 'mod.json').write_text(
@@ -1758,6 +1759,82 @@ class AnsweredFlags(ModState):
             self.assertEqual(self.answers(out, 'get'), [['1', '0'], ['1', '1']], bad)
             self.assertEqual(self.state()['mods']['ending']['flags'], {}, bad)
             self.assertIn('flag "hide": its answer is not', '\n'.join(out), bad)
+
+    # ---- "@setting:" answers: a condition that follows the mod's settings page (docs/mod-settings.md)
+
+    def page_mod(self, folder='ending', mod_id='ending'):
+        page = {'version': 2, 'id': 'options', 'title': 'Ending', 'fields': [
+            {'id': 'al', 'type': 'enum', 'default': 'meets', 'label': 'Al',
+             'options': [{'id': 'meets', 'label': 'Meets you'}, {'id': 'absent', 'label': 'Not in the game'}]},
+            {'id': 'extra', 'type': 'bool', 'default': False, 'label': 'Extra'},
+            {'id': 'later', 'type': 'bool', 'default': False, 'label': 'Later', 'applies': 'next-start'},
+            {'id': 'level', 'type': 'integer', 'min': 0, 'max': 9, 'default': 3, 'label': 'Level'}]}
+        flags = [{'name': 'al-meets', 'type': 1, 'id': FLAG + 30, 'answer': '@setting:al=meets'},
+                 {'name': 'al-absent', 'type': 1, 'id': FLAG + 31, 'answer': '@setting:al=absent'},
+                 {'name': 'extra', 'type': 1, 'id': FLAG + 32, 'answer': '@setting:extra'},
+                 {'name': 'no-extra', 'type': 1, 'id': FLAG + 33, 'answer': '@setting:extra=false'},
+                 {'name': 'later', 'type': 1, 'id': FLAG + 34, 'answer': '@setting:later'},
+                 {'name': 'level', 'type': 8, 'id': FLAG + 35, 'answer': '@setting:level'},
+                 {'name': 'gone', 'type': 1, 'id': FLAG + 36, 'answer': '@setting:gone'},
+                 {'name': 'typo', 'type': 1, 'id': FLAG + 37, 'answer': '@setting:level=x'}]
+        self.mod(folder, {'id': mod_id, 'version': '1', 'features': ['ending'],
+                          'flags': flags, 'settings': page})
+        self.enable('isle', folder)
+        return {'XCX_TEST_MOD_SETTINGS': str(Path(self.tmp.name) / 'mod-settings')}
+
+    def test_a_setting_answer_follows_the_page_without_a_restart(self):
+        env = self.page_mod()
+        al, absent, extra, noextra, later, level = (f'get {t} {FLAG + i}' for t, i in
+                                                     ((1, 30), (1, 31), (1, 32), (1, 33), (1, 34), (8, 35)))
+        out = self.run_script(al, absent, extra, noextra, later, level,
+                              'pageset ending al 1', 'pageset ending extra 1', 'pageset ending later 1',
+                              'pageset ending level 7', al, absent, extra, noextra, later, level,
+                              f'set 1 {FLAG + 30} 1', al, *self.save(), env=env)
+        self.assertEqual(self.answers(out, 'pageset'), [['1']] * 4)
+        self.assertEqual(self.answers(out, 'get'),
+                         [['1', '1'], ['1', '0'], ['1', '0'], ['1', '1'], ['1', '0'], ['1', '3'],
+                          # changed on the page: read at the next test; a next-start field keeps its start value
+                          ['1', '0'], ['1', '1'], ['1', '1'], ['1', '0'], ['1', '0'], ['1', '7'],
+                          ['1', '0']])   # a set changes nothing: the page answers
+        self.assertEqual(self.state()['mods']['ending']['flags'], {})   # nothing stored
+        self.assertIn('8 answered flag(s)', '\n'.join(out))
+        # the next start takes the saved values, the next-start field too
+        out = self.run_script(al, later, level, env=env)
+        self.assertEqual(self.answers(out, 'get'), [['1', '0'], ['1', '1'], ['1', '7']])
+
+    def test_a_setting_answer_the_page_cant_give_reads_0_said_once(self):
+        env = self.page_mod()
+        out = self.run_script(f'get 1 {FLAG + 36}', f'get 1 {FLAG + 36}', f'get 1 {FLAG + 37}',
+                              f'set 1 {FLAG + 36} 1', f'get 1 {FLAG + 36}', env=env)
+        self.assertEqual(self.answers(out, 'get'), [['1', '0']] * 4)
+        text = '\n'.join(out)
+        self.assertIn('mods: ending/gone: its answer "@setting:gone" names no field of the mod\'s settings page', text)
+        self.assertIn('mods: ending/typo: its answer "@setting:level=x"', text)
+        self.assertEqual(text.count('ending/gone: its answer'), 1)
+        self.assertNotIn('its answer is not', text)   # both have the shape of a setting answer
+        # without a settings source (a build or test without pages) it reads 0 too
+        out = self.run_script(f'get 1 {FLAG + 30}')
+        self.assertEqual(self.answers(out, 'get'), [['1', '0']])
+
+    def test_the_merge_gets_each_flags_answer(self):
+        # mod_ids_of: what a "@setting:" cell resolves against (bdat_merge.c resolve); 63 bytes is the longest answer
+        longest = '@setting:' + 'a' * 54
+        self.page_mod()
+        manifest = json.loads((self.mods / 'ending' / 'mod.json').read_text())
+        manifest['flags'][1:] = [{'name': 'plain', 'type': 1, 'id': FLAG + 38},
+                                 {'name': 'longest', 'type': 1, 'id': FLAG + 39, 'answer': longest}]
+        self.mod('ending', manifest)
+        out = self.run_script('answers ending')
+        self.assertEqual(self.answers(out, 'answers'),
+                         [['al-meets', '@setting:al=meets'], ['plain', '-'], ['longest', longest]])
+        self.assertNotIn('its answer is not', '\n'.join(out))
+
+    def test_a_setting_answer_reads_the_page_of_the_mods_folder(self):
+        env = self.page_mod(folder='ending-folder', mod_id='ending')
+        (self.mods / 'ending').rename(self.mods / 'old')   # one mod.json with the id ending
+        out = self.run_script(f'get 1 {FLAG + 30}', 'pageset ending-folder al 1', f'get 1 {FLAG + 30}',
+                              f'get 1 {FLAG + 31}', env=env)
+        self.assertEqual(self.answers(out, 'get'), [['1', '1'], ['1', '0'], ['1', '1']])
 
     def test_the_flag_hooks_answer_and_take_any_mod_flag(self):
         out = self.run_script('hook isle seen 4', f'get 1 {FLAG}', f'set 1 {FLAG} 9', f'get 1 {FLAG}',

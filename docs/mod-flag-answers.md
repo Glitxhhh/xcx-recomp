@@ -30,6 +30,9 @@ the feature behind the answer (or nowhere):
 - `"never"` always reads 0 and `"always"` always reads 1.
 - `"<feature>.<name>"` reads what the runtime feature that registered that answer gives (`mod_state_answer`). An
   answer no feature of this build registered reads 0, logged.
+- `"@setting:<field>"` or `"@setting:<field>=<option>"` reads the mod's own settings page at every test (say
+  `"requires": ["setting-flags"]`; [mod-settings.md](mod-settings.md), "Conditions that follow a setting"). In a table,
+  a cell holding the same `@setting:` text is this flag's number.
 - Any other `answer` (a name this build can't use, a number, `null`) still makes the flag answered: it reads 0 and is
   never stored, with a log line. The rest of the `mod.json` is read as usual.
 - A flag named like a region's discovery flag (`discovered/<region>`) gives its answer to the region's own discovery
@@ -99,6 +102,9 @@ save changed.
 - A mod flag that is stored, with no flag hook registered: as before ([mod-state.md](mod-state.md), "Cost"), in one
   hold of the lock. With flag hooks, or for an answered flag: a second short hold of the lock and a pass over the
   hooks (4 at most) or the answers (16 at most).
+- A flag answered by `@setting:`: a second short hold of the lock and a pass over the enabled mods (to find the mod's
+  folder), then the settings pages' own lock, a pass over the mods they have looked at (512 at most) and over the
+  page's fields. The page is read from disk when the mods are read, not at the first test.
 
 ## Limits
 
