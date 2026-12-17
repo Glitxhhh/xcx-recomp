@@ -238,7 +238,8 @@ ground wismhd group 38 1 ground.xgm 40000.0 -80.0 0.0
 - Needs a `made-from wismhd` line, like any line that changes the map.
 
 Land past about 10.5 km from the middle of the map, as in the example, also needs the map's first area made bigger, or
-the party falls through its collision ([Land far from the middle](#land-far-from-the-middle)).
+the party falls through its collision: the builder does that, and land made another way takes six lines more ([Land far
+from the middle](#land-far-from-the-middle)).
 
 Keep ground lines in the text file given to `make --place`, with their ground files (named `.xgm`) beside it: `make`
 checks each file, copies it into the pieces folder and writes the line into `pieces.txt`. Keep that text file outside
@@ -432,8 +433,8 @@ mirrored, its origin at CX, CZ) or, for a part of it, `--window FX0,FY0,FX1,FY1 
   layers. Where the block meets the game's tiles (inside the world grid), `--zip` is required: it makes the outermost
   tiles plain sea squares, so the game's neighboring sea tiles link to them unchanged. Land past the world grid takes a
   bigger `--grid`: the header's grid 0 is grown to that size and the new cells get tile entries, so `make` writes the
-  `grow` line ([Navmesh grid](#navmesh-grid)). Land past about 10.5 km from the middle of the map also needs the map's
-  first area made bigger ([Land far from the middle](#land-far-from-the-middle)); the build says so.
+  `grow` line ([Navmesh grid](#navmesh-grid)). For land past 10 km from the middle of the map the build also makes the
+  map's first area bigger ([Land far from the middle](#land-far-from-the-middle)), and says so.
 - **Drawn ground** (`--draw`): the collision's own triangles as a ground file and its `ground` line ([Drawn
   ground](#drawn-ground)), one tile per collision body (a body with too many triangles for one tile gives more), so
   what is seen is what is walked on. Its texture coordinates follow the game's x and z, so the texture runs on from
@@ -495,28 +496,38 @@ field of a few kilometers needs a few hundred megabytes.
 
 The game keeps collision only inside the map's first area: entry 0 of the header's `t10` table, whose first six floats
 are its box (max x, y, z, then min), 10 km each way from the middle of the map. From about 10.5 km out the party stands
-on a mod's ground for half a second and falls through it. A mod with land out there makes that box bigger, in a copy of
-`ma9990.wismhd`:
+on a mod's ground for half a second and falls through it, and a map jump there never finishes loading. A mod with land
+out there makes that box bigger with six `set` lines.
 
-```python
-import os, struct
-os.makedirs('edits/no-chunks', exist_ok=True)
-h = bytearray(open('game/ma9990.wismhd', 'rb').read())
-at = struct.unpack_from('<I', h, 44)[0]                         # the t10 table
-struct.pack_into('<6f', h, at, *[60000.0] * 3, *[-60000.0] * 3)   # 60 km each way
-open('edits/ma9990.wismhd', 'wb').write(h)
-```
-
-Then `make` with that header, the empty folder `edits/no-chunks` (no map chunk is new) and the builder's own files
-writes all of the mod's pieces at once, the area's six `set wismhd t10 0` lines included; `GAME` needs `ma9990.wismhd`
-and `ma9990.wismda` too. Do it again after each build, which writes the pieces without them.
+`ground_builder.py` writes them itself for land past 10 km, with the other lines of its `draw/lines.txt`; `GAME` then
+needs `ma9990.wismhd` too. The box is always the same, 65 km each way (in x and z all the land a grown navmesh grid can
+hold lies inside it), so however many mods with land from the builder are on, and in whatever order, each one's land is
+inside. With two or more of them the Mods tab still says that the lower one's change to `t10 0` is left out: harmless,
+as it asked for the same box.
+Land made another way takes the same six lines, in the text file given to `make --place`:
 
 ```
-python tools/map_pieces.py make <mod>/romfs/map/ma9990.pieces --game GAME --map edits/ma9990.wismhd edits/no-chunks --nav OUT/nav/ma9990.winvhe OUT/nav/chunks --coli OUT/mapcoli/ma00a_grd.wihkar
+set wismhd t10 0 0 u32 1199433728
+set wismhd t10 0 4 u32 1199433728
+set wismhd t10 0 8 u32 1199433728
+set wismhd t10 0 12 u32 3346917376
+set wismhd t10 0 16 u32 3346917376
+set wismhd t10 0 20 u32 3346917376
 ```
 
-A build with `--draw` or `--sea` also needs `--place OUT/draw/lines.txt` there, the lines of its ground and sea.
-`--place` takes one file: a mod with place lines of its own puts those lines in with them and `ground.xgm` beside the
+The values are 65000.0 and -65000.0 as the bits of 32-bit floats. Use these and no smaller box: of two mods that set it
+only the higher one's counts ([Combining](#combining)), and land outside that one's box can't be stood on. `--place`
+takes all six or none, no box smaller than the game's, and no other `set` lines. `verify` with the same `--place` checks
+the box.
+
+A mod that adds more than the builder makes runs `make` once for all of it, with the builder's files:
+
+```
+python tools/map_pieces.py make <mod>/romfs/map/ma9990.pieces --game GAME --nav OUT/nav/ma9990.winvhe OUT/nav/chunks --coli OUT/mapcoli/ma00a_grd.wihkar --place OUT/draw/lines.txt
+```
+
+(`--place` only when the build wrote that file: with `--draw`, `--sea` or land past 10 km.) `--place` takes one file: a
+mod with place lines of its own puts those lines in with them (the six area lines once) and `ground.xgm` beside the
 file.
 
 ## Combining
@@ -677,7 +688,9 @@ the next start, and the Mods tab says so.
   away), not edits of the game's own shape data: such an edit ships as a whole file, which then loads only while no used mod adds or changes bodies in that
   file.
 - Collision ends about 10.5 km from the middle of the map until a mod makes the map's first area bigger ([Land far from
-  the middle](#land-far-from-the-middle)). Two mods that set it to different sizes: the higher one's counts.
+  the middle](#land-far-from-the-middle)), as the ground builder does. Two mods that set it to different sizes: the
+  higher one's counts, so a hand-made mod with a smaller box than the builder's 65 km can take the ground from under a
+  lower mod's land.
 - Only navmesh grid 0 grows, east and south (its corner at (-12 km, -12 km) stays), up to 255 x 255 cells. The new
   cells have no long-range entries: the game's own grid never has a tile without one, and what those entries are for
   is not traced.

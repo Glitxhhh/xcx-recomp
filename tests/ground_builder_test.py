@@ -418,6 +418,61 @@ class GroundBuilderTest(unittest.TestCase):
                 GB.sea_round(land, reach)
             self.assertIn(why, str(e.exception))
 
+    def test_far_land_area(self):
+        # land past 10 km asks for the one first area every far build asks for, which holds all the land a grown grid
+        # can; nearer land asks for none
+        for k in range(2):
+            self.assertLess(GB.GRID0[k] + map_pieces.NAV_GROW_MAX * 300.0, GB.AREA_FAR)
+            self.assertGreater(GB.GRID0[k], -GB.AREA_FAR)
+        with tempfile.TemporaryDirectory() as d:
+            field, game = os.path.join(d, 'f.npz'), os.path.join(d, 'game')
+            np.savez(field, h=self.F.h, cell=self.F.cell, x0=self.F.x0, y0=self.F.y0)
+            os.makedirs(game)
+            os.makedirs(os.path.join(d, 'out'))
+            for name in ('ma9990.winvhe', 'ma9990.winvda', 'map__mapcoli__ma00a_grd.wihkar'):
+                open(os.path.join(game, name), 'wb').close()
+            got = {}
+
+            def outputs(*a):
+                got['area'] = a[8]
+                return {'shapes_bytes': 0, 'nav_bytes': 0}
+
+            def build(*place):
+                got.clear()
+                with mock.patch.object(GB, 'build_collision', lambda *a: ([], {})), \
+                        mock.patch.object(GB, 'build_nav', lambda *a: ({}, {'polygons_land': 1})), \
+                        mock.patch.object(GB, 'make_pieces', lambda *a: ('', '')), \
+                        mock.patch.object(GB, 'write_outputs', outputs), mock.patch('builtins.print'):
+                    GB.main(['build', os.path.join(d, 'out'), '--game', game, '--field', field] + list(place))
+                return got['area']
+            far = ['--grid', '-12000,-12000,255,81']
+            self.assertIsNone(build('--chart', '9000,0,0', '--zip'))
+            with self.assertRaises(SystemExit) as e:        # the area's line needs the map's header
+                build('--chart', '40000,0,0', *far)
+            self.assertIn('ma9990.wismhd', str(e.exception))
+            open(os.path.join(game, 'ma9990.wismhd'), 'wb').close()
+            for x in ('9500', '40000', '62000'):
+                self.assertEqual(build('--chart', x + ',0,0', '--zip', *far), GB.AREA_FAR, x)
+            self.assertEqual(build('--chart', '-9500,0,0', '--zip'), GB.AREA_FAR)
+            self.assertEqual(build('--chart', '0,-9500,0', '--zip'), GB.AREA_FAR)
+            # and write_outputs puts the area in the lines make is given, alone or after the ground's and the sea's
+            os.makedirs(os.path.join(d, 'w'))
+            with mock.patch.object(GB.havok_tag, 'load', lambda *a: (b'', [], None)), \
+                    mock.patch.object(GB.havok_tag, 'add_bodies', lambda *a: b''), \
+                    mock.patch.object(GB, 'nav_header', lambda *a: (b'', b'', 0)):
+                def lines(**kw):
+                    r = GB.write_outputs(os.path.join(d, 'w'), game, 'ma00a_grd', [], {}, None, **kw)
+                    if 'lines' not in r:
+                        return None
+                    with open(r['lines']) as f:
+                        return f.read().splitlines()
+                self.assertIsNone(lines())
+                six = map_pieces.area_lines(GB.AREA_FAR)
+                self.assertEqual(lines(area=GB.AREA_FAR), six)
+                got = lines(draw=(b'', (1.0, 2.0, 3.0), (38, 1, 0, 0)), sea=(0, 0, 200, 200), area=GB.AREA_FAR)
+                self.assertEqual([x.split()[0] for x in got[:2]], ['ground', 'sea'])
+                self.assertEqual(got[2:], six)
+
     def test_option_checks(self):
         # every wrong number stops with a message that names the option, before the field is built
         with tempfile.TemporaryDirectory() as d:

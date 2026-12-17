@@ -14,16 +14,18 @@ header table and entry, with the data those entries point at as files of their o
       WIHKAR: an edited collision file (map/mapcoli/<name>.wihkar) that adds bodies to the game's or changes the game's
       own: they become a bodies-<name>.bin piece.
       --place FILE: the author's own place lines (game models by reference), ground lines (drawn ground of the mod's
-      own) and sea lines (sea of its own), copied into pieces.txt, with a made-from line for each collision file the
-      place lines' coli tokens name (read from GAME) and the ground files (found beside FILE) copied into OUT.
+      own), sea lines (sea of its own) and the six set lines of the map's first area (for land far from the middle),
+      copied into pieces.txt, with a made-from line for each collision file the place lines' coli tokens name (read
+      from GAME) and the ground files (found beside FILE) copied into OUT.
   python tools/map_pieces.py props --game GAME [--group N] [--coli NAME]...
       the props a place line can name, per prop group: instance count, the first instance's spot and radius; with
       --coli, which of the named collision files (GAME's <name>.wihkar) hold each prop's own collision, and in how
       many body kinds (a place line's coli token names that file).
-  python tools/map_pieces.py verify OUT --game GAME [--map HD SRC] [--nav HD SRC] [--coli WIHKAR]...
+  python tools/map_pieces.py verify OUT --game GAME [--map HD SRC] [--nav HD SRC] [--coli WIHKAR]... [--place FILE]
       builds the header from the game's and the pieces (as the game will), and checks every entry against the edited
       header and every piece's bytes against the edited data, and each collision file built from the game's and the
-      bodies against the edited one, byte for byte. Prints the built files' xxh64, which the game logs.
+      bodies against the edited one, byte for byte; with --place, the map's first area against FILE's. Prints the built
+      files' xxh64, which the game logs.
   python tools/map_pieces.py provenance OUT --game GAME
       checks that every body a bodies-<name>.bin adds, and every mesh shape's header, was written from its fields
       (tools/havok_tag.py, tools/havok_mesh.py) and not copied from a game file: each record is rebuilt from its
@@ -426,22 +428,19 @@ def cmd_make(a):
             make_file(f, g2, gsize, mh, Source(opt[1]), lines, files, len(gh), known, {('grid', 0, 36)})
         else:
             make_file(f, gh, gsize, mh, Source(opt[1]), lines, files)
-    if a.place:   # the author's own place, ground and sea lines (pieces.txt is written anew by each make): the place lines
-                  # are checked when they are used, the ground files and the sea lines here
-        try:
-            with open(a.place, encoding='ascii') as f:
-                places = [x.split('#')[0].strip() for x in f]
-        except (OSError, UnicodeDecodeError) as e:
-            sys.exit('%s: %s' % (a.place, e))
-        places = [x for x in places if x]
-        places = [' '.join(t for t in tokens(x) if t) for x in places]
-        bad = next((x for x in places if tokens(x)[0] not in ('place', 'ground', 'sea')), None)
+    if a.place:   # the author's own place, ground, sea and first area lines (pieces.txt is written anew by each make): the
+                  # place lines are checked when they are used, the others here
+        places = place_lines(a.place)
+        bad = next((x for x in places if tokens(x)[0] not in ('place', 'ground', 'sea', 'set')), None)
         if bad:
-            sys.exit('%s: not a place, ground or sea line: %s' % (a.place, bad[:80]))
+            sys.exit('%s: not a place, ground, sea or set line: %s' % (a.place, bad[:80]))
         for x in places:
             why = sea_line(tokens(x))[1] if tokens(x)[0] == 'sea' else None
             if why:
                 sys.exit('%s: %s: %s' % (a.place, why, x[:80]))
+        why = area_box(places)[1]
+        if why:
+            sys.exit('%s: %s' % (a.place, why))
         if sum(tokens(x)[0] == 'sea' for x in places) > MAX_SEAS:
             sys.exit('%s: more than %d sea lines' % (a.place, MAX_SEAS))
         if sum(tokens(x)[0] == 'ground' for x in places) > MAX_SITES:
@@ -2124,8 +2123,53 @@ SEA_ATTRS = struct.pack('<10H', 0, 12, 5, 8, 17, 4, 28, 4, 29, 4)
 SEA_LEFT_WHY = ('', "it overlaps the game's own sea", 'it overlaps the sea of a line before it', 'the sea has no room for it')
 
 
+AREA_GAME = 10000.0         # the game's own first area, each way from the middle of the map (t10 entry 0)
+
+
 class SeaError(Exception):
     pass
+
+
+def area_box(lines):
+    """(the 24 bytes at the start of t10 entry 0 that the set lines among `lines` write, None): the box of the map's first
+    area, which the game keeps collision in (max x, y, z, then min, 32-bit floats). (None, None) without set lines,
+    (None, why) when they are anything but the whole box, at least as big as the game's: an entry is one mod's, so a
+    part of it would take the rest from a lower mod."""
+    box = {}
+    for t in map(tokens, lines):
+        if t[0] != 'set':
+            continue
+        at, v = (number(t[4]), number(t[6])) if len(t) == 7 and t[1:4] == ['wismhd', 't10', '0'] and t[5] == 'u32' else \
+            (None, None)
+        if at not in range(0, 24, 4) or v is None or v > 0xffffffff:
+            return None, "the only set lines here are the first area's box, set wismhd t10 0 <0 4 8 12 16 20> u32 " \
+                         "<value>: %s" % ' '.join(t)[:80]
+        if at in box:
+            return None, "a second line for one side of the first area's box: %s" % ' '.join(t)[:80]
+        box[at] = struct.pack('<I', v)
+        side = struct.unpack('<f', box[at])[0] * (1 if at < 12 else -1)
+        if not AREA_GAME <= side < float('inf'):
+            return None, "the first area's box: each value the bits of a 32-bit float, %g or more for 0 4 8, -%g or less " \
+                         "for 12 16 20: %s" % (AREA_GAME, AREA_GAME, ' '.join(t)[:80])
+    if box and len(box) != 6:
+        return None, "the first area's box takes all six set lines (0 4 8 12 16 20)"
+    return b''.join(box[at] for at in sorted(box)) or None, None
+
+
+def area_lines(half):
+    """The set lines that make the map's first area `half` meters each way from the middle of the map."""
+    return ['set wismhd t10 0 %d u32 %d' % (4 * k, struct.unpack('<I', struct.pack('<f', half if k < 3 else -half))[0])
+            for k in range(6)]
+
+
+def place_lines(path):
+    """The lines of a --place file, comments and empty ones dropped, a space between tokens."""
+    try:
+        with open(path, encoding='ascii') as f:
+            lines = [[t for t in tokens(x.split('#')[0].strip()) if t] for x in f]
+    except (OSError, UnicodeDecodeError) as e:
+        sys.exit('%s: %s' % (path, e))
+    return [' '.join(t) for t in lines if t]
 
 
 def sea_line(tok):
@@ -3679,10 +3723,27 @@ def cmd_verify(a):
     sites = []
     heads, layout, report, gsize, built, _ = combine(a.game, [a.out], sites)
     bad = 0
+    box, why = area_box(place_lines(a.place)) if a.place else (None, None)
+    if why:
+        sys.exit('%s: %s' % (a.place, why))
+    if a.place and not a.map:   # (with --map the whole table is compared below)
+        gh = readb(game_file(a.game, 'wismhd'))
+        (n, at), (_, at2) = table_at(gh, 't10'), table_at(heads['wismhd'], 't10')
+        if box and not n:
+            print("FAIL wismhd t10: this game's header has no first area for the box of %s" % a.place)
+            bad += 1
+        elif n and heads['wismhd'][at2:at2 + 24] != (box or gh[at:at + 24]):
+            print("FAIL wismhd t10 0: the first area's box is not the one of %s" % a.place if box else
+                  "FAIL wismhd t10 0: the pieces set the first area's box, and %s has no lines for it (a box made with "
+                  "--map needs --map here too)" % a.place)
+            bad += 1
     for f, opt in (('wismhd', a.map), ('winvhe', a.nav)):
         if not opt:
             continue
         mh, src, h = readb(opt[0]), Source(opt[1]), heads[f]
+        if f == 'wismhd' and box:   # the first area's lines go over the edited header's box
+            at = table_at(mh, 't10')[1]
+            mh = mh[:at] + box + mh[at + 24:]
         by_at = {p: blob for p, n, m, fn, blob, _ in layout[f]}
         sea = {p for p, n, m, fn, _, _ in layout[f] if (m, fn) == ('placed', 'sea')}
         if sea:
@@ -3919,7 +3980,8 @@ def main():
         p.add_argument('--map', nargs=2, metavar=('HD', 'SRC'))
         p.add_argument('--nav', nargs=2, metavar=('HD', 'SRC'))
         p.add_argument('--coli', action='append', metavar='WIHKAR')
-        p.add_argument('--place', metavar='TXT', help='a file of place, ground and sea lines to write into pieces.txt')
+        p.add_argument('--place', metavar='TXT', help="a file of place, ground and sea lines, and the first area's set "
+                                                        'lines, to write into pieces.txt')
     p = sub.add_parser('provenance')
     p.add_argument('out')
     p.add_argument('--game', required=True)
