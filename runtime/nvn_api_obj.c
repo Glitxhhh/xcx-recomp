@@ -435,15 +435,18 @@ static int prog_set_shaders(prog_t *o, int n, const NVNshaderData *sd) {
         return 0;
     }
     prog_release(o);
+    memset(o->sd, 0, sizeof o->sd);
     o->nstage = (uint32_t)n;
-    if (n) memcpy(o->sd, sd, (size_t)n * sizeof *sd);
+    for (int i = 0; i < n; i++) {
+        o->sd[i].data = sd[i].data;
+        o->sd[i].control = nvn_pin_shader_control(sd[i].control);
+    }
     o->serial = nvn_new_serial();
     NVN_LOG("ProgramSetShaders %p n=%d data0=%#llx", (void *)o, n, n ? (unsigned long long)sd[0].data : 0ull);
     return 1;
 }
 // NVNboolean nvnProgramSetShaders(NVNprogram *p, int n, const NVNshaderData *sd)
 NVN_API(nvnProgramSetShaders) {
-    NVN_BLOCKING();
     ret_x(c, prog_set_shaders(arg_p(c, 0), (int)arg_x(c, 1), arg_p(c, 2)));
 }
 // NVNboolean nvnProgramSetShadersExt(NVNprogram *p, int n, const NVNshaderDataExt *sd): no prototype in nvn.h; the
@@ -451,7 +454,6 @@ NVN_API(nvnProgramSetShaders) {
 typedef struct { NVNbufferAddress data; const void *control; uint64_t reserved; } shader_data_ext;
 _Static_assert(sizeof(shader_data_ext) == 0x18, "NVNshaderDataExt stride");
 NVN_API(nvnProgramSetShadersExt) {
-    NVN_BLOCKING();
     prog_t *o = arg_p(c, 0);
     int n = (int)arg_x(c, 1);
     const shader_data_ext *sd = arg_p(c, 2);

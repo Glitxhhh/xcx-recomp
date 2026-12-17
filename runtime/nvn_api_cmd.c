@@ -132,12 +132,73 @@ static void copy_view(view_t *dst, uint8_t *has, const NVNtextureView *v) {
     if (v) *dst = *(const view_t *)v;
 }
 
-// ---------- texture pins
-// Recordings refer to textures by pointer, but the game may finalize or reuse an NVNtexture after recording and before
-// the submit (NVN itself captured only GPU state). Records therefore point at an immutable host copy per texture
-// initialization (tex_t.serial). The copies are kept for the whole run (MacNativeGames sweeps them for long sessions).
+// ---------- texture and program pins
+// Recordings refer to textures and programs by pointer, but the game may finalize or reuse an NVNtexture or
+// NVNprogram after recording and before the submit (NVN itself captured only GPU state). Records therefore point at
+// an immutable host copy per initialization serial. Programs also carry CPU-side 0x880-byte shader control sections
+// that the guest may free right after Finalize/SetShaders, so those are copied and deduplicated by content too.
 static PlatMutex pin_lock = PLAT_MUTEX_INIT;
+static PlatMutex prog_pin_lock = PLAT_MUTEX_INIT;
+static PlatMutex ctl_lock = PLAT_MUTEX_INIT;
 static nvn_hmap pins = {.klen = 8};         // serial -> tex_t copy
+static nvn_hmap prog_pins = {.klen = 8};    // serial -> prog_t copy
+
+#define PROG_CONTROL_SIZE 0x880
+typedef struct CtlNode { struct CtlNode *next; uint64_t hash; uint8_t bytes[PROG_CONTROL_SIZE]; } CtlNode;
+static CtlNode **ctl_tab;
+static uint32_t ctl_cap, ctl_n;
+
+const void *nvn_pin_shader_control(const void *ctl) {
+    if (!ctl) return NULL;
+    uint64_t h = nvn_hm_hash(ctl, PROG_CONTROL_SIZE);
+    plat_mutex_lock_shared(&ctl_lock);
+    if (ctl_cap) {
+        for (const CtlNode *n = ctl_tab[h & (ctl_cap - 1)]; n; n = n->next)
+            if (n->hash == h && !memcmp(n->bytes, ctl, PROG_CONTROL_SIZE)) {
+                plat_mutex_unlock_shared(&ctl_lock);
+                return n->bytes;
+            }
+    }
+    plat_mutex_unlock_shared(&ctl_lock);
+    plat_mutex_lock(&ctl_lock);
+    if (!ctl_cap) {
+        ctl_cap = 2048;
+        ctl_tab = calloc(ctl_cap, sizeof *ctl_tab);
+        if (!ctl_tab) rt_fatal("nvn: out of memory (shader control cache)");
+    }
+    uint32_t idx = (uint32_t)h & (ctl_cap - 1);
+    for (const CtlNode *n = ctl_tab[idx]; n; n = n->next)
+        if (n->hash == h && !memcmp(n->bytes, ctl, PROG_CONTROL_SIZE)) {
+            plat_mutex_unlock(&ctl_lock);
+            return n->bytes;
+        }
+    if (ctl_n >= ctl_cap) {
+        uint32_t ncap = ctl_cap * 2;
+        CtlNode **ntab = calloc(ncap, sizeof *ntab);
+        if (!ntab) rt_fatal("nvn: out of memory (shader control cache grow)");
+        for (uint32_t i = 0; i < ctl_cap; i++) {
+            for (CtlNode *n = ctl_tab[i], *nx; n; n = nx) {
+                nx = n->next;
+                uint32_t ni = (uint32_t)n->hash & (ncap - 1);
+                n->next = ntab[ni];
+                ntab[ni] = n;
+            }
+        }
+        free(ctl_tab);
+        ctl_tab = ntab;
+        ctl_cap = ncap;
+        idx = (uint32_t)h & (ctl_cap - 1);
+    }
+    CtlNode *node = malloc(sizeof *node);
+    if (!node) rt_fatal("nvn: shader control copy");
+    node->hash = h;
+    memcpy(node->bytes, ctl, PROG_CONTROL_SIZE);
+    node->next = ctl_tab[idx];
+    ctl_tab[idx] = node;
+    ctl_n++;
+    plat_mutex_unlock(&ctl_lock);
+    return node->bytes;
+}
 
 static const tex_t *tex_pin(const NVNtexture *nt) {
     const tex_t *t = (const tex_t *)nt;
@@ -158,6 +219,36 @@ static const tex_t *tex_pin(const NVNtexture *nt) {
         r = copy;
     }
     plat_mutex_unlock(&pin_lock);
+    return r;
+}
+
+static const prog_t *prog_pin(const NVNprogram *np) {
+    const prog_t *p = (const prog_t *)np;
+    if (!p) return NULL;
+    static const prog_t empty = {.magic = NVN_PROG_MAGIC};
+    if (p->magic != NVN_PROG_MAGIC) {
+        static volatile int32_t logged;
+        if (plat_inc32(&logged) <= 8)
+            rt_log("nvn: BindProgram called with non-initialized NVNprogram %p (magic %#x, serial %llu)",
+                   (const void *)p, p->magic, (unsigned long long)p->serial);
+        return &empty;
+    }
+    uint64_t serial = p->serial;
+    if (!serial) return &empty;   // initialized via nvnProgramInitialize without SetShaders yet
+    plat_mutex_lock_shared(&prog_pin_lock);
+    const prog_t *r = nvn_hm_get(&prog_pins, &serial);
+    plat_mutex_unlock_shared(&prog_pin_lock);
+    if (r) return r;
+    plat_mutex_lock(&prog_pin_lock);
+    r = nvn_hm_get(&prog_pins, &serial);
+    if (!r) {
+        prog_t *copy = malloc(sizeof *copy);
+        if (!copy) rt_fatal("nvn: program pin copy");
+        *copy = *p;
+        nvn_hm_put(&prog_pins, &serial, copy);
+        r = copy;
+    }
+    plat_mutex_unlock(&prog_pin_lock);
     return r;
 }
 
@@ -615,7 +706,7 @@ NVN_API(nvnCommandBufferSetRenderEnableConditional) {
 }
 // void nvnCommandBufferBindProgram(NVNcommandBuffer *cmd, const NVNprogram *program, int stages)
 NVN_API(nvnCommandBufferBindProgram) {
-    *REC(cmd_of(c), OP_BIND_PROGRAM, p_bind_program) = (p_bind_program){arg_p(c, 1), (int)arg_x(c, 2)};
+    *REC(cmd_of(c), OP_BIND_PROGRAM, p_bind_program) = (p_bind_program){prog_pin(arg_p(c, 1)), (int)arg_x(c, 2)};
 }
 // void nvnCommandBufferBind{Blend,Color,ChannelMask,Multisample,Polygon,DepthStencil}State(NVNcommandBuffer *cmd,
 // const NVN*State *state): the state object's bytes are copied (p_bind_state.kind order)
