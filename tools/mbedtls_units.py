@@ -1,6 +1,6 @@
 """The Mbed TLS files in deps/mbedtls that the co-op pair link (runtime/coop_link.c) is built with: the include
 directories, the units to compile, and the check of every file against its pin. tools/build_game.py and
-tests/coop_link_test.py use it.
+the co-op tests use it.
 
     python tools/mbedtls_units.py                   download the release named in pins.json and compare the files with it
     python tools/mbedtls_units.py --archive FILE    compare with a release archive on disk instead
@@ -13,9 +13,11 @@ import hashlib
 import io
 import json
 import shutil
+import subprocess
 import sys
 import tarfile
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 DEP = Path(__file__).resolve().parent.parent / 'deps' / 'mbedtls'
@@ -40,6 +42,21 @@ def units():
     """The library's C files, all of those copied."""
     check_pins()
     return sorted((DEP / 'pristine' / 'library').glob('*.c'))
+
+
+def build(cc, work, env=None):
+    """Compiles the library into `work` for a check that links runtime/coop_link.c: the objects, as strings."""
+    work = Path(work)
+    work.mkdir(parents=True, exist_ok=True)
+
+    def one(src):
+        obj = str(work / f'mbedtls_{src.stem}.o')
+        subprocess.run([cc, '-O2', '-w', '-std=gnu11', *(f'-I{d}' for d in INCLUDES), '-c', str(src), '-o', obj],
+                       check=True, env=env)
+        return obj
+
+    with ThreadPoolExecutor() as pool:
+        return list(pool.map(one, units()))
 
 
 def copy_license(licenses):
