@@ -1,11 +1,12 @@
 // Catalog of the text the host shows the player (ui_text.h). One array per catalog language, indexed by UiTextId: a new
 // string gets an id in ui_text.h and an entry in every language that has one (a missing entry falls back to English).
-// The software keyboard has every language; the menu has English, Russian and Simplified Chinese.
+// All languages have keyboard labels. Only rows with a menu title can be selected for the menu.
 #include <stdatomic.h>
 #include <string.h>
 
 #include "cfg.h"
 #include "ov.h"
+#include "locale_tag.h"
 #include "platform/platform.h"
 #include "ui_text.h"
 
@@ -15,7 +16,8 @@ typedef struct { const char *lang; const char *const *text; } Row;
 #define LANG_NAMES \
     [UI_MENU_LANGNAME_EN] = "English", [UI_MENU_LANGNAME_JA] = "日本語", [UI_MENU_LANGNAME_FR] = "Français", \
     [UI_MENU_LANGNAME_DE] = "Deutsch", [UI_MENU_LANGNAME_IT] = "Italiano", [UI_MENU_LANGNAME_ES] = "Español", \
-    [UI_MENU_LANGNAME_NL] = "Nederlands", [UI_MENU_LANGNAME_RU] = "Русский", \
+    [UI_MENU_LANGNAME_NL] = "Nederlands", [UI_MENU_LANGNAME_PT] = "Português", \
+    [UI_MENU_LANGNAME_RU] = "Русский", \
     [UI_MENU_LANGNAME_ZH_HANS] = "简体中文", [UI_MENU_LANGNAME_ZH_HANT] = "繁體中文", [UI_MENU_LANGNAME_KO] = "한국어"
 
 // SWKBD: TITLE, PROMPT, DEFAULT_NAME, OK, CANCEL, PAD_HINT. The default name is the player character's canonical one,
@@ -31,6 +33,7 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_MODS_DOWNLOADING] = "Installing %s: %.1f of %.1f MB",
     [UI_MODS_WORKING] = "Working on %s...",
     [UI_MODS_REFRESH] = "Refresh",
+    [UI_MODS_STATUS_NO_SAVE] = "No save loaded",
     [UI_MODS_INSTALL] = "Install",
     [UI_MODS_UPDATE] = "Update",
     [UI_MODS_REMOVE] = "Remove",
@@ -156,8 +159,8 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_CHEATS_CLASH_MORE] = ", and %d more",
     [UI_CHEATS_GROUP_CLASH] = "\n\nOther cheats change the same game code: %s. Picking a value here switches them off, "
                               "and switching one of them on sets this row to Off.",
-    [UI_CHEATS_GROUP_NOTE] = "\n\nThese cheats change the same game code, so only one of them can act: pick one, or Off "
-                             "for none. The choice applies at once and stays after a restart.",
+    [UI_CHEATS_GROUP_NOTE] = "\n\nOnly one of these cheats can be picked at a time, or Off for none. The choice applies "
+                             "at once and stays after a restart.",
     [UI_CHEATS_GROUP_NOW] = "\n\nCheat on: %s",
     [UI_CHEATS_SESSION_MARK] = "until restart",
     [UI_CHEATS_MARK_PAD] = "%s or a right-click",
@@ -176,6 +179,10 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_NATIVE_JOIN_CODE_PROMPT] = "Join code",
     [UI_NATIVE_IN_SQUAD_LABEL] = "In squad",
     [UI_CHEATS_GROUP_SPEED] = "Moves this many times as fast.",
+    [UI_CHEATS_GROUP_HOVER] = "Hold ZL to stay at the current height; while holding it, B goes up and X goes down. "
+                              "The 20 m values are the console cheats: each press moves 20 m. 0.5 m Steps is for "
+                              "ledges, caves and rooms, on foot: each press moves half a meter, and holding B or X "
+                              "keeps moving slowly.",
     [UI_CHEATS_GROUP_SOUL_VOICE] = "Gives more time to answer a Soul Voice prompt.",
     [UI_CHEATS_GROUP_AFFINITY] = "Raises affinity by this much each time it goes up.",
     [UI_CHEATS_GROUP_CLASS_EXP] = "Multiplies the class rank EXP the party earns.",
@@ -195,6 +202,11 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_MENU_TAB_DISPLAY] = "Display", [UI_MENU_TAB_GRAPHICS] = "Graphics", [UI_MENU_TAB_GAME] = "Game",
     [UI_MENU_TAB_SOUND] = "Sound", [UI_MENU_TAB_CONTROLS] = "Controls", [UI_MENU_TAB_ADVANCED] = "Advanced",
     [UI_MENU_CONTINUE] = "Continue", [UI_MENU_QUIT] = "Quit game",
+    [UI_MENU_HINT_CHANGE] = "Change", [UI_MENU_HINT_BACK] = "Back", [UI_MENU_HINT_TABS] = "Switch tabs",
+    [UI_MENU_STYLE] = "Menu style",
+    [UI_MENU_STYLE_DESC] = "The look of this menu. Game: the shapes and colors of the game's own menus. Classic: the "
+                           "menu's earlier look, with rounded corners. Takes effect at once.",
+    [UI_MENU_STYLE_GAME] = "Game", [UI_MENU_STYLE_CLASSIC] = "Classic",
     [UI_QUIT_CONFIRM] = "Quit the game? Progress since the last save is lost.", [UI_QUIT_YES] = "Yes", [UI_QUIT_NO] = "No",
     [UI_MENU_ON] = "On", [UI_MENU_OFF] = "Off", [UI_MENU_AUTO] = "Automatic", [UI_MENU_DEFAULT_MARK] = "default",
     [UI_MENU_AFTER_RESTART] = "after restart", [UI_MENU_SET_BY_ENV] = "set by environment variable",
@@ -311,6 +323,16 @@ static const char *const text_en[UI_TEXT_COUNT] = {
                            "per grass layer); higher values multiply them, so grass appears further away and its denser "
                            "layers fill in sooner. Applies at once.",
     [UI_MENU_GRASS_ORIGINAL] = "Original", [UI_MENU_GRASS_15] = "1.5x", [UI_MENU_GRASS_2] = "2x", [UI_MENU_GRASS_3] = "3x",
+    [UI_MENU_GRASS_FAR] = "Far grass",
+    [UI_MENU_GRASS_FAR_DESC] = "Full keeps grass at full density out to 30 m times Grass distance. Lighter keeps it full "
+                               "only within the game's own 30 m and thins it out further away, as the game does at "
+                               "Original: grass still reaches as far, and at 3x it needs about 40% less grass memory than Full. "
+                               "Applies at once.",
+    [UI_MENU_GRASS_FAR_FULL] = "Full", [UI_MENU_GRASS_FAR_LIGHTER] = "Lighter",
+    [UI_MENU_GRASS_FAR_ORIGINAL] = "Grass distance is Original.",
+    [UI_MENU_GRASS_BEND] = "Grass bending",
+    [UI_MENU_GRASS_BEND_DESC] = "Grass leans away from your party, Skells and enemies as they move through it, and rises "
+                                "again behind them over a few seconds. Costs a little GPU time.",
     [UI_MENU_OBJECT_LOD] = "Object detail range",
     [UI_MENU_OBJECT_LOD_DESC] = "How much further from the camera trees, bushes, rocks and other map objects switch to "
                                 "their detailed models. Original keeps the game's distances (under 5 to about 50 m, "
@@ -541,7 +563,7 @@ static const char *const text_en[UI_TEXT_COUNT] = {
 
     [UI_MENU_LANG_GROUP] = "Language",
     [UI_MENU_MENU_LANG] = "Menu language", [UI_MENU_MENU_LANG_DESC] = "Language of this menu and the overlay.",
-    [UI_MENU_MENU_LANG_AUTO] = "Automatic (from Windows)",
+    [UI_MENU_MENU_LANG_AUTO] = "Automatic (system language)",
 
     [UI_MENU_ADV_WARNING] = "These settings are for testing and troubleshooting. Change them only when you know why.",
     [UI_MENU_GROUP_SCHED] = "Scheduling", [UI_MENU_GROUP_SHADERS] = "Shaders and pipelines",
@@ -645,8 +667,8 @@ static const char *const text_en[UI_TEXT_COUNT] = {
                                 "older, which applies alpha to coverage while it is set off, on elsewhere.",
     [UI_MENU_VK_DRAW_BARRIER] = "Barrier between draws",
     [UI_MENU_VK_DRAW_BARRIER_DESC] = "In the scene's G-buffer pass, where a grass draw meets a draw with other shaders, a new "
-                                     "pass starts and waits for the draws before it. Stops grass flickering black on RDNA 4 "
-                                     "(RX 9000) cards, where it is on by default.",
+                                     "pass starts and waits for the draws before it. Stops grass flickering black on AMD "
+                                     "cards, where it is on by default.",
     [UI_MENU_VK_SUBGROUP_PIN] = "Pin subgroup size", [UI_MENU_VK_SUBGROUP_PIN_DESC] = "Fixes the shader subgroup size.",
     [UI_MENU_TRACE] = "Performance log", [UI_MENU_TRACE_DESC] = "Writes frame timings to a file.",
     [UI_MENU_FLIGHT] = "Flight recorder",
@@ -706,6 +728,7 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MODS_DOWNLOADING] = "Установка %s: %.1f из %.1f МБ",
     [UI_MODS_WORKING] = "%s: выполняется...",
     [UI_MODS_REFRESH] = "Обновить список",
+    [UI_MODS_STATUS_NO_SAVE] = "Сохранение не загружено",
     [UI_MODS_INSTALL] = "Установить",
     [UI_MODS_UPDATE] = "Обновить",
     [UI_MODS_REMOVE] = "Удалить",
@@ -830,9 +853,8 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_CHEATS_CLASH_MORE] = " и ещё %d",
     [UI_CHEATS_GROUP_CLASH] = "\n\nТот же код игры меняют и другие читы: %s. Выбор значения здесь выключает их, а "
                               "включение одного из них ставит здесь «Выкл.».",
-    [UI_CHEATS_GROUP_NOTE] = "\n\nЭти читы меняют один и тот же код игры, поэтому действовать может только один: "
-                             "выберите один или «Выкл.», чтобы отключить все. Выбор действует сразу и сохраняется "
-                             "после перезапуска.",
+    [UI_CHEATS_GROUP_NOTE] = "\n\nИз этих читов можно выбрать только один или «Выкл.», чтобы отключить все. Выбор "
+                             "действует сразу и сохраняется после перезапуска.",
     [UI_CHEATS_GROUP_NOW] = "\n\nВключён чит: %s",
     [UI_CHEATS_SESSION_MARK] = "до перезапуска",
     [UI_CHEATS_MARK_PAD] = "%s или правый щелчок",
@@ -851,6 +873,10 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_NATIVE_JOIN_CODE_PROMPT] = "Код для входа",
     [UI_NATIVE_IN_SQUAD_LABEL] = "Отряд",
     [UI_CHEATS_GROUP_SPEED] = "Движение во столько раз быстрее.",
+    [UI_CHEATS_GROUP_HOVER] = "Удерживайте ZL, чтобы оставаться на текущей высоте; при этом B — вверх, X — вниз. "
+                              "Значения 20 m — читы с консоли: каждое нажатие сдвигает на 20 м. 0.5 m Steps — для "
+                              "уступов, пещер и помещений, пешком: каждое нажатие сдвигает на полметра, а удержание "
+                              "B или X медленно продолжает движение.",
     [UI_CHEATS_GROUP_SOUL_VOICE] = "Даёт больше времени на ответ на призыв Soul Voice.",
     [UI_CHEATS_GROUP_AFFINITY] = "Каждый раз, когда симпатия (Affinity) растёт, она растёт на это значение.",
     [UI_CHEATS_GROUP_CLASS_EXP] = "Умножает опыт ранга класса, который получает отряд.",
@@ -870,6 +896,11 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MENU_TAB_DISPLAY] = "Экран", [UI_MENU_TAB_GRAPHICS] = "Графика", [UI_MENU_TAB_GAME] = "Игра",
     [UI_MENU_TAB_SOUND] = "Звук", [UI_MENU_TAB_CONTROLS] = "Управление", [UI_MENU_TAB_ADVANCED] = "Дополнительно",
     [UI_MENU_CONTINUE] = "Продолжить", [UI_MENU_QUIT] = "Выйти из игры",
+    [UI_MENU_HINT_CHANGE] = "Изменить", [UI_MENU_HINT_BACK] = "Назад", [UI_MENU_HINT_TABS] = "Вкладки",
+    [UI_MENU_STYLE] = "Стиль меню",
+    [UI_MENU_STYLE_DESC] = "Оформление этого меню. Игровой: формы и цвета меню самой игры. Классический: прежний вид "
+                           "меню со скруглёнными углами. Применяется сразу.",
+    [UI_MENU_STYLE_GAME] = "Игровой", [UI_MENU_STYLE_CLASSIC] = "Классический",
     [UI_QUIT_CONFIRM] = "Выйти из игры? Прогресс после последнего сохранения будет потерян.", [UI_QUIT_YES] = "Да",
     [UI_QUIT_NO] = "Нет",
     [UI_MENU_ON] = "Вкл.", [UI_MENU_OFF] = "Выкл.", [UI_MENU_AUTO] = "Автоматически",
@@ -986,6 +1017,16 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
                            "дальше, а плотные слои заполняются раньше. Применяется сразу.",
     [UI_MENU_GRASS_ORIGINAL] = "Как в игре", [UI_MENU_GRASS_15] = "1.5x", [UI_MENU_GRASS_2] = "2x",
     [UI_MENU_GRASS_3] = "3x",
+    [UI_MENU_GRASS_FAR] = "Дальняя трава",
+    [UI_MENU_GRASS_FAR_DESC] = "«Полная» держит траву полной густоты до 30 м × дальность травы. «Облегчённая» держит её "
+                               "полной только в игровых 30 м и дальше прореживает, как игра делает на «Как в игре»: "
+                               "трава видна так же далеко, а на 3x ей нужно примерно на 40% меньше памяти, чем с «Полной». "
+                               "Применяется сразу.",
+    [UI_MENU_GRASS_FAR_FULL] = "Полная", [UI_MENU_GRASS_FAR_LIGHTER] = "Облегчённая",
+    [UI_MENU_GRASS_FAR_ORIGINAL] = "Дальность травы: «Как в игре».",
+    [UI_MENU_GRASS_BEND] = "Приминание травы",
+    [UI_MENU_GRASS_BEND_DESC] = "Трава отклоняется от вашего отряда, Скеллов и врагов, когда они идут по ней, и за "
+                                "несколько секунд снова поднимается позади них. Немного нагружает видеокарту.",
     [UI_MENU_OBJECT_LOD] = "Дальность детализации объектов",
     [UI_MENU_OBJECT_LOD_DESC] = "Насколько дальше от камеры деревья, кусты и камни получают детальные модели. «Как в игре» — "
                                 "расстояния игры (до 50 м); шаг добавляет метры ко всем. Чем выше, тем больше нагрузка на процессор. "
@@ -1209,7 +1250,7 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
 
     [UI_MENU_LANG_GROUP] = "Язык",
     [UI_MENU_MENU_LANG] = "Язык меню", [UI_MENU_MENU_LANG_DESC] = "Язык этого меню и индикатора.",
-    [UI_MENU_MENU_LANG_AUTO] = "Автоматически (из Windows)",
+    [UI_MENU_MENU_LANG_AUTO] = "Автоматически (язык системы)",
 
     [UI_MENU_ADV_WARNING] = "Эти настройки нужны для тестов и поиска неполадок. Меняйте их, только если знаете зачем.",
     [UI_MENU_GROUP_SCHED] = "Планирование", [UI_MENU_GROUP_SHADERS] = "Шейдеры и конвейеры",
@@ -1314,7 +1355,7 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MENU_VK_DRAW_BARRIER] = "Барьер между отрисовками",
     [UI_MENU_VK_DRAW_BARRIER_DESC] = "В проходе G-буфера сцены там, где отрисовка травы соседствует с отрисовкой с другими "
                                      "шейдерами, начинается новый проход, который ждёт завершения предыдущих. Убирает "
-                                     "чёрное мерцание травы на картах RDNA 4 (RX 9000), где включено по умолчанию.",
+                                     "чёрное мерцание травы на картах AMD, где включено по умолчанию.",
     [UI_MENU_VK_SUBGROUP_PIN] = "Фиксировать размер подгруппы",
     [UI_MENU_VK_SUBGROUP_PIN_DESC] = "Фиксирует размер подгруппы шейдера.",
     [UI_MENU_TRACE] = "Журнал производительности", [UI_MENU_TRACE_DESC] = "Пишет время кадров в файл.",
@@ -1368,15 +1409,6 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MENU_OV_FMT_TUP_PENDING] = "%s (%s после перезапуска)",
 };
 
-#define SWKBD_ONLY(name, ...) static const char *const name[UI_TEXT_COUNT] = {SWKBD(__VA_ARGS__)}
-SWKBD_ONLY(text_ja, "文字入力", "名前を入力してください", "Cross", "OK", "キャンセル", "コントローラー: A = OK、B = キャンセル");
-SWKBD_ONLY(text_fr, "Saisie de texte", "Entrez un nom", "Cross", "OK", "Annuler", "Manette : A = OK, B = Annuler");
-SWKBD_ONLY(text_de, "Texteingabe", "Gib einen Namen ein", "Cross", "OK", "Abbrechen", "Controller: A = OK, B = Abbrechen");
-SWKBD_ONLY(text_it, "Inserimento testo", "Inserisci un nome", "Cross", "OK", "Annulla", "Controller: A = OK, B = Annulla");
-SWKBD_ONLY(text_es, "Introducir texto", "Introduce un nombre", "Cross", "Aceptar", "Cancelar",
-           "Mando: A = Aceptar, B = Cancelar");
-SWKBD_ONLY(text_nl, "Tekstinvoer", "Voer een naam in", "Cross", "OK", "Annuleren", "Controller: A = OK, B = Annuleren");
-SWKBD_ONLY(text_pt, "Inserir texto", "Introduz um nome", "Cross", "OK", "Cancelar", "Comando: A = OK, B = Cancelar");
 static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     SWKBD("文字输入", "请输入名字", "Cross", "确定", "取消", "手柄：A 确定，B 取消"),
     [UI_SWKBD_GRID_HINT] = "手柄：%s 选择按键，%s 确定，%s 取消。十字键或左摇杆移动。%s：退格。%s：删除。按住 %s：Shift。%s：大写锁定。%s / %s：文本光标。",
@@ -1394,6 +1426,10 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_TAB_CONTROLS] = "控制",
     [UI_MENU_TAB_ADVANCED] = "高级",
     [UI_MENU_CONTINUE] = "继续",
+    [UI_MENU_HINT_CHANGE] = "更改", [UI_MENU_HINT_BACK] = "返回", [UI_MENU_HINT_TABS] = "切换标签",
+    [UI_MENU_STYLE] = "菜单样式",
+    [UI_MENU_STYLE_DESC] = "本菜单的外观。游戏：采用游戏自身菜单的形状和颜色。经典：本菜单以前的圆角外观。立即生效。",
+    [UI_MENU_STYLE_GAME] = "游戏", [UI_MENU_STYLE_CLASSIC] = "经典",
     [UI_MENU_QUIT] = "退出游戏",
     [UI_QUIT_CONFIRM] = "退出游戏？上次保存之后的进度会丢失。",
     [UI_QUIT_YES] = "是",
@@ -1491,9 +1527,15 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_GRASS] = "草地距离",
     [UI_MENU_GRASS_DESC] = "草从多远开始加载并绘制。“原始”沿用游戏原有的范围（每层草 10 到 90 米）；数值越高范围越大，草更早出现在远处，更密的层也更快补全。立即生效。",
     [UI_MENU_GRASS_ORIGINAL] = "原始",
+    [UI_MENU_GRASS_FAR] = "远处草地",
+    [UI_MENU_GRASS_FAR_DESC] = "“完整”在 30 米 × 草地距离以内保持草的完整密度。“较稀”只在游戏原有的 30 米内保持完整密度，更远处逐渐变稀，与“原始”下游戏的做法相同：草依然显示得一样远，3 倍时所需的草地内存比“完整”约少 40%。立即生效。",
+    [UI_MENU_GRASS_FAR_FULL] = "完整", [UI_MENU_GRASS_FAR_LIGHTER] = "较稀",
+    [UI_MENU_GRASS_FAR_ORIGINAL] = "草地距离为“原始”。",
     [UI_MENU_GRASS_15] = "1.5 倍",
     [UI_MENU_GRASS_2] = "2 倍",
     [UI_MENU_GRASS_3] = "3 倍",
+    [UI_MENU_GRASS_BEND] = "草地弯曲",
+    [UI_MENU_GRASS_BEND_DESC] = "队伍、机偶和敌人走过时，草会向两侧倒伏，并在其身后几秒内重新立起。会占用少量 GPU 时间。",
     [UI_MENU_OBJECT_LOD] = "物体细节范围",
     [UI_MENU_OBJECT_LOD_DESC] = "树木、灌木、岩石等地图物件在离镜头多远时才切换为高细节模型。“原始”沿用游戏原有距离（不到 5 米到约 50 米，视物件而定）；每升一档，所有距离都加上相应的米数。档位越高，每帧占用的 CPU 时间越多。立即生效。帧率自适应设为自动时，这是它能提升的上限。",
     [UI_MENU_OBJECT_LOD_ORIGINAL] = "原始",
@@ -1759,7 +1801,7 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_LANG_GROUP] = "语言",
     [UI_MENU_MENU_LANG] = "菜单语言",
     [UI_MENU_MENU_LANG_DESC] = "本菜单与叠加层的语言。",
-    [UI_MENU_MENU_LANG_AUTO] = "自动（跟随 Windows）",
+    [UI_MENU_MENU_LANG_AUTO] = "自动（跟随系统）",
     [UI_MENU_ADV_WARNING] = "这些设置用于测试与排错。请仅在了解原因时修改。",
     [UI_MENU_GROUP_SCHED] = "调度",
     [UI_MENU_GROUP_SHADERS] = "着色器与管线",
@@ -1871,7 +1913,7 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_VK_DYN_A2C_DESC] = "强制开启动态 Alpha 转覆盖。默认：AMD RDNA 2 及更早架构的驱动上为关（该驱动在关闭时仍会应用），其他平台为开。",
     [UI_MENU_VK_DRAW_BARRIER] = "绘制间屏障",
     [UI_MENU_VK_DRAW_BARRIER_DESC] = "在场景的 G 缓冲通道中，草地绘制与使用其他着色器的绘制相邻处会开启新的通道，并等待之前的绘制完成。可消除 "
-                                     "RDNA 4（RX 9000）显卡上草地闪黑的问题，这些显卡默认开启。",
+                                     "AMD 显卡上草地闪黑的问题，这些显卡默认开启。",
     [UI_MENU_VK_SUBGROUP_PIN] = "固定子组大小",
     [UI_MENU_VK_SUBGROUP_PIN_DESC] = "固定着色器子组大小。",
     [UI_MENU_TRACE] = "性能日志",
@@ -1951,6 +1993,7 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MODS_DOWNLOADING] = "正在安装 %s：%.1f/%.1f MB",
     [UI_MODS_WORKING] = "正在处理 %s…",
     [UI_MODS_REFRESH] = "刷新",
+    [UI_MODS_STATUS_NO_SAVE] = "未载入存档",
     [UI_MODS_INSTALL] = "安装",
     [UI_MODS_UPDATE] = "更新",
     [UI_MODS_REMOVE] = "移除",
@@ -2063,7 +2106,7 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_CHEATS_CLASH_NOTE] = "\n\n此金手指与%s只能开启其中一个：它们修改同一段游戏代码，其余的不会生效。开启此项会将它们关闭。",
     [UI_CHEATS_CLASH_MORE] = "，以及另外%d个",
     [UI_CHEATS_GROUP_CLASH] = "\n\n其他金手指也修改同一段游戏代码：%s。在此选择一项会将它们关闭；开启其中任意一个时，此项会变为“关”。",
-    [UI_CHEATS_GROUP_NOTE] = "\n\n这些金手指修改同一段游戏代码，因此只能有一个生效：选择其一，或选择“关”全部关闭。切换立即生效，重启后仍保持。",
+    [UI_CHEATS_GROUP_NOTE] = "\n\n这些金手指一次只能选择一个，选择“关”则全部关闭。切换立即生效，重启后仍保持。",
     [UI_CHEATS_GROUP_NOW] = "\n\n已开启的金手指：%s",
     [UI_CHEATS_SESSION_MARK] = "重启前有效",
     [UI_CHEATS_MARK_PAD] = "%s或右键单击",
@@ -2079,6 +2122,8 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_NATIVE_JOIN_CODE_PROMPT] = "加入代码",
     [UI_NATIVE_IN_SQUAD_LABEL] = "在队伍中",
     [UI_CHEATS_GROUP_SPEED] = "移动速度变为这个倍数。",
+    [UI_CHEATS_GROUP_HOVER] = "按住 ZL 停留在当前高度；按住时，B 上升，X 下降。20 m 的选项是主机版金手指：每按一次移动 20 米。"
+                              "0.5 m Steps 适合步行时的平台边缘、洞穴和室内：每按一次移动半米，按住 B 或 X 则持续缓慢移动。",
     [UI_CHEATS_GROUP_SOUL_VOICE] = "延长回应灵魂之声（Soul Voice）提示的时间。",
     [UI_CHEATS_GROUP_AFFINITY] = "每次好感度上升时，上升这个数值。",
     [UI_CHEATS_GROUP_CLASS_EXP] = "队伍获得的职业等级经验值乘以此倍数。",
@@ -2089,8 +2134,16 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_CHEATS_GROUP_DROPS] = "敌人只掉落这一类装备。",
     [UI_CHEATS_GROUP_WEAPON_TYPE] = "掉落的地面武器全部为这一类型。",
 };
-SWKBD_ONLY(text_zh_hant, "文字輸入", "請輸入名字", "Cross", "確定", "取消", "手把：A 確定，B 取消");
-SWKBD_ONLY(text_ko, "문자 입력", "이름을 입력하세요", "Cross", "확인", "취소", "컨트롤러: A 확인, B 취소");
+
+#include "i18n/de.inc"
+#include "i18n/es.inc"
+#include "i18n/fr.inc"
+#include "i18n/it.inc"
+#include "i18n/ja.inc"
+#include "i18n/ko.inc"
+#include "i18n/nl.inc"
+#include "i18n/pt.inc"
+#include "i18n/zh_hant.inc"
 
 static const Row rows[] = {
     {"en", text_en}, {"ja", text_ja}, {"fr", text_fr}, {"de", text_de}, {"it", text_it}, {"es", text_es},
@@ -2126,33 +2179,19 @@ const char *ui_text_in(const char *lang, UiTextId id) {
 
 const char *ui_text(UiTextId id) { return ui_text_in(ui_text_lang(ov_language()), id); }
 
-// 1 when the Simplified Chinese font exists and is large enough for ImGui (it rejects 100 bytes or less).
-static int zh_hans_font_ok(void) {
-    char path[512];
-    if (!plat_font_path("zh-Hans", path, sizeof path)) return 0;
-    return plat_file_size(path) > 100;
-}
-
-// 1 for the system codes that mean Simplified Chinese. zh-Hant, zh-TW, zh-HK and zh-MO are Traditional and stay out.
-static int is_zh_hans_code(const char *code) {
-    return code && (!strcmp(code, "zh") || !strcmp(code, "zh-Hans") || !strcmp(code, "zh-CN") ||
-                    !strcmp(code, "zh-SG") || !strncmp(code, "zh-Hans-", 8));
-}
-
-// The menu language, re-read when cfg_version changes. XCX_MENU_LANG "en", "ru" or Simplified Chinese (zh, zh-Hans,
-// zh-CN); zh-Hant and the other Traditional codes are English here. Anything else (unset included) follows the system
-// UI language: Russian for "ru", "ru-...", Simplified Chinese for the codes above, else English. Simplified Chinese
-// needs a system font, since the menu cannot draw Chinese without one.
+// A menu can change while the game runs. Return only stable catalog pointers, never the
+// setting buffer or a temporary normalized tag. Keep the user's selection if a font is missing.
 static const char *resolve_menu_lang(void) {
-    const char *v = cfg_value("XCX_MENU_LANG");
-    if (v && is_zh_hans_code(v)) return zh_hans_font_ok() ? "zh-Hans" : "en";
-    if (v && (!strcmp(v, "zh-Hant") || !strcmp(v, "zh-TW") || !strcmp(v, "zh-HK") || !strcmp(v, "zh-MO")))
-        return "en";
-    if (v && !strcmp(v, "ru")) return "ru";
-    if (v && !strcmp(v, "en")) return "en";
-    const char *sys = plat_ui_language();
-    if (is_zh_hans_code(sys)) return zh_hans_font_ok() ? "zh-Hans" : "en";
-    return sys && (!strcmp(sys, "ru") || !strncmp(sys, "ru-", 3)) ? "ru" : "en";
+    const char *value = cfg_value("XCX_MENU_LANG");
+    LocaleParts tag = locale_parts(value && *value ? value : plat_ui_language());
+    const char *code = !strcmp(tag.lang, "zh") ? chinese_script(tag) : tag.lang;
+    const Row *row = find_row(code);
+    if (!row || !row->text[UI_MENU_TITLE]) return "en";
+    if (!strcmp(tag.lang, "zh") || !strcmp(code, "ja") || !strcmp(code, "ko")) {
+        char path[512];
+        if (!plat_font_path(code, path, sizeof path) || plat_file_size(path) <= 100) return "en";
+    }
+    return row->lang;
 }
 
 static const char *menu_lang_cached(void) {
