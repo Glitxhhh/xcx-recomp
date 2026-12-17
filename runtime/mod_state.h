@@ -101,6 +101,11 @@ int mod_state_feature(const char *feature, char *owner, size_t cap);
 // Only the top mod's options count, even for keys a lower one gives. The feature checks the values; a value it can't
 // use falls back to its default, logged.
 int mod_state_option(const char *feature, const char *key, double *v, int cap);
+// An option may name a field of the mod's own settings page instead ("@setting:<field>" or
+// "@setting:<field>=<option>", docs/mod-settings.md): mod_state_option then asks this source for the field's value
+// (runtime/mod_data_pages.c installs mod_data_page_value; without one such options are not given).
+typedef int (*ModSettingValue)(const char *folder, const char *field, int *type, int *value, char *option, size_t cap);
+void mod_state_setting_source(ModSettingValue value);
 // A runtime value of an owner (an enabled mod or a runtime owner) in the state of the save the game holds; names are
 // at most 95 bytes, no quote, backslash or control character. Setting one for an owner that is off does nothing.
 int mod_state_value(const char *owner, const char *name, uint32_t *v);

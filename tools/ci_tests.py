@@ -148,6 +148,7 @@ LEFT_OUT = [
      'mod_zip_test.py, builtin_mods_test.py', BOTH,
      'run by Mod manager tests'),
     ('tests/shader_census_test.py', BOTH, 'run by Shader census tests (it needs lz4)'),
+    ('tests/mod_page_test.py', BOTH, 'run by Mod manager tests'),
     ('tests/map_overlay_test.py', BOTH, 'run by Map pieces tests'),
     ('tests/map_place_test.py', BOTH, 'run by Map pieces tests'),
     ('tests/map_place_coli_test.py', BOTH, 'run by Map pieces tests'),
