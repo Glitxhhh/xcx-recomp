@@ -157,6 +157,7 @@ LEFT_OUT = [
     ('tests/thread_stack_test.py, creator_layout_test.py, crash_watch_test.py', BOTH, 'run by Data table merge tests'),
     ('tests/state_log_test.py', BOTH, 'run by Content guard'),
     ('tests/ap_stub_test.py', BOTH, 'run by Mod manager tests'),
+    ('tests/map_sea_test.py', BOTH, 'run by Map pieces tests'),
     ('tests/appendage_glyph_test.py', WINDOWS, 'its fixtures are POSIX only'),
     # Fail on the runners with master as it is; each goes back in with its fix.
     ('tests/excl_mt.py', BOTH, "fails on master: its ABA cases expect stx to fail after another thread wrote X->Y->X; "
