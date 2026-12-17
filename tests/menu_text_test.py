@@ -182,6 +182,15 @@ class MenuText(unittest.TestCase):
         missing = [first[v] for v in menu if v not in have['text_en']]
         self.assertFalse(missing, f'English lacks menu id(s): {", ".join(missing)}')
 
+    def test_mod_status_texts_fit_a_line(self):
+        # runtime/mod_status.h: a status line is laid out into MOD_STATUS_TEXT (256) bytes; a text that does not fit
+        # with its numbers at their longest (11 characters, -2147483648) would be cut mid-sentence
+        for name, entries in tables().items():
+            for key, text in entries.items():
+                if key.startswith('UI_MODS_STATUS_'):
+                    longest = len(re.sub(rb'%(?:[1-4]\$)?d', b'x' * 11, text.replace(b'%%', b'%')))
+                    self.assertLess(longest, 256, f'{name} {key}: {longest} bytes laid out, at most 255')
+
     def test_battle_music_texts(self):
         t = tables()
         for name in ('text_en', 'text_ru'):

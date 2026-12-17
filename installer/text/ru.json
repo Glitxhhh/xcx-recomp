@@ -231,6 +231,7 @@
  "mods.state_on": "Включён",
  "mods.state_off": "Выключен",
  "mods.state_needs": "Включён, не загружен: нужно {names}",
+ "mods.state_not_applied": "Включён, не применён при последнем запуске: {why}",
  "mods.state_needs_bad": "Включён, не загружен: список requires в его mod.json не является списком имён",
  "mods.state_two": "{first}; {second}",
  "mods.state_and_needs": "{state}. Нужно: {names}",

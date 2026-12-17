@@ -169,8 +169,8 @@ static int assume_focus(void) {
 // the HOME menu has the focus (and XCX never calls SetFocusHandlingMode, relying on that default suspend rather than
 // pausing its own main loop on focus state 2). So audren.c render_thread holds its voices while oe_suspended,
 // ov_audio_out.c audio_out_suspend pauses the AudioOut streams, GetReleasedAudioOutBuffer parks polling audio threads
-// in oe_wait_focus, ov_movie.c paces movies by oe_clock_ns, and nvn_api_obj.c nvnWindowAcquireTexture holds the frame
-// boundary in oe_wait_resumed until focus returns.
+// in oe_wait_focus, ov_movie.c and ov_active_time (GetProgramTotalActiveTime) pace by oe_clock_ns, and
+// nvn_api_obj.c nvnWindowAcquireTexture holds the frame boundary in oe_wait_resumed until focus returns.
 static PlatMutex suspend_lock = PLAT_MUTEX_INIT;
 static PlatCond suspend_cv = PLAT_COND_INIT;
 static uint64_t suspended_ns, suspend_start;
@@ -207,8 +207,8 @@ uint64_t oe_clock_ns(void) {
 }
 // Block at a clean frame boundary (nvnWindowAcquireTexture, with the virtual core given up) while the game is
 // suspended out of focus. If the game has not yet polled GetCurrentFocusState() for this focus loss, allow one grace
-// frame so its OE_MSG_FOCUS_STATE_CHANGED listeners (such as XCX's time-of-day clock stamp reset and movie pause) can
-// observe focus state 2 before the main loop stops.
+// frame so its OE_MSG_FOCUS_STATE_CHANGED listeners (such as movie pause) can observe focus state 2 before the main
+// loop stops; XCX's time-of-day clock relies on GetProgramTotalActiveTime freezing via oe_clock_ns.
 void oe_wait_resumed(void) {
     if (!oe_suspended()) return;
     static uint32_t grace_gen;
@@ -260,8 +260,8 @@ static PlatCond message_cv = PLAT_COND_INIT;
 static uint32_t messages[32];
 static unsigned head, tail;
 static float balance[2] = {1.0f, 1.0f};
-static uint64_t start_ticks;
-__attribute__((constructor)) static void started(void) { start_ticks = rt_ticks(); }
+static uint64_t active_start_ns;
+void oe_clock_init(void) { active_start_ns = kern_now_ns(); }
 
 void oe_push_message(uint32_t message) {
     plat_mutex_lock(&lock);
@@ -292,9 +292,11 @@ static void ov_set_balance(Cpu *c) {
     plat_mutex_unlock(&lock);
 }
 
-// TimeSpan GetProgramTotalActiveTime(): nanoseconds since the process started (19.2 MHz ticks * 625 / 12)
+// TimeSpan GetProgramTotalActiveTime(): active nanoseconds since process start, excluding suspended time
+// (matches Horizon's sdk, which subtracts ISelfController::GetAccumulatedSuspendedTickValue from GetSystemTick).
 static void ov_active_time(Cpu *c) {
-    ret_x(c, (uint64_t)((unsigned __int128)(rt_ticks() - start_ticks) * 625 / 12));
+    uint64_t now = oe_clock_ns();
+    ret_x(c, now > active_start_ns ? now - active_start_ns : 0);
 }
 
 // void SetUserInactivityDetectionTimeExtended[Unsafe](bool): the host never puts the console to sleep

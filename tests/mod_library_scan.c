@@ -94,6 +94,18 @@ int mod_strict_refused(const char *folder, char *why, size_t cap, int *later) {
     if (later) *later = 0;
     return 0;
 }
+// nor any mod all or nothing (runtime/mod_whole.c)
+const char *mod_whole_game_version(void) { return "1.4.3"; }
+int mod_whole_reason(int unmet, const char *why, char *out, size_t cap) {
+    (void)unmet, (void)why, (void)out, (void)cap;
+    return 0;
+}
+int mod_whole_refused(const char *folder, char *why, size_t cap, int *later, int files) {
+    (void)folder; (void)files;
+    if (why && cap) why[0] = 0;
+    if (later) *later = 0;
+    return 0;
+}
 int bdat_merge_prepare(const char *mount, const char *key, const BdatModFiles *mods, int n) {
     (void)mount; (void)key; (void)mods; (void)n;
     return 0;
