@@ -1236,6 +1236,15 @@ static void owner_companions(void) {
     steps(1);
     CHECK(party.updates == updates + 3, "%d objects updated", party.updates - updates);
 
+    // the main menu asks whether each member is free before it opens Active Members: the joiner's entry is, here
+    Cpu menu = {0};
+    menu.x[30] = GAME(0xf18f0), menu.x[0] = 0;
+    CHECK(rt_coop_member_free(&menu) && menu.x[0] == 1, "the joiner's entry was not free on the owner");
+    menu.x[30] = GAME(0xf1858), menu.x[0] = 7;
+    CHECK(!rt_coop_member_free(&menu) && menu.x[0] == 7, "a companion's entry was answered");
+    menu.x[30] = GAME(0x123456);
+    CHECK(!rt_coop_member_free(&menu), "another caller was answered");
+
     // Active Members: another member stands in entry 1, as one character built again
     go(in_entry(1)), steps(3);
     put8(data_at(1), 77);
@@ -1267,6 +1276,9 @@ static void owner_companions(void) {
     uint64_t c = companion_arrives(1, 1), p1 = arrives(1);
     for (int i = 0; i < 14; i++) read_object(c), read_player(1), steps(3);
     CHECK(holder(1) == c && holder(3) == p1, "shown: %s", logged);
+    Cpu asked = {0};
+    asked.x[30] = GAME(0xf18f0);
+    CHECK(!rt_coop_member_free(&asked), "a joiner opened Active Members for the owner's party");
     int returned = party.returned;
     control_release(&cpu, c - 0x20, 0);
     steps(20);

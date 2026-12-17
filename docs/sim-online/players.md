@@ -85,6 +85,14 @@ and keeps the object; the new character is tied to it. When the member leaves th
 the object goes (main+0x43e380, main+0xbae8b0). On the other games the session then lets go of it; the companion that
 held it leaves, and the game's own member comes back into the entry.
 
+**Active Members.** The main menu greys the row while one of the party's members is not free: before it lets the player
+open the screen, a function (main+0xf17b8) asks it of each entry's character (main+0x1f8254, from four calls, one for
+each entry). A character that another game drives is never free here, because its state is that game's; in a mission,
+where such characters stand, the main menu is not there. So the owner, who decides the party, could not change it while
+anyone was connected. On the owner's game the question about an entry that another game's player holds is answered
+"free" (hook at main+0x1f8254, by the caller's return address); every other entry and caller gets the game's own answer,
+and on the other games the row stays grey, as their party is the owner's.
+
 ## What stays the player's own
 
 - **The save.** A story member that is away stays in the save's party list. When the Active Members screen closes, the
@@ -115,7 +123,8 @@ and one at the title, and that nothing stays allocated. On a joiner: the owner's
 beside the owner's player, a companion seen before its player, another joiner's object that names an entry, the save's
 party list, this game's members back after the end; with three players, the companion beside the other joiner, and the
 owner leaving with its companion, and one companion that the owner stops showing. On the owner: no companion in an
-entry a player holds, a member that comes back when a player leaves shown as a companion, the first data without a new
+entry a player holds, Active Members free on the owner only and only for an entry another game holds, a member that
+comes back when a player leaves shown as a companion, the first data without a new
 version, the objects updated each frame, another member in an entry, a change of scene, a member that leaves the party,
 and the end.
 

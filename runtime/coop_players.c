@@ -81,6 +81,7 @@ static Scratch *scratch;
 static atomic_int on;                   // a session has begun: the hook looks further
 static uint64_t thread, controller;
 static unsigned own_station, owner_station;
+static atomic_uint held_now;            // the entries held, for the main menu's question from any thread
 static Body bodies[BODIES];             // [station] for a player, [STATIONS + entry] for a companion; 0 unused
 #define BODY_EACH(b) for (Body *b = bodies + 1; b < bodies + BODIES; b++)
 static Body *player_of(unsigned station) { return &bodies[station]; }
@@ -107,6 +108,7 @@ int coop_players_register(void) {
 
 static void clear(void) {
     memset(bodies, 0, sizeof bodies);
+    atomic_store(&held_now, 0);
     memset(&own, 0, sizeof own);
     memset(companions, 0, sizeof companions);
     dressed = 0;
@@ -137,7 +139,10 @@ static unsigned entries_held(void) {
         if (b->entry) mask |= 1u << b->entry;
     return mask;
 }
-static void hold(void) { party_slot_hold(entries_held()); }
+static void hold(void) {
+    party_slot_hold(entries_held());
+    atomic_store_explicit(&held_now, entries_held(), memory_order_release);
+}
 
 // Back at the title every entry is released (party_slots_reset): the party that the entries were taken from is gone,
 // and another save's may come, so nothing is put back into it.
@@ -199,6 +204,24 @@ void rt_coop_save(Cpu *c) {
     if (!atomic_load_explicit(&on, memory_order_acquire)) return;
     if (thread != plat_thread_id()) rt_log("coop: a save on another thread: the party list is as it was last kept");
     else if (!party_gone()) list_keep();
+}
+
+// The main menu lets the player open Active Members only while every party member is free: a function (main+0xf17b8)
+// asks it of each entry's character (main+0x1f8254, called from four places, one for each entry), and the menu greys
+// the row when one says no. A character that another game drives is never free here: its state is that game's, and in
+// a mission, where such characters stand, the main menu is not there. On the owner's game, who decides the party, the
+// question about an entry that another game's body holds is answered "free"; on the others the row stays grey, and
+// the other entries and every other caller get the game's own answer.
+int rt_coop_member_free(Cpu *c) {
+    static const uint32_t asked_from[ENTRIES] = {0xf180c, 0xf1858, 0xf18a4, 0xf18f0};
+    if (!atomic_load_explicit(&on, memory_order_acquire) || own_station != owner_station) return 0;
+    unsigned held = atomic_load_explicit(&held_now, memory_order_acquire);
+    for (unsigned e = 1; e < ENTRIES; e++)
+        if (c->x[30] == COOP_MAIN(asked_from[e]) && (held & 1u << e)) {
+            c->x[0] = 1;
+            return 1;
+        }
+    return 0;
 }
 
 // ---- the characters in an entry
