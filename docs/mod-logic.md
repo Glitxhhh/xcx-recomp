@@ -98,7 +98,9 @@ in order. A rule has no loop and runs no other rule, so an event costs at most i
 - **Conditions**: `A == B` (also `!=`, `<`, `<=`, `>`, `>=`), a single operand (true when not 0), `not ...` and
   `chance N` (N in 100, rolled from a per-save seed and the number of events this mod's rules have run on, never the
   clock, so the same events roll the same way; the seed is kept in the mod state as `logic/_seed`, made at the first
-  load of a save by a mod that rolls). Operands are numbers (decimal, or `0x` hex in lower case), the mod's values,
+  load of a save by a mod that rolls). `chance` is the only randomness rules have, and the rules read nothing else that
+  differs between two games (no clock), so when co-op shares rules, the game that decides an event makes the roll
+  and the other takes its outcome. Operands are numbers (decimal, or `0x` hex in lower case), the mod's values,
   `event.<field>` (the fields in the table above; a rule on several events may read only a field they all have) and
   `flag:<name>` (a flag its `mod.json` declares in `"flags"`, checked when the rules load; in a rule a flag's name is
   lower case letters, digits, `.`, `_`, `:`, `/` and `-`).
@@ -109,9 +111,16 @@ in order. A rule has no loop and runs no other rule, so an event costs at most i
   toast names an entry of `"texts"`; `{n}` in it is the operand. The text is picked by the game's language: the exact
   code, then the language without its region, then `en`, then the first given. Each text has at least one language; each is UTF-8 without control characters, of 1 to 95 bytes
   with each `{n}` counted as 10 (the longest number), so a toast is never cut.
+- **Shared or local**: `set`, `add`, `sub`, `flag` and `give` change what two games in co-op must agree on (shared);
+  `toast` stays in the game that shows it (local). A mod whose rules only toast may say `"coop": "local"`
+  ([lua-mods.md](lua-mods.md)); one with any shared action should be `"shared"`, the default (nothing checks it yet).
 - A Lua package with the same id reads the values with `host.value(name)` ([lua-mods.md](lua-mods.md)).
+- **Later additions** to rules (an event, a condition, an action) each come with a capability name of their own,
+  registered as `mod-rules` is (`docs/mod-state.md`, "Mods that need a capability"). A mod that uses one
+  lists it in `"requires"`, so an older build leaves the mod out whole instead of failing its rules. Without it, an
+  older build fails the rules and says which event or action it lacks.
 
-Limits: 64 rules, 8 conditions and 8 actions a rule, 32 values, 16 texts of up to 95 bytes in up to 10 languages, 16
+Limits (this build's): 64 rules, 8 conditions and 8 actions a rule, 32 values, 16 texts of up to 95 bytes in up to 10 languages, 16
 flags of up to 95 bytes; every enabled game-file mod (32) may carry rules. On a game build without the event hooks
 the rules load but no event fires.
 

@@ -362,7 +362,7 @@ static int action(Ctx *x, const char *s, size_t n, uint32_t on, Act *a, const ch
         a->verb = A_TOAST, a->target = (uint16_t)i, a->has_x = k == 3;
         return k == 2 || operand(x, &t[2], on, &a->x, where);
     }
-    FAIL(x, "%s: \"%.*s\" is no action (set, add, sub, flag, give, toast)", where, (int)t[0].n, t[0].s);
+    FAIL(x, "%s: \"%.*s\" is no action of this build (set, add, sub, flag, give, toast); a newer build's needs its capability in \"requires\"", where, (int)t[0].n, t[0].s);
     return 0;
 }
 
@@ -380,7 +380,7 @@ static uint32_t events_of(Ctx *x, J *j, const char *where) {
             size_t o = 0;
             for (uint32_t e = 1; e < MOD_EV_KINDS && o < sizeof all; e++)
                 o += (size_t)snprintf(all + o, sizeof all - o, "%s%s", e > 1 ? ", " : "", mod_event_name(e));
-            FAIL(x, "%s: \"%s\" is no event (%s)", where, name, all);
+            FAIL(x, "%s: \"%s\" is no event of this build (%s); a newer build's needs its capability in \"requires\"", where, name, all);
             return 0;
         }
         on |= 1u << k;
