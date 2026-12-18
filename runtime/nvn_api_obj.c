@@ -421,6 +421,7 @@ NVN_API(nvnProgramInitialize) {
 }
 static void prog_release(prog_t *o) {
     if (o->serial) gfx_backend()->program_release(o);
+    __atomic_store_n(&o->pinned, NULL, __ATOMIC_RELEASE);
     o->serial = 0;
 }
 // void nvnProgramFinalize(NVNprogram *p)
@@ -437,11 +438,14 @@ static int prog_set_shaders(prog_t *o, int n, const NVNshaderData *sd) {
     prog_release(o);
     memset(o->sd, 0, sizeof o->sd);
     o->nstage = (uint32_t)n;
-    for (int i = 0; i < n; i++) {
-        o->sd[i].data = sd[i].data;
-        o->sd[i].control = nvn_pin_shader_control(sd[i].control);
+    if (n) {
+        for (int i = 0; i < n; i++) {
+            o->sd[i].data = sd[i].data;
+            o->sd[i].control = nvn_pin_shader_control(sd[i].control);
+        }
+        o->serial = nvn_new_serial();
+        __atomic_store_n(&o->pinned, nvn_pin_program(o), __ATOMIC_RELEASE);
     }
-    o->serial = nvn_new_serial();
     NVN_LOG("ProgramSetShaders %p n=%d data0=%#llx", (void *)o, n, n ? (unsigned long long)sd[0].data : 0ull);
     return 1;
 }

@@ -138,10 +138,9 @@ static void copy_view(view_t *dst, uint8_t *has, const NVNtextureView *v) {
 // an immutable host copy per initialization serial. Programs also carry CPU-side 0x880-byte shader control sections
 // that the guest may free right after Finalize/SetShaders, so those are copied and deduplicated by content too.
 static PlatMutex pin_lock = PLAT_MUTEX_INIT;
-static PlatMutex prog_pin_lock = PLAT_MUTEX_INIT;
 static PlatMutex ctl_lock = PLAT_MUTEX_INIT;
 static nvn_hmap pins = {.klen = 8};         // serial -> tex_t copy
-static nvn_hmap prog_pins = {.klen = 8};    // serial -> prog_t copy
+static uint64_t prog_pin_count;
 
 #define PROG_CONTROL_SIZE 0x880
 typedef struct CtlNode { struct CtlNode *next; uint64_t hash; uint8_t bytes[PROG_CONTROL_SIZE]; } CtlNode;
@@ -195,7 +194,7 @@ const void *nvn_pin_shader_control(const void *ctl) {
     memcpy(node->bytes, ctl, PROG_CONTROL_SIZE);
     node->next = ctl_tab[idx];
     ctl_tab[idx] = node;
-    ctl_n++;
+    __atomic_store_n(&ctl_n, ctl_n + 1, __ATOMIC_RELAXED);
     plat_mutex_unlock(&ctl_lock);
     return node->bytes;
 }
@@ -222,6 +221,20 @@ static const tex_t *tex_pin(const NVNtexture *nt) {
     return r;
 }
 
+const prog_t *nvn_pin_program(const prog_t *src) {
+    prog_t *copy = malloc(sizeof *copy);
+    if (!copy) rt_fatal("nvn: program pin copy");
+    *copy = *src;
+    copy->pinned = copy;
+    __atomic_fetch_add(&prog_pin_count, 1, __ATOMIC_RELAXED);
+    return copy;
+}
+
+void nvn_program_pin_stats(uint64_t *progs, uint32_t *ctls) {
+    if (progs) *progs = __atomic_load_n(&prog_pin_count, __ATOMIC_RELAXED);
+    if (ctls) *ctls = __atomic_load_n(&ctl_n, __ATOMIC_RELAXED);
+}
+
 static const prog_t *prog_pin(const NVNprogram *np) {
     const prog_t *p = (const prog_t *)np;
     if (!p) return NULL;
@@ -233,23 +246,8 @@ static const prog_t *prog_pin(const NVNprogram *np) {
                    (const void *)p, p->magic, (unsigned long long)p->serial);
         return &empty;
     }
-    uint64_t serial = p->serial;
-    if (!serial) return &empty;   // initialized via nvnProgramInitialize without SetShaders yet
-    plat_mutex_lock_shared(&prog_pin_lock);
-    const prog_t *r = nvn_hm_get(&prog_pins, &serial);
-    plat_mutex_unlock_shared(&prog_pin_lock);
-    if (r) return r;
-    plat_mutex_lock(&prog_pin_lock);
-    r = nvn_hm_get(&prog_pins, &serial);
-    if (!r) {
-        prog_t *copy = malloc(sizeof *copy);
-        if (!copy) rt_fatal("nvn: program pin copy");
-        *copy = *p;
-        nvn_hm_put(&prog_pins, &serial, copy);
-        r = copy;
-    }
-    plat_mutex_unlock(&prog_pin_lock);
-    return r;
+    const prog_t *r = __atomic_load_n(&p->pinned, __ATOMIC_ACQUIRE);
+    return r ? r : &empty;
 }
 
 // ---------- recording copies

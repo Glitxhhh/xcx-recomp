@@ -74,11 +74,16 @@ uint64_t nvn_tex_view_offset(const tex_t *t, const view_t *v);
 // ---- nvn_api_cmd.c, nvn_ext.c: command buffers and their replay contract
 // Pin an immutable 0x880-byte host copy of a guest shader control section (deduplicated by content; NULL returns NULL).
 const void *nvn_pin_shader_control(const void *ctl);
+// Pin an immutable host copy of a program once shaders are set (lives for the run).
+const prog_t *nvn_pin_program(const prog_t *src);
+// Lock-free counts of pinned programs and deduplicated shader control sections.
+void nvn_program_pin_stats(uint64_t *progs, uint32_t *ctls);
 // A command handle (what QueueSubmitCommands receives) points at a host copy of one recording: a flat sequence of
 // 8-byte-aligned records {op_hdr, payload}, OP_BEGIN first and OP_END last. Called recordings are inlined, so a copy
-// holds no OP_CALL or OP_JUMP. Texture pointers (p_set_rt, p_copy_b2t, p_copy_t2t, p_clear_tex) and program pointers
-// (p_bind_program, together with each stage's 0x880-byte control section) in payloads are immutable host copies that
-// live for the run, one per tex_t.serial / prog_t.serial. Deferred binds (p_bind_handles.src != 0) hold the
+// holds no OP_CALL or OP_JUMP. Texture pointers (p_set_rt, p_copy_b2t, p_copy_t2t, p_clear_tex) in payloads are
+// immutable host copies that live for the run, one per tex_t.serial; program pointers (p_bind_program, together with
+// each stage's 0x880-byte control section) are immutable host copies pinned when shaders are set. Deferred binds
+// (p_bind_handles.src != 0) hold the
 // handles read at submit (nvn_submit_prepare). Payloads of the ops nvn_obj.h does not define:
 typedef struct { volatile uint32_t *val; uint32_t mode, value; } p_signal_event;   // OP_SIGNAL_EVENT; mode: NVNeventSignalMode
 typedef struct { uint64_t type, addr; } p_report_counter;  // OP_REPORT_COUNTER: NVNcounterType, NVNcounterData address

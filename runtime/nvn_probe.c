@@ -859,6 +859,24 @@ static void probe_null_effects(void) {
               b2a->prog->sd[0].data == 0x12349000 && b2a->prog->sd[0].control &&
               memcmp(b2a->prog->sd[0].control, ctl2_orig, 0x880) == 0 && b2b->prog == NULL,
           "BIND_PROGRAM deduplicates control/serial and isolates SetShaders reuse + NULL bind");
+
+    uint64_t p_before, p_after;
+    uint32_t c_before, c_after;
+    nvn_program_pin_stats(&p_before, &c_before);
+    CHECK((uint8_t)CALL(nvnProgramSetShaders, U(&p2), 0, 0) == 1, "ProgramSetShaders (0 stages)");
+    nvn_program_pin_stats(&p_after, &c_after);
+    CHECK(gp2->serial == 0 && gp2->pinned == NULL && p_after == p_before && c_after == c_before &&
+              p_before >= 3 && c_before >= 2,
+          "ProgramSetShaders(0) clears serial/pinned without allocating a pin");
+    begin(&cmd, ctlmem1, 0x39000);
+    CALL(nvnCommandBufferBindProgram, U(&cmd), U(&p2), 1);
+    uint64_t hp_zero = CALL(nvnCommandBufferEndRecording, U(&cmd));
+    const op_hdr *op_zero = nvn_op_next(nvn_op_first(hp_zero));
+    const p_bind_program *b_zero = nvn_op_payload(op_zero);
+    CHECK(op_zero->op == OP_BIND_PROGRAM && b_zero->prog && b_zero->prog->magic == NVN_PROG_MAGIC &&
+              b_zero->prog->serial == 0 && b_zero->prog->nstage == 0,
+          "BIND_PROGRAM after SetShaders(0) binds empty pinned program");
+
     CALL(nvnProgramFinalize, U(&p2));
     CALL(nvnCommandBufferFinalize, U(&cmd3));
     CALL(nvnCommandBufferFinalize, U(&cmd2));

@@ -348,7 +348,15 @@ static void replay_log(uint64_t frame, int total) {
 // vk_backend_shutdown.
 void gfx_exit_log(void) {
     static int32_t done;
-    if (gfx_replay_async() && r_started && !plat_xchg32(&done, 1)) replay_log(game_frames, 1);
+    if (plat_xchg32(&done, 1)) return;
+    if (gfx_replay_async() && r_started) replay_log(game_frames, 1);
+    uint64_t progs;
+    uint32_t ctls;
+    nvn_program_pin_stats(&progs, &ctls);
+    if (progs || ctls)
+        rt_log("nvn: pinned %llu programs (%.1f KiB), %u shader controls (%.1f KiB)",
+               (unsigned long long)progs, progs * (double)sizeof(prog_t) / 1024.0,
+               ctls, ctls * (double)0x880 / 1024.0);
 }
 
 static void vk_be_present(const tex_t *t, const int crop[4], uint64_t at_ns) {
@@ -415,8 +423,9 @@ static void vk_be_texture_release(const tex_t *t) {
     plat_mutex_unlock(&rl);
     replay_enqueue(&it);
 }
-// Recordings carry immutable pinned prog_t copies and control sections (nvn_api_cmd.c prog_pin) and
-// vk_program_release is a weak no-op, so finalizing or resetting a guest NVNprogram needs no replay queue drain.
+// Recordings carry immutable pinned prog_t copies and control sections (nvn_api_obj.c prog_set_shaders /
+// nvn_api_cmd.c nvn_pin_program) and vk_program_release is a weak no-op, so finalizing or resetting a guest
+// NVNprogram needs no replay queue drain.
 static void vk_be_program_release(const prog_t *p) {
     if (gfx_replay_async()) {
         plat_mutex_lock(&rl);
