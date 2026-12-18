@@ -27,6 +27,14 @@ Only `off` turns the check off; any other word means Daily. The setting applies 
   you have and the one that is available ("0.2.1 available"), in amber for an important fix. Click it, or press Y on a
   controller or U on the keyboard, to open the update window. In the Game menu style the footer's hints add the same
   key ("See 0.2.1"); the Classic style has no hint line, so its plate names the key itself.
+- **The status window.** With nothing newer, the version text looks as it always did, but a click (or Y, or U) opens
+  a small window that says how the check stands: up to date, with when it last checked ("checked 5 min ago") and a
+  newer release you skipped, if there is one; why the last check failed (no connection, an error from GitHub, GitHub's
+  hourly limit for your network, an answer that could not be read, or a check that cannot run here: a game folder it
+  cannot write to, or no curl on Linux) and when
+  the last good check was; or that the check is off. **Check now** checks at once. It can be pressed once a minute, and
+  while it waits it counts the seconds down; after GitHub's hourly limit it waits out the hour. When a check finds a
+  newer release, the update window takes the status window's place.
 - **The update window**, over the F1 menu: your full version (with the build and the game version, as the F1 menu's
   version line has them), the new one, **Skip this version**, **Release page** (it has the cursor when the window
   opens), and the notes of every release since the one you have, newest first. When the important fix is not the
