@@ -258,10 +258,10 @@ static const char *ffx_mode(uint32_t w, uint32_t ow) {
 // RegisterResourceVK, getImageAspect, getVkFormatFromSurfaceFormatAndUsage): a D32 depth-aspect view only when the usage
 // carries DEPTHTARGET, otherwise R32_SFLOAT with the colour aspect. fsr4up-vk makes the R32_SFLOAT colour view whatever
 // the usage. So the depth goes in as an R32_SFLOAT colour image described as R32_FLOAT, usage read-only: the one image
-// valid for both (fsr4up-vk's harness handed AMD's own upscaler DLL the same). The scene's D32_SFLOAT_S8_UINT depth
-// cannot be handed as it is (no colour view of a depth image is valid, nor one of a level or layer other than 0), so
-// it is copied, through a buffer (an image-to-image copy between a depth and a colour format needs
-// VK_KHR_maintenance8). The light target is copied too when it is not level 0 and layer 0 of its image.
+// valid for both (fsr4up-vk's harness handed AMD's own upscaler DLL the same). Usually mv_pass exports an R32_SFLOAT
+// colour depth copy directly (in->depth_r32); when it could not run (or for a level/layer mismatch), depth is lazily
+// copied through a staging buffer (an image-to-image copy between a depth and a colour format needs VK_KHR_maintenance8).
+// The light target is copied too when it is not level 0 and layer 0 of its image.
 typedef struct {
     void *ctx;   // made at the first evaluation, and again when the far plane turns infinite or finite (context_far)
     int infinite, remade;   // remade: how often context_far made this context again
@@ -328,17 +328,11 @@ static int ffx_create(VkCommandBuffer cb, const VkUpscaleSize *s, void **feat) {
     *feat = f;
     if (!f) return vk_upscale_fail("feature allocation", 0), 0;
     f->w = s->w, f->h = s->h, f->ow = s->ow, f->oh = s->oh;
-    VkBufferCreateInfo bi = {.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = (VkDeviceSize)s->w * s->h * 4,
-                             .usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT};
-    VmaAllocationCreateInfo ai = {.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE};
-    if (!make_image(f, VK_FORMAT_R32_SFLOAT, &f->depth, &f->depth_mem) ||
-        !make_image_at(1, 1, VK_FORMAT_R32_SFLOAT, &f->exposure, &f->exposure_mem) ||
-        vmaCreateBuffer(vk_ctx()->vma, &bi, &ai, &f->zbuf, &f->zbuf_mem, NULL) != VK_SUCCESS) {
+    if (!make_image_at(1, 1, VK_FORMAT_R32_SFLOAT, &f->exposure, &f->exposure_mem)) {
         *feat = NULL;
         ffx_release(f);
-        return vk_upscale_fail("depth copy creation", 0), 0;
+        return vk_upscale_fail("exposure image creation", 0), 0;
     }
-    to_general(cb, f->depth);
     // The exposure the scene was tonemapped with: 1, a 1x1 R32F image. Without one and without auto exposure the
     // library's input check (FX_ENABLE_DEBUG_CHECKING, XCX_FFX_DEBUG=1) fails every dispatch ("exposure resource is
     // null and auto exposure flag is unset"); without the check it takes 1 itself, so the picture is the same.
@@ -460,10 +454,30 @@ static int ffx_evaluate(VkCommandBuffer cb, void *p, const VkUpscaleEval *in) {
     if (!f->ctx && !context_create(f, infinite)) return 0;
     if (known && !context_far(f, infinite)) return 0;
 
-    // the depth into its R32F copy; the light target into a copy when it is not level 0, layer 0
-    VkBufferImageCopy zc = {.imageSubresource = {VK_IMAGE_ASPECT_DEPTH_BIT, z->level, z->layer, 1},
-                            .imageExtent = {f->w, f->h, 1}};
-    vkCmdCopyImageToBuffer(cb, z->image, VK_IMAGE_LAYOUT_GENERAL, f->zbuf, 1, &zc);
+    // Use the R32F colour depth written by mv_pass (dlss_mv.comp) when available; only fall back to a staging-buffer
+    // copy if mv_pass could not run. The light target is copied only when it is not level 0, layer 0.
+    VkImage depth_img = in->depth_r32.image;
+    int copied = 0;
+    if (!depth_img) {
+        if (!f->depth) {
+            VkBufferCreateInfo bi = {.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
+                                     .size = (VkDeviceSize)f->w * f->h * 4,
+                                     .usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT};
+            VmaAllocationCreateInfo ai = {.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE};
+            if (!make_image(f, VK_FORMAT_R32_SFLOAT, &f->depth, &f->depth_mem))
+                return vk_upscale_fail("depth copy creation", 0), 0;
+            if (vmaCreateBuffer(vk_ctx()->vma, &bi, &ai, &f->zbuf, &f->zbuf_mem, NULL) != VK_SUCCESS) {
+                vmaDestroyImage(vk_ctx()->vma, f->depth, f->depth_mem);
+                f->depth = VK_NULL_HANDLE, f->depth_mem = NULL;
+                return vk_upscale_fail("depth copy creation", 0), 0;
+            }
+            to_general(cb, f->depth);
+        }
+        VkBufferImageCopy zc = {.imageSubresource = {VK_IMAGE_ASPECT_DEPTH_BIT, z->level, z->layer, 1},
+                                .imageExtent = {f->w, f->h, 1}};
+        vkCmdCopyImageToBuffer(cb, z->image, VK_IMAGE_LAYOUT_GENERAL, f->zbuf, 1, &zc);
+        copied = 1;
+    }
     VkImage color = c->image;
     if (c->level || c->layer) {
         if (f->color && f->color_format != c->format) {
@@ -480,18 +494,23 @@ static int ffx_evaluate(VkCommandBuffer cb, void *p, const VkUpscaleEval *in) {
                           .dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, .extent = {f->w, f->h, 1}};
         vkCmdCopyImage(cb, c->image, VK_IMAGE_LAYOUT_GENERAL, f->color, VK_IMAGE_LAYOUT_GENERAL, 1, &cc);
         color = f->color;
+        copied = 1;
     }
-    barrier(cb);
-    zc.imageSubresource = (VkImageSubresourceLayers){VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-    vkCmdCopyBufferToImage(cb, f->zbuf, f->depth, VK_IMAGE_LAYOUT_GENERAL, 1, &zc);
-    barrier(cb);
+    if (copied) barrier(cb);
+    if (!depth_img) {
+        VkBufferImageCopy zc = {.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
+                                .imageExtent = {f->w, f->h, 1}};
+        vkCmdCopyBufferToImage(cb, f->zbuf, f->depth, VK_IMAGE_LAYOUT_GENERAL, 1, &zc);
+        barrier(cb);
+        depth_img = f->depth;
+    }
 
     FxDispatchUpscale d;
     memset(&d, 0, sizeof d);
     d.header.type = FX_DISPATCH_UPSCALE;
     d.commandList = cb;
     d.color = res(color, cfmt, f->w, f->h, FX_USAGE_READ_ONLY);
-    d.depth = res(f->depth, FX_FORMAT_R32F, f->w, f->h, FX_USAGE_READ_ONLY);
+    d.depth = res(depth_img, FX_FORMAT_R32F, f->w, f->h, FX_USAGE_READ_ONLY);
     d.motionVectors = res(m->image, FX_FORMAT_RG16F, m->w, m->h, FX_USAGE_READ_ONLY);
     d.exposure = res(f->exposure, FX_FORMAT_R32F, 1, 1, FX_USAGE_READ_ONLY);
     if (X.use_mask && in->mask.image)
@@ -531,4 +550,5 @@ const VkUpscaler vk_upscaler_fsr4 = {
     .release = ffx_release,
     .evaluate = ffx_evaluate,
     .mode = ffx_mode,
+    .wants_r32_depth = 1,
 };
