@@ -49,6 +49,7 @@ static int failures, checks, n_objects, n_ops, n_effects;
 static Cpu cpu;
 static uint64_t call(void (*f)(Cpu *), const uint64_t a[8]) {
     memcpy(cpu.x, a, 8 * sizeof *a);
+    rt_fpcr_threshold(&cpu);   // a zeroed Cpu: the FP result check needs its threshold (cpu.h)
     f(&cpu);
     return cpu.x[0];
 }
