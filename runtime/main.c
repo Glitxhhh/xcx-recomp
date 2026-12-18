@@ -47,6 +47,7 @@
 #include "state_log.h"
 #include "test_hooks.h"
 #include "mod_whole.h"
+#include "update_check.h"
 
 #define MAX_MODULES 16
 
@@ -1359,6 +1360,7 @@ int main(int argc, char **argv) {
         profile_fallback(&cfg);
         cfg.boot = cfg.seconds > 0;   // --seconds starts the game like --boot, with its checkpoints
         mod_data_pages_install();   // before the Lua mods: their register asks whether a mod.json has the page
+        upd_init();   // the update check's state file (update_check.c); the check itself waits for the title screen
         if (!cfg.shot && !cfg.seconds) rt_mods_start();
         coop_addon_init();   // after the mods (an add-on a mod registered keeps the place), before the Online mode applies
         rt_boot();
