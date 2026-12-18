@@ -138,7 +138,7 @@
 # locale = en-US
 # lang = en-US
 # Settings and overlay language (live). Leave unset to follow the system UI language.
-# en, ru, zh-Hans, zh-Hant, ja, ko, fr, it, es. Regional variants use the same menu text.
+# en, ru, zh-Hans, zh-Hant, ja, ko, fr, it, es, de, nl, pt. Regional variants use the same menu text.
 # Chinese, Japanese and Korean require a matching system font. Without one the menu uses English.
 # This setting does not change the game's text or voices.
 # menu_lang = en
