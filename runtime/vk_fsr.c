@@ -8,13 +8,17 @@
 // the crop (native resolution, 1:1), where it only sharpens. Sharpness 0 there is the plain bilinear blit.
 //
 // Per frame: EASU reads the source through a view of its own format (the same color conversion the blit does) and
-// writes an RGBA16F image of the swapchain size (under rcas the blit writes it); RCAS reads that and writes a second
-// one; a 1:1 blit converts the result into the swapchain image, which the caller left in TRANSFER_DST. The shaders
-// (runtime/shaders/fsr_*.comp) compute AMD's constants from the push constants. Cost: two compute passes (rcas: one
-// blit and one compute pass) over the swapchain size and one copy per present; nothing on the game's draws.
+// writes an RGBA16F image of the swapchain size (under rcas the blit writes it, or the narrower one below); RCAS reads
+// that and writes a second one; a 1:1 blit converts the result into the swapchain image, which the caller left in
+// TRANSFER_DST. The shaders (runtime/shaders/fsr_*.comp) compute AMD's constants from the push constants. Cost: two
+// compute passes (rcas: one blit and one compute pass) over the swapchain size and one copy per present; nothing on the
+// game's draws. Under rcas the blit writes an image with the source's own 8 or 10 bits a channel (blit_format) instead
+// of RGBA16F when it can: half the bytes for the blit's write and RCAS's reads, which takes a sixth to a quarter off
+// what that path adds to the present's GPU time (measured on three GPUs).
 //
-// The source view of slot s is destroyed when slot s next records FSR 1: present_image has waited for that slot's fence.
-// The two intermediate images are shared by all slots; each frame's first barrier orders it after the previous
+// The source view of slot s is destroyed when slot s next records FSR 1: present_image has waited for that
+// slot's fence.
+// The intermediate images are shared by all slots; each frame's first barrier orders it after the previous
 // frame's reads (one queue, so the barrier covers earlier submissions).
 #include "vk.h"
 
@@ -39,6 +43,14 @@ static struct {
     VkImageView view[2];
     uint32_t w, h;                 // their size
     VkImageView src_view[SLOTS];   // the source view each slot's last frame read
+    // Under rcas, the blit's target when the source has 8 or 10 bits a channel: that format, half the bytes of the
+    // RGBA16F image the blit and RCAS's reads would otherwise move (img[0] stands in for any other source)
+    VkImage bimg;
+    VmaAllocation balloc;
+    VkImageView bview;
+    uint32_t bw, bh;
+    VkFormat bfmt;                 // its format
+    VkFormat pick, pick_src;       // blit_format's answer, and the source format it was for
     int logged;
 } F;
 
@@ -99,6 +111,72 @@ static void free_images(VkCtx *c) {
         F.img[i] = VK_NULL_HANDLE;
     }
     F.w = F.h = 0;
+    if (F.bview) vkDestroyImageView(c->device, F.bview, NULL);
+    if (F.bimg) vmaDestroyImage(c->vma, F.bimg, F.balloc);
+    F.bview = VK_NULL_HANDLE;
+    F.bimg = VK_NULL_HANDLE;
+    F.bw = F.bh = 0;
+}
+
+// The blit target's format for a source format under rcas: the same bits a channel in RGBA order (sRGB stays sRGB, so
+// RCAS samples the same linear values the RGBA16F image would hold), or RGBA16F for any other source, or when the
+// device can't blit into, sample or filter that format.
+static VkFormat blit_format(VkCtx *c, VkFormat src) {
+    VkFormat f;
+    switch (src) {
+    case VK_FORMAT_R8G8B8A8_UNORM: case VK_FORMAT_B8G8R8A8_UNORM: case VK_FORMAT_A8B8G8R8_UNORM_PACK32:
+        f = VK_FORMAT_R8G8B8A8_UNORM;
+        break;
+    case VK_FORMAT_R8G8B8A8_SRGB: case VK_FORMAT_B8G8R8A8_SRGB: case VK_FORMAT_A8B8G8R8_SRGB_PACK32:
+        f = VK_FORMAT_R8G8B8A8_SRGB;
+        break;
+    case VK_FORMAT_A2B10G10R10_UNORM_PACK32: case VK_FORMAT_A2R10G10B10_UNORM_PACK32:
+        f = VK_FORMAT_A2B10G10R10_UNORM_PACK32;
+        break;
+    default:
+        return VK_FORMAT_R16G16B16A16_SFLOAT;
+    }
+    VkFormatProperties p;
+    vkGetPhysicalDeviceFormatProperties(c->phys, f, &p);
+    const VkFormatFeatureFlags need = VK_FORMAT_FEATURE_BLIT_DST_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT |
+                                      VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
+    return (p.optimalTilingFeatures & need) == need ? f : VK_FORMAT_R16G16B16A16_SFLOAT;
+}
+
+// The rcas blit target of format f and the swapchain size; 0 when it can't be made (img[0] is used then).
+static int ensure_blit_image(VkCtx *c, uint32_t w, uint32_t h, VkFormat f) {
+    if (F.bimg && F.bw == w && F.bh == h && F.bfmt == f) return 1;
+    if (F.bimg) {   // as ensure_images: earlier presents may still read the old image
+        vk_queue_lock();
+        vkDeviceWaitIdle(c->device);
+        vk_queue_unlock();
+    }
+    if (F.bview) vkDestroyImageView(c->device, F.bview, NULL);
+    if (F.bimg) vmaDestroyImage(c->vma, F.bimg, F.balloc);
+    F.bview = VK_NULL_HANDLE;
+    F.bimg = VK_NULL_HANDLE;
+    VkImageCreateInfo ci = {.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .imageType = VK_IMAGE_TYPE_2D, .format = f,
+                            .extent = {w, h, 1}, .mipLevels = 1, .arrayLayers = 1, .samples = VK_SAMPLE_COUNT_1_BIT,
+                            .tiling = VK_IMAGE_TILING_OPTIMAL,
+                            .usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT};
+    VmaAllocationCreateInfo ai = {.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE};
+    if (vmaCreateImage(c->vma, &ci, &ai, &F.bimg, &F.balloc, NULL) != VK_SUCCESS) {
+        F.bimg = VK_NULL_HANDLE;
+        return 0;
+    }
+    VkImageViewCreateInfo vi = {.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .image = F.bimg,
+                                .viewType = VK_IMAGE_VIEW_TYPE_2D, .format = f,
+                                .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
+    if (vkCreateImageView(c->device, &vi, NULL, &F.bview) != VK_SUCCESS) {
+        vmaDestroyImage(c->vma, F.bimg, F.balloc);
+        F.bimg = VK_NULL_HANDLE;
+        F.bview = VK_NULL_HANDLE;
+        return 0;
+    }
+    F.bw = w;
+    F.bh = h;
+    F.bfmt = f;
+    return 1;
 }
 
 static int ensure_images(VkCtx *c, uint32_t w, uint32_t h) {
@@ -175,6 +253,20 @@ int vk_fsr_record(VkCommandBuffer cb, unsigned slot, VkImage src, VkFormat fmt, 
     if (!F.tried) init(c);
     if (!F.ok || !ensure_images(c, dw, dh)) return 0;
     slot %= SLOTS;
+    // under rcas: the image the blit writes and RCAS samples
+    VkImage mid = F.img[0];
+    VkImageView mid_view = F.view[0];
+    if (only_rcas) {
+        if (!F.pick || F.pick_src != fmt) F.pick_src = fmt, F.pick = blit_format(c, fmt);
+        if (F.pick != VK_FORMAT_R16G16B16A16_SFLOAT) {
+            if (ensure_blit_image(c, dw, dh, F.pick)) {
+                mid = F.bimg;
+                mid_view = F.bview;
+            } else {   // not again every frame: img[0] until the source format changes
+                F.pick = VK_FORMAT_R16G16B16A16_SFLOAT;
+            }
+        }
+    }
     if (!only_rcas) {   // EASU samples the source through a view of its own
         if (F.src_view[slot]) vkDestroyImageView(c->device, F.src_view[slot], NULL);
         VkImageViewCreateInfo vi = {.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .image = src,
@@ -187,10 +279,14 @@ int vk_fsr_record(VkCommandBuffer cb, unsigned slot, VkImage src, VkFormat fmt, 
             return 0;
         }
     }
-    if (F.logged != 1 + only_rcas) {   // once per mode
-        F.logged = 1 + only_rcas;
+    // once per mode, and again when rcas's blit target changes
+    int log_key = only_rcas ? 2 + (mid == F.img[0] ? 0 : (int)F.bfmt) : 1;
+    if (F.logged != log_key) {
+        F.logged = log_key;
         if (only_rcas)
-            rt_log("vk: bilinear + RCAS scales %dx%d to %ux%u (sharpness %d)", cw, ch, dw, dh, sharp);
+            rt_log("vk: bilinear + RCAS scales %dx%d to %ux%u (sharpness %d, source format %d, blit target %s)", cw, ch,
+                   dw, dh, sharp, (int)fmt,
+                   mid == F.img[0] ? "RGBA16F" : F.bfmt == VK_FORMAT_A2B10G10R10_UNORM_PACK32 ? "10-bit" : "8-bit");
         else
             rt_log("vk: FSR upscales %dx%d to %ux%u (sharpness %d)", cw, ch, dw, dh, sharp);
     }
@@ -202,7 +298,7 @@ int vk_fsr_record(VkCommandBuffer cb, unsigned slot, VkImage src, VkFormat fmt, 
     barrier(cb, src, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
             VK_ACCESS_2_MEMORY_WRITE_BIT, FIRST,
             only_rcas ? VK_ACCESS_2_TRANSFER_READ_BIT : VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
-    barrier(cb, F.img[0], VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL, CS | XF, 0, FIRST,
+    barrier(cb, mid, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL, CS | XF, 0, FIRST,
             only_rcas ? VK_ACCESS_2_TRANSFER_WRITE_BIT
                       : VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT | VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
     barrier(cb, F.img[1], VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL, CS | XF, 0, CS,
@@ -213,7 +309,7 @@ int vk_fsr_record(VkCommandBuffer cb, unsigned slot, VkImage src, VkFormat fmt, 
                           .srcOffsets = {{crop[0], crop[1], 0}, {crop[0] + cw, crop[1] + ch, 1}},
                           .dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
                           .dstOffsets = {{0, 0, 0}, {(int)dw, (int)dh, 1}}};
-        vkCmdBlitImage(cb, src, VK_IMAGE_LAYOUT_GENERAL, F.img[0], VK_IMAGE_LAYOUT_GENERAL, 1, &up, VK_FILTER_LINEAR);
+        vkCmdBlitImage(cb, src, VK_IMAGE_LAYOUT_GENERAL, mid, VK_IMAGE_LAYOUT_GENERAL, 1, &up, VK_FILTER_LINEAR);
     } else {
         float easu[8] = {(float)cw, (float)ch, (float)sw, (float)sh,
                          (float)dw, (float)dh, (float)crop[0], (float)crop[1]};
@@ -222,18 +318,19 @@ int vk_fsr_record(VkCommandBuffer cb, unsigned slot, VkImage src, VkFormat fmt, 
     }
     int last = 0;
     if (sharp > 0) {
-        barrier(cb, F.img[0], VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL, FIRST,
+        barrier(cb, mid, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL, FIRST,
                 only_rcas ? VK_ACCESS_2_TRANSFER_WRITE_BIT : VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT, CS,
                 VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
         float rcas[8] = {(float)dw, (float)dh, (float)(100 - sharp) / 50.0f, 0, 0, 0, 0, 0};
-        bind_pass(cb, F.rcas, F.view[0], F.view[1], rcas);
+        bind_pass(cb, F.rcas, mid_view, F.view[1], rcas);
         vkCmdDispatch(cb, gx, gy, 1);
         last = 1;
     }
     barrier(cb, F.img[last], VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL, CS, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
             XF, VK_ACCESS_2_TRANSFER_READ_BIT);
     // later submissions that write the source wait for the first pass's read
-    barrier(cb, src, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL, FIRST, 0, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, 0);
+    barrier(cb, src, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL, FIRST, 0, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+            0);
     VkImageBlit region = {.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
                           .srcOffsets = {{0, 0, 0}, {(int)dw, (int)dh, 1}},
                           .dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
