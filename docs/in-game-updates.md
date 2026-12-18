@@ -47,8 +47,12 @@ release. The menu has no way to undo a skip; the next release shows as usual.
 One request a day to `api.github.com`, for the project's public list of releases. Nothing about you or your game goes
 with it. Drafts and pre-releases are left out, and so are tags that are not a plain version number. After a failed
 check (no connection, GitHub busy) the game tries again at the next title screen at least an hour after the failed
-try, or at the next start. The answer is kept in `update/state.json` in the game folder, so the plate and the notes
-show at once on the next start, even offline.
+try, or at the next start; after GitHub's hourly limit, the next start waits out the hour too. The answer is kept in
+`update/state.json` in the game folder, so the plate and the notes show at once on the next start, even offline. The
+file also keeps how the last check went, so the status window can say so after a restart.
+
+GitHub allows 60 requests an hour without sign-in, shared by everyone behind one address (a household, a school, a
+café). The game tells that limit apart from other refusals by the answer's `X-RateLimit-Remaining` header.
 
 ## RecompLauncher
 
@@ -67,4 +71,6 @@ links. HTML comments and tags are dropped, and anything else shows as plain text
 For tests, the environment variable `XCX_UPDATE_FEED` (an https URL or a local file in the shape of GitHub's releases
 API; it is not an `xcx.ini` setting) replaces the GitHub request, and every title screen then checks. The answer, the
 skip and the card then live in `update/state-test.json`, so a test never touches the player's `update/state.json`.
-`tests/update_check/feed.json` is such a file.
+`tests/update_check/feed.json` is such a file. With a local file, `XCX_UPDATE_FEED_ANSWER` stands in for the server's
+answer: `offline`, or an HTTP status (`403` and `429` as GitHub's rate limit sends them, others as an error; `200` reads
+the file).
