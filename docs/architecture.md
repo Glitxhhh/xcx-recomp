@@ -115,7 +115,8 @@ Every guest thread is a host thread. XCX assumes Horizon's scheduler: three appl
 - Resolution. Patch sets make the game read its output, swapchain and scene sizes from the patch page
   (MacNativeGames' sites); `resolution.c` sets them from `output_res` and `render_scale` and grows the texture heap
   and the application pool to match. When the window is larger than the output, `vk_fsr.c` runs AMD FSR 1 (EASU,
-  RCAS) on the present.
+  RCAS) on the present. `upscaler = rcas` (Bilinear + sharpen) keeps the bilinear blit in EASU's place and runs RCAS
+  alone, at any size, the game resolution included.
 - DLSS (`upscaler = dlss`, read at start; ported from TotK Recomp's `vk_dlaa.c`). NVIDIA DLSS through the driver's
   NGX core loaded at run time (no SDK code compiled in), with `nvngx_dlss.dll` next to the exe. `vk_upscale.c` is the
   part any temporal upscaler shares (the frame analysis, jitter, motion vectors, bias mask, work images and output

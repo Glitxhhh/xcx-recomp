@@ -1,15 +1,19 @@
 // AMD FidelityFX Super Resolution 1 on the present path (gfx_present.c present_image): when the window is larger than
 // the game's output, EASU scales the game's crop rectangle to the swapchain size and RCAS sharpens it, in place of the
-// bilinear vkCmdBlitImage. XCX_UPSCALER=bilinear turns it off (fsr and dlss keep it), XCX_SHARPNESS (0..100, 0 = no RCAS pass) sets RCAS;
-// both apply at the next frame.
+// bilinear vkCmdBlitImage. XCX_UPSCALER=bilinear turns it off (fsr, dlss and fsr4 keep it), XCX_SHARPNESS (0..100,
+// 0 = no RCAS pass) sets RCAS; both apply at the next frame.
 //
-// Per frame: EASU reads the source through a view of its own format (the same colour conversion the blit does) and
-// writes an RGBA16F image of the swapchain size; RCAS reads that and writes a second one; a 1:1 blit converts the
-// result into the swapchain image, which the caller left in TRANSFER_DST. The shaders (runtime/shaders/fsr_*.comp)
-// compute AMD's constants from the push constants. Cost: two compute passes over the swapchain size and one copy per
-// present; nothing on the game's draws.
+// XCX_UPSCALER=rcas (Bilinear + sharpen, #631) keeps the bilinear scale and adds RCAS alone: a linear vkCmdBlitImage
+// of the crop takes EASU's place, then the same RCAS pass and copy run. It also runs when the window is no larger than
+// the crop (native resolution, 1:1), where it only sharpens. Sharpness 0 there is the plain bilinear blit.
 //
-// The source view of slot s is destroyed when slot s records again: present_image has waited for that slot's fence.
+// Per frame: EASU reads the source through a view of its own format (the same color conversion the blit does) and
+// writes an RGBA16F image of the swapchain size (under rcas the blit writes it); RCAS reads that and writes a second
+// one; a 1:1 blit converts the result into the swapchain image, which the caller left in TRANSFER_DST. The shaders
+// (runtime/shaders/fsr_*.comp) compute AMD's constants from the push constants. Cost: two compute passes (rcas: one
+// blit and one compute pass) over the swapchain size and one copy per present; nothing on the game's draws.
+//
+// The source view of slot s is destroyed when slot s next records FSR 1: present_image has waited for that slot's fence.
 // The two intermediate images are shared by all slots; each frame's first barrier orders it after the previous
 // frame's reads (one queue, so the barrier covers earlier submissions).
 #include "vk.h"
@@ -110,7 +114,7 @@ static int ensure_images(VkCtx *c, uint32_t w, uint32_t h) {
                                 .format = VK_FORMAT_R16G16B16A16_SFLOAT, .extent = {w, h, 1}, .mipLevels = 1,
                                 .arrayLayers = 1, .samples = VK_SAMPLE_COUNT_1_BIT, .tiling = VK_IMAGE_TILING_OPTIMAL,
                                 .usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
-                                         VK_IMAGE_USAGE_TRANSFER_SRC_BIT};
+                                         VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT};
         VmaAllocationCreateInfo ai = {.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE};
         if (vmaCreateImage(c->vma, &ci, &ai, &F.img[i], &F.alloc[i], NULL) != VK_SUCCESS) {
             F.img[i] = VK_NULL_HANDLE;
@@ -155,47 +159,72 @@ static void bind_pass(VkCommandBuffer cb, VkPipeline p, VkImageView in, VkImageV
     vkCmdPushConstants(cb, F.layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, 32, pc);
 }
 
+// Returns 0 when it recorded nothing (the caller blits bilinearly), 1 for FSR 1, 2 for Bilinear + sharpen.
 int vk_fsr_record(VkCommandBuffer cb, unsigned slot, VkImage src, VkFormat fmt, int sw, int sh, const int crop[4],
                   VkImage dst, int dx, int dy, uint32_t dw, uint32_t dh) {
     int cw = crop[2], ch = crop[3];
-    if (!strcmp(cfg_value("XCX_UPSCALER"), "bilinear") || (dw <= (uint32_t)cw && dh <= (uint32_t)ch) || !fmt) return 0;
+    const char *mode = cfg_value("XCX_UPSCALER");
+    if (!strcmp(mode, "bilinear") || !fmt) return 0;
+    int only_rcas = !strcmp(mode, "rcas");
+    if (!only_rcas && dw <= (uint32_t)cw && dh <= (uint32_t)ch) return 0;   // FSR 1 only scales up
+    int sharp = cfg_int("XCX_SHARPNESS");
+    if (sharp < 0) sharp = 0;
+    if (sharp > 100) sharp = 100;
+    if (only_rcas && !sharp) return 0;   // nothing to sharpen: the caller's bilinear blit is the same picture
     VkCtx *c = vk_ctx();
     if (!F.tried) init(c);
     if (!F.ok || !ensure_images(c, dw, dh)) return 0;
     slot %= SLOTS;
-    if (F.src_view[slot]) vkDestroyImageView(c->device, F.src_view[slot], NULL);
-    VkImageViewCreateInfo vi = {.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .image = src,
-                                .viewType = VK_IMAGE_VIEW_TYPE_2D, .format = fmt,
-                                .components = {VK_COMPONENT_SWIZZLE_IDENTITY, VK_COMPONENT_SWIZZLE_IDENTITY,
-                                               VK_COMPONENT_SWIZZLE_IDENTITY, VK_COMPONENT_SWIZZLE_ONE},
-                                .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
-    if (vkCreateImageView(c->device, &vi, NULL, &F.src_view[slot]) != VK_SUCCESS) {
-        F.src_view[slot] = VK_NULL_HANDLE;
-        return 0;
+    if (!only_rcas) {   // EASU samples the source through a view of its own
+        if (F.src_view[slot]) vkDestroyImageView(c->device, F.src_view[slot], NULL);
+        VkImageViewCreateInfo vi = {.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .image = src,
+                                    .viewType = VK_IMAGE_VIEW_TYPE_2D, .format = fmt,
+                                    .components = {VK_COMPONENT_SWIZZLE_IDENTITY, VK_COMPONENT_SWIZZLE_IDENTITY,
+                                                   VK_COMPONENT_SWIZZLE_IDENTITY, VK_COMPONENT_SWIZZLE_ONE},
+                                    .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
+        if (vkCreateImageView(c->device, &vi, NULL, &F.src_view[slot]) != VK_SUCCESS) {
+            F.src_view[slot] = VK_NULL_HANDLE;
+            return 0;
+        }
     }
-    int sharp = cfg_int("XCX_SHARPNESS");
-    if (sharp < 0) sharp = 0;
-    if (sharp > 100) sharp = 100;
-    if (!F.logged) {
-        F.logged = 1;
-        rt_log("vk: FSR upscales %dx%d to %ux%u (sharpness %d)", cw, ch, dw, dh, sharp);
+    if (F.logged != 1 + only_rcas) {   // once per mode
+        F.logged = 1 + only_rcas;
+        if (only_rcas)
+            rt_log("vk: bilinear + RCAS scales %dx%d to %ux%u (sharpness %d)", cw, ch, dw, dh, sharp);
+        else
+            rt_log("vk: FSR upscales %dx%d to %ux%u (sharpness %d)", cw, ch, dw, dh, sharp);
     }
     const VkPipelineStageFlags2 CS = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, XF = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
-    // the game's writes to the source become visible to the compute read; the earlier frame's reads of the
+    // The stage that reads the source and writes the first image: EASU (compute) or, under rcas, the blit (transfer)
+    const VkPipelineStageFlags2 FIRST = only_rcas ? XF : CS;
+    // the game's writes to the source become visible to the first pass's read; the earlier frame's reads of the
     // intermediates finish before this frame writes them
     barrier(cb, src, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
-            VK_ACCESS_2_MEMORY_WRITE_BIT, CS, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
-    for (int i = 0; i < 2; i++)
-        barrier(cb, F.img[i], VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL, CS | XF, 0, CS,
-                VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT | VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+            VK_ACCESS_2_MEMORY_WRITE_BIT, FIRST,
+            only_rcas ? VK_ACCESS_2_TRANSFER_READ_BIT : VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+    barrier(cb, F.img[0], VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL, CS | XF, 0, FIRST,
+            only_rcas ? VK_ACCESS_2_TRANSFER_WRITE_BIT
+                      : VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT | VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+    barrier(cb, F.img[1], VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL, CS | XF, 0, CS,
+            VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT | VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
     uint32_t gx = (dw + 15) / 16, gy = (dh + 15) / 16;
-    float easu[8] = {(float)cw, (float)ch, (float)sw, (float)sh, (float)dw, (float)dh, (float)crop[0], (float)crop[1]};
-    bind_pass(cb, F.easu, F.src_view[slot], F.view[0], easu);
-    vkCmdDispatch(cb, gx, gy, 1);
+    if (only_rcas) {   // the bilinear scale of the crop, the same blit gfx_present.c records without this file
+        VkImageBlit up = {.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
+                          .srcOffsets = {{crop[0], crop[1], 0}, {crop[0] + cw, crop[1] + ch, 1}},
+                          .dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
+                          .dstOffsets = {{0, 0, 0}, {(int)dw, (int)dh, 1}}};
+        vkCmdBlitImage(cb, src, VK_IMAGE_LAYOUT_GENERAL, F.img[0], VK_IMAGE_LAYOUT_GENERAL, 1, &up, VK_FILTER_LINEAR);
+    } else {
+        float easu[8] = {(float)cw, (float)ch, (float)sw, (float)sh,
+                         (float)dw, (float)dh, (float)crop[0], (float)crop[1]};
+        bind_pass(cb, F.easu, F.src_view[slot], F.view[0], easu);
+        vkCmdDispatch(cb, gx, gy, 1);
+    }
     int last = 0;
     if (sharp > 0) {
-        barrier(cb, F.img[0], VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL, CS, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
-                CS, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+        barrier(cb, F.img[0], VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL, FIRST,
+                only_rcas ? VK_ACCESS_2_TRANSFER_WRITE_BIT : VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT, CS,
+                VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
         float rcas[8] = {(float)dw, (float)dh, (float)(100 - sharp) / 50.0f, 0, 0, 0, 0, 0};
         bind_pass(cb, F.rcas, F.view[0], F.view[1], rcas);
         vkCmdDispatch(cb, gx, gy, 1);
@@ -203,15 +232,15 @@ int vk_fsr_record(VkCommandBuffer cb, unsigned slot, VkImage src, VkFormat fmt, 
     }
     barrier(cb, F.img[last], VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL, CS, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
             XF, VK_ACCESS_2_TRANSFER_READ_BIT);
-    // later submissions that write the source wait for the compute read
-    barrier(cb, src, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL, CS, 0, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, 0);
+    // later submissions that write the source wait for the first pass's read
+    barrier(cb, src, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL, FIRST, 0, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, 0);
     VkImageBlit region = {.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
                           .srcOffsets = {{0, 0, 0}, {(int)dw, (int)dh, 1}},
                           .dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
                           .dstOffsets = {{dx, dy, 0}, {dx + (int)dw, dy + (int)dh, 1}}};
     vkCmdBlitImage(cb, F.img[last], VK_IMAGE_LAYOUT_GENERAL, dst, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region,
                    VK_FILTER_NEAREST);
-    return 1;
+    return only_rcas ? 2 : 1;
 }
 
 void vk_fsr_release(void) {
