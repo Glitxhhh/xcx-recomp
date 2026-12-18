@@ -14,7 +14,7 @@ void plat_mutex_lock(PlatMutex *m) { (void)m; }
 void plat_mutex_unlock(PlatMutex *m) { (void)m; }
 uint64_t kern_now_ns(void) { return 5000000; }
 const char *test_key(const char *k) { (void)k; return NULL; }
-uint32_t mod_state_save_loads(void) { return 1; }
+int mod_state_saved_version(const char *o, char *out, int cap) { (void)o, (void)out, (void)cap; return 0; }
 int mod_state_flag_value(const char *o, const char *n, uint32_t *v) { (void)o, (void)n, (void)v; return 0; }
 uint32_t mod_rules_value(const char *o, const char *n, int *found) { (void)o, (void)n; *found = 0; return 0; }
 int romfs_mods_unmet(const char *id, char *why, size_t cap) { (void)id, (void)why, (void)cap; return 0; }
@@ -82,9 +82,9 @@ int main(void) {
     ModGameEvent g;
     WANT(mod_game_take(&g) && g.kind == MOD_EV_ENEMY_DEFEATED && !strcmp(g.name, "enemy.defeated") && g.n == 3 &&
          !strcmp(g.field[0], "row") && !strcmp(g.field[1], "family") && !strcmp(g.field[2], "kind") && g.value[0] == 2021 &&
-         g.value[1] == 610 && g.value[2] == 610 && g.fired_ns == 5000000, "enemy.defeated's fields");
+         g.value[1] == 610 && g.value[2] == 610 && g.fired_ns == 5000000 && g.seq == 1, "enemy.defeated's fields");
     WANT(mod_game_take(&g) && g.kind == MOD_EV_ZONE_MOVED && g.n == 2 && !strcmp(g.field[0], "zone") &&
-         !strcmp(g.field[1], "from") && g.value[0] == 5000 && g.value[1] == 1501, "zone.moved's fields");
+         !strcmp(g.field[1], "from") && g.value[0] == 5000 && g.value[1] == 1501 && g.seq == 1, "zone.moved's fields (its own seq)");
     WANT(mod_game_take(&g) && g.kind == MOD_EV_FAST_TRAVELED && g.n == 0, "fast.traveled has no fields");
     WANT(!mod_game_take(&g) && wakes == 3, "the queue empty after three, %d wakes", wakes);
     // a full queue drops the newest and never waits
@@ -95,6 +95,19 @@ int main(void) {
         n++;
     }
     WANT(n == 64, "the queue keeps 64 (%d)", n);
+    // seq counts the dropped ones too, so a script sees the gap: 71 defeats heard so far
+    fire(MOD_EV_ENEMY_DEFEATED, 1, 0, 0);
+    WANT(mod_game_take(&g) && g.seq == 72, "seq after six were dropped: %u", g.seq);
+    // a full queue still takes a save.loaded (a stopped mod comes back as it is taken), and only one
+    mod_game_want(mod_game_kind("save.loaded"));
+    for (int i = 0; i < 64; i++) fire(MOD_EV_ENEMY_DEFEATED, (uint32_t)i, 0, 0);
+    fire(MOD_EV_ENEMY_DEFEATED, 99, 0, 0);
+    fire(MOD_EV_SAVE_LOADED, 0, 0, 0);
+    fire(MOD_EV_SAVE_LOADED, 0, 0, 0);
+    n = 0;
+    int loads = 0;
+    while (mod_game_take(&g)) n++, loads += g.kind == MOD_EV_SAVE_LOADED;
+    WANT(n == 65 && loads == 1 && g.kind == MOD_EV_SAVE_LOADED, "full queue: %d taken, %d save.loaded, last %d", n, loads, g.kind);
 
     // a listener table that was full: the next want tries again
     listen_full = 1, mod_game_want(mod_game_kind("party.wiped")), listen_full = 0;

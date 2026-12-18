@@ -115,6 +115,9 @@ void mod_state_set_value(const char *owner, const char *name, uint32_t v);
 uint32_t mod_state_flag_type(const char *owner, const char *name);
 int mod_state_set_flag(const char *owner, const char *name, uint32_t v);
 int mod_state_flag_value(const char *owner, const char *name, uint32_t *v);   // its value now; 1 when declared and on
+// The version a mod had when the save that loaded last was written (its section's "version"); 1 with it in out, 0 when
+// that save has no section of the mod's or none with a version (a New Game).
+int mod_state_saved_version(const char *owner, char *out, int cap);
 // Bumped each time the state is replaced (a slot loaded, another save or a New Game, mods switched): read the values
 // again. mod_state_current: 1 while the state is the one of the save the game holds (0 during a load and before it).
 uint32_t mod_state_loads(void);

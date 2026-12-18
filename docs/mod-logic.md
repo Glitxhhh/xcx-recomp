@@ -6,8 +6,10 @@ event, and carries out the actions mods ask for at one safe point a frame. A mod
 - **Rules** in its `mod.json` ([Rules](#rules)): no code, checked when the mod loads, run in C on the thread that fired
   the event, at about the cost of a function call. Counts, streaks, thresholds, one-time rewards and notices.
 - **Lua** with `api=2` ([lua-mods.md](lua-mods.md), "Game events and actions (api=2)"): the script hears the same
-  events on the mod thread, a frame or so after they happen, and asks for the same actions. For what rules can't say
-  (a loop over a list, state richer than numbers).
+  events on the mod thread, soon after they happen and in the order they happened (later while a save loads), and
+  asks for the same actions. For what rules can't say (a loop over a list, state richer than numbers).
+
+What a mod may rely on, and what it may not, is in [lua-mods.md](lua-mods.md), "What a mod may rely on".
 
 Code: `runtime/mod_events.c` (events and the action queue), `runtime/mod_rules.c` (rules), `runtime/game_watch.c`
 (fast travel, party wipe, zone moves, coming into New LA and a defeat's family, noticed while a mod listens),
@@ -47,8 +49,10 @@ way: it is on where the events are, and a build from before the rules doesn't kn
 
 ## Actions
 
-Every action is checked and queued (32 at most; a full queue refuses), then carried out at the start of a game frame,
-at most 8 a frame and at most 8 items added a frame (a give of more goes on over the next frames, and what is queued
+The counts below are this build's; a script reads them in `host.limits`.
+
+Every action is checked and queued (today 32 at most; a full queue refuses), then carried out at the start of a game
+frame, today at most 8 a frame and at most 8 items added a frame (a give of more goes on over the next frames, and what is queued
 after it waits), only while a save is up and settled: for about 2 seconds after a load or a fast travel they wait.
 Actions asked for before a save load are dropped. Every action is refused on a game build without the frame hook
 (anything but 2.0.0) and with `XCX_MOD_STATE=0`, since nothing would carry it out. A mod whose data half was switched
@@ -163,7 +167,8 @@ The costliest frame is a give: each item added is a call of the game's own add, 
 
 A Lua handler runs on the mod thread, never the game's: a typical one (a count, a table lookup, an action) takes
 3.2 us per event on the Deck, with the mod's memory at 33 KiB of its 1 MiB. In the game a desktop's handler ran
-33-100 us after the defeat fired (mean 60 us), the queue and the wake included: well inside the frame.
+33-100 us after the defeat fired (mean 60 us), the queue and the wake included. These are measurements of one build,
+not promises: a handler may hear an event later (during a load, or with many mods), and a mod is written for that.
 
 ## Test keys
 
