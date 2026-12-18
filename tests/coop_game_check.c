@@ -4,6 +4,7 @@
 // way the adapter reads them, and the other members of the room are status messages and packets this file hands in.
 // So each case says what the game was told and what left for which station, with up to four players.
 // tests/coop_game_test.py builds it. No game files.
+#include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -17,6 +18,7 @@
 
 #include "../runtime/coop_game.c"
 #include "../runtime/coop_provider.c"
+#include "../runtime/dispatch.h"
 
 static int failures, checks;
 #define CHECK(cond, ...)                                                                                              \
@@ -82,6 +84,7 @@ void mem_kernel_free(void *p, uint64_t size) {
 static void put64(uint64_t a, uint64_t v) { memcpy((void *)(uintptr_t)a, &v, sizeof v); }
 static void put32(uint64_t a, uint32_t v) { memcpy((void *)(uintptr_t)a, &v, sizeof v); }
 static void put8(uint64_t a, uint8_t v) { *(uint8_t *)(uintptr_t)a = v; }
+static void put16(uint64_t a, uint16_t v) { memcpy((void *)(uintptr_t)a, &v, 2); }
 static uint8_t get8(uint64_t a) { return *(uint8_t *)(uintptr_t)a; }
 static uint32_t get32(uint64_t a) {
     uint32_t v;
@@ -697,6 +700,73 @@ static void foe_read(uint64_t o, uint64_t from) {
     at.x[0] = o, at.x[30] = GAME(from);
     rt_coop_enemy_read(&at);
 }
+// ---- bosses (coop_bosses.c): spawners, the rows of the loaded bank, the placement manager's container
+enum { BOSS_AT = 0x5f70000, BOSS_SPAWNER_BYTES = 0x1000, BOSS_ROWS = BOSS_AT + 0x8000, BOSS_TABLE = BOSS_AT + 0x9000,
+       BOSS_MANAGER = BOSS_AT + 0xc000, BOSS_COUNT_FN = 0x7f0100, BOSS_ITEM_FN = 0x7f0110 };
+static struct {
+    unsigned spawners;              // in the manager's container
+    unsigned removals, requests, own;
+    unsigned retired_then;          // the copies retired when the removal ran
+    uint64_t request_args[3];
+} boss;
+static uint64_t boss_spawner(unsigned i) { return GAME(BOSS_AT) + BOSS_SPAWNER_BYTES * (uint64_t)i; }
+static void boss_fn(Cpu *c) { (void)c; }
+GuestFn rt_dispatch_lookup(uint64_t pc) {
+    return pc == GAME(BOSS_COUNT_FN) || pc == GAME(BOSS_ITEM_FN) ? boss_fn : NULL;
+}
+// A spawner of bank 5 at x, z, with its flags, its size class, its row and one node whose enemy is `data`; its timer
+// has run out unless `waiting`.
+static uint64_t boss_make(unsigned i, uint16_t flags, uint8_t size, unsigned row, uint16_t data, float x, float z) {
+    uint64_t s = boss_spawner(i), head = s + 0x400, node = s + 0x420, timers = s + 0x800;
+    memset((void *)(uintptr_t)s, 0, BOSS_SPAWNER_BYTES);
+    float at[3] = {x, 0, z};
+    memcpy((void *)(uintptr_t)(s + 0x10), at, 12);
+    put32(s + 0x44, row), put32(s + 0x4c, 5), put64(s + 0xe0, 1), memcpy((void *)(uintptr_t)(s + 0x2a8), &flags, 2);
+    put8(s + 0x2b8, size), put32(s + 0x210, 1), put32(s + 0x1cc, 1);
+    put64(s + 0x178, head), put64(head, node), put64(node, head), put8(node + 0x10, 0);
+    put8(s + 0xe8, 0), put8(s + 0xe9, 0), put64(s + 0x228, timers), put32(timers, 0);
+    memcpy((void *)(uintptr_t)(s + 0x88), &data, 2);
+    return s;
+}
+static void boss_rows(unsigned row, uint32_t low, uint32_t high) {   // the loaded bank 5 and a row's level range
+    put64(GAME(0x1d59838), GAME(BOSS_ROWS)), put64(GAME(BOSS_ROWS + 0x100), 1), put32(GAME(BOSS_ROWS + 0x10), 5);
+    put64(GAME(BOSS_ROWS + 0x78), GAME(BOSS_TABLE)), put32(GAME(BOSS_ROWS + 0x80), 64);
+    put32(GAME(BOSS_TABLE) + 0x98ull * row + 0x30, low), put32(GAME(BOSS_TABLE) + 0x98ull * row + 0x34, high);
+}
+static void boss_manager(unsigned spawners) {
+    boss.spawners = spawners;
+    uint64_t m = GAME(BOSS_MANAGER);
+    put64(GAME(0x1d55668), m), put64(m, m + 0x100), put64(m + 0x100 + 0x88, m + 0x200);
+    put64(m + 0x200 + 8, m + 0x300), put64(m + 0x200 + 0x10, 0), put64(m + 0x300, m + 0x400);
+    put64(m + 0x400 + 0x20, GAME(BOSS_COUNT_FN)), put64(m + 0x400 + 0x40, GAME(BOSS_ITEM_FN));
+}
+static int boss_call(uint64_t fn, const uint64_t *a, uint64_t *result) {
+    switch (fn) {
+    case BOSS_COUNT_FN: *result = boss.spawners; return 1;
+    case BOSS_ITEM_FN: *result = boss_spawner((unsigned)a[1]); return 1;
+    case 0x383cd0: *result = boss.own; return 1;
+    case 0x382ba0: {        // the removal: the copy leaves the list; a spawner a script asked for goes extinct
+        boss.removals++, boss.retired_then = foe.retired;
+        put32(a[0] + 0x214, get32(a[0] + 0x214) - 1);
+        uint16_t flags;
+        memcpy(&flags, (void *)(uintptr_t)(a[0] + 0x2a8), 2);
+        if ((flags & 1) && !get32(a[0] + 0x214)) flags = (uint16_t)((flags & ~1) | 0x20);
+        memcpy((void *)(uintptr_t)(a[0] + 0x2a8), &flags, 2);
+        return 1;
+    }
+    case 0x3835a4: {        // the script's request, forced
+        boss.requests++;
+        memcpy(boss.request_args, a, sizeof boss.request_args);
+        uint16_t flags;
+        memcpy(&flags, (void *)(uintptr_t)(a[0] + 0x2a8), 2);
+        flags = (uint16_t)((flags & 0xffd6) | 1);
+        memcpy((void *)(uintptr_t)(a[0] + 0x2a8), &flags, 2);
+        *result = 1;
+        return 1;
+    }
+    default: return 0;
+    }
+}
 static int foe_call(Cpu *c, uint64_t fn, const uint64_t *a, uint64_t x8, uint64_t *result) {
     *result = 0;
     if (!foe.on) return 0;
@@ -748,8 +818,8 @@ static int foe_call(Cpu *c, uint64_t fn, const uint64_t *a, uint64_t x8, uint64_
         return 1;
     }
     case 0x1ef7e0: foe.retired++, actor_gone((uint32_t)get64(a[0] + 0x130)); return 1;
-    default: return 0;
     }
+    return boss_call(fn, a, result);
 }
 
 // ---- a lift platform (coop_lift.c): the image's state addresses, the platform, its data and its model
@@ -2048,6 +2118,194 @@ static void enemies(void) {
     foe.on = 0;
 }
 
+// A placement's spawning update of that spawner on this game: 1 when the hook keeps it from running.
+static int boss_update(uint64_t spawner) {
+    Cpu at = {0};
+    at.x[0] = spawner, at.x[30] = GAME(0x382aac);
+    return rt_coop_enemy_placement(&at);
+}
+// The spawn from that update, at x, z, of enemy `data`: the body it was answered with, 0 for none, -1: not answered.
+static int64_t boss_spawn(uint16_t data, float x, float z) {
+    float at[3] = {x, 0, z};
+    memcpy((void *)(uintptr_t)GAME(BOSS_AT + 0xf000), at, 12);
+    Cpu c = {0};
+    c.x[0] = GAME(BOSS_AT + 0xf100), c.x[3] = data, c.x[4] = GAME(BOSS_AT + 0xf000), c.x[30] = GAME(0x384bac);
+    return rt_coop_enemy_spawn(&c) ? (int64_t)c.x[0] : -1;
+}
+static int boss_condition(uint64_t spawner, uint64_t *answer) {
+    Cpu c = {0};
+    c.x[0] = spawner;
+    int answered = rt_coop_boss_condition(&c);
+    *answer = c.x[0];
+    return answered;
+}
+// The joined game's last requests to the owner, as the owner reads them; how many stand.
+static unsigned boss_told(CoopBossRequest *first) {
+    int at = sent_world_type(HOST, TYPE_BOSSES);
+    if (!at) return 0;
+    unsigned n = 0, records = (unsigned)(sent[at - 1].size - HEADER) / COOP_BOSS_BYTES;
+    for (unsigned i = 0; i < records && i < 2; i++) {     // the record keeps 64 bytes: two requests
+        CoopBossRequest r;
+        if (coop_boss_decode(sent[at - 1].bytes + HEADER + i * COOP_BOSS_BYTES, &r) && n++ == 0 && first) *first = r;
+    }
+    return n;
+}
+static void boss_ask(unsigned station, uint32_t sequence, uint16_t serial, unsigned row, uint16_t data) {
+    uint8_t m[HEADER + COOP_BOSS_REQUESTS * COOP_BOSS_BYTES] = {DOMAIN_WORLD, TYPE_BOSSES};
+    memcpy(m + 4, &sequence, 4);
+    CoopBossRequest r = {serial, 5, (uint16_t)row, data, {10, 0, 10}};
+    coop_boss_encode(&r, m + HEADER);
+    coop_game_message(&members[station], COOP_WIRE_STATE, m, sizeof m);
+}
+
+static void bosses(void) {
+    // the wire and the rules
+    CoopBossRequest r = {7, 5, 602, 4076, {1, 2, 3}}, back;
+    uint8_t bytes[COOP_BOSS_BYTES];
+    coop_boss_encode(&r, bytes);
+    CHECK(coop_boss_decode(bytes, &back) && !memcmp(&r, &back, sizeof r), "a request read back");
+    r.serial = 0, coop_boss_encode(&r, bytes);
+    CHECK(!coop_boss_decode(bytes, &back), "a request without a serial was read");
+    r.serial = 7, r.place[1] = NAN, coop_boss_encode(&r, bytes);
+    CHECK(!coop_boss_decode(bytes, &back), "a request with no place was read");
+    CHECK(coop_boss_spawner(1, 0, 0) && coop_boss_spawner(0, 1, 1) && !coop_boss_spawner(0, 1, 0) &&
+          !coop_boss_spawner(0, 0, 1), "coop_boss_spawner");
+    CHECK(coop_boss_verdict(0, 0, 0, 0, 0, 0) == COOP_BOSS_NONE, "coop_boss_verdict: none");
+    CHECK(coop_boss_verdict(1, 0, 1, 0, 0, 0) == COOP_BOSS_THERE, "coop_boss_verdict: there");
+    CHECK(coop_boss_verdict(1, 0, 0, 1, 0, 1) == COOP_BOSS_THERE, "coop_boss_verdict: queued");
+    CHECK(coop_boss_verdict(1, 1, 0, 0, 0, 0) == COOP_BOSS_OWN, "coop_boss_verdict: own");
+    CHECK(coop_boss_verdict(1, 0, 0, 0, 5, 0) == COOP_BOSS_BUSY && coop_boss_verdict(1, 0, 0, 1, 0, 0) == COOP_BOSS_ASK,
+          "coop_boss_verdict: busy, ask");
+    CHECK(coop_boss_stands(1, 0, 0) && coop_boss_stands(0, 1, 0) && !coop_boss_stands(1, 1, 1) &&
+          !coop_boss_stands(0, 0, 0), "coop_boss_stands");
+
+    // a joined game: its spawners wait, a boss's spawner waits for the owner's copy and then holds it
+    party_reset(0);
+    foes_reset();
+    memset(&boss, 0, sizeof boss);
+    boss_rows(12, 30, 32), boss_rows(13, 0, 0);
+    uint64_t plain = boss_make(0, 0, 0, 12, 999, 10, 10), big = boss_make(1, 0, 4, 12, 998, 10, 10);
+    uint64_t quest = boss_make(2, 1, 0, 12, 4076, 10, 10), cond = boss_make(3, 0, 4, 13, 734, 400, 400);
+    joined_room(2, 1);
+    put8(GAME(CTRL + 0x10e8), 0);
+    steps(1);
+    CHECK(boss_update(plain) && boss_update(big), "a spawner of this game's ran while the owner's enemies are shown");
+    CHECK(boss_update(quest) && boss_update(cond), "a boss's spawner ran without the owner's boss");
+    steps(2);
+    CoopBossRequest told;
+    CHECK(boss_told(&told) == 2 && told.bank == 5 && told.row == 12 && told.data == 4076 && told.place[0] == 10,
+          "the owner was not asked for the bosses: %u", boss_told(NULL));
+    CHECK(log_has("a boss of this game's (4076, bank 5 row 12) waits for the owner's") &&
+          log_has("a boss of this game's (734, bank 5 row 13)"), "the waits were not told");
+    // a node whose timer runs is not the next one: the spawner waits for the enemy of the one after it
+    uint64_t later = boss_spawner(4);
+    boss_make(4, 1, 0, 12, 500, 10, 10);
+    uint64_t second = later + 0x440, timers = later + 0x800;
+    put64(second, later + 0x400), put64(later + 0x420, second), put8(second + 0x10, 1);
+    put8(later + 0xea, 1), put8(later + 0xeb, 1);
+    memcpy((void *)(uintptr_t)(later + 0x88 + 0x1c), &(uint16_t){4077}, 2);
+    float running = 5;
+    memcpy((void *)(uintptr_t)timers, &running, 4), put32(timers + 0x28 + 4, 0);
+    put64(later + 0x228 + 0x28, timers + 0x28);
+    CHECK(boss_update(later) && log_has("(4077, bank 5 row 12) waits"),
+          "the next enemy was not the one whose time came");
+    // in order: the first node, and none while nothing is queued
+    put8(later + 0x2a9, 1);
+    put32(later + 0x1cc, 0);
+    unsigned waits_told = (unsigned)strlen(logged);
+    CHECK(!boss_update(later) && strlen(logged) == waits_told, "a spawner with nothing queued waited");
+    // the owner's boss comes as a copy near the spawner: the update runs, and its spawn holds the copy
+    uint64_t o = foe_object(0, 0x1000000000001ull, 1, 0, 4076, 45);
+    foe.objects = 1, foe_arrived(o), foe_read(o, 0x3b00d8), steps(1);
+    CHECK(foe.built == 1, "the owner's boss was not built");
+    uint32_t handle = get32(foe_list() + 0xe40 + 8ull * get8(foe_list() + 0xe46));
+    uint64_t copy = coop_actor(handle);
+    CHECK(!boss_update(quest), "a boss's spawner waited with the owner's boss here");
+    CHECK(boss_spawn(4076, 12, 8) == (int64_t)copy && log_has("(4076, bank 5 row 12) is the owner's"),
+          "the spawn was not answered with the owner's boss");
+    CHECK(boss_spawn(4076, 12, 8) == -1, "a spawn no boss's spawner let run was answered");
+    steps(12);
+    CHECK(boss_told(&told) == 1 && told.data == 734, "the boss held is still asked for: %u", boss_told(NULL));
+    // another spawner of the same enemy: the copy is held, so it waits
+    uint64_t again = boss_make(5, 1, 0, 12, 4076, 10, 10);
+    CHECK(boss_update(again), "a second spawner took a boss that is held");
+    // a boss that died is left as the game has it at the end
+    put32(get64(copy + 0x200) + 0x250, 0);
+    coop_game_room(0, 0);
+    steps(30);
+    CHECK(foe.retired == 1 && boss.removals == 0 && boss.requests == 0, "a dead boss's copy left its spawner: %u %u",
+          boss.removals, boss.requests);
+    CHECK(!boss_update(plain) && !boss_update(quest), "a spawner held after the end");
+
+    // a living boss's copy leaves its spawner before it is retired, and the spawner is asked for its boss again
+    party_reset(0);
+    foes_reset();
+    memset(&boss, 0, sizeof boss);
+    quest = boss_make(2, 1, 0, 12, 4076, 10, 10);
+    joined_room(2, 1);
+    put8(GAME(CTRL + 0x10e8), 0);
+    o = foe_object(0, 0x1000000000001ull, 1, 0, 4076, 45);
+    foe.objects = 1, foe_arrived(o), foe_read(o, 0x3b00d8), steps(1);
+    copy = coop_actor(get32(foe_list() + 0xe40 + 8ull * get8(foe_list() + 0xe46)));
+    CHECK(copy && !boss_update(quest) && boss_spawn(4076, 12, 8) == (int64_t)copy, "the boss was not held");
+    put32(quest + 0x214, 1);
+    coop_game_room(0, 0);
+    steps(30);
+    CHECK(foe.retired == 1 && boss.removals == 1 && boss.retired_then == 0,
+          "the boss's copy did not leave first: %u %u %u", foe.retired, boss.removals, boss.retired_then);
+    CHECK(boss.requests == 1 && boss.request_args[0] == quest && boss.request_args[1] == 0x64 &&
+          boss.request_args[2] == 1 &&
+          log_has("leaves this game's spawner (bank 5 row 12) alive: the spawner is asked"),
+          "the spawner was not asked again: %u", boss.requests);
+    uint16_t flags;
+    memcpy(&flags, (void *)(uintptr_t)(quest + 0x2a8), 2);
+    CHECK((flags & 0x21) == 1 && !get32(quest + 0x214), "the spawner was left extinct: %04x", flags);
+    CHECK(!boss_update(quest), "the spawner held after the end");
+
+    // the owner: a joined game asks for a boss of a spawner whose own condition keeps it
+    party_reset(0);
+    foes_reset();
+    memset(&boss, 0, sizeof boss);
+    uint64_t mine = boss_make(0, 0, 0, 12, 4076, 10, 10), other = boss_make(1, 0, 0, 14, 734, 0, 0);
+    put32(mine + 0x1cc, 0), put32(other + 0x1cc, 0);
+    boss_manager(2);
+    players_room(1);
+    put8(GAME(CTRL + 0x10e8), 1);
+    steps(1);
+    uint64_t answer;
+    CHECK(!boss_condition(mine, &answer), "the condition answered before a request");
+    boss_ask(2, 1, 1, 12, 4076), steps(1);
+    CHECK(boss.requests == 1 && boss.request_args[0] == mine && boss.request_args[1] == 0x64 &&
+          boss.request_args[2] == 1 &&
+          log_has("station 2 asks for the boss 4076 (bank 5 row 12): its spawner is asked for it"),
+          "the owner's spawner was not asked: %u", boss.requests);
+    CHECK(boss_condition(mine, &answer) && answer == 1 && !boss_condition(other, &answer),
+          "the condition of the spawner asked for");
+    boss_ask(2, 2, 1, 12, 4076), steps(2);
+    CHECK(boss.requests == 1, "the same request asked twice");
+    // its enemy goes: the spawner is extinct, and the condition is the game's own again
+    put16(mine + 0x2a8, 0x20);
+    CHECK(!boss_condition(mine, &answer), "the condition answered for an extinct spawner");
+    put16(mine + 0x2a8, 1);
+    CHECK(!boss_condition(mine, &answer), "the condition answered after its request ended");
+    // a spawner whose enemy lives, whose own condition passes, that is not here, that is being removed
+    put32(mine + 0x214, 1), boss_ask(2, 3, 2, 12, 4076), steps(1);
+    CHECK(boss.requests == 1 && log_has("it is there or on its way"), "a living boss asked for");
+    put32(mine + 0x214, 0), boss.own = 1, boss_ask(2, 4, 3, 12, 4076), steps(1);
+    CHECK(boss.requests == 1 && log_has("this game places it at its own time"), "a boss of the owner's own asked for");
+    boss.own = 0, boss_ask(2, 5, 4, 40, 4076), steps(1);
+    CHECK(boss.requests == 1 && log_has("no such spawner here"), "a spawner that is not here");
+    put8(mine + 0x2ac, 4), put16(mine + 0x2a8, 0), boss_ask(2, 6, 5, 12, 4076), steps(2);
+    CHECK(boss.requests == 1 && log_has("being removed"), "a spawner being removed was asked");
+    put8(mine + 0x2ac, 0), steps(1);
+    CHECK(boss.requests == 2, "a request was not asked again once its spawner could take it: %u", boss.requests);
+    // another game's message: none from the owner itself, the end clears what was asked
+    coop_game_room(0, 0);
+    steps(30);
+    CHECK(!boss_condition(mine, &answer), "the condition answered after the end");
+    foe.on = 0;
+}
+
 int main(void) {
 #ifdef _WIN32
     void *at = VirtualAlloc((void *)(uintptr_t)MOD_MAIN_BASE, GUEST_BYTES, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
@@ -2080,6 +2338,7 @@ int main(void) {
     travel_with_owner();
     lifts();
     enemies();
+    bosses();
     printf("coop_game_check: %d checks, %d failed\n", checks, failures);
     return failures != 0;
 }

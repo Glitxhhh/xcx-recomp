@@ -65,12 +65,59 @@ The owner's enemies are the shared ones; a game that joined shows copies of them
 | Check | Why it is here |
 |---|---|
 | a placement's update is held only when its caller is main+0x382aac, on a game that joined, while the session is up | the owner's placements and every game outside a session spawn as before |
-| the spawn's caller is main+0x384bac and its `network` is 0 | only a placement's own spawn changes; a scripted one (the call from main+0x385358) is the story's, and step 9b |
+| the spawn's caller is main+0x384bac and its `network` is 0 | only a placement's own spawn changes; the call from main+0x385358 is left as it is |
 | the controller's byte +0x10e8 is 1 before `network` is set | with it clear the game makes no enemy at all (main+0x384d78) |
 | a body gets an object only while it stands, lives, has no object, no network part, is not remote and is not being removed | the network spawn makes the object for a body that has none |
 | the object the call made is an enemy object, its generation is the body's, it is this game's, its enemy is the body's | the body holds only what the call made for it |
 | a copy is built only while the list's free count is above 0 | the list takes the next place without a check (main+0x37dfec) |
 | a copy is built only once its object holds the owner's values | the builder takes the enemy, scale and level from the object |
+
+## Bosses
+
+A quest's boss is an enemy of a placement's spawner like any other. A script asks for it by its pop id: RequestEnpop
+(main+0x3df610) calls the spawner's request (main+0x3835a4), which needs the spawner's flag bit 0, builds its queue and
+sets its state to 2. Or a quest enables the spawner by a condition: its condition method (main+0x383cd0) reads the
+game's own quest state, and the budget pass (main+0x37eb98) serves a requested queue only for a spawner whose
+condition passes. The spawner places the boss through its spawning update (main+0x383e40) and counts it in its list
+(+0x214). The script follows it on its own spawner: CheckEnpop (main+0x3df690) reads flag bit 3, CheckExtinctEnpop
+(main+0x3df7d0) bit 5, which the spawner's removal (main+0x382ba0) sets when the last enemy of a requested spawner
+leaves, and CheckEnHpRatio (main+0x3df910) the HP of the one enemy in the list. Each game runs its own script on its
+own save, so both games ask for the same boss.
+
+In a room the owner's boss is the shared one, as for the other enemies, and the owner leads the story: a joined game's
+boss comes when the owner's does.
+
+- **A boss's spawner** is one a script asked for (flag bit 0), or a large enemy's (its size class `& 0xfe` is 4) whose
+  row places no level of its own (the level range at +0x30/+0x34 of its row in the loaded bank is empty), which is how a
+  quest's condition-enabled boss is laid out. Other spawners of a joined game stay held, as above.
+- **A joined game** lets a boss's spawner run its spawning update only once the owner's copy of the enemy that update
+  would place (the enemy of the next waiting spawn: the first in order, or the first whose timer has run out) stands
+  within 150 m of the spawner, alive and not held by another spawner. The spawn is then answered with that copy, so
+  the joined game's own spawner counts the shared boss and its own script follows it. Until then the update stays held
+  (no waiting spawn is lost) and the game asks the owner for that spawner: its bank, row, enemy and place, up to 8
+  requests in one message (`TYPE_BOSSES`, 20 bytes each), sent when they change and every second.
+- **The owner** looks the spawner of that bank and row up in the placement manager's two containers with their own
+  count and item methods, as the script's commands do. If its enemy is there or queued, or its own condition passes
+  (its own script places it at its own time), nothing is done; if the spawner is being removed (state 4 or 5) it is
+  asked again later. Otherwise it is asked with the script's own request, forced as ForceRequestEnpop does
+  (main+0x3835a4(spawner, 0x64, 1)), and its condition method answers "passes" for it while the request stands (not
+  extinct, and requested or with its enemy alive). The owner's boss is then a network enemy, and its copy comes to the
+  joined game. Each request is handled once.
+- **At the session's end** a joined game retires its copies with the game's own retirement (main+0x1ef7e0), which
+  does not take a copy out of its spawner's list. A spawner that keeps counting one enemy whose handle no longer
+  resolves answers CheckEnHpRatio with "at or below the ratio" (main+0x3dfa88), so a story script moves on as if the
+  boss were beaten. A living boss's copy therefore first leaves its spawner by the spawner's own removal
+  (main+0x382ba0), and the spawner is asked again at once with the script's request, which clears the "extinct" that
+  removal sets: the script keeps waiting, and after the session the spawner places the game's own boss. A copy whose HP
+  is 0 is left as the game has it: the boss's death is step 10.
+
+| Check | Why it is here |
+|---|---|
+| a joined game's boss spawner runs only when an unheld copy of its next enemy stands within 150 m | the copy answers the spawn; a spawner that runs without one would place the game's own boss beside the owner's |
+| a request names its bank, row and enemy, and a place that is finite and within 10,000 km | the owner looks its own spawner up by them; a record that cannot be one is not read |
+| the owner asks its spawner only when its enemy is neither there, queued nor its own to place | the owner's own script keeps its order; a second request would place a second boss |
+| the condition answers "passes" only for a spawner the owner asked, while that request stands | the owner's other spawners keep their own conditions |
+| a copy leaves its spawner before it is retired only while it lives and its spawner was requested | a beaten boss ends as the game has it |
 
 ## What is tested
 
@@ -106,5 +153,25 @@ placement's update, the joiner's own enemies did not come back after it left: on
 the evening's new ones. With the final code (no plan line), the owner's game quit, which ended the room for the
 joiner: it retired its 57 copies, and its picture 50 s later shows its own three enemies beside it again.
 
+Bosses (`bosses()`): the request's encoding and the rules; on a joined game a plain spawner and a boss's spawner held,
+the requests sent for the two boss spawners waiting, the next enemy taken from the node whose time came, a spawner with
+nothing queued not held, the update let run and the spawn answered with the owner's copy, a held copy not taken by a
+second spawner, a dead copy left in its spawner at the end, a living one taken out of it before it is retired and its
+spawner asked again, not extinct; on the owner the spawner asked once with the forced request, its condition answering
+until the request ends, and no request for a boss that is there, its own, not found or being removed (asked again
+once it can be).
+
+Bosses in the game (the story fight at the Drowning Ring, both games from saves in front of its trigger, 2026-12-18):
+with the owner first, the joined game's spawner of that boss (bank 5 row 602) waited, its request reached the owner
+("there or on its way"), and once the owner's boss stood there the spawner took it; both pictures show the same boss.
+With the joiner first, it walked into its scene and skipped it, its spawner waited and its request reached the owner
+(its own script places it); the owner then triggered and the joiner's spawner took the owner's boss. The owner then
+left the room in the fight: before the change of the end the joiner's script played the next scene and moved its story
+step about 5 s later; with it, the spawner was asked again, no scene and no step followed, and its own boss stood there
+at full HP and fought (picture).
+
 Not shown in the game: whether a copy plays its walking and other animations (its place follows the owner's; the
-pictures did not show one up close), and more than 64 of the owner's enemies near a joining game.
+pictures did not show one up close), and more than 64 of the owner's enemies near a joining game. For bosses: the
+boss's fight itself on both games and its death (step 10), a boss the owner's game removes while the session is up,
+and the placement's set-up of the body (main+0x384f70) running for a copy the spawn was answered with (the mod skipped
+it, where it changed the copy's place; no change was seen in these runs).

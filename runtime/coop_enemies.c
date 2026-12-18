@@ -27,6 +27,7 @@
 #include <stdatomic.h>
 #include <string.h>
 
+#include "coop_bosses.h"
 #include "coop_guest.h"
 #include "coop_wire.h"
 
@@ -95,6 +96,7 @@ void coop_enemies_begin(uint64_t of, unsigned self, unsigned owner) {
     for (unsigned i = 0; i < COOP_ENEMIES_SPAWNED; i++) spawned[i].tried = 0;
     controller = of, own_station = self, owner_station = owner;
     thread = plat_thread_id();
+    coop_bosses_begin(thread, self, owner);
     atomic_store_explicit(&on, 1, memory_order_release);
 }
 
@@ -106,11 +108,15 @@ static int owner(void) { return own_station == owner_station; }
 // spawn timer has run out): it takes the next waiting spawn off the placement's list before the spawn, and a spawn that
 // makes no enemy loses it, so the placement would not spawn that enemy again after the session. On a game that joined
 // the update does not run while the session is up, as when the game's own early returns there hold it: the timer stays
-// run out, the waiting spawns stay on the list, and the update spawns them once the session is over.
-int rt_coop_enemy_placement(Cpu *c) { return c->x[30] == COOP_MAIN(0x382aac) && here() && !owner(); }
+// run out, the waiting spawns stay on the list, and the update spawns them once the session is over. A boss's spawner
+// runs once the owner's copy of its enemy is here (coop_bosses.c).
+int rt_coop_enemy_placement(Cpu *c) {
+    return c->x[30] == COOP_MAIN(0x382aac) && here() && !owner() && !coop_bosses_placement(c, c->x[0]);
+}
 
 int rt_coop_enemy_spawn(Cpu *c) {
-    if (!here() || !owner() || c->x[30] != COOP_MAIN(0x384bac) || (uint32_t)c->x[6]) return 0;
+    if (!here() || c->x[30] != COOP_MAIN(0x384bac) || (uint32_t)c->x[6]) return 0;
+    if (!owner()) return coop_bosses_spawn(c);      // a boss's spawner a joined game let run
     // With the argument set and the byte clear the spawn makes no enemy at all (main+0x384d78): it stays local then.
     if (coop_u8(controller, CONTROLLER_MEMBERS) == 1) c->x[6] = 1;
     return 0;
@@ -381,6 +387,7 @@ static void copies_update(Cpu *c, uint64_t actor) {
 
 void coop_enemies_update(Cpu *c, uint64_t actor) {
     if (!here() || !actor) return;
+    coop_bosses_update(c);
     if (owner()) {
         if (!objects_ours()) return;
         promote(c, actor);
@@ -418,6 +425,7 @@ int coop_enemies_end(Cpu *c, int attached) {
         for (unsigned i = 0; i < COOP_ENEMIES_COPIES; i++) {
             uint64_t actor = copies[i].handle ? coop_actor(copies[i].handle) : 0;
             if (actor && coop_u8(actor, ACTOR_TYPE) == TYPE_ENEMY) {
+                coop_bosses_leaving(c, actor);
                 coop_call(c, COOP_MAIN(0x1ef7e0), actor, 0, 0, 0, 0);
                 n++;
             }
@@ -425,6 +433,14 @@ int coop_enemies_end(Cpu *c, int attached) {
     }
     if (n) rt_log("coop: the session's end: %u %s", n, owner() ? "enemies of this game's keep their bodies"
                                                                 : "copies of the owner's enemies retired");
+    coop_bosses_end();
     atomic_store_explicit(&on, 0, memory_order_release);
     return 1;
+}
+
+unsigned coop_enemies_copies(uint32_t *out, unsigned most) {
+    unsigned n = 0;
+    for (unsigned i = 0; i < COOP_ENEMIES_COPIES && n < most; i++)
+        if (copies[i].handle && coop_actor(copies[i].handle)) out[n++] = copies[i].handle;
+    return n;
 }

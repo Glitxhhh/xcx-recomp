@@ -1,0 +1,89 @@
+// Bosses in a co-op room: a joined game's quest follows the room owner's boss (runtime/coop_bosses.c,
+// docs/sim-online/enemies.md "Bosses").
+#ifndef COOP_BOSSES_H
+#define COOP_BOSSES_H
+
+#include <stdint.h>
+#include <string.h>
+
+#include "cpu.h"
+
+enum {
+    COOP_BOSS_REQUESTS = 8,     // a joined game's bosses that wait for the owner's at once, one per spawner
+    COOP_BOSS_BYTES = 20,       // per request on the wire
+    COOP_BOSS_BOUND = 16,       // copies a joined game's spawners hold at once
+    COOP_BOSS_FOLLOWED = 8,     // spawners the owner asked for the other games at once
+    // how far from the spawner's point the owner's copy of its enemy may stand (the mod's played value: a boss the
+    // owner's player already fights moves from its point)
+    COOP_BOSS_REACH = 150,
+    // memory safety of the owner's search through the placement manager's two containers: a count read from a
+    // container that is not one must not run away
+    COOP_BOSS_WALK = 4096,
+};
+
+// A joined game's request: the owner's spawner of that bank and row is asked for the enemy it waits for. serial is
+// never 0 and changes for a new request.
+typedef struct {
+    uint16_t serial, bank, row, data;
+    float place[3];
+} CoopBossRequest;
+
+static inline void coop_boss_encode(const CoopBossRequest *r, uint8_t out[COOP_BOSS_BYTES]) {
+    out[0] = (uint8_t)r->serial, out[1] = (uint8_t)(r->serial >> 8), out[2] = (uint8_t)r->bank;
+    out[3] = (uint8_t)(r->bank >> 8), out[4] = (uint8_t)r->row, out[5] = (uint8_t)(r->row >> 8);
+    out[6] = (uint8_t)r->data, out[7] = (uint8_t)(r->data >> 8);
+    memcpy(out + 8, r->place, 12);
+}
+// 1 for a request a game can act on: a serial, an enemy and a finite place.
+static inline int coop_boss_decode(const uint8_t in[COOP_BOSS_BYTES], CoopBossRequest *r) {
+    r->serial = (uint16_t)(in[0] | in[1] << 8), r->bank = (uint16_t)(in[2] | in[3] << 8);
+    r->row = (uint16_t)(in[4] | in[5] << 8), r->data = (uint16_t)(in[6] | in[7] << 8);
+    memcpy(r->place, in + 8, 12);
+    if (!r->serial || !r->data) return 0;
+    for (unsigned i = 0; i < 3; i++)
+        if (!(r->place[i] == r->place[i]) || r->place[i] > 1.0e7f || r->place[i] < -1.0e7f) return 0;
+    return 1;
+}
+
+// Which of a joined game's spawners wait for the owner's boss instead of spawning nothing (the mod's rule, V286): one
+// a script asked for (its flag bit 0, which the script's RequestEnpop serves and its CheckExtinctEnpop reads), or one
+// that places an enemy of the large classes with no level of its own (a quest's conditional boss, whose spawner a
+// quest enables by its condition rather than by a request).
+static inline int coop_boss_spawner(int requested, int large, int no_level) { return requested || (large && no_level); }
+
+// What the owner does with a request, from its own spawner of that bank and row (the mod's rule, V274 to V280).
+enum { COOP_BOSS_NONE, COOP_BOSS_OWN, COOP_BOSS_THERE, COOP_BOSS_BUSY, COOP_BOSS_ASK };
+static inline int coop_boss_verdict(int found, int own_condition, uint32_t live, uint32_t queued, unsigned state,
+                                    int requested) {
+    if (!found) return COOP_BOSS_NONE;                          // not in the owner's loaded area
+    if (live || (requested && queued)) return COOP_BOSS_THERE;  // alive, or asked for and waiting
+    if (own_condition) return COOP_BOSS_OWN;                    // the owner's own game places it at its own time
+    if ((state & 0xfe) == 4) return COOP_BOSS_BUSY;             // being removed: the request does nothing then
+    return COOP_BOSS_ASK;
+}
+// The owner's answer "passes" for a spawner it asked for stands while that spawner is not extinct and still asked for
+// or has its enemy alive.
+static inline int coop_boss_stands(int requested, uint32_t live, int extinct) {
+    return !extinct && (requested || live);
+}
+
+// Called by coop_enemies.c.
+void coop_bosses_begin(uint64_t thread, unsigned self, unsigned owner);
+void coop_bosses_end(void);
+void coop_bosses_update(Cpu *c);
+// A joined game: a placement's spawning update (main+0x383e40) is about to run; 1 when it runs.
+int coop_bosses_placement(Cpu *c, uint64_t spawner);
+// A joined game: the spawn (main+0x384c60, from that update) of a spawner let run; 1 when answered (x0 set).
+int coop_bosses_spawn(Cpu *c);
+// A joined game's requests for the owner (COOP_BOSS_REQUESTS records), 0 bytes when there are none.
+unsigned coop_bosses_requests(uint8_t out[COOP_BOSS_REQUESTS * COOP_BOSS_BYTES]);
+// The owner: the requests of the game at station s.
+void coop_bosses_requested(unsigned s, const uint8_t *f, unsigned count);
+
+// A joined game: a copy of the owner's enemies is about to be retired (coop_enemies.c, the session's end).
+void coop_bosses_leaving(Cpu *c, uint64_t actor);
+
+// Hook: a spawner's condition method main+0x383cd0 (1: answered, the function does not run).
+int rt_coop_boss_condition(Cpu *c);
+
+#endif
