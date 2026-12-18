@@ -143,8 +143,17 @@ void coop_addon_give_up(const char *why) {
 }
 static int sent_state(unsigned station, unsigned type) {    // the index of the last one and 1; 0: none
     for (unsigned i = sent_count; i-- > 0;)
-        if (sent[i].station == station && sent[i].kind == COOP_WIRE_STATE && sent[i].bytes[1] == type) return (int)i + 1;
+        if (sent[i].station == station && sent[i].kind == COOP_WIRE_STATE && sent[i].bytes[0] == DOMAIN_SESSION &&
+            sent[i].bytes[1] == type)
+            return (int)i + 1;
     return 0;
+}
+static unsigned sent_world(unsigned station) {    // how many of the owner's clock and weather left for that station
+    unsigned n = 0;
+    for (unsigned i = 0; i < sent_count; i++)
+        n += sent[i].station == station && sent[i].kind == COOP_WIRE_STATE && sent[i].bytes[0] == DOMAIN_WORLD &&
+             sent[i].bytes[1] == TYPE_WORLD && sent[i].size == HEADER + 4;
+    return n;
 }
 
 // ---- the held party entries
@@ -454,6 +463,7 @@ static int party_call(Cpu *c, uint64_t fn, const uint64_t *a, uint64_t x8, uint6
     }
 }
 
+static int world_call(Cpu *c, uint64_t fn, const uint64_t *a, uint64_t *result);
 uint64_t rt_call(Cpu *c, uint64_t fn, int n, ...) {
     uint64_t a[4] = {0}, x8 = c->x[8], controller = GAME(CTRL);
     va_list ap;
@@ -472,6 +482,7 @@ uint64_t rt_call(Cpu *c, uint64_t fn, int n, ...) {
     }
     uint64_t result;
     if (party_call(c, fn - MOD_MAIN_BASE, a, x8, &result)) return result;
+    if (world_call(c, fn - MOD_MAIN_BASE, a, &result)) return result;
     switch (fn - MOD_MAIN_BASE) {
     case 0x17329c0: control_release(c, a[0], 1); return 0;
     case 0x1732d30:
@@ -541,6 +552,52 @@ uint64_t rt_call(Cpu *c, uint64_t fn, int n, ...) {
     }
 }
 
+// ---- the clock and the weather (coop_world.c): the clock's guard and object, the weather manager and its state
+enum { WORLD_AT = 0x5f00000 };
+static struct {
+    int clock_sets, weather_sets, refuse;
+} sky;
+static void sky_is(unsigned minute, unsigned type) {
+    put64(GAME(0x1d56040), GAME(WORLD_AT)), put8(GAME(WORLD_AT), 1);
+    put64(GAME(0x1d56048), GAME(WORLD_AT + 0x100));
+    float clock = minute * 30.0f;
+    memcpy((void *)(uintptr_t)GAME(WORLD_AT + 0x130), &clock, 4);
+    put64(GAME(0x1df5970), GAME(WORLD_AT + 0x200)), put64(GAME(WORLD_AT + 0x218), GAME(WORLD_AT + 0x300));
+    put32(GAME(WORLD_AT + 0x30c), type);
+}
+static unsigned sky_minute(void) {
+    float clock;
+    memcpy(&clock, (void *)(uintptr_t)GAME(WORLD_AT + 0x130), 4);
+    return (unsigned)(clock / 30.0f);
+}
+static unsigned sky_weather(void) {
+    uint32_t type;
+    memcpy(&type, (void *)(uintptr_t)GAME(WORLD_AT + 0x30c), 4);
+    return type;
+}
+static int world_call(Cpu *c, uint64_t fn, const uint64_t *a, uint64_t *result) {
+    *result = 0;
+    if (fn == 0xed8b0) {        // the set-time routine (hour, minute, send on)
+        CHECK(a[0] < 24 && a[1] < 60 && !a[2], "set-time with %llu:%llu flag %llu", (unsigned long long)a[0],
+              (unsigned long long)a[1], (unsigned long long)a[2]);
+        sky.clock_sets++;
+        if (!sky.refuse) {
+            float clock = (a[0] * 60 + a[1]) * 30.0f;
+            memcpy((void *)(uintptr_t)GAME(WORLD_AT + 0x130), &clock, 4);
+        }
+        return 1;
+    }
+    if (fn == 0xe4110) {        // the weather's own apply (manager, area, row, type, duration)
+        CHECK(a[0] == GAME(WORLD_AT + 0x200) && !a[1] && !a[2] && !c->x[4], "the weather applied with %llx %llu %llu, "
+              "duration %llu", (unsigned long long)a[0], (unsigned long long)a[1], (unsigned long long)a[2],
+              (unsigned long long)c->x[4]);
+        sky.weather_sets++;
+        if (!sky.refuse) put32(GAME(WORLD_AT + 0x30c), (uint32_t)a[3]);
+        return 1;
+    }
+    return 0;
+}
+
 static Cpu cpu;
 static void step(unsigned ms) {
     clock_ms += ms;
@@ -594,6 +651,12 @@ static void says(unsigned station, unsigned type, uint32_t sequence, const void 
     memcpy(m + 4, &sequence, 4);
     if (size) memcpy(m + HEADER, fields, size);
     coop_game_message(&members[station], COOP_WIRE_STATE, m, HEADER + size);
+}
+static void world_says(unsigned station, uint32_t sequence, unsigned minute, unsigned type) {
+    uint8_t m[HEADER + 4] = {DOMAIN_WORLD, TYPE_WORLD, 0, 0, 0, 0, 0, 0, (uint8_t)minute, (uint8_t)(minute >> 8),
+                             (uint8_t)type, (uint8_t)(type >> 8)};
+    memcpy(m + 4, &sequence, 4);
+    coop_game_message(&members[station], COOP_WIRE_STATE, m, sizeof m);
 }
 static void status(unsigned station, uint8_t flags) { says(station, TYPE_STATUS, 1, &flags, 1); }
 static void packet(unsigned station, uint8_t first, size_t size) {
@@ -1293,6 +1356,85 @@ static void owner_companions(void) {
     CHECK(log_has("has ended after") && !held, "the end: %s", logged);
 }
 
+// The owner's clock and weather: the owner sends them to every other game in the session, again when they change and
+// once a second; the others take them only from the owner, only once their player stands in the world, with the game's
+// own routines, and only what differs.
+static void world_state(void) {
+    party_reset(0);
+    memset(&sky, 0, sizeof sky);
+    sky_is(8 * 60 + 30, 5);
+    players_room(2);
+    unsigned two = sent_world(2), three = sent_world(3);
+    CHECK(two && three, "the owner sent no clock and weather: %u, %u", two, three);
+    int w = 0;
+    for (unsigned i = sent_count; i-- > 0 && !w;)
+        if (sent[i].station == 3 && sent[i].bytes[0] == DOMAIN_WORLD) w = (int)i + 1;
+    CHECK(w && sent[w - 1].bytes[HEADER] == (510 & 0xff) && sent[w - 1].bytes[HEADER + 1] == 510 >> 8 &&
+          sent[w - 1].bytes[HEADER + 2] == 5 && !sent[w - 1].bytes[HEADER + 3], "what the owner sent");
+    steps(5);
+    CHECK(sent_world(2) == two, "sent again before a second");
+    steps(6);
+    CHECK(sent_world(2) == two + 1 && sent_world(3) == three + 1, "not sent again after a second");
+    sky_is(8 * 60 + 31, 5), steps(1);
+    CHECK(sent_world(2) == two + 1, "a clock that runs on was sent at once");
+    sky_is(8 * 60 + 31, 9), steps(1);
+    CHECK(sent_world(2) == two + 2 && sent_world(3) == three + 2, "a new weather was not sent at once");
+    sky_is(20 * 60, 9), steps(1);
+    CHECK(sent_world(2) == two + 3, "a jump of the clock was not sent at once");
+    world_says(2, 99, 100, 1), steps(2);
+    CHECK(!sky.clock_sets && !sky.weather_sets && sky_minute() == 20 * 60, "the owner took another game's clock");
+    CHECK(!sky.clock_sets && !sky.weather_sets, "the owner set its own clock or weather");
+    coop_game_room(0, 0);
+    steps(30);
+    unsigned after = sent_world(2);
+    steps(20);
+    CHECK(sent_world(2) == after, "sent after the room ended");
+
+    // a joiner, beside another joiner at station 3
+    party_reset(0);
+    memset(&sky, 0, sizeof sky);
+    sky_is(20 * 60, 3);
+    joined_room(2, 2);
+    CHECK(!sent_world(1) && !sent_world(3), "a joiner sent a clock and weather");
+    world_says(3, 5, 6 * 60, 7), steps(2);
+    CHECK(!sky.clock_sets && !sky.weather_sets, "a joiner took the clock and weather of another joiner");
+    world(0);
+    world_says(1, 5, 8 * 60 + 30, 5), steps(3);
+    CHECK(!sky.clock_sets && !sky.weather_sets, "set while the player was not in the world");
+    world(1), steps(25);
+    CHECK(sky_minute() == 8 * 60 + 30 && sky_weather() == 5 && sky.clock_sets == 1 && sky.weather_sets == 1,
+          "the owner's clock and weather: %02u:%02u weather %u, %d and %d sets: %s", sky_minute() / 60,
+          sky_minute() % 60, sky_weather(), sky.clock_sets, sky.weather_sets, logged);
+    CHECK(log_has("takes the owner's clock weather (08:30, weather 5)"), "%s", logged);
+    world_says(1, 6, 8 * 60 + 31, 5), steps(12);
+    CHECK(sky.clock_sets == 1, "a clock a minute apart was set");
+    world_says(1, 4, 23 * 60, 2), steps(12);
+    CHECK(sky.clock_sets == 1 && sky.weather_sets == 1 && sky_weather() == 5, "an older message was taken");
+    world_says(1, 7, 23 * 60 + 59, 0), steps(12);
+    CHECK(sky.clock_sets == 2 && sky.weather_sets == 1 && sky_minute() == 23 * 60 + 59, "the clock round midnight, or "
+          "a weather of none: %d, %d", sky.clock_sets, sky.weather_sets);
+    world_says(1, 8, 0, 2), steps(12);
+    CHECK(sky.clock_sets == 2, "a minute past midnight was set");
+    // the game does not take it (as during a load): tried again once a second, not every update
+    sky.refuse = 1;
+    world_says(1, 9, 12 * 60, 4), steps(1);
+    int sets = sky.weather_sets;
+    steps(5);
+    CHECK(sky.weather_sets == sets, "tried again within a second: %d", sky.weather_sets - sets);
+    steps(6);
+    CHECK(sky.weather_sets == sets + 1, "not tried again after a second");
+    sky.refuse = 0, steps(11);
+    CHECK(sky_minute() == 12 * 60 && sky_weather() == 4, "taken at last");
+    coop_game_room(0, 0);
+    steps(30);
+    int at_end = sky.clock_sets + sky.weather_sets;
+    world_says(1, 10, 3 * 60, 6), steps(20);
+    CHECK(sky.clock_sets + sky.weather_sets == at_end && log_has("has ended after"), "taken after the end");
+    // the helper: two minutes apart, the shorter way round midnight
+    CHECK(!coop_world_clock_differs(10, 11) && coop_world_clock_differs(10, 12) && !coop_world_clock_differs(0, 1439) &&
+          coop_world_clock_differs(1, 1439) && !coop_world_clock_differs(1440, 3), "the clock's distance");
+}
+
 int main(void) {
 #ifdef _WIN32
     void *at = VirtualAlloc((void *)(uintptr_t)MOD_MAIN_BASE, GUEST_BYTES, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
@@ -1306,7 +1448,7 @@ int main(void) {
     }
     game_setup();
     if (!coop_game_register("test")) return 2;
-    CHECK(answer_rows == 22, "%d answer rows", answer_rows);
+    CHECK(answer_rows == 16, "%d answer rows", answer_rows);
     no_room();
     story_members();
     travel_answers();
@@ -1321,6 +1463,7 @@ int main(void) {
     interrupted();
     companions();
     owner_companions();
+    world_state();
     printf("coop_game_check: %d checks, %d failed\n", checks, failures);
     return failures != 0;
 }

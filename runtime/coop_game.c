@@ -11,6 +11,7 @@
 #include "coop_provider.h"
 #include "coop_start.h"
 #include "coop_topic.h"
+#include "coop_world.h"
 
 enum {
     STATIONS = COOP_MAX_PEERS,      // stations are 1 to STATIONS
@@ -21,15 +22,22 @@ enum {
     LEAVE_MS = 10000,               // a player that left has its party entry given back by then, whatever the game does
     END_MS = 10000,                 // an end that takes longer is reported, and a new room is left meanwhile
     INBOX_MAX = COOP_TP_BUDGET,     // messages of one station that the game has not taken yet
+    WORLD_MS = 1000,                // the owner's clock and weather are sent again after this; a value the game did not
+                                    // take (during a load both routines do nothing) is applied again after this
 };
 
 // An adapter message (COOP_WIRE_STATE): domain, type, two bytes of 0, a sequence number, then its fields. All go to
 // one station, and each is repeated until it is answered or out of date.
-enum { HEADER = 8, DOMAIN_SESSION = 0 };
+enum { HEADER = 8, DOMAIN_SESSION = 0, DOMAIN_WORLD = 1 };
 enum {
     TYPE_STATUS = 1,        // u8: the flags below, as they are now; repeated for as long as the room is there
     TYPE_TOPIC = 2,         // three u8: the session messages' value (coop_topic.h); repeated until its answer
     TYPE_TOPIC_HAVE = 3,    // the answer: the sequence of the value that was taken
+};
+// DOMAIN_WORLD: only the owner's game sends these, to each other game (coop_world.h). Each says how things are now, so
+// it is repeated rather than answered.
+enum {
+    TYPE_WORLD = 1,         // u16 minute of the day, u16 weather type
 };
 enum {
     STATUS_WORLD = 1,       // this game's player stands in the world
@@ -82,6 +90,12 @@ static struct {
     unsigned value_open;
     uint32_t value_had[STATIONS + 1];       // the sequence of the last value taken from a station
     uint64_t stood_since, stood_as;         // the world: since when, and as which actor
+    // the owner's clock and weather: what this game sent last and when, or what it was given and tried last
+    CoopWorld world;
+    uint64_t world_sent, world_tried;
+    uint32_t world_had;                     // the sequence of the last one taken
+    int world_given;
+    unsigned world_set;                     // how many times this game's clock or weather was set
 } g;
 static atomic_int awake;                    // there is a room, or a session to end: what the update reads first
 static int registered;
@@ -128,12 +142,6 @@ static void answers(const char *owner_name) {
         {0xe56b0, NULL, "a field action's gauge counts its time"},
         {0xe639c, NULL, "a field action's gauge is made"},
         {0xe64f4, NULL, "a field action's gauge is made"},
-        {0xe2198, NULL, "the weather is the game's own"},
-        {0xe3868, NULL, "the weather is the game's own"},
-        {0xe42b0, NULL, "the weather is the game's own"},
-        {0xe45d8, NULL, "the weather is the game's own"},
-        {0xe2a48, NULL, "the weather is the game's own"},
-        {0xeda6c, NULL, "the clock is the game's own"},
     };
     int owner = session_answer_owner(owner_name);
     for (size_t i = 0; i < sizeof rows / sizeof *rows; i++)
@@ -182,7 +190,7 @@ void coop_game_member(const CoopPeer *peer, int joined) {
 static int replaced(const CoopPeer *from, const uint8_t *bytes, size_t size) {
     for (Message *m = inbox; m; m = m->next)
         if (m->kind == COOP_WIRE_STATE && m->station == from->station && m->arrival == from->arrival &&
-            m->bytes[1] == bytes[1] && m->size == size) {
+            m->bytes[0] == bytes[0] && m->bytes[1] == bytes[1] && m->size == size) {
             memcpy(m->bytes, bytes, size);
             return 1;
         }
@@ -191,9 +199,9 @@ static int replaced(const CoopPeer *from, const uint8_t *bytes, size_t size) {
 
 void coop_game_message(const CoopPeer *from, unsigned kind, const uint8_t *bytes, size_t size) {
     if (!registered || (kind != COOP_WIRE_CARRIER && kind != COOP_WIRE_STATE)) return;
-    if (kind == COOP_WIRE_STATE && (size < HEADER || bytes[0] != DOMAIN_SESSION)) return;
+    if (kind == COOP_WIRE_STATE && (size < HEADER || (bytes[0] != DOMAIN_SESSION && bytes[0] != DOMAIN_WORLD))) return;
     plat_mutex_lock(&lock);
-    if (kind == COOP_WIRE_STATE && bytes[1] == TYPE_STATUS) {
+    if (kind == COOP_WIRE_STATE && bytes[0] == DOMAIN_SESSION && bytes[1] == TYPE_STATUS) {
         if (size > HEADER) told.status[from->station] = bytes[HEADER];
     } else if (kind != COOP_WIRE_STATE || !replaced(from, bytes, size)) {
         Message *m = waiting[from->station] < INBOX_MAX ? malloc(sizeof *m + size) : NULL;
@@ -212,11 +220,15 @@ void coop_game_message(const CoopPeer *from, unsigned kind, const uint8_t *bytes
 }
 
 // ---- messages to the other games
-static void state_send(unsigned station, unsigned type, uint32_t sequence, const void *fields, size_t size) {
-    uint8_t m[HEADER + 8] = {DOMAIN_SESSION, (uint8_t)type};
+static void domain_send(unsigned station, unsigned domain, unsigned type, uint32_t sequence, const void *fields,
+                        size_t size) {
+    uint8_t m[HEADER + 8] = {(uint8_t)domain, (uint8_t)type};
     for (unsigned i = 0; i < 4; i++) m[4 + i] = (uint8_t)(sequence >> 8 * i);
     if (size) memcpy(m + HEADER, fields, size);
     coop_addon_send(station, COOP_WIRE_STATE, m, HEADER + size);
+}
+static void state_send(unsigned station, unsigned type, uint32_t sequence, const void *fields, size_t size) {
+    domain_send(station, DOMAIN_SESSION, type, sequence, fields, size);
 }
 static uint32_t sequence_of(const Message *m) {
     return (uint32_t)m->bytes[4] | (uint32_t)m->bytes[5] << 8 | (uint32_t)m->bytes[6] << 16 | (uint32_t)m->bytes[7] << 24;
@@ -296,6 +308,9 @@ static void begin(Cpu *c, uint64_t controller, uint64_t now) {
     memset(g.leaving, 0, sizeof g.leaving);
     coop_players_begin(controller, g.room.self, HOST);
     memset(g.value_had, 0, sizeof g.value_had);
+    g.world_sent = g.world_tried = 0;
+    g.world_had = 0;
+    g.world_given = 0;
     rt_log("coop: starting the game's play session as station %u (%s)", g.room.self, host ? "host" : "joining");
     if (!coop_start_begin(c, controller, host, g.provider)) {
         end("the game did not build it");
@@ -352,6 +367,31 @@ static void topic_send(Cpu *c, uint64_t now) {
         if (g.value_open & 1u << s) state_send(s, TYPE_TOPIC, g.value_sequence, fields, sizeof fields);
 }
 
+// The owner's clock and weather: the owner sends them to every station in the session when they change and every
+// WORLD_MS; another game gives them to its world once its player stands there (coop_world.c).
+static void world_share(Cpu *c, uint64_t actor, uint64_t now) {
+    if (g.room.self == HOST) {
+        CoopWorld w;
+        if (!coop_world_read(&w)) return;
+        int changed = w.weather != g.world.weather || coop_world_clock_differs(w.minute, g.world.minute);
+        if (!changed && g.world_sent && now - g.world_sent < WORLD_MS) return;
+        g.world = w;
+        g.world_sent = now;
+        g.sequence++;
+        uint8_t f[4] = {(uint8_t)w.minute, (uint8_t)(w.minute >> 8), (uint8_t)w.weather, (uint8_t)(w.weather >> 8)};
+        for (unsigned s = 1; s <= STATIONS; s++)
+            if (g.seen[s]) domain_send(s, DOMAIN_WORLD, TYPE_WORLD, g.sequence, f, sizeof f);
+        return;
+    }
+    if (!g.world_given || !actor || (g.world_tried && now - g.world_tried < WORLD_MS)) return;
+    g.world_tried = now;
+    unsigned set = coop_world_apply(c, &g.world);
+    if (set && (g.world_set++ < 16 || !(g.world_set & 63)))
+        rt_log("coop: this game takes the owner's%s%s (%02u:%02u, weather %u)",
+               set & COOP_WORLD_SET_CLOCK ? " clock" : "", set & COOP_WORLD_SET_WEATHER ? " weather" : "",
+               g.world.minute / 60u, g.world.minute % 60u, g.world.weather);
+}
+
 // One message from a member. 0: not yet, the game has not been shown its station or has not started the topic.
 static int take(Cpu *c, const Message *m) {
     unsigned s = m->station;
@@ -362,6 +402,21 @@ static int take(Cpu *c, const Message *m) {
         return 1;
     }
     uint32_t sequence = sequence_of(m);
+    if (m->bytes[0] == DOMAIN_WORLD) {
+        // only from the owner, which a pair's own key proves (docs/sim-online/link.md), and never to the owner
+        if (s == HOST && g.room.self != HOST && m->bytes[1] == TYPE_WORLD && m->size >= HEADER + 4 &&
+            (!g.world_given || (int32_t)(sequence - g.world_had) > 0)) {
+            const uint8_t *f = m->bytes + HEADER;
+            CoopWorld world = {(uint16_t)(f[0] | f[1] << 8), (uint16_t)(f[2] | f[3] << 8)};
+            if (world.minute < COOP_WORLD_DAY) {
+                g.world = world;
+                g.world_had = sequence;
+                g.world_given = 1;
+                g.world_tried = 0;
+            }
+        }
+        return 1;
+    }
     if (m->bytes[1] == TYPE_TOPIC_HAVE) {
         if (sequence == g.value_sequence) g.value_open &= ~(1u << s);
     } else if (m->bytes[1] == TYPE_TOPIC && m->size >= HEADER + 3) {
@@ -442,6 +497,7 @@ static void run(Cpu *c, uint64_t now) {
                players, shown);
     }
     if (g.up) coop_players_update(c, actor);
+    world_share(c, actor, now);
     if (!g.up && now - g.since > START_MS) {
         end("it was not up in time");
         coop_addon_give_up("the play session did not start");

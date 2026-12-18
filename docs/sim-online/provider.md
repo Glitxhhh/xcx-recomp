@@ -84,11 +84,11 @@ answer table for the game's online checks"), by the caller's return address:
 | a story member's character model, Skell model and stand-in for scenes, for a party entry that is a story member | 0xc3b70, 0xc3fd8, 0xc5b20 |
 | fast travel, when the map (0x562cb8) or the map's state (0x4162dc) asks whether it is possible now | 0xf0c14 |
 | the gauge of a field action that is held, such as a probe's | 0xe5358, 0xe5848, 0xe55f0, 0xe6768, 0xe6af4, 0xe56b0, 0xe639c, 0xe64f4 |
-| the weather and the clock | 0xe2198, 0xe3868, 0xe42b0, 0xe45d8, 0xe2a48, 0xeda6c |
 
-In a mission the host runs the gauges and the weather for everybody. Here each game still has a world of its own, so a
-joined game that left them to the host would have a gauge that stays empty and weather that never changes. The rows for
-the weather and the clock go when the room's creator sends its time and weather.
+In a mission the host runs the gauges for everybody. Here each game still has a world of its own, so a joined game that
+left them to the host would have a gauge that stays empty. The weather and the clock get no answer: the game's own
+answer keeps a joined game's weather lottery off, as in a mission, and the room's creator sends its time and weather
+([world.md](world.md)).
 
 The game's session ends a little after the room does, and a story member can come back to its party entry in between.
 The adapter therefore holds the table (`session_answers_hold`) from its start of the session to the session's end.
