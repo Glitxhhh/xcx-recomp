@@ -148,6 +148,25 @@ static int sent_state(unsigned station, unsigned type) {    // the index of the 
             return (int)i + 1;
     return 0;
 }
+static int sent_world_type(unsigned station, unsigned type) {   // the index of the last one and 1; 0: none
+    for (unsigned i = sent_count; i-- > 0;)
+        if (sent[i].station == station && sent[i].kind == COOP_WIRE_STATE && sent[i].bytes[0] == DOMAIN_WORLD &&
+            sent[i].bytes[1] == type)
+            return (int)i + 1;
+    return 0;
+}
+static unsigned sent_count_of(unsigned station, unsigned type) {
+    unsigned n = 0;
+    for (unsigned i = 0; i < sent_count; i++)
+        n += sent[i].station == station && sent[i].kind == COOP_WIRE_STATE && sent[i].bytes[0] == DOMAIN_WORLD &&
+             sent[i].bytes[1] == type;
+    return n;
+}
+static uint32_t sent_sequence(int at) {
+    uint32_t q;
+    memcpy(&q, sent[at - 1].bytes + 4, 4);
+    return q;
+}
 static unsigned sent_world(unsigned station) {    // how many of the owner's clock and weather left for that station
     unsigned n = 0;
     for (unsigned i = 0; i < sent_count; i++)
@@ -598,6 +617,34 @@ static int world_call(Cpu *c, uint64_t fn, const uint64_t *a, uint64_t *result) 
     return 0;
 }
 
+// ---- the dev warp's moves (dev_warp.c), which travelling with the owner asks for
+static struct {
+    uint32_t zone, skip;
+    float p[3], facing, asked_p[3], asked_facing;
+    int there, refuse, requests, skips;
+    uint32_t asked_zone;
+} warp;
+uint32_t dev_warp_zone(void) { return warp.zone; }
+int dev_warp_player_pos(float p[3]) {
+    if (warp.there) memcpy(p, warp.p, sizeof warp.p);
+    return warp.there;
+}
+int dev_warp_player_facing(float *deg) {
+    *deg = warp.facing;
+    return warp.there;
+}
+int dev_warp_request(uint32_t zone, const float p[3], float rot) {
+    if (warp.refuse) return 0;
+    warp.requests++, warp.asked_zone = zone, warp.asked_facing = rot;
+    memcpy(warp.asked_p, p, sizeof warp.asked_p);
+    return 1;
+}
+int dev_warp_request_skip(uint32_t id) {
+    if (warp.refuse) return 0;
+    warp.skips++, warp.skip = id;
+    return 1;
+}
+
 static Cpu cpu;
 static void step(unsigned ms) {
     clock_ms += ms;
@@ -657,6 +704,12 @@ static void world_says(unsigned station, uint32_t sequence, unsigned minute, uns
                              (uint8_t)type, (uint8_t)(type >> 8)};
     memcpy(m + 4, &sequence, 4);
     coop_game_message(&members[station], COOP_WIRE_STATE, m, sizeof m);
+}
+static void world_message(unsigned station, unsigned type, uint32_t sequence, const void *fields, size_t size) {
+    uint8_t m[HEADER + 24] = {DOMAIN_WORLD, (uint8_t)type};
+    memcpy(m + 4, &sequence, 4);
+    if (size) memcpy(m + HEADER, fields, size);
+    coop_game_message(&members[station], COOP_WIRE_STATE, m, HEADER + size);
 }
 static void status(unsigned station, uint8_t flags) { says(station, TYPE_STATUS, 1, &flags, 1); }
 static void packet(unsigned station, uint8_t first, size_t size) {
@@ -1435,6 +1488,145 @@ static void world_state(void) {
           coop_world_clock_differs(1, 1439) && !coop_world_clock_differs(1440, 3), "the clock's distance");
 }
 
+// Travelling with the owner: a game that joins travels to where the owner is, once; the owner's fast travels from the
+// map are made by the others too; each repeated by the owner until it is answered.
+static void map_travel(uint32_t id, uint32_t from) {
+    Cpu map = {0};
+    map.x[0] = id, map.x[30] = GAME(from);
+    rt_coop_map_travel(&map);
+}
+static void travel_with_owner(void) {
+    party_reset(0);
+    memset(&warp, 0, sizeof warp);
+    warp.there = 1, warp.zone = 1101, warp.p[0] = 100, warp.p[1] = 5, warp.p[2] = -200, warp.facing = 90;
+    map_travel(7, 0x562bd0);            // before the session: not the others' to make
+    players_room(2);
+    int at2 = sent_world_type(2, TYPE_PLACE), at3 = sent_world_type(3, TYPE_PLACE);
+    CHECK(at2 && at3 && sent[at2 - 1].size == HEADER + 20, "the owner's place did not go to the joined games");
+    uint32_t zone;
+    float p[3], facing;
+    memcpy(&zone, sent[at3 - 1].bytes + HEADER, 4), memcpy(p, sent[at3 - 1].bytes + HEADER + 4, 12);
+    memcpy(&facing, sent[at3 - 1].bytes + HEADER + 16, 4);
+    CHECK(zone == 1101 && p[0] == 100 && p[1] == 5 && p[2] == -200 && facing == 90, "the place sent");
+    CHECK(!sent_world_type(2, TYPE_TRAVEL), "a fast travel from before the session was sent");
+    world_message(2, TYPE_PLACE_HAVE, sent_sequence(at2) + 1, NULL, 0);     // not the one asked for
+    world_message(2, TYPE_PLACE_HAVE, sent_sequence(at2), NULL, 0);
+    steps(1);
+    unsigned two = sent_count_of(2, TYPE_PLACE), three = sent_count_of(3, TYPE_PLACE);
+    warp.p[0] = 150, steps(3);
+    CHECK(sent_count_of(2, TYPE_PLACE) == two && sent_count_of(3, TYPE_PLACE) > three, "the place after one answer");
+    at3 = sent_world_type(3, TYPE_PLACE);
+    memcpy(p, sent[at3 - 1].bytes + HEADER + 4, 12);
+    CHECK(p[0] == 150, "the place repeated is not the owner's of the moment");
+    world_message(3, TYPE_PLACE_HAVE, sent_sequence(at3), NULL, 0);
+    steps(3);
+    unsigned now3 = sent_count_of(3, TYPE_PLACE);
+    steps(5);
+    CHECK(sent_count_of(3, TYPE_PLACE) == now3, "the place after both answered");
+    // the owner's fast travel from its map, and one the map did not ask for
+    map_travel(9, 0x123456), steps(2);
+    CHECK(!sent_world_type(2, TYPE_TRAVEL), "a fast travel not made from the map was sent");
+    map_travel(42, 0x562bd0), steps(1);
+    int t2 = sent_world_type(2, TYPE_TRAVEL), t3 = sent_world_type(3, TYPE_TRAVEL);
+    CHECK(t2 && t3 && sent[t2 - 1].bytes[HEADER] == 42 && !sent[t2 - 1].bytes[HEADER + 1], "the fast travel sent");
+    CHECK(log_has("fast travel to skip travel 42 goes to the others"), "%s", logged);
+    world_message(2, TYPE_TRAVEL_HAVE, sent_sequence(t2), NULL, 0);
+    steps(1);
+    unsigned tr2 = sent_count_of(2, TYPE_TRAVEL), tr3 = sent_count_of(3, TYPE_TRAVEL);
+    steps(5);
+    CHECK(sent_count_of(2, TYPE_TRAVEL) == tr2 && sent_count_of(3, TYPE_TRAVEL) > tr3, "the travel after one answer");
+    // a station that leaves is not waited for
+    member(3, 0), steps(30);
+    unsigned left3 = sent_count_of(3, TYPE_TRAVEL);
+    steps(5);
+    CHECK(sent_count_of(3, TYPE_TRAVEL) == left3, "sent to a station that left");
+    // the owner's game over: once its party is back in the world, the others travel to it again
+    uint64_t over = GAME(WORLD_AT + 0x400);
+    put64(GAME(0x1f91e30), over), put32(over + 8, 3), steps(2);
+    unsigned places = sent_count_of(2, TYPE_PLACE);
+    put32(over + 8, 4), steps(2);
+    world(0), put32(over + 8, 0), steps(5);
+    CHECK(sent_count_of(2, TYPE_PLACE) == places, "the place was sent before the party was back");
+    warp.p[0] = 300, world(1), steps(25);
+    int again = sent_world_type(2, TYPE_PLACE);
+    memcpy(p, sent[again ? again - 1 : 0].bytes + HEADER + 4, 12);
+    CHECK(sent_count_of(2, TYPE_PLACE) > places && sent_sequence(again) != sent_sequence(at2) && p[0] == 300 &&
+          log_has("back after its game over"), "after the owner's game over: %s", logged);
+    world_message(2, TYPE_PLACE_HAVE, sent_sequence(again), NULL, 0), steps(1);
+    places = sent_count_of(2, TYPE_PLACE), steps(5);
+    CHECK(sent_count_of(2, TYPE_PLACE) == places, "the place after its answer");
+    put32(over + 8, 3), steps(2), world(0), steps(3), world(1), steps(25);
+    CHECK(sent_count_of(2, TYPE_PLACE) == places, "sent after the party was only down");
+    put64(GAME(0x1f91e30), 0);
+    coop_game_room(0, 0);
+    steps(30);
+
+    // a joiner beside another joiner at station 3
+    party_reset(0);
+    memset(&warp, 0, sizeof warp);
+    warp.there = 1;
+    joined_room(2, 2);
+    uint8_t place[20];
+    uint32_t z = 1101;
+    float at[4] = {100, 5, -200, 90};
+    memcpy(place, &z, 4), memcpy(place + 4, at, 16);
+    world_message(3, TYPE_PLACE, 10, place, sizeof place), steps(3);
+    CHECK(!warp.requests, "a joiner travelled to another joiner");
+    world(0);
+    world_message(1, TYPE_PLACE, 10, place, sizeof place), steps(3);
+    CHECK(!warp.requests && !sent_world_type(1, TYPE_PLACE_HAVE), "travelled while out of the world");
+    warp.refuse = 1, world(1), steps(25);
+    CHECK(!warp.requests && !sent_world_type(1, TYPE_PLACE_HAVE), "answered a travel that was refused");
+    warp.refuse = 0, steps(1);
+    int have = sent_world_type(1, TYPE_PLACE_HAVE);
+    CHECK(warp.requests == 1 && warp.asked_zone == 1101 && warp.asked_p[0] == 100 && warp.asked_p[2] == -200 &&
+          warp.asked_facing == 90 && have && sent_sequence(have) == 10, "the travel to the owner: %d requests: %s",
+          warp.requests, logged);
+    CHECK(log_has("travels to the owner, zone 1101 at 100.0 5.0 -200.0"), "%s", logged);
+    world_message(1, TYPE_PLACE, 10, place, sizeof place), steps(3);
+    CHECK(warp.requests == 1 && sent_count_of(1, TYPE_PLACE_HAVE) == 2, "a repeated place: travelled again or not "
+          "answered");
+    // the owner's fast travels
+    uint8_t id[4] = {42, 0, 0, 0};
+    world_message(3, TYPE_TRAVEL, 20, id, 4), steps(2);
+    CHECK(!warp.skips, "a joiner followed another joiner's fast travel");
+    world_message(1, TYPE_TRAVEL, 20, id, 4), steps(2);
+    have = sent_world_type(1, TYPE_TRAVEL_HAVE);
+    CHECK(warp.skips == 1 && warp.skip == 42 && have && sent_sequence(have) == 20, "the owner's fast travel");
+    world_message(1, TYPE_TRAVEL, 20, id, 4), steps(2);
+    CHECK(warp.skips == 1 && sent_count_of(1, TYPE_TRAVEL_HAVE) == 2, "a repeated fast travel");
+    id[0] = 43;
+    world_message(1, TYPE_TRAVEL, 19, id, 4), steps(2);
+    CHECK(warp.skips == 1, "an older fast travel was made");
+    uint8_t none[4] = {0, 0, 1, 0};     // a skip travel id no game has
+    world_message(1, TYPE_TRAVEL, 21, none, 4), steps(2);
+    have = sent_world_type(1, TYPE_TRAVEL_HAVE);
+    CHECK(warp.skips == 1 && sent_sequence(have) == 21, "a fast travel this game cannot make was not answered");
+    world_message(1, TYPE_TRAVEL, 22, id, 4), steps(2);
+    CHECK(warp.skips == 2 && warp.skip == 43, "the next fast travel");
+    // a newer place, as after the owner's game over: travelled to again, once
+    at[0] = 300, memcpy(place + 4, at, 16);
+    world_message(1, TYPE_PLACE, 30, place, sizeof place), steps(2);
+    have = sent_world_type(1, TYPE_PLACE_HAVE);
+    CHECK(warp.requests == 2 && warp.asked_p[0] == 300 && sent_sequence(have) == 30, "a newer place: %d requests",
+          warp.requests);
+    world_message(1, TYPE_PLACE, 30, place, sizeof place), steps(2);
+    CHECK(warp.requests == 2, "the newer place again");
+    // a place that waits, and then a fast travel of the owner's, which takes this game past it
+    warp.refuse = 1;
+    world_message(1, TYPE_PLACE, 40, place, sizeof place), steps(2);
+    warp.refuse = 0, id[0] = 44;
+    world_message(1, TYPE_TRAVEL, 41, id, 4), steps(2);
+    world_message(1, TYPE_PLACE, 40, place, sizeof place), steps(2);
+    have = sent_world_type(1, TYPE_PLACE_HAVE);
+    CHECK(warp.skips == 3 && warp.requests == 2 && sent_sequence(have) == 40, "a place after a fast travel: %d, %d",
+          warp.skips, warp.requests);
+    coop_game_room(0, 0);
+    steps(30);
+    world_message(1, TYPE_TRAVEL, 23, id, 4), steps(5);
+    CHECK(warp.skips == 3 && log_has("has ended after"), "a fast travel after the end");
+}
+
 int main(void) {
 #ifdef _WIN32
     void *at = VirtualAlloc((void *)(uintptr_t)MOD_MAIN_BASE, GUEST_BYTES, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
@@ -1464,6 +1656,7 @@ int main(void) {
     companions();
     owner_companions();
     world_state();
+    travel_with_owner();
     printf("coop_game_check: %d checks, %d failed\n", checks, failures);
     return failures != 0;
 }

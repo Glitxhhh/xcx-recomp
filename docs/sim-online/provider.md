@@ -72,6 +72,7 @@ value as it is then.
 | 0x44663c, 0x446664 | a station left: its character and Skell are looked up by party entry, to be removed | the lookup gets a number without an entry |
 | 0x446e78 | the session is over: a part of the world is told | left out when there is no world, after a return to the title |
 | 0x4568d0 | queues a record for the other games | left out for an online mission's own state |
+| 0x128bc0 | a fast travel to a skip travel id | noted when the map asks for it (the call at 0x562bcc), for the others to make too ([world.md](world.md)) |
 
 While the session is up, the game's session test (main+0x45e710) says yes everywhere, and some of its callers would
 then treat the open world as a mission. These get the answer "no" through the answer table ([coop.md](coop.md), "The

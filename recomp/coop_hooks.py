@@ -16,7 +16,9 @@ games (main+0x4568d0), which an online mission's own state does not enter; the f
 after a change of gear (main+0x12bae0), which only takes note that this game's player looks different; and the one that
 writes a save (main+0xffa4), before which the save's party list gets back the members that are away. And one for the
 owner's Active Members screen: "is this party member free" (main+0x1f8254), which the main menu asks of each entry's
-character before it lets the player open the screen, and which a character another game drives cannot answer here.
+character before it lets the player open the screen, and which a character another game drives cannot answer here. And
+one for the owner's fast travel (main+0x128bc0), which notes the skip travel id when the map asks for it (the call at
+main+0x562bcc), so the other games can make the same travel.
 Each hook is at the function's entry, answers only for a session of the add-on's, and otherwise leaves the function as
 it is.
 
@@ -47,6 +49,7 @@ HOOKS = {
     0x12bae0: 'rt_coop_player_dressed(c);',
     0xffa4: 'rt_coop_save(c);',
     0x1f8254: 'if (rt_coop_member_free(c)) return;',
+    0x128bc0: 'rt_coop_map_travel(c);',
 }
 WORDS = {
     0x45fd50: 0xa9ba7bfd,     # stp x29, x30, [sp, #-0x60]!
@@ -67,6 +70,8 @@ WORDS = {
     0x12bae0: 0xd10303ff,     # sub sp, sp, #0xc0
     0xffa4: 0xd10583ff,       # sub sp, sp, #0x160
     0x1f8254: 0xa9bf7bfd,     # stp x29, x30, [sp, #-0x10]!
+    0x128bc0: 0xd10283ff,     # sub sp, sp, #0xa0
+    0x562bcc: 0x97ef17fd,     # bl main+0x128bc0: the map's fast travel, which returns to main+0x562bd0
 }
 
 
