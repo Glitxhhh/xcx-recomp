@@ -12,6 +12,21 @@
 #define plat_clipboard_set test_clipboard_set
 #include "../runtime/coop_addon.c"
 
+// The sockets are this file's too: every one is opened on 127.0.0.1, so no case listens on the computer's network (a
+// socket on all of them makes Windows ask whoever runs the check to let it through the firewall, for each new build
+// of it). "This computer's address" is one kept for documentation (RFC 5737), the same on every computer, so the
+// invite that adds it is checked everywhere. A datagram from a loopback socket to another address never leaves the
+// computer; the transport ignores the failed send, as it ignores a send nobody answers.
+#define plat_udp_open udp_open_any
+#define plat_udp_own_ip4 udp_own_ip4_any
+#include "../runtime/platform/udp.c"
+#undef plat_udp_open
+#undef plat_udp_own_ip4
+PlatUdp *plat_udp_open(uint32_t ip4, uint16_t port, size_t buffer) {
+    return udp_open_any(ip4 ? ip4 : PLAT_UDP_LOCALHOST, port, buffer);
+}
+uint32_t plat_udp_own_ip4(void) { return 0xc0000201u; }   // 192.0.2.1
+
 // the game adapter, as this file plays it: what the add-on told it
 static int game_registered, game_rooms, game_station, game_members, game_messages, game_message_from, game_message_kind;
 static int game_message_byte;
@@ -535,10 +550,9 @@ static void test_invite(void) {
     CHECK(kept.create(passcode, sizeof passcode) == 2 && until(addon_active), "a room for others");
     CoopInvite invite;
     CHECK(coop_invite_get(passcode, &invite), "its passcode is an invite: %s", passcode);
-    uint32_t own = plat_udp_own_ip4();
-    CHECK(invite.count == (own ? 3 : 2) && invite.address[0] == plat_udp_address(0xcb007107u, 40000) &&
+    CHECK(invite.count == 3 && invite.address[0] == plat_udp_address(0xcb007107u, 40000) &&
               invite.address[1] == plat_udp_address(PLAT_UDP_LOCALHOST, (uint16_t)g.port) &&
-              (!own || invite.address[2] == plat_udp_address(own, (uint16_t)g.port)),
+              invite.address[2] == plat_udp_address(plat_udp_own_ip4(), (uint16_t)g.port),
           "the addresses of the setting, with the room's port where they name none, then this computer's (%u)",
           invite.count);
     CHECK(log_has("entry 2 is no address") && !log_has("10.1.2") && !log_has("203.0.113.7"),
