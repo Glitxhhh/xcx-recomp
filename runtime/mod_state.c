@@ -1217,7 +1217,13 @@ static void drop_raw(int i) {
 }
 
 // Drops the stored values older than generation g, and the kept sections.
+// The version each mod's section of the save that loaded last was written by (mod_state_saved_version), under lock.
+enum { SAVED_VERSIONS = 64 };
+static struct { char owner[64], version[32]; } saved_versions[SAVED_VERSIONS];
+static int nsaved_versions;
+
 static void clear_state(uint32_t g) {
+    nsaved_versions = 0;
     int n = 0;
     for (int i = 0; i < nvals; i++)
         if (vals[i].gen >= g) vals[n++] = vals[i];
@@ -1943,7 +1949,14 @@ static void read_section(J *j, const char *owner) {
     while (!j->bad && jmember(j, &first, &fk, &fkn)) {
         if (jeq(fk, fkn, "flags") || jeq(fk, fkn, "rewards")) read_values(j, owner, 0);
         else if (jeq(fk, fkn, "values")) read_values(j, owner, 1);
-        else jskip(j);   // version, and parts a newer runtime added: rebuilt per mod
+        else if (jeq(fk, fkn, "version")) {   // the mod's version when it was saved: save.loaded's saved_version
+            const char *s; int n;
+            if (!jstr(j, &s, &n)) { j->bad = 1; return; }
+            int had = 0;   // a section read again (a mod switched back on) is the same save's
+            for (int i = 0; i < nsaved_versions && !had; i++) had = !strcmp(saved_versions[i].owner, owner);
+            if (!had && n && nsaved_versions < SAVED_VERSIONS && jcopy(saved_versions[nsaved_versions].version, sizeof saved_versions[0].version, s, n))
+                snprintf(saved_versions[nsaved_versions].owner, sizeof saved_versions[0].owner, "%s", owner), nsaved_versions++;
+        } else jskip(j);   // parts a newer runtime added: rebuilt per mod
     }
 }
 
@@ -2895,6 +2908,15 @@ uint32_t mod_state_switches(void) {
     uint32_t n = switches;
     plat_mutex_unlock(&lock);
     return n;
+}
+
+int mod_state_saved_version(const char *owner, char *out, int cap) {
+    int found = 0;
+    plat_mutex_lock(&lock);
+    for (int i = 0; i < nsaved_versions && !found; i++)
+        if (!strcmp(saved_versions[i].owner, owner)) found = 1, snprintf(out, (size_t)cap, "%s", saved_versions[i].version);
+    plat_mutex_unlock(&lock);
+    return found;
 }
 
 uint32_t mod_state_save_loads(void) {

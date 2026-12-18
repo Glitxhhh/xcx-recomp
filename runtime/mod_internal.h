@@ -9,6 +9,7 @@ typedef struct {
     char id[65], version[32], name[97], diagnostic[257];
     char requires[MOD_LIMIT][65];
     int require_count, rejected, enabled, api, json;   // api: 1, or 2 for game events and actions (mod_game.h); json: described by mod.json (no mod.ini)
+    int local;   // "coop": "local" (coop=local): its effects stay in this game, so co-op partners need not have it (docs/lua-mods.md)
     unsigned dependencies;
     char *source;
     size_t source_size;

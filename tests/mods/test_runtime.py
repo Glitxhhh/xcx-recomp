@@ -84,9 +84,13 @@ class Production(unittest.TestCase):
         self.assertIn('not enough memory',out)
         self.assertIn('beta received host.started',out)
     def test_aggregate_and_log_bounds(self):
-        costly=script(event='local n=0; for i=1,6000 do n=n+i end')
+        costly=script(event="local n=0; for i=1,6000 do n=n+i end; host.log('started')")
         for id in ['alpha','costb','costc']: self.add(id,costly)
-        self.enable('alpha','costb','costc','beta'); out=self.run_host(); self.assertIn('aggregate dispatch budget exceeded',out)
+        self.enable('alpha','costb','costc','beta'); out=self.run_host()
+        # host.started: a mod starts only with a whole call's steps left in the batch's pool, so the costly ones each
+        # wait for a batch of their own; none is cut short or faulted
+        self.assertNotIn('missed',out); self.assertNotIn(' error',out)
+        for id in ['alpha','costb','costc']: self.assertIn(f'mods: {id} log event: started',out)
         self.assertIn('beta received host.started',out)
         self.enable('alpha','beta'); self.write('alpha',script(event="for i=1,1000 do host.log('bounded') end"))
         self.assertLessEqual(self.run_host().count('bounded'),16)

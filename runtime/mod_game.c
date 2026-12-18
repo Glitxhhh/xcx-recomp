@@ -12,10 +12,14 @@
 #include <stdio.h>
 #include <string.h>
 
-enum { QUEUE = 64 };
+enum { QUEUE = MOD_GAME_QUEUE };
+_Static_assert(MOD_GAME_ACTION_QUEUE == MOD_ACT_QUEUE && MOD_GAME_ACTIONS_PER_FRAME == MOD_ACT_PER_FRAME &&
+               MOD_GAME_TOAST_BYTES == MOD_ACT_TEXT - 1, "host.limits says what mod_events.c does");
 static PlatMutex qlock = PLAT_MUTEX_INIT;
-static ModGameEvent queue[QUEUE];
+static ModGameEvent queue[QUEUE + 1];   // one more for a save.loaded: it is never dropped, since a mod stopped in a
+                                        // game event comes back as it is taken (mod_runtime.c revive)
 static unsigned head, tail, dropped;   // under qlock
+static uint32_t seqs[MOD_GAME_KINDS];   // under qlock: events of each kind heard, dropped ones too (e.seq)
 static atomic_uint wanted;             // a bit per kind some package listens for, each listened to once
 static void (*_Atomic wake)(void);
 
@@ -44,7 +48,8 @@ static void heard(const ModEvent *e, void *user) {
     fill(e, &g);
     g.fired_ns = kern_now_ns();
     plat_mutex_lock(&qlock);
-    if (tail - head < QUEUE) queue[tail++ % QUEUE] = g;
+    if (g.kind > 0 && g.kind < MOD_GAME_KINDS) g.seq = ++seqs[g.kind];   // a gap a script can see when one is dropped
+    if (tail - head < QUEUE || (g.kind == MOD_EV_SAVE_LOADED && tail - head < QUEUE + 1)) queue[tail++ % (QUEUE + 1)] = g;
     else if (dropped++ % 64 == 0) rt_log("mod game: the Lua event queue is full; %u event(s) dropped so far", dropped);
     plat_mutex_unlock(&qlock);
     void (*w)(void) = atomic_load(&wake);
@@ -63,19 +68,19 @@ void mod_game_want(int kind) {
 int mod_game_take(ModGameEvent *out) {
     plat_mutex_lock(&qlock);
     const int got = head != tail;
-    if (got) *out = queue[head++ % QUEUE];
+    if (got) *out = queue[head++ % (QUEUE + 1)];
     plat_mutex_unlock(&qlock);
     return got;
 }
 
 void mod_game_set_wake(void (*w)(void)) { atomic_store(&wake, w); }
-uint32_t mod_game_loads(void) { return mod_state_save_loads(); }
 
 int mod_game_flag(const char *owner, const char *name, uint32_t value) { return mod_action_flag(owner, name, value); }
 int mod_game_give(const char *owner, uint32_t type, uint32_t id, uint32_t count) { return mod_action_item(owner, type, id, count); }
 int mod_game_toast(const char *owner, const char *text) { return mod_action_toast(owner, text); }
 
 int mod_game_flag_get(const char *owner, const char *name, uint32_t *value) { return mod_state_flag_value(owner, name, value); }
+int mod_game_saved_version(const char *owner, char *out, int cap) { return mod_state_saved_version(owner, out, cap); }
 
 _Static_assert(MOD_GAME_OWNERS >= MOD_LIMIT, "a let-in answer for every Lua package");
 

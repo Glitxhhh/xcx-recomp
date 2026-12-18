@@ -92,6 +92,7 @@ static int manifest(ModPackage *m,char *s,size_t size) {
             else if (!strcmp(line,"language")) { field=4; if (strcmp(value,"lua55-basic-v1")) {strcpy(m->diagnostic,"Incompatible language: requires lua55-basic-v1.");return 0;} }
             else if (!strcmp(line,"version")) { field=8; if (!version(value)) {strcpy(m->diagnostic,"Invalid package version; expected three numeric components.");return 0;} strcpy(m->version,value); }
             else if (!strcmp(line,"name")) { field=32; if (!*value || strlen(value)>96) return 0; strcpy(m->name,value); }
+            else if (!strcmp(line,"coop")) { field=64; if (strcmp(value,"shared") && strcmp(value,"local")) {strcpy(m->diagnostic,"Invalid coop; expected shared or local.");return 0;} m->local=value[0]=='l'; }
             else if (!strcmp(line,"requires")) {
                 field=16;
                 while (*value) {
@@ -112,7 +113,7 @@ static int manifest(ModPackage *m,char *s,size_t size) {
 }
 // A package without mod.ini: its mod.json (the data mods' file, docs/mod-state.md) may name its script
 // ("script": "main.lua", a file name of lower case letters, digits, '_' and '-' ending in .lua) with "version" (x.y.z;
-// a bare number N reads as N.0.0), "name" and "api" (1 or 2, default 2). Its "id", when there, must be the folder's.
+// a bare number N reads as N.0.0), "name", "api" (1 or 2, default 2) and "coop" ("shared", the default, or "local"). Its "id", when there, must be the folder's.
 // Only these top-level members are read. Escaped characters in strings are stepped over (so a card's "Kill \"Chain\""
 // placed before "script" loses nothing); a value read here that holds one is not read, and the key sought never has
 // one. 1 with the script's file name in script.
@@ -127,6 +128,7 @@ static int json_manifest(ModPackage *m,const char *s,size_t size,char *script,si
     if((v=json_value(s,end,"version",&str,&n))&&str&&n&&n<24){char t[32];memcpy(t,v,n);t[n]=0;
         if(version(t))snprintf(m->version,sizeof m->version,"%s",t);else{int digits=1;for(size_t i=0;i<n;++i)digits&=t[i]>='0'&&t[i]<='9';if(digits&&n<10)snprintf(m->version,sizeof m->version,"%s.0.0",t);}}
     if((v=json_value(s,end,"name",&str,&n))&&str&&n&&n<=96){memcpy(m->name,v,n);m->name[n]=0;}
+    if((v=json_value(s,end,"coop",&str,&n))){if(!str||!((n==6&&!memcmp(v,"shared",6))||(n==5&&!memcmp(v,"local",5)))){strcpy(m->diagnostic,"Invalid \"coop\" in mod.json; expected \"shared\" or \"local\".");return 0;}m->local=n==5;}
     return 1;
 }
 ModPlan *mod_packages_read(const char *root,ModLog log) {
