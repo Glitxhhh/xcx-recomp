@@ -37,6 +37,9 @@ int mod_game_toast(const char *owner, const char *text);
 // A package's own flag, read back (host.flag). 1 with *value set; 0 when it declares no such flag (or the mod is off).
 // A flag set by host.action.flag reads its new value from the frame it is applied.
 int mod_game_flag_get(const char *owner, const char *name, uint32_t *value);
+// A value of the package's own rules (its mod.json "logic", runtime/mod_rules.h), read back (host.value). 1 with
+// *value set; 0 when its rules have no such value (or none loaded).
+int mod_game_value_get(const char *owner, const char *name, uint32_t *value);
 
 // Whether a package described by mod.json is let in as a data mod (romfs_mods_unmet: its requires, game_versions, all
 // or nothing). A mod left out hears no game event and gets no action taken, as its data is left out. Remembered until the mods change (romfs_mods_generation).

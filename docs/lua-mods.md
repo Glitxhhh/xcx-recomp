@@ -98,6 +98,7 @@ return {
   (1 to 95 bytes of text for a toast). They return `false` when it is refused (not declared, queue full, a game build
   other than 2.0.0); the log says why.
 - `host.flag(name)` reads a flag the package's `mod.json` declares; `nil` when there is no such one. A flag set by `host.action.flag` reads its new value once the action is applied.
+- `host.value(name)` reads a value of the rules in the package's `mod.json` (`"logic"`, [mod-logic.md](mod-logic.md), "Rules"); `nil` when its rules have no such value or none loaded. The handler runs a frame or so after the event, so it reads the value as it is then, which may already count later events.
 - Numbers are whole, 0 to 4294967295; anything else is an error.
 
 A package may also be described by the `mod.json` in its folder instead of `mod.ini`, so one folder holds the mod's

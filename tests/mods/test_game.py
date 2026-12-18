@@ -98,10 +98,10 @@ class GameEvents(unittest.TestCase):
 
     def test_reads_its_own_state(self):
         self.package('reader',"return {init=function() host.log('flag '..tostring(host.flag('badge'))..' '..tostring(host.flag('none'))"
-                              "..' value '..type(host.value)) end,"
+                              "..' value '..tostring(host.value('kills'))..' '..tostring(host.value('none'))) end,"
                               " shutdown=function() end, events={['host.started']=function() end}}")
         self.enable('reader'); out=self.run_host()
-        self.assertIn('flag 7 nil value nil',out)
+        self.assertIn('flag 7 nil value 3 nil',out)
 
     def test_mod_json_names_the_script(self):
         d=self.root/'reef'; d.mkdir()

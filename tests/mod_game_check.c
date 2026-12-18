@@ -16,6 +16,7 @@ uint64_t kern_now_ns(void) { return 5000000; }
 const char *test_key(const char *k) { (void)k; return NULL; }
 uint32_t mod_state_save_loads(void) { return 1; }
 int mod_state_flag_value(const char *o, const char *n, uint32_t *v) { (void)o, (void)n, (void)v; return 0; }
+uint32_t mod_rules_value(const char *o, const char *n, int *found) { (void)o, (void)n; *found = 0; return 0; }
 int romfs_mods_unmet(const char *id, char *why, size_t cap) { (void)id, (void)why, (void)cap; return 0; }
 static uint32_t gen;
 uint32_t romfs_mods_generation(void) { return gen; }

@@ -4,6 +4,7 @@
 #include "host.h"
 #include "mod_events.h"
 #include "mod_internal.h"
+#include "mod_rules.h"
 #include "mod_state.h"
 #include "romfs_mods.h"
 #include "platform/platform.h"
@@ -71,6 +72,11 @@ int mod_game_give(const char *owner, uint32_t type, uint32_t id, uint32_t count)
 int mod_game_toast(const char *owner, const char *text) { return mod_action_toast(owner, text); }
 
 int mod_game_flag_get(const char *owner, const char *name, uint32_t *value) { return mod_state_flag_value(owner, name, value); }
+int mod_game_value_get(const char *owner, const char *name, uint32_t *value) {
+    int found;
+    *value = mod_rules_value(owner, name, &found);
+    return found;
+}
 
 _Static_assert(MOD_GAME_OWNERS >= MOD_LIMIT, "a let-in answer for every Lua package");
 
