@@ -5,7 +5,7 @@ the room, the room's generation, and which game station each member is. This pag
 registration and the game adapter on top of it. The code is `runtime/coop_session.c` (`coop_session.h`); below it is
 the transport ([transport.md](transport.md)); the plan is issue #396.
 
-Nothing in the game calls it yet. The native add-on registration, which comes next, is its first user.
+Its user is the built-in add-on ([addon.md](addon.md)).
 
 The session knows nothing of records, party entries or enemies. It does not read a message; it hands it on with the
 member it came from.

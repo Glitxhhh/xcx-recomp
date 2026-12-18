@@ -8,6 +8,7 @@
 //   mod_library_scan.exe <id> rom:/<path>
 #include <stdarg.h>
 #include "../runtime/mod_library.c"
+#include "../runtime/mod_ids.h"   // MOD_VARIANT_PATH, for the variants stub
 
 void rt_log(const char *fmt, ...) { (void)fmt; }
 void rt_mods_shutdown(void) {}
@@ -30,6 +31,11 @@ int bdat_merge_serve(const char *mount, const char *key, const BdatModFiles *mod
 int bdat_merge_serve_whole(const char *mount, const char *key, const BdatModFiles *mods, int n, char *out,
                            size_t cap) {   // nor placement files
     (void)mount; (void)key; (void)mods; (void)n; (void)out; (void)cap;
+    return 0;
+}
+// No built-in mods here (runtime/builtin_mods.c).
+int builtin_mods_ships(const char *id) {
+    (void)id;
     return 0;
 }
 // No mod.json hand-out here (runtime/mod_ids.c): no mod's numbers move.
@@ -87,6 +93,28 @@ int mod_requires_unmet(const char *folder, char *why, size_t cap) {
 int mod_strict_refused(const char *folder, char *why, size_t cap, int *later) {
     (void)folder; (void)why; (void)cap;
     if (later) *later = 0;
+    return 0;
+}
+// nor any mod all or nothing (runtime/mod_whole.c)
+const char *mod_whole_game_version(void) { return "1.4.3"; }
+int mod_whole_reason(int unmet, const char *why, char *out, size_t cap) {
+    (void)unmet, (void)why, (void)out, (void)cap;
+    return 0;
+}
+int mod_whole_refused(const char *folder, char *why, size_t cap, int *later, int files) {
+    (void)folder; (void)files;
+    if (why && cap) why[0] = 0;
+    if (later) *later = 0;
+    return 0;
+}
+// nor variants (runtime/mod_state.c)
+int mod_state_variants(const char *folder, char (*romfs)[MOD_VARIANT_PATH], int cap, char *why, size_t wcap) {
+    (void)folder, (void)romfs, (void)cap;
+    if (why && wcap) why[0] = 0;
+    return 0;
+}
+int mod_state_variant_dir(const char *dir, const char *folder, const char *romfs) {
+    (void)dir, (void)folder, (void)romfs;
     return 0;
 }
 int bdat_merge_prepare(const char *mount, const char *key, const BdatModFiles *mods, int n) {

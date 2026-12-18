@@ -194,6 +194,13 @@ class ModStrict(unittest.TestCase):
         self.assertTrue(why.startswith('romfs/...'), why)
         self.assertIn('write "table": "SEG_TerminalZone@region:<name>"', why)
 
+    def test_a_variants_files_are_looked_at_too(self):
+        """every variant the mod.json declares, picked or not (docs/mod-settings.md, "Variants")"""
+        bad = {'../variants/v/bdat/common/FLD_FieldNameList.json': patch({'ID': 'new_one', 'name': 31})}
+        manifest = {'id': 'm', 'variants': [{'when': 'timer=wiiu', 'romfs': 'variants/v'}]}
+        self.refused(bad, 'variants/v/bdat/common/FLD_FieldNameList.json: ', 'added row 31 by number', manifest=manifest)
+        self.loads(bad, {'id': 'm'})   # a folder no variant names is not the mod's
+
     def test_names_in_mod_json(self):
         self.loads({}, {'id': 'm', 'version': '1', 'requires': [], 'features': ['x'],
                         'regions': [{'name': 'isle', 'after': 'primordia'}, {'name': 'harbor', 'game': 20}],
@@ -525,10 +532,21 @@ class ModStrict(unittest.TestCase):
         self.refused({'zone/zone0001.atr.xpatch': file_patch.make(theirs, mine)}, 'holds region 31 by number')
         self.refused({'zone/zone0001/isle.json': {'runs': [[1, 2, 3, 2], [1, 2, 3, 24]]}},
                      'run 2: region 24 by number; write "@region:<name>"')
+        # a chart's paint files (zone/chart/, runtime/far_zone.c) are paint files too; a folder below is not one
+        self.refused({'zone/chart/ice.json': {'runs': [[1, 2, 3, 30]]}},
+                     'run 1: region 30 by number; write "@region:<name>"')
+        self.loads({'zone/chart/ice.json': {'runs': [[1, 2, 3, '@region:ice']]}})
+        self.loads({'zone/chart/old/ice.json': {'runs': [[1, 2, 3, 30]]}})
         # cells moved between the game's own regions
         moved = raster(*((i, 4) for i in range(40, 60)))
         self.loads({'zone/zone0001.atr': moved})
         self.loads({'zone/zone0001.atr.xpatch': file_patch.make(theirs, moved)})
+        # a name's number before a region's cells doesn't end the look
+        marked = bytearray(mine)
+        at = marked.index(bytes([31]) * 20) - 16
+        marked[at:at + 4] = bytes.fromhex('F1A60001')
+        self.refused({'zone/zone0001.atr.xpatch': file_patch.make(theirs, bytes(marked), {'F1A60001': '@flag:a'})},
+                     'holds region 31 by number')
 
     def test_the_zone_table(self):
         self.refused({'gimmick/world_info.bin': zones(last=24)}, 'a row for region 24')
@@ -536,6 +554,10 @@ class ModStrict(unittest.TestCase):
         self.refused({'gimmick/world_info.bin.xpatch': file_patch.make(zones(), zones(rows=32))}, 'adds rows')
         # the same rows, a game row's region changed to a mod's: whole and patched
         self.refused({'gimmick/world_info.bin.xpatch': file_patch.make(zones(), zones(last=24))}, 'a row for region 24')
+        marked = bytearray(zones(last=24))
+        marked[4:8] = bytes.fromhex('F1A60001')
+        self.refused({'gimmick/world_info.bin.xpatch': file_patch.make(zones(), bytes(marked), {'F1A60001': '@flag:a'})},
+                     'a row for region 24')
         self.loads({'gimmick/world_info.bin.xpatch': file_patch.make(zones(), zones(last=90))})
         edited = bytearray(zones())
         edited[100:120] = b'gimmick/1501/other.x'

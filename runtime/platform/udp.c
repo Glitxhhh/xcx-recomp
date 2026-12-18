@@ -90,6 +90,20 @@ PlatUdp *plat_udp_open(uint32_t ip4, uint16_t port, size_t buffer) {
 
 uint16_t plat_udp_port(const PlatUdp *u) { return u->port; }
 
+uint32_t plat_udp_own_ip4(void) {
+    PlatUdp *u = plat_udp_open(0, 0, 0);
+    if (!u) return 0;
+    // Connecting a UDP socket only picks the way and with it the socket's own address. The address is one kept for
+    // documentation (RFC 5737): no computer has it.
+    struct sockaddr_in a = to_sockaddr(plat_udp_address(0xc6336401u, 9));
+    SockLen n = sizeof a;
+    uint32_t ip4 = 0;
+    if (!connect(u->s, (struct sockaddr *)&a, sizeof a) && !getsockname(u->s, (struct sockaddr *)&a, &n))
+        ip4 = ntohl(a.sin_addr.s_addr);
+    plat_udp_close(u);
+    return ip4;
+}
+
 int plat_udp_send(PlatUdp *u, uint64_t to, const void *bytes, size_t n) {
     struct sockaddr_in a = to_sockaddr(to);
     return sendto(u->s, bytes, (int)n, 0, (struct sockaddr *)&a, sizeof a) == (int)n;

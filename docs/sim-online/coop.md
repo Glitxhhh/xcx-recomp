@@ -96,6 +96,13 @@ Three of the game's answers read `online_session()` (`sim_connected`, `sim_user_
 yes for either side's squad, so in Hybrid the game sees "in a squad" whichever side holds it, and doesn't post "squad
 will be disbanded" notices to an add-on's squad.
 
+One caller of "connected" hears no from `sim_connected` in every squad, an add-on's too: the barracks' room check, the
+per-frame update at `main+0x1197ac` of a global state object (its call returns to `main+0x1197c8`). A yes there sets the
+object's online bits, and with them set the BLADE Barracks shows the room's defaults instead of the player's own room,
+and changes made at the Customization Center's console don't show. `sim_connected` matches this caller by its return
+address; "same user" and the time left have no such exception. In Co-op the patch set is off, so the game's own code
+answers this caller like any other.
+
 **The add-on's side of the contract.** Call `online_ext_session(1)` when your session starts (once players can see each
 other, after a pending `join`) and `online_ext_session(0)` when it ends, whichever way it ends. `online_ext_on()` then
 says whether your session is on, whatever `online_session()` reports (it reports a simulated squad first, which in
@@ -106,7 +113,7 @@ game's own code, so a provider of yours is not asked them:
 
 | Question | Where | Our answer while your session is on |
 |---|---|---|
-| "Connected?" | `main+0x4dd310` (`sim_connected`) | yes. It also feeds `main+0x45ea58` (through the one-line wrapper `main+0x4dfacc`), "connected, and the online object's 64-bit field at `+0x92b0` is non-zero", which five places ask (`main+0x1576e0`, `0x1579f8`, `0x163360`, `0x395ad8`, `0x92906c`). That field is not ours: your session has to make it non-zero. |
+| "Connected?" | `main+0x4dd310` (`sim_connected`) | yes, except to the barracks' room check (the caller returning to `main+0x1197c8`), which always hears no ("The session: who holds the squad" above). The function also feeds `main+0x45ea58` (through the one-line wrapper `main+0x4dfacc`), "connected, and the online object's 64-bit field at `+0x92b0` is non-zero", which five places ask (`main+0x1576e0`, `0x1579f8`, `0x163360`, `0x395ad8`, `0x92906c`). That field is not ours: your session has to make it non-zero. |
 | "Logged in?" | `main+0x4e3ae4`, our patch on its second instruction `main+0x4e3ae8` (`sim_logged_in`) | yes, with or without your session: Connect to Server is simulated online's in both modes (the routing table above). |
 
 In Co-op the patch set is off and the game's own code asks your provider.
@@ -126,7 +133,9 @@ table, the same clash rules and the same log once something hooks them.
 - **The hook.** An entry hook at `main+0x45e710` (`recomp/session_test.py`, in `recomp/hook_checks.py` `MODULES`, so
   a code patch on that instruction is refused). While `online_ext_on()` is false it returns at once: the game answers
   as shipped. While it is true, the call's answer comes from the table (`runtime/session_answers.c`). This is the only
-  hook on the function: an add-on adds rows and never hooks it itself. With no add-on's session on, the hook costs two
+  hook on the function: an add-on adds rows and never hooks it itself. An add-on whose room can end before the game's
+  own play session has ended calls `session_answers_hold(1)` when it starts that session and `session_answers_hold(0)`
+  when it is over; the rows answer until then. With no add-on's session on, the hook costs two
   function calls and one flag read per call.
 - **Other checks.** A hook on another check asks the table the same way, at its entry: `session_answer_call(c, check)`
   gives `SESSION_UP`, `SESSION_DOWN`, or `SESSION_KEEP` for the game's own answer (always while no add-on's session is

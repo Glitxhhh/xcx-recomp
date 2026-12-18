@@ -41,11 +41,30 @@ void romfs_mods_load_started(void);
 // A generation bumped whenever the list changed or a mod was updated in place.
 #define ROMFS_MODS_MAX 32
 int romfs_mods_enabled(char (*ids)[65], int cap);
+// The mods that get numbers for their names (runtime/mod_ids.c): romfs_mods_enabled's, and those left out whole (all or
+// nothing, ROMFS_MOD_UNFIT, or for a variant, ROMFS_MOD_VARIANTS), so the check that refused one sees its names numbered as when it is let in, and the
+// verdict doesn't change with its numbers.
+int romfs_mods_numbered(char (*ids)[65], int cap);
 // Whether the enabled mod id is left out, as the last rebuild of the file map decided: for its mod.json's requires
 // (mod_requires_unmet's answer: 1 with the missing names in why, 2 for a requires that is not a list of names), or
 // ROMFS_MOD_NUMBERED for something it adds by number or by a key written by hand (mod_strict_refused; the file and the
 // fix in why); 0 loaded. A mod that rebuild did not look at is asked now.
 #define ROMFS_MOD_NUMBERED 3
+// ROMFS_MOD_VERSION: its mod.json's game_versions doesn't name this game build; ROMFS_MOD_UNFIT: it is all or nothing
+// and a file of it doesn't fit the game's (runtime/mod_whole.c); the reason in why
+#define ROMFS_MOD_VERSION 4
+#define ROMFS_MOD_UNFIT 5
+// ROMFS_MOD_VARIANTS: its mod.json's variants can't be used (runtime/mod_whole.c, MOD_WHOLE_VARIANTS); the reason in why
+#define ROMFS_MOD_VARIANTS 6
+// The unmet answer for runtime/mod_whole.c's verdict (MOD_WHOLE_VERSION 1, MOD_WHOLE_FILES 2, MOD_WHOLE_VARIANTS 3).
+static inline int romfs_mods_unmet_of(int whole) {
+    return whole == 1 ? ROMFS_MOD_VERSION : whole == 2 ? ROMFS_MOD_UNFIT : whole == 3 ? ROMFS_MOD_VARIANTS : 0;
+}
+// 1 for a mod that is on and "not applied" (red in the Mods tab, in the start notice): another game version, all or
+// nothing and not all of it fits, or variants that can't be used. Other unmet answers are "left out".
+static inline int romfs_mods_not_applied(int unmet) {
+    return unmet == ROMFS_MOD_VERSION || unmet == ROMFS_MOD_UNFIT || unmet == ROMFS_MOD_VARIANTS;
+}
 #define ROMFS_MOD_WHY 600   // room for the longest why
 int romfs_mods_unmet(const char *id, char *why, size_t cap);
 uint32_t romfs_mods_generation(void);
@@ -78,6 +97,19 @@ int romfs_game_in_world(void);
 // times, as last looked at: romfs_mods_check_files), 2 it was turned on since, 0 neither (or it has none). For the mark
 // on its Mod priority row.
 int romfs_mod_changed(const char *id);
+// A chart's files (runtime/far_zone.c) as the file map has them, case folded as every mod file is: per loaded mod with
+// any, highest priority first, its zone/chart.json (NULL: none) and its zone/chart/<any>.json paint files in key order,
+// up to cap mods (ROMFS_MODS_MAX takes them all). The mods are the loaded ones only while romfs-enabled.txt is as it
+// was when the game read its data tables (or before it read one): -2 when it is not, -1 out of memory, else how many.
+// Free with romfs_mods_chart_free.
+typedef struct {
+    char id[65];
+    char *manifest;
+    char **paint;
+    int npaint;
+} RomfsChartMod;
+int romfs_mods_chart(RomfsChartMod *out, int cap);
+void romfs_mods_chart_free(RomfsChartMod *m, int n);
 // Writes romfs-enabled.txt back as it was when the game read its data tables; 1 when written.
 int romfs_mods_restore_list(void);
 // 1 when the mods that data tables the game read at start-up would be made from (which mods, in which order, and

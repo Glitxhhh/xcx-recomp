@@ -283,7 +283,11 @@ void kern_signal_system_event(uint64_t ev);                // any thread
 int kern_svc(Cpu *c, uint32_t imm);                        // thread/sync SVCs; 1 if handled
 uint64_t kern_now_ns(void);
 int oe_suspended(void);              // ov_system.c: the game is out of focus (suspended, as under the console's HOME menu)
+void oe_clock_init(void);            // ov_system.c: capture process start for GetProgramTotalActiveTime()
 uint64_t oe_clock_ns(void);          // ov_system.c: kern_now_ns less the time spent out of focus
+uint64_t oe_suspended_ns(void);      // ov_system.c: cumulative ns spent suspended out of focus
+void oe_wait_resumed(void);          // ov_system.c: block a frame boundary while out of focus (caller must release core)
+void oe_wait_focus(void);            // ov_system.c: block a background/audio thread while out of focus (releases core while waiting)
 void audio_out_suspend(int on);      // ov_audio_out.c: pause every started AudioOut stream while out of focus
 int audio_out_device_channels(void);   // ov_audio_out.c: 2 or 6, what the output device reports (speaker_setup)
 extern uint64_t rt_guest_start_ns;   // kern_now_ns when the guest started (boot.c), 0 before
@@ -331,6 +335,8 @@ void *rt_patch_page(void);                                 // the page the patch
 void rt_grass_init(void);                                  // after rt_patches_init: XCX_GRASS_DISTANCE (grass.c)
 void rt_grass_update(void);                                // at every present: applies a changed grass distance
 int rt_grass_available(void);                              // the grass patch set exists (the 2.0.0 update)
+float rt_grass_scale(void);                                // Grass distance as applied (1 before the first update)
+int rt_grass_bend_available(void);                         // XCX_GRASS_BEND works on this game version (grass_bend.c)
 void rt_objlod_update(void);                               // at every present: XCX_OBJECT_LOD_RANGE (objlod.c)
 int rt_objlod_available(void);                             // the 2.0.0 update's map object settings were found
 // the automatic object detail range (objlod.c): its state for the menu; 0 when Auto is not in effect
@@ -446,6 +452,8 @@ int session_answer_for(Cpu *c, uint32_t check, uint32_t site, const char **who);
 // A hook on check asks here, at its entry: the answer for this call (its caller from x30), logged once per caller,
 // owner and answer; SESSION_KEEP while no add-on's session is on, or when no row applies.
 int session_answer_call(Cpu *c, uint32_t check);
+void session_answers_hold(int on);                          // the game's own play session is up (1) or has ended (0): the
+                                                            // rows answer until then, also after online_ext_session(0)
 void session_answers_log(void);                             // the rows, in the log
 // Party entries held by a co-op add-on (party_slots.c): entries 0..PARTY_SLOTS-1 of the party at game data +0x1b5dc.
 enum { PARTY_SLOTS = 4 };
@@ -508,6 +516,10 @@ void frame_step_present(uint64_t display_ns, int interval); // nvnQueuePresentTe
 // ---- Battle results (battle_results.c): XCX_BATTLE_RESULTS
 void rt_battle_results_update(void);                       // every present
 int rt_battle_results_available(void);                     // this game build has the hooks (the 2.0.0 update)
+// ---- Battle spoils (battle_spoils.c): XCX_BATTLE_SPOILS
+void rt_battle_spoils_update(void);                        // every present
+int rt_battle_spoils_available(void);                      // this game build has the hooks (the 2.0.0 update)
+int rt_battle_spoils_on(void);                             // Streamlined, on a build with the hooks
 // ---- battle music (battle_music.c): XCX_BATTLE_MUSIC
 void rt_battle_music_update(void);                         // every present
 int rt_battle_music_available(void);                       // this game build has the hook (the 2.0.0 update)

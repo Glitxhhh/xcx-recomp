@@ -8,7 +8,20 @@
 #include <stdlib.h>
 #include <string.h>
 
+// the clipboard is this file's: a test leaves the computer's alone
+#define plat_clipboard_set test_clipboard_set
 #include "../runtime/coop_addon.c"
+
+// the game adapter, as this file plays it: what the add-on told it
+static int game_registered, game_rooms, game_station, game_members, game_messages, game_message_from, game_message_kind;
+static int game_message_byte;
+int coop_game_register(const char *owner) { return game_registered += !strcmp(owner, "co-op"); }
+void coop_game_room(int on, unsigned station) { game_rooms += on ? 1 : -1, game_station = (int)station, game_members = 0; }
+void coop_game_member(const CoopPeer *peer, int joined) { (void)peer, game_members += joined ? 1 : -1; }
+void coop_game_message(const CoopPeer *from, unsigned kind, const uint8_t *bytes, size_t size) {
+    game_messages++, game_message_from = from->station, game_message_kind = (int)kind;
+    game_message_byte = size ? bytes[0] : -1;
+}
 
 static int failures, checks;
 #define CHECK(cond, ...)                                                                                              \
@@ -49,11 +62,17 @@ void rt_log(const char *fmt, ...) {
 }
 static int log_has(const char *text) { return strstr(logged, text) != NULL; }
 
-static const char *set_addon, *set_port, *set_start;
+static char clipboard[128];
+int test_clipboard_set(const char *utf8) { return snprintf(clipboard, sizeof clipboard, "%s", utf8) > 0; }
+
+static const char *set_addon, *set_port, *set_start, *set_network, *set_address, *set_secret;
 const char *cfg_get(const char *name) {
     if (!strcmp(name, "XCX_COOP_ADDON")) return set_addon;
     if (!strcmp(name, "XCX_COOP_PORT")) return set_port;
     if (!strcmp(name, "XCX_COOP_START")) return set_start;
+    if (!strcmp(name, "XCX_COOP_NETWORK")) return set_network;
+    if (!strcmp(name, "XCX_COOP_ADDRESS")) return set_address;
+    if (!strcmp(name, "XCX_COOP_SECRET")) return set_secret;
     return NULL;
 }
 
@@ -102,8 +121,10 @@ int online_addon_report_details(unsigned wait, const OnlineAddonDetails *d) {
     if (!wait || wait != wait_now) return 0;
     tell("D%u:%s:%d:%s:%s", wait, d->passcode ? d->passcode : "", d->mode, d->label ? d->label : "",
          d->status ? d->status : "");
-    MUST(!d->passcode || (strlen(d->passcode) >= 1 && strlen(d->passcode) <= ONLINE_ADDON_FIELD_MAX),
-          "the passcode %s fits the screen's field", d->passcode);
+    MUST(!d->passcode || (strlen(d->passcode) >= 1 && strlen(d->passcode) <= ONLINE_ADDON_PASSCODE_MAX &&
+                          (strlen(d->passcode) > ONLINE_ADDON_FIELD_MAX) == (d->field != NULL)),
+         "the passcode %s fits the screen's field, or the field has words", d->passcode);
+    MUST(!d->field || strlen(d->field) <= ONLINE_ADDON_FIELD_MAX, "and the words fit");
     MUST(!d->label || strlen(d->label) <= ONLINE_ADDON_LABEL_MAX, "the label fits");
     MUST(!d->status || strlen(d->status) <= ONLINE_ADDON_STATUS_MAX, "the status fits");
     wait_now = 0;
@@ -147,7 +168,8 @@ static void new_run(const char *addon, const char *port, const char *start) {
     mode = ONLINE_COOP;
     wait_now = 0;
     details_open = session_on = sessions_begun = 0;
-    set_addon = addon, set_port = port, set_start = start;
+    set_addon = addon, set_port = port, set_start = start, set_network = set_address = set_secret = NULL;
+    clipboard[0] = 0;
     // short periods, so a member that is lost and a room that never answers are seen in a second
     addon_times = (CoopTpConfig){.alive_ms = 50, .loss_ms = 700, .hold_ms = 100};
     host_clear();
@@ -189,6 +211,7 @@ static int addon_idle(void) { return !g.session || coop_session_state(g.session)
 static unsigned want_count;
 static int addon_counts(void) { return addon_active() && coop_roster_count(g.session) == want_count; }
 static int other0_active(void) { return coop_session_state(other[0]) == COOP_SESSION_ACTIVE; }
+static int other0_knows_two(void) { return other0_active() && coop_roster_count(other[0]) == 2; }
 static int two_active(void) { return other0_active() && coop_session_state(other[1]) == COOP_SESSION_ACTIVE; }
 static int count_is(unsigned n) { return want_count = n, until(addon_counts); }
 
@@ -377,7 +400,7 @@ static void test_join_fails(void) {
         wait_now = 30;
         CHECK(kept.join(bad[i]) == 0 && addon_idle() && !told[0], "passcode %s is refused at once", bad[i]);
     }
-    CHECK(log_has("the passcode is not a room's port") && !g.session, "with a log line and no session made");
+    CHECK(log_has("the passcode is no invite and not a room's port") && !g.session, "with a line and no session made");
 
     // a port nobody listens on: another game's room that has ended
     CoopTpConfig c = other_config(0);
@@ -471,7 +494,8 @@ static void test_start_setting(void) {
         new_run("1", NULL, bad[i]);
         coop_addon_init();
         for (int k = 0; k < 3; k++) coop_addon_poll();
-        CHECK(!g.session && log_has("is not create or a room's port"), "coop_start %s is ignored, with a line", bad[i]);
+        CHECK(!g.session && log_has("is not create, an invite or a room's port"), "coop_start %s is ignored, with a line",
+              bad[i]);
     }
     // not in Online mode Off or Simulated, and not when the add-on was let go
     int modes[] = {ONLINE_OFF, ONLINE_SIMULATED};
@@ -480,17 +504,120 @@ static void test_start_setting(void) {
         coop_addon_init();
         mode = modes[i];
         for (int k = 0; k < 3; k++) coop_addon_poll();
-        CHECK(!g.session && !told[0] && log_has("coop_start create ignored"), "mode %d makes no room", modes[i]);
+        CHECK(!g.session && !told[0] && log_has("coop_start ignored"), "mode %d makes no room", modes[i]);
     }
     new_run("1", NULL, "create");
     coop_addon_init();
     kept_on = 0;    // online_route_close: this game build has no online play
     for (int k = 0; k < 3; k++) coop_addon_poll();
-    CHECK(!g.session && log_has("coop_start create ignored"), "an add-on that was let go makes no room");
+    CHECK(!g.session && log_has("coop_start ignored"), "an add-on that was let go makes no room");
     new_run("1", NULL, "create");
     coop_addon_init();
     mode = ONLINE_HYBRID;
     CHECK(until(addon_active), "Hybrid makes the room");
+}
+
+// A room for other computers: created with coop_network, joined with its invite, from the cards and the settings.
+static int other1_idle(void) { return coop_session_state(other[1]) == COOP_SESSION_IDLE; }
+static CoopTpConfig by_invite(const CoopInvite *invite, unsigned i) {
+    CoopTpConfig c = other_config((unsigned)(invite->address[i] & 0xffff));
+    c.backend = COOP_TP_DTLS, c.ip4 = (uint32_t)(invite->address[i] >> 16);
+    c.secret = invite->secret, c.secret_size = COOP_INVITE_SECRET;
+    return c;
+}
+static void test_invite(void) {
+    new_run("1", NULL, NULL);
+    set_network = "1";
+    set_address = "203.0.113.7:40000, 10.1.2, 127.0.0.1";
+    coop_addon_init();
+    char passcode[ONLINE_ADDON_PASSCODE_MAX + 1] = "x", want[256];
+    wait_now = 61;
+    CHECK(kept.create(passcode, sizeof passcode) == 2 && until(addon_active), "a room for others");
+    CoopInvite invite;
+    CHECK(coop_invite_get(passcode, &invite), "its passcode is an invite: %s", passcode);
+    uint32_t own = plat_udp_own_ip4();
+    CHECK(invite.count == (own ? 3 : 2) && invite.address[0] == plat_udp_address(0xcb007107u, 40000) &&
+              invite.address[1] == plat_udp_address(PLAT_UDP_LOCALHOST, (uint16_t)g.port) &&
+              (!own || invite.address[2] == plat_udp_address(own, (uint16_t)g.port)),
+          "the addresses of the setting, with the room's port where they name none, then this computer's (%u)",
+          invite.count);
+    CHECK(log_has("entry 2 is no address") && !log_has("10.1.2") && !log_has("203.0.113.7"),
+          "and a line for what is none, without the setting's text: %s", logged);
+    snprintf(want, sizeof want, "D61:%s:%d:Players::1 / 4 E1 ", passcode, ONLINE_ADDON_MODE_DEFAULT);
+    CHECK(!strcmp(told, want) && !clipboard[0], "the card gets the invite: %s", told);
+    CHECK(log_has(", by invite") && !log_has(passcode) && !log_has(invite.secret), "the log has no invite: %s", logged);
+
+    CoopTpConfig c = by_invite(&invite, 1);
+    CHECK(coop_session_join(other_new(0), &c) && count_is(2) && until(other0_active), "another game joins by it");
+    c.secret = "ZZZZZZZZ";
+    CHECK(coop_session_join(other_new(1), &c), "a game with another secret asks");
+    CHECK(until(other1_idle) && coop_session_last_end(other[1]) == COOP_HUB_REFUSED &&
+              coop_roster_count(g.session) == 2, "and is refused");
+    others_free();
+    kept.leave();
+    char before[sizeof passcode];
+    strcpy(before, passcode);
+    wait_now = 62;
+    CHECK(kept.create(passcode, sizeof passcode) == 2 && coop_invite_get(passcode, &invite) &&
+              strncmp(before + 1, passcode + 1, 4), "the next room has another secret");
+
+    // The join card with an invite, typed small and without hyphens; the first two addresses answer nothing.
+    c = by_invite(&invite, 0);
+    c.ip4 = PLAT_UDP_LOCALHOST, c.port = 0, c.secret = "7Q2M9XKD";
+    new_run("1", NULL, NULL);
+    CHECK(coop_session_create(other_new(0), &c) && until(other0_active), "another game's room");
+    CoopInvite theirs = {.count = 3, .secret = "7Q2M9XKD"};
+    theirs.address[0] = plat_udp_address(0xcb007107u, 40000), theirs.address[1] = plat_udp_address(0xc6336407u, 1);
+    theirs.address[2] = plat_udp_address(PLAT_UDP_LOCALHOST, (uint16_t)coop_session_port(other[0]));
+    char typed[COOP_INVITE_MAX + 1], *t = typed;
+    coop_invite_put(&theirs, passcode);
+    for (const char *p = passcode; *p; p++)
+        if (*p != '-') *t++ = (char)(*p >= 'A' ? *p - 'A' + 'a' : *p);
+    *t = 0;
+    coop_addon_init();
+    wait_now = 63;
+    CHECK(kept.join(typed) == 2 && count_is(2), "the join card takes an invite, whatever coop_network says");
+    CHECK(strstr(told, passcode) && strstr(told, "E1 "), "and shows it in full: %s", told);
+    CHECK(log_has(", by invite") && !log_has("7Q2M9XKD"), "log: %s", logged);
+    kept.leave();
+
+    // The wrong secret from the card.
+    theirs.secret[0] = '8';
+    coop_invite_put(&theirs, passcode);
+    host_clear();
+    wait_now = 64;
+    CHECK(kept.join(passcode) == 2 && until(addon_idle) && !strcmp(told, "F64:(the game's) ") &&
+              log_has("another secret than the room's (reason 7)"), "another secret: %s|%s", told, logged);
+    others_free();
+
+    // From the settings, with a secret of the player's own: the invite is the same every time.
+    char first[sizeof clipboard];
+    for (int round = 0; round < 2; round++) {
+        char text[16];
+        snprintf(text, sizeof text, "%u", round ? g.port : 0);
+        new_run("1", text, "create");
+        set_network = "1", set_secret = "7q2m9xkd";
+        coop_addon_init();
+        CHECK(until(addon_active) && coop_invite_get(clipboard, &invite) && !strcmp(invite.secret, "7Q2M9XKD") &&
+                  log_has("the room's invite is on the clipboard"), "coop_start create: %s|%s", clipboard, logged);
+        if (round) CHECK(!strcmp(first, clipboard), "the same port and secret give the same invite");
+        strcpy(first, clipboard);
+    }
+    new_run("1", NULL, "create");
+    set_network = "1", set_secret = "short";
+    coop_addon_init();
+    CHECK(until(addon_active) && log_has("coop_secret is not 8 letters and digits") && clipboard[0], "a bad secret");
+
+    c = by_invite(&theirs, 2);
+    c.port = 0, c.secret = "7Q2M9XKD";
+    CHECK(coop_session_create(other_new(0), &c) && until(other0_active), "another game's room");
+    theirs.address[2] = plat_udp_address(PLAT_UDP_LOCALHOST, (uint16_t)coop_session_port(other[0]));
+    theirs.secret[0] = '7';
+    coop_invite_put(&theirs, passcode);
+    new_run("1", NULL, passcode);
+    coop_addon_init();
+    CHECK(until(addon_active) && count_is(2) && !clipboard[0] && !log_has(passcode), "coop_start with an invite joins");
+    others_free();
 }
 
 // The game ends with a room up: the members are told.
@@ -517,6 +644,43 @@ static void test_close(void) {
 // The exit hook's leave. In the game it runs on any thread, also on one that holds the add-on's lock (a crash inside
 // a poll), so it must come back either way.
 static atomic_int exit_returned;
+
+static int heard_kind, heard_size;
+static void other_hears(void *context, const CoopPeer *from, unsigned kind, const uint8_t *bytes, size_t size, int to_all) {
+    (void)context, (void)bytes, (void)to_all;
+    if (from->station == 1) heard_kind = (int)kind, heard_size = (int)size;
+}
+static int other_heard(void) { return heard_kind != 0; }
+static int game_heard(void) { return game_messages != 0; }
+
+// The game adapter's side: it is told of the room, the members and their messages; it sends by station; and it, or the
+// way back to the title, ends the room with the toast of an end the player did not ask for.
+static void test_game_side(void) {
+    new_run("1", "0", "create");
+    game_registered = game_rooms = game_messages = 0;
+    coop_addon_title();
+    CHECK(!logged[0], "the title with no room: %s", logged);
+    coop_addon_init();
+    CHECK(game_registered == 1, "the adapter was not registered");
+    CHECK(until(addon_active) && game_rooms == 1 && game_station == 1, "told of the room as station %d", game_station);
+    CoopTpConfig c = other_config(g.port);
+    CHECK(coop_session_join(other_new(0), &c) && count_is(2) && until(other0_active) && game_members == 1, "a member");
+    heard_kind = 0;
+    coop_on_message(other[0], other_hears, NULL);
+    CHECK(until(other0_knows_two), "the member knows this game");
+    CHECK(coop_addon_budget(2) == COOP_TP_BUDGET && !coop_addon_budget(1) && !coop_addon_budget(3), "the budgets");
+    CHECK(coop_addon_send(2, COOP_WIRE_CARRIER, "abc", 3) && until(other_heard) && heard_kind == COOP_WIRE_CARRIER &&
+          heard_size == 3, "a packet to station 2: kind %d, %d bytes", heard_kind, heard_size);
+    CHECK(!coop_addon_send(1, COOP_WIRE_CARRIER, "abc", 3) && !coop_addon_send(3, COOP_WIRE_CARRIER, "abc", 3),
+          "a packet to this game, or to nobody");
+    CHECK(coop_session_send(other[0], 1, COOP_WIRE_STATE, "x", 1) && until(game_heard) && game_message_from == 2 &&
+          game_message_kind == COOP_WIRE_STATE && game_message_byte == 'x', "a message from station %d", game_message_from);
+    host_clear();
+    coop_addon_title();
+    CHECK(game_rooms == 0 && strstr(told, "T:The squad has ended. E0") && log_has("back at the title"), "%s|%s", told, logged);
+    others_free();
+}
+
 static void exit_thread(void *unused) {
     (void)unused;
     coop_addon_exit();
@@ -615,6 +779,8 @@ int main(int argc, char **argv) {
     test_join_fails();
     test_wait_closed();
     test_start_setting();
+    test_invite();
+    test_game_side();
     test_close();
     test_exit();
     new_run(NULL, NULL, NULL);

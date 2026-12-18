@@ -1185,6 +1185,45 @@ static const BdatId *label_id(const JNode *v, const BdatId *ids, int nids, char 
     return NULL;
 }
 
+#define SETTING_AT "@setting:"
+// "@setting:..." for its value at this start; not when a flag the mod.json declares has that text as its "answer":
+// the cell is then that flag's number (resolve; docs/mod-settings.md, "Conditions that follow a setting").
+static int is_setting(const BdatInput *in, const JNode *v) {
+    if (!v || v->type != J_STR || v->len <= sizeof SETTING_AT - 1 || memcmp(v->s, SETTING_AT, sizeof SETTING_AT - 1))
+        return 0;
+    for (int i = 0; in && i < in->nids; i++) {
+        const BdatId *e = &in->ids[i];
+        if (e->kind == BDAT_ID_FLAG && e->answer && strlen(e->answer) == v->len && !memcmp(e->answer, v->s, v->len))
+            return 0;
+    }
+    return 1;
+}
+// The setting "@setting:<name>" (v) names among in's, when it can stand in a cell of type ty: a number column (a
+// string, a hash or a label's can't hold one), and every value the setting can hold fits it, so another choice on the
+// mod's page never makes the cell refuse. NULL with the reason in why.
+static const BdatSetting *setting_of(const BdatInput *in, const JNode *v, uint8_t ty, char *why, size_t cap) {
+    const char *name = v->s + sizeof SETTING_AT - 1;
+    size_t n = v->len - (sizeof SETTING_AT - 1);
+    int shown = n > 120 ? 120 : (int)n;
+    if (IS_STR(ty) || ty == 9) {
+        snprintf(why, cap, "\"@setting:%.*s\" stands in a column of text or hashes; a setting gives a number", shown, name);
+        return NULL;
+    }
+    for (int i = 0; in && i < in->nsettings; i++) {
+        const BdatSetting *e = &in->settings[i];
+        if (strlen(e->name) != n || memcmp(e->name, name, n)) continue;
+        if (ty != 8 && (!fits(ty, e->lo) || !fits(ty, e->hi))) {
+            snprintf(why, cap, "\"@setting:%.*s\" can hold %d to %d, which its column can't", shown, name, e->lo, e->hi);
+            return NULL;
+        }
+        return e;
+    }
+    // either a field's value or a declared flag's number (resolve) was meant: the reason gives both fixes
+    snprintf(why, cap, "it names @setting:%.*s, but no flag its mod.json declares has that answer (\"answer\": "
+             "\"@setting:%.*s\"), and no next-start field of its page has that name", shown, name, shown, name);
+    return NULL;
+}
+
 // A JSON value v as a cell of type ty at d, in a row put on the table of that name hash (0: a whole table of the mod's,
 // which takes no "@label:"); strings go to st (their offset in st at d). 1 when it fits, 0 when it is
 // not a value of the type, 2 with the reason in why ('@kind:name' that can't be resolved), -1 out of memory.
@@ -1205,6 +1244,17 @@ static int json_cell(const JNode *v, uint8_t ty, uint32_t table, const BdatInput
             if (st->n + n + 1 > 0xffffffffu) return 0;
             wr32(d, (uint32_t)st->n);
             if (!put(st, e->label, n + 1)) return -1;
+        }
+    } else if (is_setting(in, v)) {
+        // a setting of the mod's page: its value at this start (docs/mod-settings.md); before the text branch, so a text
+        // column refuses it too
+        const BdatSetting *e = setting_of(in, v, ty, why, cap);
+        if (!e) return 2;
+        if (ty == 8) {
+            float f = (float)e->value;
+            memcpy(d, &f, 4);
+        } else {
+            set_ival(d, ty, e->value);
         }
     } else if (IS_STR(ty)) {
         good = v->type == J_STR && !memchr(v->s, 0, v->len);
@@ -2623,8 +2673,21 @@ static void set_ival(uint8_t *p, uint8_t ty, int64_t v) {
 }
 
 // '@kind:name' (s, n bytes) -> the number in's entry of that kind and name was given; 0 with the reason in why.
+// "@setting:<field>[=<option>]" is the flag the mod.json declares with that text as its "answer".
 static int resolve(const BdatInput *in, const char *s, size_t n, uint32_t *out, char *why, size_t cap) {
     const char *colon = n > 1 ? memchr(s + 1, ':', n - 1) : NULL;
+    if (n > 9 && !memcmp(s, "@setting:", 9)) {
+        for (int i = 0; in && i < in->nids; i++) {
+            const BdatId *e = &in->ids[i];
+            if (e->kind == BDAT_ID_FLAG && e->answer && strlen(e->answer) == n && !memcmp(e->answer, s, n)) {
+                *out = e->number;
+                return 1;
+            }
+        }
+        snprintf(why, cap, "it names %.*s, but no flag its mod.json declares has that answer (\"answer\": \"%.*s\")",
+                 (int)(n > 100 ? 100 : n), s, (int)(n > 100 ? 100 : n), s);
+        return 0;
+    }
     if (colon) {
         size_t kn = (size_t)(colon - s - 1), nn = n - (size_t)(colon - s) - 1;
         for (int i = 0; in && i < in->nids; i++) {
@@ -4743,9 +4806,10 @@ BdatId *bdat_merge_ids_from_json(const uint8_t *data, size_t size, const char *m
         // one block: the entries, then the refs, then the names
         size_t refs = 0, names = 0;
         for (size_t i = 0; i < list->len; i++) {
-            const JNode *e = list->items[i], *rf = jget(e, "refs", 4), *nm = jget(e, "name", 4);
+            const JNode *e = list->items[i], *rf = jget(e, "refs", 4), *nm = jget(e, "name", 4), *an = jget(e, "answer", 6);
             refs += rf && rf->type == J_ARR ? rf->len : 0;
             names += nm && nm->type == J_STR ? nm->len + 1 : 1;
+            names += an && an->type == J_STR ? an->len + 1 : 0;
         }
         size_t at_refs = list->len * sizeof *out, at_names = at_refs + 2 * refs * sizeof(uint32_t);
         uint8_t *blk = calloc(1, at_names + names);
@@ -4771,6 +4835,12 @@ BdatId *bdat_merge_ids_from_json(const uint8_t *data, size_t size, const char *m
                     d->local = (uint32_t)v->i;
                 }
                 if ((v = jget(e, "number", 6)) && v->type == J_NUM && v->isint) d->number = (uint32_t)v->i;
+                if ((v = jget(e, "answer", 6)) && v->type == J_STR) {
+                    d->answer = np;
+                    memcpy(np, v->s, v->len);
+                    np += v->len;
+                    *np++ = 0;
+                }
                 if ((v = jget(e, "table", 5)) && v->type == J_STR) d->table = hashname(v->s, v->len);
                 if (bdat_is_location(d->kind, d->table)) {   // as runtime/mod_ids.c gives them
                     bdat_label_of(mod, d->name, d->label);
@@ -5296,6 +5366,54 @@ done:
     return ok;
 }
 
+// A far raster's manifest (zone/chart.json; runtime/far_zone.c, docs/region-paint.md "Past the world map"):
+// {"origin": [x0, z0], "cell": c, "size": [w, h]}, each key once and no other: origin in meters (cell (0, 0)'s corner),
+// c a whole number of meters 1..CHART_CELL_MAX, w and h 1..CHART_SIDE_MAX and at most CHART_CELLS_MAX in all (one byte
+// each).
+int bdat_chart_manifest(const uint8_t *json, size_t size, double origin[2], uint32_t *cell, uint32_t *width,
+                        uint32_t *height, char *why, size_t cap) {
+    Arena arena = {0};
+    int ok = 0;
+    if (size > CHART_MANIFEST_MAX || !utf8_ok(json, size)) {
+        snprintf(why, cap, "it is not a short JSON file");
+        return 0;
+    }
+    JParse jp = {(const char *)json, (const char *)json + size, 0, 0, &arena};
+    const JNode *root = jvalue(&jp);
+    jws(&jp);
+    if (!root || jp.p != jp.end || root->type != J_OBJ || root->len != 3) {
+        snprintf(why, cap, "it is not {\"origin\": [x, z], \"cell\": c, \"size\": [w, h]}");
+        goto done;
+    }
+    const JNode *o = jget(root, "origin", 6), *c = jget(root, "cell", 4), *s = jget(root, "size", 4);
+    uint32_t w = 0, h = 0, cl = 0;
+    if (!o || o->type != J_ARR || o->len != 2 || o->items[0]->type != J_NUM || o->items[1]->type != J_NUM ||
+        !c || !paint_uint(c, &cl) || cl < 1 || cl > CHART_CELL_MAX || !s || s->type != J_ARR || s->len != 2 ||
+        !paint_uint(s->items[0], &w) || !paint_uint(s->items[1], &h) || !w || !h || w > CHART_SIDE_MAX ||
+        h > CHART_SIDE_MAX) {
+        snprintf(why, cap, "it is not {\"origin\": [x, z], \"cell\": 1..%u, \"size\": [1..%u, 1..%u]}", CHART_CELL_MAX,
+                 CHART_SIDE_MAX, CHART_SIDE_MAX);
+        goto done;
+    }
+    if ((uint64_t)w * h > CHART_CELLS_MAX) {
+        snprintf(why, cap, "its %ux%u cells are more than %u", w, h, CHART_CELLS_MAX);
+        goto done;
+    }
+    for (int k = 0; k < 2; k++) {
+        const JNode *v = o->items[k];
+        origin[k] = v->d;   // set for every number; past 1e9 m (or inf) is no place in the world
+        if (!(origin[k] >= -1e9 && origin[k] <= 1e9)) {
+            snprintf(why, cap, "its origin is not a finite number of meters (up to 1e9)");
+            goto done;
+        }
+    }
+    *cell = cl, *width = w, *height = h;
+    ok = 1;
+done:
+    afree(&arena);
+    return ok;
+}
+
 // A mod's paint files in the order of their names, letter case aside (the folder's case differs between systems).
 static int paint_by_stem(const void *a, const void *b) {
     const unsigned char *x = (const unsigned char *)((const BdatJson *const *)a)[0]->stem,
@@ -5314,42 +5432,26 @@ static const char *one_line(char *line) {
     return line;
 }
 
-uint8_t *bdat_raster_combine(const BdatInput *base, const BdatInput *mods, int n, BdatRegionName names, void *nctx,
-                             size_t *out_n, BdatNote note, void *ctx, char *why, size_t cap) {
+int bdat_raster_layers(uint8_t *cells, uint32_t w, uint32_t h, const BdatInput *base, const BdatInput *mods, int n,
+                       BdatRegionName names, void *nctx, const char *what, BdatNote note, void *ctx) {
     const size_t head = BDAT_RASTER_HEAD;
-    uint32_t w = 0, h = 0;
-    if (base->size > head && !memcmp(base->data, "zatr", 4)) {
-        w = (uint32_t)base->data[20] | (uint32_t)base->data[21] << 8;
-        h = (uint32_t)base->data[22] | (uint32_t)base->data[23] << 8;
-    }
-    if (!w || !h || head + (size_t)w * h > base->size) {
-        snprintf(why, cap, "the game's raster is not one this reads");
-        return NULL;
-    }
-    if (n < 1 || n > MAX_MODS) {
-        snprintf(why, cap, "no mods, or more than %d", MAX_MODS);
-        return NULL;
-    }
-    uint8_t *out = malloc(base->size), *owner = calloc((size_t)w * h, 1);
-    if (!out || !owner) {
-        free(out);
-        free(owner);
-        snprintf(why, cap, "out of memory");
-        return NULL;
-    }
-    memcpy(out, base->data, base->size);
-    uint8_t *cells = out + head, *owned = owner;
-    const uint8_t *game = base->data + head;
+    if (n < 0 || n > MAX_MODS) return -1;
+    uint8_t *owned = calloc((size_t)w * h, 1);
+    if (!owned) return -1;
+    const uint8_t *game = base ? base->data + head : NULL;
     uint32_t lost[MAX_MODS] = {0}, outside[MAX_MODS] = {0};
     int used[MAX_MODS] = {0}, nused = 0;
     char line[600];
     for (int k = n - 1; k >= 0; k--) {   // lowest priority first: a higher mod's cell wins
         const BdatInput *m = &mods[k];
         uint8_t mark = (uint8_t)(k + 1);
-        if (m->data) {   // a whole copy: the cells it changes
+        if (m->data && !base) {   // a chart has no whole copies
+            snprintf(line, sizeof line, "left out: %s: a whole copy of a %s; not combined", m->name, what);
+            if (note) note(ctx, one_line(line));
+        } else if (m->data) {   // a whole copy: the cells it changes
             if (m->size != base->size || memcmp(m->data, base->data, head)) {
-                snprintf(line, sizeof line, "left out: %s: its raster is not the game's size or layout; not combined",
-                         m->name);
+                snprintf(line, sizeof line, "left out: %s: its %s is not the game's size or layout; not combined",
+                         m->name, what);
                 if (note) note(ctx, one_line(line));
             } else {
                 used[k] = 1;
@@ -5369,11 +5471,11 @@ uint8_t *bdat_raster_combine(const BdatInput *base, const BdatInput *mods, int n
             }
         }
         // its paint files, in name order (a later one paints over an earlier one of the same mod)
-        const BdatJson *order[256];
+        const BdatJson *order[BDAT_RASTER_PAINT_MAX];
         int no = 0;
-        for (int x = 0; x < m->njson && no < 256; x++) order[no++] = &m->json[x];
-        if (m->njson > 256) {
-            snprintf(line, sizeof line, "left out: %s: paint files past its first 256", m->name);
+        for (int x = 0; x < m->njson && no < BDAT_RASTER_PAINT_MAX; x++) order[no++] = &m->json[x];
+        if (m->njson > BDAT_RASTER_PAINT_MAX) {
+            snprintf(line, sizeof line, "left out: %s: paint files past its first %d", m->name, BDAT_RASTER_PAINT_MAX);
             if (note) note(ctx, one_line(line));
         }
         qsort(order, (size_t)no, sizeof *order, paint_by_stem);
@@ -5396,20 +5498,51 @@ uint8_t *bdat_raster_combine(const BdatInput *base, const BdatInput *mods, int n
         if (owned[i]) won[owned[i] - 1]++;
     for (int k = 0; k < n; k++) {
         if (!used[k]) continue;
-        snprintf(line, sizeof line, "raster: %s: %u cell(s) painted", mods[k].name, won[k]);
+        snprintf(line, sizeof line, "%s: %s: %u cell(s) painted", what, mods[k].name, won[k]);
         if (note) note(ctx, one_line(line));
         if (outside[k]) {
-            snprintf(line, sizeof line, "left out: %s: %u run(s) or parts of runs past the raster's edge", mods[k].name,
-                     outside[k]);
+            snprintf(line, sizeof line, "left out: %s: %u run(s) or parts of runs past the %s's edge", mods[k].name,
+                     outside[k], what);
             if (note) note(ctx, one_line(line));
         }
         if (lost[k]) {
-            snprintf(line, sizeof line, "left out: %s: %u of its raster cells: a mod higher in priority paints them",
-                     mods[k].name, lost[k]);
+            snprintf(line, sizeof line, "left out: %s: %u of its %s cells: a mod higher in priority paints them",
+                     mods[k].name, lost[k], what);
             if (note) note(ctx, one_line(line));
         }
     }
-    free(owner);
+    free(owned);
+    return nused;
+}
+
+uint8_t *bdat_raster_combine(const BdatInput *base, const BdatInput *mods, int n, BdatRegionName names, void *nctx,
+                             size_t *out_n, BdatNote note, void *ctx, char *why, size_t cap) {
+    const size_t head = BDAT_RASTER_HEAD;
+    uint32_t w = 0, h = 0;
+    if (base->size > head && !memcmp(base->data, "zatr", 4)) {
+        w = (uint32_t)base->data[20] | (uint32_t)base->data[21] << 8;
+        h = (uint32_t)base->data[22] | (uint32_t)base->data[23] << 8;
+    }
+    if (!w || !h || head + (size_t)w * h > base->size) {
+        snprintf(why, cap, "the game's raster is not one this reads");
+        return NULL;
+    }
+    if (n < 1 || n > MAX_MODS) {
+        snprintf(why, cap, "no mods, or more than %d", MAX_MODS);
+        return NULL;
+    }
+    uint8_t *out = malloc(base->size);
+    if (!out) {
+        snprintf(why, cap, "out of memory");
+        return NULL;
+    }
+    memcpy(out, base->data, base->size);
+    int nused = bdat_raster_layers(out + head, w, h, base, mods, n, names, nctx, "raster", note, ctx);
+    if (nused < 0) {
+        free(out);
+        snprintf(why, cap, "out of memory");
+        return NULL;
+    }
     if (!nused) {
         free(out);
         snprintf(why, cap, "no mod's raster or paint can be used");
