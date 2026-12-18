@@ -2025,6 +2025,7 @@ static void tab_advanced(float scale) {
     opt_toggle("XCX_FLIGHT", UI_MENU_FLIGHT, UI_MENU_FLIGHT_DESC);
     opt_slider("XCX_FLIGHT_SPIKE_MS", UI_MENU_FLIGHT_SPIKE_MS, 20, 1000, UI_MENU_FLIGHT_SPIKE_MS_DESC, 10, "%.0f");
     opt_slider("XCX_FREEZE_REPORT", UI_MENU_FREEZE_REPORT, 0, 120, UI_MENU_FREEZE_REPORT_DESC, 5, "%.0f");
+    opt_toggle("XCX_MOD_AUTHOR_MODE", UI_MENU_MOD_AUTHOR, UI_MENU_MOD_AUTHOR_DESC);   // docs/lua-mods.md, "Author mode"
     static char rec_path[600];   // the recording goes beside the log
     if (!rec_path[0]) {
         char dir[512];

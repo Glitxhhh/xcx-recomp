@@ -1361,6 +1361,7 @@ int main(int argc, char **argv) {
         cfg.boot = cfg.seconds > 0;   // --seconds starts the game like --boot, with its checkpoints
         mod_data_pages_install();   // before the Lua mods: their register asks whether a mod.json has the page
         upd_init();   // the update check's state file (update_check.c); the check itself waits for the title screen
+        if (cfg_bool("XCX_MOD_AUTHOR_MODE")) rt_mods_author((unsigned)plat_now_ns() | 1u);   // its seed: in the log
         if (!cfg.shot && !cfg.seconds) rt_mods_start();
         coop_addon_init();   // after the mods (an add-on a mod registered keeps the place), before the Online mode applies
         rt_boot();

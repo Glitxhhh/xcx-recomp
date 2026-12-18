@@ -825,6 +825,7 @@ void mods_page(float scale,float bottom,bool focus_first) {
         if(focus_first)ImGui::SetScrollY(0);   // the page's top, as the other tabs
         if(library(scale,focus_first))focus_first=false;
         ImGui::Spacing();opt_section(menu_text(UI_MODS_LUA));
+        if(rt_mods_author_on()){ImGui::PushTextWrapPos(0);ImGui::TextColored(ImVec4(1.0f,0.85f,0.4f,1),"%s",menu_text(UI_MODS_AUTHOR_MODE));ImGui::PopTextWrapPos();}
         if(!snapshot.count)ImGui::TextWrapped("%s",menu_text(UI_MODS_NO_LUA));
     }
     int index=0;for(int i=0;i<snapshot.count;++i)if(!strcmp(selected,snapshot.mods[i].id))index=i;

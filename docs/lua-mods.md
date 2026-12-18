@@ -149,6 +149,28 @@ mods. Write against them, not against what one build happens to do:
 - **Versions** are three numbers, `major.minor.patch`. A mod that changes what it stores compares `saved_version` on
   `game.save.loaded` and moves its values forward.
 
+### Author mode
+
+F1 > Advanced > Diagnostics > **Lua mod author mode** (off by default, applies after a restart) runs Lua mods under
+everything the rules above leave open, so a mod that leans on one build's habits shows it on the author's own PC first:
+
+- **The order between mods is shuffled at every event.** Each mod still hears its own events in order.
+- **Events are held back** a random while after the game fired them (up to a quarter of a second today, plus the mod
+  thread's next wake-up), in order.
+- **Each script starts again at every save load.** Its Lua state is closed, and the script runs again up to the end of
+  `init` (not `host.started`) before `game.save.loaded` reaches it. What `init` registered the first time (settings,
+  menu entries, online add-ons) stands; a second registration changes nothing, raises no error and, where a call
+  answers, answers `true`. A script whose `init` fails when it starts again stays off until the game restarts. The
+  restart comes with the save load event, so it happens while at least one mod has a game event handler.
+- **A game event handler gets only the floor of steps** (`host.limits.steps_floor`; `host.limits.steps_per_event`
+  says so in this mode), each its own, whatever the mods before it left. One that needs more stops, as past any
+  budget, and is back at the next save load. Other handlers (`host.started`, `settings.changed`, `ui.action`,
+  `provider.event`) keep their usual budget.
+- **`e.seq` skips numbers** now and then, as when the game's queue was full and events were dropped.
+
+The Mods tab says when it is on, and the log says so at start (with the seed it used) and sums up what it did when
+the game closes. Leave it off for play: it is meant to be harsh.
+
 A package may also be described by the `mod.json` in its folder instead of `mod.ini`, so one folder holds the mod's
 data and script:
 
