@@ -60,6 +60,31 @@ The owner's enemies are the shared ones; a game that joined shows copies of them
   the body no longer holds it, as for a player ([players.md](players.md)). On a game that joined the copies are retired
   with the game's own request, and its placements' updates run again and spawn its own enemies.
 
+### A fight before step 10
+
+Hits, battle starts, deaths and rewards across games are step 10. Until then a fight is each game's own:
+
+- **The owner's enemies on the owner** are its own bodies: the network spawn gives them an object, they are not copies.
+  Its kill runs the game's death handler as offline, with experience and spoils through the answers of 4b
+  ([provider.md](provider.md)); a tyrant it kills goes through the same handler (not shown). In the game (`fk1`) the
+  owner fought one of its shared enemies beside the joiner, and the fight ran and ended as offline; its result window
+  was not captured. 4b's runs showed a kill in a session paying 125 base experience and its spoils.
+- **Quests, on every game, in any session.** The quest manager asks main+0xcff68 before it counts a kill and before its
+  update looks at the running quests, and that answers 0 while the game's online session is ready, as in a mission. So
+  while a room lasts no game counts a kill for a quest, and running quests are not checked or completed; after the end
+  they are again. This is from the code and the two-player mod's readout (its V249: the manager's pass over the running
+  quests never ran in a session); it is so since 4b. In the mod, answering "no session" to that one caller (return
+  address main+0xcff80), and letting a copy's death make the game's own "enemy defeated" call (main+0xef690, skipped for
+  a copy at main+0x1a424c), counted and completed an accepted kill mission on both games (automated runs); that comes
+  with step 10.
+- **A joiner and the owner's enemies.** A joiner can target a copy and fight it, but nothing it does reaches the owner's
+  enemy before step 10. In the game (`fk2`) the joiner fought a copy for 85 s, its TP rising, while the copy's HP bar
+  stayed full and the owner's game showed no fight. So a joiner gets no kill of the owner's enemies, no reward and no
+  quest count for them, and no tyrant of the owner's is marked defeated in its save.
+- **Joining during a fight.** The main menu, where the Online screen is, does not open in a battle (+ opens the battle's
+  item list, `fk1`), and `coop_start` joins when a save loads, so a game joins out of battle and retires no enemy it is
+  fighting. Not shown: an owner in a battle when a game joins.
+
 ### The game's own checks
 
 | Check | Why it is here |
