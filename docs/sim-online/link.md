@@ -3,8 +3,8 @@
 The encrypted connection between two members of a room. It is the part of the `dtls` backend (issue #396, step 5a)
 that needs no socket: the two prove to each other that they hold the room's secret, and from then on what one sends
 only the other can read, and nobody can change it or send it twice. The code is `runtime/coop_link.c`
-(`coop_link.h`); the cryptography is all Mbed TLS ([deps/mbedtls](../../deps/mbedtls/README.md)). Nothing in the game
-uses it yet; the transport ([transport.md](transport.md)) is its user in the next step.
+(`coop_link.h`); the cryptography is all Mbed TLS ([deps/mbedtls](../../deps/mbedtls/README.md)). Its user is
+the transport's `dtls` backend ([transport.md](transport.md)), which the add-on opens for a room between computers.
 
 ## What it is
 
@@ -28,6 +28,10 @@ someone between the members could connect A's link for B with A's link for C, or
 would come up believing the wrong name. With them such a pair derives different keys and is refused. A link of one
 generation cannot meet one of the next, for the same reason.
 
+**What the ids do not do.** They keep a link from being taken for another pair's, not a member from posing as another:
+anyone with the secret can derive every pair's password. The links keep out outsiders, not members; what that means
+for a room is under "What it does not do" in [transport.md](transport.md).
+
 ## The interface
 
 `coop_link_open` makes a link for one pair, `coop_link_receive` takes a datagram, `coop_link_tick` passes time,
@@ -38,8 +42,8 @@ random source and a function that sends a datagram, so a link can be tested with
 |---|---|---|
 | `CONNECTING` | the exchange is under way. The waiting end stays here until someone calls | gives it a time limit (the hub's `seat_ms`) |
 | `UP` | messages of the full size can be sent | |
-| `REFUSED` | the other end holds another secret, or another view of who the two are | counts it against the source |
-| `BROKEN` | no answer in 7.5 s, or an exchange that could not be finished | may open another link |
+| `REFUSED` | the other end holds another secret, or another view of who the two are | ends the join, and counts it against the source |
+| `BROKEN` | no answer in 7.5 s, or an exchange that could not be finished | opens another link |
 
 The calling end repeats an unanswered step after 0.5, 1, 2 and 4 seconds.
 
@@ -60,11 +64,8 @@ without the keys changes its state.
 
 ## What the backend adds
 
-- Which datagrams belong to which link: one link per other member, opened again when the seat's number changes.
-- The header's fields inside the protected message. The 16-byte header travels in the clear because the hub routes by
-  it, so the receiver must compare it with what the link protected ([wire.md](wire.md)).
-- The limit on failed exchanges per source, and the time limit on a provisional seat ([hub.md](hub.md)).
-- The room's secret, from the invite.
+Which link a datagram belongs to, when a link is opened again, the limit on failed exchanges per source, the time a
+seat may wait, and the protected copy of the datagram's header: [transport.md](transport.md), "The `dtls` backend".
 
 ## Test
 

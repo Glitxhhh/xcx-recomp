@@ -43,6 +43,7 @@ extern "C" {
 #include "mods.h"
 #include "mod_settings.h"
 #include "mod_menu.h"
+#include "mod_data_pages.h"
 #include "input.h"
 #include "input_map.h"
 #include "input_wsys.h"
@@ -1007,7 +1008,7 @@ static void tab_game(float scale) {
     opt_group(UI_MENU_LANG_GROUP);
     row_game_lang();
     static const UiTextId langs[] = {UI_MENU_MENU_LANG_AUTO, UI_MENU_LANGNAME_EN, UI_MENU_LANGNAME_RU,
-                                     UI_MENU_LANGNAME_ZH_HANS, UI_MENU_LANGNAME_FR, UI_MENU_LANGNAME_IT, UI_MENU_LANGNAME_ES};
+                                     UI_MENU_LANGNAME_ZH_HANS, UI_MENU_LANGNAME_ZH_HANT, UI_MENU_LANGNAME_JA, UI_MENU_LANGNAME_KO, UI_MENU_LANGNAME_FR, UI_MENU_LANGNAME_IT, UI_MENU_LANGNAME_ES};
     opt_choice("XCX_MENU_LANG", UI_MENU_MENU_LANG, langs, sizeof langs / sizeof *langs, UI_MENU_MENU_LANG_DESC);
     opt_group(UI_MENU_DAY_NIGHT_GROUP);   // the in-game clock and its light: Day length, Dawn and dusk, Night darkness
     row_day_length();
@@ -2477,7 +2478,11 @@ static bool menu_save_failed(float y) {
 
 // Esc or B closes the menu, unless a prompt or popup had the input when the frame began.
 static void menu_close_keys(bool popup_was_open) {
-    bool was_modal = g_modal || binds_modal() || popup_was_open;
+    // A list that B shuts (a settings page's choice, ui/mods_page.cpp) is closed by ImGui's NewFrame before the menu
+    // looks, so a popup open at the end of the last frame counts too: the press shuts the list and leaves the menu open.
+    static bool popup_open_last;
+    bool was_modal = g_modal || binds_modal() || popup_was_open || popup_open_last;
+    popup_open_last = ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId);
     if (g_tab != TAB_ADVANCED) g_modal = false;
     if (!was_modal && (ImGui::IsKeyPressed(ImGuiKey_Escape, false) || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false)))
         set_open(0);
@@ -2524,7 +2529,7 @@ static void layout_menu_classic(uint32_t w, uint32_t h, float scale) {
         ImGui::EndTabBar();
     }
 
-    if(g_tab!=TAB_MODS)mod_ui_interaction(0);
+    if(g_tab!=TAB_MODS){mod_ui_interaction(0);mod_data_pages_flush();}
     // bottom row: the save status on the left, the two buttons on the right
     ImGui::Spacing();
     float y = ImGui::GetCursorPosY();
@@ -4109,7 +4114,7 @@ extern "C" int menu_overlay_frame(uint64_t frame, const MenuTarget *t, const cha
     bool notice = notice_active(open);
     registered_route(open,text);
 
-    if(!open || text || g_failed_flag())mod_ui_interaction(0);
+    if(!open || text || g_failed_flag()){mod_ui_interaction(0);mod_data_pages_flush();}
     if (!open && !text) {
         if (g_save_pending) g_save_pending = opt_save_tick(1);   // closed: the last change goes to xcx.ini now
         if (g_test.at && !g_test.opened && frame >= g_test.at) {

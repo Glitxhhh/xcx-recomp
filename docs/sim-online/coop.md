@@ -133,7 +133,9 @@ table, the same clash rules and the same log once something hooks them.
 - **The hook.** An entry hook at `main+0x45e710` (`recomp/session_test.py`, in `recomp/hook_checks.py` `MODULES`, so
   a code patch on that instruction is refused). While `online_ext_on()` is false it returns at once: the game answers
   as shipped. While it is true, the call's answer comes from the table (`runtime/session_answers.c`). This is the only
-  hook on the function: an add-on adds rows and never hooks it itself. With no add-on's session on, the hook costs two
+  hook on the function: an add-on adds rows and never hooks it itself. An add-on whose room can end before the game's
+  own play session has ended calls `session_answers_hold(1)` when it starts that session and `session_answers_hold(0)`
+  when it is over; the rows answer until then. With no add-on's session on, the hook costs two
   function calls and one flag read per call.
 - **Other checks.** A hook on another check asks the table the same way, at its entry: `session_answer_call(c, check)`
   gives `SESSION_UP`, `SESSION_DOWN`, or `SESSION_KEEP` for the game's own answer (always while no add-on's session is
