@@ -42,6 +42,15 @@ static PlatMutex listen_lock = PLAT_MUTEX_INIT;
 
 const char *mod_event_name(uint32_t kind) { return kind && kind < MOD_EV_KINDS ? names[kind] : NULL; }
 
+const char *mod_event_field(uint32_t kind, int i) {
+    static const char *const defeated[] = {"row", "family", "kind", NULL}, *const zone[] = {"zone", "from", NULL};
+    const char *const *f = kind == MOD_EV_ENEMY_DEFEATED ? defeated
+                         : kind == MOD_EV_ZONE_ENTERED || kind == MOD_EV_ZONE_MOVED || kind == MOD_EV_CITY_ENTERED ? zone : NULL;
+    for (int k = 0; f && k <= i; k++)
+        if (!f[k]) return NULL;
+    return f && i >= 0 ? f[i] : NULL;
+}
+
 int mod_event_kind(const char *name) {
     for (int k = 1; name && k < MOD_EV_KINDS; k++)
         if (!strcmp(names[k], name)) return k;

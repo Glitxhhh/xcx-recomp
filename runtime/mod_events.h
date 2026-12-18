@@ -46,6 +46,8 @@ typedef void (*ModEventFn)(const ModEvent *e, void *user);
 
 const char *mod_event_name(uint32_t kind);   // "enemy.defeated"; NULL for an unknown kind
 int mod_event_kind(const char *name);        // the kind of a name; 0 for an unknown one
+// The name of an event's field i, at a[i] ("row", "family", "kind"; "zone", "from"); NULL past its last field.
+const char *mod_event_field(uint32_t kind, int i);
 // Adds a listener for one kind; call it at start-up, before the world loads (a later one works but may miss events).
 // 1 when added; 0 for an unknown kind or with MOD_EV_LISTENERS already there.
 int mod_events_listen(uint32_t kind, ModEventFn fn, void *user);

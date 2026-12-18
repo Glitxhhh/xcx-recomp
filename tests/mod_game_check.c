@@ -40,6 +40,12 @@ const char *mod_event_name(uint32_t kind) {
         [MOD_EV_ZONE_MOVED] = "zone.moved", [MOD_EV_CITY_ENTERED] = "city.entered"};
     return kind < MOD_EV_KINDS ? n[kind] : NULL;
 }
+const char *mod_event_field(uint32_t kind, int i) {
+    static const char *const defeated[] = {"row", "family", "kind"}, *const zone[] = {"zone", "from"};
+    if (kind == MOD_EV_ENEMY_DEFEATED) return i >= 0 && i < 3 ? defeated[i] : NULL;
+    if (kind == MOD_EV_ZONE_ENTERED || kind == MOD_EV_ZONE_MOVED || kind == MOD_EV_CITY_ENTERED) return i >= 0 && i < 2 ? zone[i] : NULL;
+    return NULL;
+}
 int mod_event_kind(const char *name) {
     for (uint32_t k = 1; k < MOD_EV_KINDS; k++)
         if (!strcmp(mod_event_name(k), name)) return (int)k;
