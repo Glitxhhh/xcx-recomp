@@ -16,6 +16,11 @@ In a mission the online controller updates the objects. In the open world that p
 object posted an event for. Only a mission posts those events, and while the word differs from the state, the game
 sends the whole object each time.
 
+The other players' characters are stepped on the same condition. In a mission the controller's own pass updates every
+object and the characters tied to them (the controller's byte +0x10e9, the interface's +0x21); stepping them here as
+well would drive each one twice. Outside a mission the two bytes stay 0, so in a co-op session the step runs every
+update.
+
 After a change of scene the player has another character. The same object is tied to the new one, and the others get
 the whole object once more.
 
@@ -92,6 +97,12 @@ where such characters stand, the main menu is not there. So the owner, who decid
 anyone was connected. On the owner's game the question about an entry that another game's player holds is answered
 "free" (hook at main+0x1f8254, by the caller's return address); every other entry and caller gets the game's own answer,
 and on the other games the row stays grey, as their party is the owner's.
+On the owner the screen shows the other player in its entry as a player character (in the run "Cross", Drifter, with the
+other player's face), and lets the owner pick it and put a reserve member there. The game then writes that member into
+the save's party list and builds the party again. At the next update the entry is held again: the member who is away
+goes back into the list, and the other player is built again in the entry, so the entry and the body agree, on the owner
+and on the other player's game. The pick does not stay: when the player leaves, the member who was away comes back, not
+the one picked (an in-game run, `am9`, with the party list read at each change).
 
 ## What stays the player's own
 
