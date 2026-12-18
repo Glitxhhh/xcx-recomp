@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "coop_addon.h"
+#include "coop_enemies.h"
 #include "coop_guest.h"
 #include "coop_lift.h"
 #include "coop_players.h"
@@ -176,7 +177,7 @@ static void answers(const char *owner_name) {
 int coop_game_register(const char *owner) {
     if (registered) return 1;
     registered = coop_provider_register() && coop_topic_register() && coop_start_register() &&
-                 coop_players_register();
+                 coop_players_register() && coop_enemies_register();
     if (registered) answers(owner);
     return registered;
 }
@@ -334,6 +335,7 @@ static void begin(Cpu *c, uint64_t controller, uint64_t now) {
     memset(g.seen, 0, sizeof g.seen);
     memset(g.leaving, 0, sizeof g.leaving);
     coop_players_begin(controller, g.room.self, HOST);
+    coop_enemies_begin(controller, g.room.self, HOST);
     memset(g.value_had, 0, sizeof g.value_had);
     g.world_sent = g.world_tried = 0;
     g.world_had = 0;
@@ -654,7 +656,7 @@ static void run(Cpu *c, uint64_t now) {
         rt_log("coop: the game's play session: %s, %u of %u players in the game's list", g.up ? "up" : "starting",
                players, shown);
     }
-    if (g.up) coop_players_update(c, actor);
+    if (g.up) coop_players_update(c, actor), coop_enemies_update(c, actor);
     world_share(c, actor, now);
     if (!g.up && now - g.since > START_MS) {
         end("it was not up in time");
@@ -670,7 +672,8 @@ static void finish(Cpu *c, uint64_t now) {
     int late = now - g.since > END_MS;
     if (!g.players_gone) {
         uint64_t actor = world_up(now) ? player_actor() : 0;
-        if (!coop_players_end(c, actor, coop_start_attached(), late)) return;
+        if (!coop_players_end(c, actor, coop_start_attached(), late) || !coop_enemies_end(c, coop_start_attached()))
+            return;
         g.players_gone = 1;
         g.since = now;          // the session has its own time to end
         late = 0;

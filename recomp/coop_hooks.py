@@ -19,7 +19,12 @@ owner's Active Members screen: "is this party member free" (main+0x1f8254), whic
 character before it lets the player open the screen, and which a character another game drives cannot answer here. And
 one for the owner's fast travel (main+0x128bc0), which notes the skip travel id when the map asks for it (the call at
 main+0x562bcc), so the other games can make the same travel. And one for lifts: a lift platform's update (main+0x38fdc8), where the
-platform follows the other games' platforms of its lift (runtime/coop_lift.c, docs/sim-online/world.md).
+platform follows the other games' platforms of its lift (runtime/coop_lift.c, docs/sim-online/world.md). And four for
+the owner's enemies (runtime/coop_enemies.c, docs/sim-online/enemies.md): an enemy's spawn (main+0x384c60), where a
+placement's spawn on the owner's game makes a network enemy and one on another game makes none; an enemy body's factory
+(main+0xfcc90) and the placement's set-up of the body it spawned (main+0x384f70), which note where the bodies that are
+spawned locally come from; and an enemy object's step after a read (main+0x43b77c), where another game notes the
+owner's enemies to build copies of.
 Each hook is at the function's entry, answers only for a session of the add-on's, and otherwise leaves the function as
 it is.
 
@@ -52,6 +57,10 @@ HOOKS = {
     0x1f8254: 'if (rt_coop_member_free(c)) return;',
     0x128bc0: 'rt_coop_map_travel(c);',
     0x38fdc8: 'rt_coop_lift(c);',
+    0x384c60: 'if (rt_coop_enemy_spawn(c)) return;',
+    0xfcc90: 'rt_coop_enemy_body(c);',
+    0x384f70: 'rt_coop_enemy_placed(c);',
+    0x43b77c: 'rt_coop_enemy_read(c);',
 }
 WORDS = {
     0x45fd50: 0xa9ba7bfd,     # stp x29, x30, [sp, #-0x60]!
@@ -75,6 +84,10 @@ WORDS = {
     0x128bc0: 0xd10283ff,     # sub sp, sp, #0xa0
     0x562bcc: 0x97ef17fd,     # bl main+0x128bc0: the map's fast travel, which returns to main+0x562bd0
     0x38fdc8: 0xfc1e0fe8,     # str d8, [sp, #-0x20]!
+    0x384c60: 0xd10283ff,     # sub sp, sp, #0xa0
+    0xfcc90: 0xa9ba7bfd,      # stp x29, x30, [sp, #-0x60]!
+    0x384f70: 0xb40014a0,     # cbz x0, ...
+    0x43b77c: 0x3944a008,     # ldrb w8, [x0, #0x128]
 }
 
 
