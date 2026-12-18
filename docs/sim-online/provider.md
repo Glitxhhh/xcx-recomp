@@ -74,7 +74,8 @@ value as it is then.
 | 0x4568d0 | queues a record for the other games | left out for an online mission's own state |
 | 0x128bc0 | a fast travel to a skip travel id | noted when the map asks for it (the call at 0x562bcc), for the others to make too ([world.md](world.md)) |
 | 0x38fdc8 | a lift platform's update | the platform follows the other games' platforms of its lift ([world.md](world.md), "Lifts") |
-| 0x384c60 | an enemy's spawn | from a placement: a network enemy on the owner's game, none on another ([enemies.md](enemies.md)) |
+| 0x383e40 | a placement's spawning update | held on a game that joined while the session is up, so its waiting spawns stay queued ([enemies.md](enemies.md)) |
+| 0x384c60 | an enemy's spawn | from a placement: a network enemy on the owner's game ([enemies.md](enemies.md)) |
 | 0xfcc90, 0x384f70 | an enemy body's factory, and a placement's set-up of the body it spawned | noted, so that an enemy from before the session can get its object |
 | 0x43b77c | the step after an enemy's object was read | the owner's enemy is noted, to be built as a copy |
 

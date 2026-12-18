@@ -42,8 +42,12 @@ The owner's enemies are the shared ones; a game that joined shows copies of them
   owner runs the objects' own update (main+0x43af2c). Like a player's object, the object posts an event when its state
   differs from the last one it posted, which only a mission's controller takes; that word (+0x1788) is written first,
   so no event is posted.
-- **On a game that joined.** While the session is up its placements spawn nothing (the hook answers the spawn with no
-  enemy), and the enemies its own placements made before it joined go, once, with the game's own retirement request
+- **On a game that joined.** While the session is up its placements spawn nothing: a placement's spawning update
+  (main+0x383e40, which main+0x382aa8 calls once the placement's spawn timer has run out) does not run. That update
+  takes the next waiting spawn off the placement's list (+0x178, count +0x1cc) before it spawns, so a spawn answered
+  with no enemy would lose it, and the placement would not make that enemy again after the session (seen in the game:
+  the joiner's own enemies stayed away after it left). Held at the entry, as the update's own early returns hold it,
+  the timer stays run out and the waiting spawns stay on the list. The enemies its own placements made before it joined go, once, with the game's own retirement request
   (main+0x1ef7e0). For each of the owner's enemies whose object it has read (the step after a read, main+0x43b77c) it
   builds a copy with the game's builder (main+0x124360), once the object holds the owner's values (its keys at +0x58
   and its HP at +0x260/+0x264 have arrived, and the object is not removed), and only while the list of remote enemies
@@ -54,12 +58,13 @@ The owner's enemies are the shared ones; a game that joined shows copies of them
 - **At the end.** On the owner's game each enemy keeps its body as a local one: its object is let go
   (main+0x43b0f0, main+0xbae8b0, while the session still holds it), its network part is removed (main+0x1ed5c4) and
   the body no longer holds it, as for a player ([players.md](players.md)). On a game that joined the copies are retired
-  with the game's own request.
+  with the game's own request, and its placements' updates run again and spawn its own enemies.
 
 ### The game's own checks
 
 | Check | Why it is here |
 |---|---|
+| a placement's update is held only when its caller is main+0x382aac, on a game that joined, while the session is up | the owner's placements and every game outside a session spawn as before |
 | the spawn's caller is main+0x384bac and its `network` is 0 | only a placement's own spawn changes; a scripted one (the call from main+0x385358) is the story's, and step 9b |
 | the controller's byte +0x10e8 is 1 before `network` is set | with it clear the game makes no enemy at all (main+0x384d78) |
 | a body gets an object only while it stands, lives, has no object, no network part, is not remote and is not being removed | the network spawn makes the object for a body that has none |
@@ -76,7 +81,9 @@ The owner's enemies are the shared ones; a game that joined shows copies of them
   with its state posted first; a placement's spawn gets `network`, another caller's does not, and none while the byte is
   clear; a network spawn's enemy is updated; a removed object is not; at the end the enemies keep their bodies and lose
   their objects and parts;
-- a joining game: its own enemy goes; its placement spawns nothing and another caller's spawn runs; objects of the
+- a placement's update runs without a session and on the owner's game;
+- a joining game: its own enemy goes; its placement's update is held, another caller's is not, and its spawn is not
+  changed; after the end the update runs again; objects of the
   owner's are built once each after their values arrived, its own objects and another caller's reads are not; a copy
   that went is built again only in a new world; none while the list is full; a removed object is not built; at the end
   the copies are retired.
@@ -89,6 +96,15 @@ joiner, after the first left, built all 56 again. A joiner from the owner's own 
 27 own enemies and built the owner's 58; the pictures show the same enemies in the same places on both games, with no
 second set.
 
+The ends, with the game running on (each game left the room as the details screen's Leave does, by a temporary plan
+line): the joiner left first and retired its 57 copies; its placements then spawned 57 enemies of its own at once, and
+its picture shows the same three enemies beside it as before it joined. The owner left later: its 55 to 57 enemies kept
+their bodies, alive, with no object and no network part, and went on moving (38 to 47 of them each time); later both
+games spawned the same new enemies as evening came, and the owner's daytime ones went, on both. Then the owner's player
+targeted the nearest of them and fought it: the enemy took damage and hit back (pictures). Before the hold of the
+placement's update, the joiner's own enemies did not come back after it left: only ten spawned in 85 s, all of them
+the evening's new ones. With the final code (no plan line), the owner's game quit, which ended the room for the
+joiner: it retired its 57 copies, and its picture 50 s later shows its own three enemies beside it again.
+
 Not shown in the game: whether a copy plays its walking and other animations (its place follows the owner's; the
-pictures did not show one up close), the owner's end while its game runs on (a room ends with the owner's game here), a
-joiner's placements after the session ended, and more than 64 of the owner's enemies near a joining game.
+pictures did not show one up close), and more than 64 of the owner's enemies near a joining game.

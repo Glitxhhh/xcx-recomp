@@ -22,8 +22,10 @@ void coop_enemies_update(Cpu *c, uint64_t actor);
 // done; attached: the game's session still holds the objects.
 int coop_enemies_end(Cpu *c, int attached);
 
-// Hooks: the spawn main+0x384c60 (1: answered, the function does not run), the body factory main+0xfcc90, the
-// placement's set-up main+0x384f70 and the enemy object's step after a read, main+0x43b77c.
+// Hooks: a placement's spawning update main+0x383e40 (1: the function does not run), the spawn main+0x384c60 (1:
+// answered, the function does not run), the body factory main+0xfcc90, the placement's set-up main+0x384f70 and the
+// enemy object's step after a read, main+0x43b77c.
+int rt_coop_enemy_placement(Cpu *c);
 int rt_coop_enemy_spawn(Cpu *c);
 void rt_coop_enemy_body(Cpu *c);
 void rt_coop_enemy_placed(Cpu *c);

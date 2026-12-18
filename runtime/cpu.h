@@ -66,6 +66,7 @@ void rt_coop_save(Cpu *c);
 int rt_coop_member_free(Cpu *c);
 void rt_coop_map_travel(Cpu *c);       // main+0x128bc0: a fast travel, noted when the map asks for it (coop_world.c)
 void rt_coop_lift(Cpu *c);             // main+0x38fdc8: a lift platform's update (coop_lift.c)
+int rt_coop_enemy_placement(Cpu *c);   // main+0x383e40: a placement's spawning update (coop_enemies.c)
 int rt_coop_enemy_spawn(Cpu *c);       // main+0x384c60: an enemy's spawn (coop_enemies.c)
 void rt_coop_enemy_body(Cpu *c);       // main+0xfcc90: an enemy body's factory
 void rt_coop_enemy_placed(Cpu *c);     // main+0x384f70: a placement's set-up of the body it spawned

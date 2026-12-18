@@ -8,11 +8,11 @@
 // one game and five of another on the other). So the owner's world is the shared one:
 // - on the owner's game a placement's spawn gets the network argument while the session is up, and the objects of the
 //   enemies it made are updated each frame, which the online controller does only in a mission (as for the players);
-// - a game that joined spawns nothing from its own placements, and builds a copy of each of the owner's enemies whose
-//   object it has read, with the game's own builder (main+0x124360, what the game uses for a mission's copies): it
-//   finds the object, builds the body with the object's enemy, scale and level, and enters it in the list of remote
-//   enemies, which has room for 64 and takes the next one from a stack it does not check (main+0x37dfec), so a copy
-//   is built only while that stack has one.
+// - a game that joined spawns nothing from its own placements while the session is up, and builds a copy of each of the
+//   owner's enemies whose object it has read, with the game's own builder (main+0x124360, what the game uses for a
+//   mission's copies): it finds the object, builds the body with the object's enemy, scale and level, and enters it in
+//   the list of remote enemies, which has room for 64 and takes the next one from a stack it does not check
+//   (main+0x37dfec), so a copy is built only while that stack has one.
 // The enemies that stood before the session were spawned locally. The owner gives each its object afterwards, nearest
 // first, with the same call the network spawn makes (main+0x443de8), and the network part the network spawn's body
 // gets.
@@ -102,12 +102,15 @@ static int here(void) { return atomic_load_explicit(&on, memory_order_acquire) &
 static int owner(void) { return own_station == owner_station; }
 
 // ---- the spawn
+// A placement's update that spawns one of its enemies (main+0x383e40, called by main+0x382aa8 once the placement's
+// spawn timer has run out): it takes the next waiting spawn off the placement's list before the spawn, and a spawn that
+// makes no enemy loses it, so the placement would not spawn that enemy again after the session. On a game that joined
+// the update does not run while the session is up, as when the game's own early returns there hold it: the timer stays
+// run out, the waiting spawns stay on the list, and the update spawns them once the session is over.
+int rt_coop_enemy_placement(Cpu *c) { return c->x[30] == COOP_MAIN(0x382aac) && here() && !owner(); }
+
 int rt_coop_enemy_spawn(Cpu *c) {
-    if (!here() || c->x[30] != COOP_MAIN(0x384bac) || (uint32_t)c->x[6]) return 0;
-    if (!owner()) {             // a placement of this game's own: none while the owner's world is shared
-        c->x[0] = 0;
-        return 1;
-    }
+    if (!here() || !owner() || c->x[30] != COOP_MAIN(0x384bac) || (uint32_t)c->x[6]) return 0;
     // With the argument set and the byte clear the spawn makes no enemy at all (main+0x384d78): it stays local then.
     if (coop_u8(controller, CONTROLLER_MEMBERS) == 1) c->x[6] = 1;
     return 0;

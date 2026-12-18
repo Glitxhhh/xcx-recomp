@@ -673,6 +673,12 @@ static int foe_spawn(unsigned *network, uint64_t from) {
     *network = (unsigned)at.x[6];
     return answered ? (at.x[0] == 0 ? 1 : 2) : 0;
 }
+// A placement's spawning update from its caller (or another): 1 when the hook keeps it from running.
+static int foe_placement(uint64_t from) {
+    Cpu at = {0};
+    at.x[0] = 0x1234, at.x[30] = GAME(from);
+    return rt_coop_enemy_placement(&at);
+}
 // An object of the owner's enemy as the session made it on this game: id, station, state of its arrival.
 static uint64_t foe_object(unsigned i, uint64_t id, unsigned station, int mine, uint16_t data, uint8_t level) {
     uint64_t o = foe_object_at(i);
@@ -1931,6 +1937,7 @@ static void enemies(void) {
     cpu.sp = GAME(FOES_AT + 0x5f000);         // the game's stack, for the arguments a call takes there
     unsigned network;
     CHECK(!foe_spawn(&network, 0x384bac) && !network, "a spawn without a session");
+    CHECK(!foe_placement(0x382aac), "a placement held without a session");
     uint64_t farther = foe_body(4027, 45, 900, 300, 0), nearer = foe_body(4025, 39, 700, 10, 0);
     foe_spawned(farther, 7, 3, 100), foe_spawned(nearer, 7, 4, 120);
     uint64_t lost = foe_body(4032, 43, 600, 5, 0);
@@ -1943,6 +1950,7 @@ static void enemies(void) {
     put8(GAME(CTRL + 0x10e8), 1);
     steps(1);
     CHECK(foe.made == 1 && foe_shared(nearer) && !foe_shared(farther) && !foe_shared(lost), "the nearer enemy first");
+    CHECK(!foe_placement(0x382aac), "the owner's placement was held");
     uint32_t handle = (uint32_t)get64(nearer + 0x130);
     CHECK(foe.made_args[1] == get64(GAME(0x1f97dbc)) % 0x100000000ull && foe.made_args[2] == 7 &&
           foe.made_args[3] == 4 && foe.made_args[4] == 4025 && foe.made_args[7] == 120 && foe.made_stack[0] == 39 &&
@@ -1997,8 +2005,9 @@ static void enemies(void) {
     CHECK(!coop_actor((uint32_t)get64(own + 0x130)) && foe.retired >= 1 && log_has("give way to the owner's"),
           "the joining game's own enemy stayed");
     unsigned retired = foe.retired;
-    CHECK(foe_spawn(&network, 0x384bac) == 1, "a joining game's placement made an enemy");
-    CHECK(!foe_spawn(&network, 0x385358), "another caller's spawn was refused");
+    CHECK(foe_placement(0x382aac), "a joining game's placement spawned during the session");
+    CHECK(!foe_placement(0x382000), "another caller's placement update was held");
+    CHECK(!foe_spawn(&network, 0x384bac) && !network, "a joining game's spawn was changed");
     uint64_t o1 = foe_object(0, 0x1000000000001ull, 1, 0, 4027, 45), o2 = foe_object(1, 0x1000000000002ull, 1, 0, 4032,
                                                                                      43);
     uint64_t mine = foe_object(2, 0x2000000000001ull, 2, 1, 4032, 43);
@@ -2035,6 +2044,7 @@ static void enemies(void) {
     steps(30);
     CHECK(foe.retired >= retired + 2 && log_has("copies of the owner's enemies retired"), "the joining game's end");
     CHECK(!foe_spawn(&network, 0x384bac), "a spawn refused after the end");
+    CHECK(!foe_placement(0x382aac), "a joining game's placement held after the end");
     foe.on = 0;
 }
 
