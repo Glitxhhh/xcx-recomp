@@ -483,6 +483,7 @@ static int party_call(Cpu *c, uint64_t fn, const uint64_t *a, uint64_t x8, uint6
 }
 
 static int world_call(Cpu *c, uint64_t fn, const uint64_t *a, uint64_t *result);
+static int lift_call(uint64_t fn, const uint64_t *a, uint64_t *result);
 uint64_t rt_call(Cpu *c, uint64_t fn, int n, ...) {
     uint64_t a[4] = {0}, x8 = c->x[8], controller = GAME(CTRL);
     va_list ap;
@@ -502,6 +503,7 @@ uint64_t rt_call(Cpu *c, uint64_t fn, int n, ...) {
     uint64_t result;
     if (party_call(c, fn - MOD_MAIN_BASE, a, x8, &result)) return result;
     if (world_call(c, fn - MOD_MAIN_BASE, a, &result)) return result;
+    if (lift_call(fn - MOD_MAIN_BASE, a, &result)) return result;
     switch (fn - MOD_MAIN_BASE) {
     case 0x17329c0: control_release(c, a[0], 1); return 0;
     case 0x1732d30:
@@ -615,6 +617,66 @@ static int world_call(Cpu *c, uint64_t fn, const uint64_t *a, uint64_t *result) 
         return 1;
     }
     return 0;
+}
+
+// ---- a lift platform (coop_lift.c): the image's state addresses, the platform, its data and its model
+enum { LIFT_AT = 0x5f02000 };
+static struct {
+    unsigned model;                 // where the model answers: COOP_LIFT_A (0xcf), COOP_LIFT_B (0xd0), else neither
+    int flags, arrivals;
+    uint64_t flag_index, flag_value, arrived;
+} lift;
+static uint64_t platform(void) { return GAME(LIFT_AT); }
+static void lift_rests(unsigned place) {
+    put64(platform() + 0x138, GAME(place == COOP_LIFT_A ? 0x38fecc : place == COOP_LIFT_B ? 0x38ff54 : 0x39081c));
+    put64(platform() + 0x140, 0);
+}
+static void lift_is(uint16_t key, unsigned place) {
+    memset(&lift, 0, sizeof lift);
+    memset((void *)(uintptr_t)GAME(LIFT_AT), 0, 0x1000);
+    put64(GAME(0x1d59cd8), GAME(0x38fecc)), put64(GAME(0x1d59ce0), GAME(0x38ff54));
+    put64(GAME(0x1d59cc0), GAME(0x390664));
+    put64(platform() + 0x70, GAME(LIFT_AT + 0x400)), put32(GAME(LIFT_AT + 0x400), key);
+    put64(GAME(LIFT_AT + 0x800 + 0x20), 1);
+    lift_rests(place);
+    lift.model = place;
+}
+static void lift_update(void) {
+    Cpu u = {0};
+    u.x[0] = platform();
+    rt_coop_lift(&u);
+}
+static int lift_call(uint64_t fn, const uint64_t *a, uint64_t *result) {
+    *result = 0;
+    switch (fn) {
+    case 0x38b980: *result = GAME(LIFT_AT + 0x800); return 1;     // the platform's model
+    case 0x1f81c8:
+        CHECK(a[0] == GAME(LIFT_AT + 0x800), "a model question about %llx", (unsigned long long)a[0]);
+        *result = (a[1] == 0xcf && lift.model == COOP_LIFT_A) || (a[1] == 0xd0 && lift.model == COOP_LIFT_B);
+        return 1;
+    case 0xc94a0:
+        CHECK(a[0] == 1 && !a[3], "a flag set with type %llu, notify %llu", (unsigned long long)a[0],
+              (unsigned long long)a[3]);
+        lift.flags++, lift.flag_index = a[1], lift.flag_value = a[2];
+        return 1;
+    case 0x18cb94:
+        CHECK(a[0] == GAME(LIFT_AT + 0x800) && a[1] == 0x1ca, "the arrival's animation");
+        lift.arrivals++, lift.arrived = a[2];
+        return 1;
+    case 0x18cb88: return 1;
+    default: return 0;
+    }
+}
+static void world_message(unsigned station, unsigned type, uint32_t sequence, const void *fields, size_t size);
+static void lifts_say(unsigned station, uint32_t sequence, uint16_t key, unsigned place, unsigned starts,
+                      unsigned rides) {
+    uint8_t r[4];
+    coop_lift_encode(&(CoopLift){key, (uint8_t)place, (uint8_t)starts, (uint8_t)rides}, r);
+    world_message(station, TYPE_LIFTS, sequence, r, 4);
+}
+static int lift_told(unsigned station, CoopLift *p) {       // what this game told that station last
+    int at = sent_world_type(station, TYPE_LIFTS);
+    return at && sent[at - 1].size == HEADER + 4 && coop_lift_decode(sent[at - 1].bytes + HEADER, p);
 }
 
 // ---- the dev warp's moves (dev_warp.c), which travelling with the owner asks for
@@ -1627,6 +1689,113 @@ static void travel_with_owner(void) {
     CHECK(warp.skips == 3 && log_has("has ended after"), "a fast travel after the end");
 }
 
+// Lifts: each game tells the others where its platforms rest and how many rides of its own began and ended; a resting
+// platform takes another game's place when that ride reached its model, rides too when it did not, and a joiner takes
+// the owner's place once, when it first sees it.
+static void lift_updates(unsigned n) {
+    while (n--) lift_update(), step(100);
+}
+static void lifts(void) {
+    // the owner, with joiners at stations 2 and 3
+    party_reset(0);
+    lift_is(1, COOP_LIFT_B);
+    players_room(2);
+    lift_updates(2);
+    CoopLift p;
+    CHECK(lift_told(2, &p) && lift_told(3, &p) && p.key == 1 && p.place == COOP_LIFT_B && !p.starts && !p.rides,
+          "what the owner told of its lift");
+    unsigned told = sent_count_of(2, TYPE_LIFTS);
+    lift_updates(5);
+    CHECK(sent_count_of(2, TYPE_LIFTS) == told, "told again within a second");
+    lift_updates(6);
+    CHECK(sent_count_of(2, TYPE_LIFTS) == told + 1, "not told again after a second");
+    // first sight of a joiner's lift elsewhere: the owner's does not change
+    lifts_say(2, 10, 1, COOP_LIFT_A, 0, 0), lift_updates(3);
+    CHECK(!lift.flags && get64(platform() + 0x138) == GAME(0x38ff54), "the owner took a joiner's place");
+    // station 2 rides from A to B, and the game carries it to this model: nothing, the two rest in one place
+    lifts_say(2, 11, 1, COOP_LIFT_BUSY, 1, 0), lift.model = 0, lift_updates(10);
+    lift.model = COOP_LIFT_B, lifts_say(2, 12, 1, COOP_LIFT_B, 1, 1), lift_updates(3);
+    CHECK(!lift.flags && get8(platform() + 0x150) == 0 && get8(platform() + 0x151) == 0, "a ride to this place");
+    // and back to A, carried to this model: this platform takes the place, with the model's arrival
+    lifts_say(2, 13, 1, COOP_LIFT_BUSY, 2, 1), lift.model = 0, lift_updates(10);
+    lift.model = COOP_LIFT_A, lifts_say(2, 14, 1, COOP_LIFT_A, 2, 2), lift_updates(2);
+    CHECK(lift.flags == 1 && lift.flag_index == 1 + 0x9c19 && lift.flag_value == 0 &&
+          get64(platform() + 0x138) == GAME(0x390664) && lift.arrivals == 1 && lift.arrived == 1 &&
+          log_has("this platform takes the place"), "a carried ride: %d flags, %d arrivals: %s", lift.flags,
+          lift.arrivals, logged);
+    lift_rests(COOP_LIFT_A), lift_updates(12);
+    CHECK(lift.flags == 1 && lift_told(2, &p) && p.place == COOP_LIFT_A && !p.starts && !p.rides,
+          "a place taken is no ride of this game's: %u %u %u", p.place, p.starts, p.rides);
+    // station 2 rides to B and the game does not carry it: this platform rides too, by its request byte
+    lifts_say(2, 15, 1, COOP_LIFT_BUSY, 3, 2), lift_updates(3);
+    CHECK(!get8(platform() + 0x151), "rode before the grace");
+    lift_updates(6);
+    CHECK(get8(platform() + 0x151) == 1 && log_has("this platform rides too"), "not carried: no ride of its own");
+    put8(platform() + 0x151, 0), put64(platform() + 0x138, GAME(0x390a4c)), lift.model = 0, lift_updates(3);
+    lifts_say(2, 16, 1, COOP_LIFT_B, 3, 3), lift.model = COOP_LIFT_B, lift_rests(COOP_LIFT_B), lift_updates(12);
+    CHECK(lift_told(2, &p) && p.place == COOP_LIFT_B && !p.starts && !p.rides && lift.flags == 1,
+          "a ride for another game's ride was counted: %u %u", p.starts, p.rides);
+    // this game's own ride is counted
+    put64(platform() + 0x138, GAME(0x39081c)), lift.model = 0, lift_updates(1);
+    put64(platform() + 0x138, GAME(0x390da0)), lift_updates(2);
+    CHECK(lift_told(2, &p) && p.place == COOP_LIFT_BUSY && p.starts == 1 && !p.rides, "its own ride began: %u %u",
+          p.place, p.starts);
+    lift.model = COOP_LIFT_A, lift_rests(COOP_LIFT_A), lift_updates(2);
+    CHECK(lift_told(3, &p) && p.place == COOP_LIFT_A && p.starts == 1 && p.rides == 1, "its own ride ended: %u %u",
+          p.starts, p.rides);
+    // a request while this model rides another game's ride (both pressed): cleared
+    put8(platform() + 0x151, 1), lift.model = 0, lift_update();
+    CHECK(!get8(platform() + 0x151) && log_has("is cleared"), "a request while the model rides");
+    put8(platform() + 0x151, 1), lift.model = COOP_LIFT_A, lift_update();
+    CHECK(get8(platform() + 0x151) == 1, "the game's own request was cleared");
+    put8(platform() + 0x151, 0);
+    // a station that left is forgotten
+    int flags = lift.flags;
+    member(2, 0), lift_updates(30);
+    lifts_say(2, 20, 1, COOP_LIFT_B, 9, 9), lift_updates(5);
+    CHECK(lift.flags == flags && !get8(platform() + 0x151), "a station that left");
+    coop_game_room(0, 0);
+    steps(30);
+    told = sent_count_of(3, TYPE_LIFTS);
+    lifts_say(3, 30, 1, COOP_LIFT_B, 9, 9), lift_updates(20);
+    CHECK(sent_count_of(3, TYPE_LIFTS) == told && lift.flags == flags, "lifts after the end");
+
+    // a joiner at 2, beside a joiner at 3: the owner's place at first sight, the other joiner's not
+    party_reset(0);
+    lift_is(1, COOP_LIFT_B);
+    joined_room(2, 2);
+    lifts_say(3, 5, 1, COOP_LIFT_A, 4, 4), lift_updates(3);
+    CHECK(!lift.flags, "a joiner took another joiner's place at first sight");
+    lifts_say(1, 5, 1, COOP_LIFT_A, 7, 7), lift_updates(2);
+    CHECK(lift.flags == 1 && lift.flag_value == 0 && !lift.arrivals && get64(platform() + 0x138) == GAME(0x390664),
+          "the joiner did not take the owner's place: %d", lift.flags);
+    lift_rests(COOP_LIFT_A), lift.model = COOP_LIFT_A, lift_updates(5);
+    lifts_say(1, 4, 1, COOP_LIFT_B, 6, 8), lift_updates(5);
+    CHECK(lift.flags == 1, "an older message was taken");
+    CHECK(lift_told(1, &p) && lift_told(3, &p) && p.place == COOP_LIFT_A, "the joiner told its lift");
+    // its area unloads: the lift is told as gone once
+    told = sent_count_of(1, TYPE_LIFTS);
+    steps(50);
+    unsigned gone = sent_count_of(1, TYPE_LIFTS);
+    int at = sent_world_type(1, TYPE_LIFTS);
+    CHECK(gone > told && gone <= told + 6 && sent[at - 1].size == HEADER, "a lift that is gone: %u after %u", gone,
+          told);
+    steps(30);
+    CHECK(sent_count_of(1, TYPE_LIFTS) == gone, "nothing told again without lifts");
+    coop_game_room(0, 0);
+    steps(30);
+
+    // the pure rules
+    CHECK(coop_lift_take(1, 0, 0, 0, 1, 1, 1) == COOP_LIFT_TAKE_TAKE && coop_lift_take(0, 0, 0, 0, 1, 1, 1) ==
+          COOP_LIFT_TAKE_NOTE && coop_lift_take(1, 0, 0, 0, 0, 1, 1) == COOP_LIFT_TAKE_WAIT &&
+          coop_lift_take(0, 1, 3, 3, 1, 1, 1) == COOP_LIFT_TAKE_NOTE && coop_lift_take(0, 1, 3, 4, 1, 1, 0) ==
+          COOP_LIFT_TAKE_NOTE, "coop_lift_take");
+    CHECK(coop_lift_ended(1, 1, 1) == COOP_LIFT_NOTHING && coop_lift_ended(1, 2, 2) == COOP_LIFT_SETUP &&
+          coop_lift_ended(1, 2, 1) == COOP_LIFT_RIDE && coop_lift_ended(1, 2, 3) == COOP_LIFT_WAIT &&
+          coop_lift_begun(3, 1, 1) == COOP_LIFT_NOTHING && coop_lift_begun(1, 1, 0) == COOP_LIFT_NOTHING,
+          "coop_lift_ended, coop_lift_begun");
+}
+
 int main(void) {
 #ifdef _WIN32
     void *at = VirtualAlloc((void *)(uintptr_t)MOD_MAIN_BASE, GUEST_BYTES, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
@@ -1657,6 +1826,7 @@ int main(void) {
     owner_companions();
     world_state();
     travel_with_owner();
+    lifts();
     printf("coop_game_check: %d checks, %d failed\n", checks, failures);
     return failures != 0;
 }

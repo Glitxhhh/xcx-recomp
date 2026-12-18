@@ -73,6 +73,7 @@ value as it is then.
 | 0x446e78 | the session is over: a part of the world is told | left out when there is no world, after a return to the title |
 | 0x4568d0 | queues a record for the other games | left out for an online mission's own state |
 | 0x128bc0 | a fast travel to a skip travel id | noted when the map asks for it (the call at 0x562bcc), for the others to make too ([world.md](world.md)) |
+| 0x38fdc8 | a lift platform's update | the platform follows the other games' platforms of its lift ([world.md](world.md), "Lifts") |
 
 While the session is up, the game's session test (main+0x45e710) says yes everywhere, and some of its callers would
 then treat the open world as a mission. These get the answer "no" through the answer table ([coop.md](coop.md), "The

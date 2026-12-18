@@ -7,6 +7,7 @@
 
 #include "coop_addon.h"
 #include "coop_guest.h"
+#include "coop_lift.h"
 #include "coop_players.h"
 #include "coop_provider.h"
 #include "coop_start.h"
@@ -35,7 +36,7 @@ enum {
     TYPE_TOPIC_HAVE = 3,    // the answer: the sequence of the value that was taken
 };
 // DOMAIN_WORLD: the owner's game sends these to each other game (coop_world.h, docs/sim-online/world.md); only the
-// answers go the other way.
+// answers go the other way, and the lifts, which every game sends to every other.
 enum {
     TYPE_WORLD = 1,         // u16 minute of the day, u16 weather type; how things are now, repeated, not answered
     TYPE_PLACE = 2,         // u32 zone, f32 x, y, z, facing: where the owner is, for a game that has joined; repeated
@@ -44,6 +45,8 @@ enum {
     TYPE_TRAVEL = 4,        // u32 skip travel id: the owner made that fast travel from its map; repeated until its
                             // answer
     TYPE_TRAVEL_HAVE = 5,   // the answer: this game made it too
+    TYPE_LIFTS = 6,         // 4 bytes per lift platform this game runs (coop_lift.h); how they are now, repeated, not
+                            // answered
 };
 enum {
     STATUS_WORLD = 1,       // this game's player stands in the world
@@ -113,6 +116,11 @@ static struct {
     CoopPlace place;
     uint32_t place_had, place_done, travel_had, travel_want;
     int place_given, travel_given;
+    // the lifts: what this game told last and when, and the sequence of the last ones taken from each station
+    uint8_t lifts[COOP_LIFTS * COOP_LIFT_BYTES];
+    unsigned lift_count;
+    uint64_t lifts_sent;
+    uint32_t lifts_had[STATIONS + 1];
 } g;
 static atomic_int awake;                    // there is a room, or a session to end: what the update reads first
 static int registered;
@@ -239,7 +247,7 @@ void coop_game_message(const CoopPeer *from, unsigned kind, const uint8_t *bytes
 // ---- messages to the other games
 static void domain_send(unsigned station, unsigned domain, unsigned type, uint32_t sequence, const void *fields,
                         size_t size) {
-    uint8_t m[HEADER + 24] = {(uint8_t)domain, (uint8_t)type};
+    uint8_t m[HEADER + COOP_LIFTS * COOP_LIFT_BYTES] = {(uint8_t)domain, (uint8_t)type};
     if (size > sizeof m - HEADER) return;
     for (unsigned i = 0; i < 4; i++) m[4 + i] = (uint8_t)(sequence >> 8 * i);
     if (size) memcpy(m + HEADER, fields, size);
@@ -298,6 +306,7 @@ static void end(const char *why) {
     if (g.state != RUNNING) return;
     rt_log("coop: the play session ends: %s", why);
     g.state = ENDING;
+    coop_lift_stop();
     g.since = plat_now_ms();
     g.topic_quiet = g.late = 0;
 }
@@ -334,6 +343,9 @@ static void begin(Cpu *c, uint64_t controller, uint64_t now) {
     g.place_done = 0;
     g.over = 0;
     g.travels = coop_world_map_travels(&g.travel_id);
+    g.lift_count = 0, g.lifts_sent = 0;
+    memset(g.lifts_had, 0, sizeof g.lifts_had);
+    coop_lift_start(g.room.self, HOST);
     rt_log("coop: starting the game's play session as station %u (%s)", g.room.self, host ? "host" : "joining");
     if (!coop_start_begin(c, controller, host, g.provider)) {
         end("the game did not build it");
@@ -361,6 +373,8 @@ static void stations(Cpu *c, uint64_t actor, uint64_t now) {
             g.value_had[s] = 0;
             g.place_open &= ~(1u << s);
             g.travel_open &= ~(1u << s);
+            g.lifts_had[s] = 0;
+            coop_lift_left(s);
         }
         if (!g.seen[s] && arrival && (g.flags & STATUS_SESSION) && (g.room.status[s] & STATUS_SESSION) &&
             coop_provider_add(c, g.provider, s)) {
@@ -368,6 +382,7 @@ static void stations(Cpu *c, uint64_t actor, uint64_t now) {
             g.seen[s] = arrival;
             coop_players_join(s);
             if (g.room.self == HOST) g.place_open |= 1u << s, g.place_sequence[s] = ++g.sequence, g.place_sent = 0;
+            g.lifts_sent = 0;
             if (g.value_sequence) g.value_open |= 1u << s, g.value_sent = 0;
         }
     }
@@ -396,8 +411,10 @@ static void topic_send(Cpu *c, uint64_t now) {
 // The owner's clock and weather: the owner sends them to every station in the session when they change and every
 // WORLD_MS; another game gives them to its world once its player stands there (coop_world.c).
 static void travel_share(Cpu *c, uint64_t actor, uint64_t now);
+static void lifts_share(uint64_t now);
 static void world_share(Cpu *c, uint64_t actor, uint64_t now) {
     travel_share(c, actor, now);
+    lifts_share(now);
     if (g.room.self == HOST) {
         CoopWorld w;
         if (!coop_world_read(&w)) return;
@@ -481,6 +498,22 @@ static void travel_share(Cpu *c, uint64_t actor, uint64_t now) {
     }
 }
 
+// The lifts: every game tells every other the platforms it runs when they change and every WORLD_MS (coop_lift.c).
+static void lifts_share(uint64_t now) {
+    uint8_t f[COOP_LIFTS * COOP_LIFT_BYTES];
+    unsigned n = coop_lift_own(f, now);
+    int changed = n != g.lift_count || memcmp(f, g.lifts, n * COOP_LIFT_BYTES);
+    if (!changed && (!n || (g.lifts_sent && now - g.lifts_sent < WORLD_MS))) return;
+    if (changed && !n && !g.lift_count) return;
+    memcpy(g.lifts, f, n * COOP_LIFT_BYTES);
+    g.lift_count = n;
+    g.lifts_sent = now;
+    g.sequence++;
+    for (unsigned s = 1; s <= STATIONS; s++)
+        if (g.seen[s] && s != g.room.self)
+            domain_send(s, DOMAIN_WORLD, TYPE_LIFTS, g.sequence, f, n * COOP_LIFT_BYTES);
+}
+
 // One message from a member. 0: not yet, the game has not been shown its station or has not started the topic.
 static int take(Cpu *c, const Message *m) {
     unsigned s = m->station;
@@ -493,6 +526,13 @@ static int take(Cpu *c, const Message *m) {
     uint32_t sequence = sequence_of(m);
     if (m->bytes[0] == DOMAIN_WORLD) {
         const uint8_t *f = m->bytes + HEADER;
+        if (m->bytes[1] == TYPE_LIFTS) {    // from every station
+            if (!g.lifts_had[s] || (int32_t)(sequence - g.lifts_had[s]) > 0) {
+                g.lifts_had[s] = sequence;
+                coop_lift_given(s, f, (m->size - HEADER) / COOP_LIFT_BYTES);
+            }
+            return 1;
+        }
         if (g.room.self == HOST) {      // the answers
             if (m->bytes[1] == TYPE_PLACE_HAVE && sequence == g.place_sequence[s]) g.place_open &= ~(1u << s);
             if (m->bytes[1] == TYPE_TRAVEL_HAVE && sequence == g.travel_sequence) g.travel_open &= ~(1u << s);

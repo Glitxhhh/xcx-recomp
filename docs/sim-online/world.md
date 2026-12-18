@@ -1,8 +1,9 @@
 # The shared world
 
 The room's creator owns the world ([session.md](session.md), "the owner"). This page is about what its game gives the
-other games so that every player sees the same Mira and plays near the owner: its clock and its weather, and where it
-is. Code: `runtime/coop_world.c`, and the messages in `runtime/coop_game.c` (`world_share`, `travel_share`).
+other games so that every player sees the same Mira and plays near the owner: its clock and its weather, where it is,
+and its lifts, which every game tells every other. Code: `runtime/coop_world.c`, `runtime/coop_lift.c`, and the
+messages in `runtime/coop_game.c` (`world_share`, `travel_share`, `lifts_share`).
 
 ## What the game does in a mission
 
@@ -78,6 +79,51 @@ cannot take now (another one waits) is asked for again at the next update.
 The others still make fast travels of their own, as in 4b: they leave the owner until its next fast travel or game
 over. A player's own game over is its own.
 
+## Lifts
+
+A lift is three kinds of object: its consoles, its gates and its platform. The platform (vtable main+0x1c4e660) runs a
+state machine, its state function at +0x138, from its update main+0x38fdc8:
+
+- It rests in one of two states, main+0x38fecc and main+0x38ff54 (their addresses stand at main+0x1d59cd8 and
+  main+0x1d59ce0). A ride is asked for by a request byte, +0x151 in the first and +0x150 in the second, which the
+  console's event script command main+0x3edcb0 sets on the game whose player pressed.
+- The moving state main+0x39081c waits for the platform's model (the actor main+0x38b980 gives) to leave its end, and
+  the platform travels in main+0x390da0 or main+0x390a4c. Each ends with the model's resting animation
+  (main+0x18cb94(model, 0x1ca, 1 or 0), main+0x18cb88(model, 0)).
+- Where it rests is written to a game flag (type 1, key + 0x9c19, by main+0x38fbd0): that is how a save keeps it. At
+  load the set-up state main+0x390664 (address at main+0x1d59cc0) reads the flag and sets the platform, its gates and
+  its consoles.
+
+Nothing tells another game's platform: no online mission has a second player at a lift of the open world. The game
+sometimes carries a model's ride to another game's model of that lift, but not to that game's platform. The platform
+stays in its resting state, with its gates, consoles and flag as they were, and the players there ride a model whose
+object does not know it moved.
+
+So each game tells every other, once a second and at once on a change (`TYPE_LIFTS`, 4 bytes a platform), each platform
+it runs: its key (the first word of its data, the same on every game), where it rests (1 or 2, or 3 between), and how
+many rides of its own have begun and ended. The rides it makes for another game's ride are not counted, so they are not
+answered in turn. A platform this game has not updated for 4 s is gone (its area unloaded) and is no longer told.
+
+At each update, a resting platform acts on the others' platforms of its key, with the game's own functions:
+
+| The other game | This game's model | This platform |
+|---|---|---|
+| ended a ride in another place | is there too: the game carried the ride | takes that place: the flag its resting state there writes (main+0xc94a0, no notify) and the set-up state; the model gets the arrival's resting animation, which only a game whose platform rode gives it (without it the next ride starts nothing) |
+| ended a ride in another place | still stands at this end: not carried | rides too, by the request byte its resting state acts on |
+| began a ride 600 ms ago and still rides | still stands at this end | rides too (in the sessions this was measured in, a carried ride showed on the other model 110 to 180 ms after the start) |
+| ended a ride in another place | is between the ends | waits for the next update |
+
+A request byte that is set while this game's model is already riding (two players pressed at once) asks for the ride
+that is already happening: it is cleared, or the platform would wait at the wrong end.
+
+A game that joins takes the owner's resting place by the set-up once, when it first sees the owner's platform: the
+owner's lift does not change because a game joins, and a joiner takes nothing at first sight from another joiner.
+
+This is the design of the two-player co-op mod this work comes from, as played there: rides from either game, both
+players pressing at once, five rides in a row. Ports of its earlier designs failed in play: giving one game's console
+request to the other's platform made the lift loop, because the game's own carried ride fought it, and following the
+other's resting place without its ride count rode the lift back down.
+
 ## What is tested
 
 `tests/coop_game_test.py`, `world_state`: the creator sends to every other game, again after a second and at once when
@@ -91,7 +137,14 @@ over the place again once the party is back, not while it is away and not after 
 another joiner: nothing from the other joiner, no travel while out of the world or while the dev warp refuses, one
 travel and an answer for each place, the same for the owner's fast travels, an older one ignored, a skip travel id no
 game has answered without a travel, a newer place travelled to again, a waiting place passed by a fast travel, nothing
-after the end.
+after the end. `lifts`: a game tells its platform to every station, again after a second and not before; first sight of
+a joiner's lift changes nothing on the owner; another game's ride carried to this model to this place does nothing, to
+the other place makes the platform take it with the flag, the set-up state and the arrival's animation, and is not
+counted as a ride of this game's; a ride not carried makes this platform ride too after 600 ms and not before, and that
+ride is not counted; this game's own ride is counted when it travels and when it ends; a request while the model rides
+another game's ride is cleared, one with the model at this end is not; a station that left and the end of the room
+change nothing. A joiner takes the owner's place at first sight, without the arrival's animation, and not another
+joiner's; an older message is ignored; a lift that is gone is told once as none.
 
 In the game (two copies on one PC, loopback, small windows):
 - the joiner started at 18:30 with another weather and showed the host's time and weather within a second of joining,
@@ -100,5 +153,11 @@ In the game (two copies on one PC, loopback, small windows):
   and when the host made a fast travel to NLA Armory Alley from its map, the joiner made the same one and stood at the
   host's place, with the host and its companions built again.
 
-Not shown in the game: the owner's game over (the unit check only).
+- the joiner, from a later save whose West Gate lift rested at the top, took the owner's resting place below at first
+  sight, while the owner's lift stayed as it was; the owner then pressed the lift's console and rode to the top, the
+  game carried that ride to the joiner's lift model, and when it ended the joiner's platform took the top with the
+  arrival's animation.
+
+Not shown in the game: the owner's game over (the unit check only); in this repository's runs, a ride of a joiner's
+and two players pressing at once (the unit check only here; played in the mod).
 
