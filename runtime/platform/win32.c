@@ -1958,8 +1958,20 @@ int plat_clipboard_set(const char *utf8) {
     return ok;
 }
 
-static DWORD WINAPI open_folder_main(void *arg) {
+// Opens a folder or a link (arg: its UTF-16 text, freed here) through the shell. ShellExecuteW may hand the request to
+// COM objects (a shell extension, a browser's protocol handler), so Microsoft asks for COM on the calling thread first,
+// apartment-threaded with OLE1 DDE off. ole32 is looked up at run time: the runtime and the tests that build this file
+// then need no extra library to link.
+typedef HRESULT(WINAPI *CoInitializeExFn)(LPVOID, DWORD);
+typedef void(WINAPI *CoUninitializeFn)(void);
+static DWORD WINAPI shell_open_main(void *arg) {
+    HMODULE ole = LoadLibraryExW(L"ole32.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    CoInitializeExFn init = ole ? (CoInitializeExFn)(void *)GetProcAddress(ole, "CoInitializeEx") : NULL;
+    CoUninitializeFn uninit = ole ? (CoUninitializeFn)(void *)GetProcAddress(ole, "CoUninitialize") : NULL;
+    HRESULT hr = init ? init(NULL, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) : E_FAIL;
     ShellExecuteW(NULL, L"open", arg, NULL, NULL, SW_SHOWNORMAL);
+    if (SUCCEEDED(hr) && uninit) uninit();
+    if (ole) FreeLibrary(ole);
     free(arg);
     return 0;
 }
@@ -1970,7 +1982,19 @@ int plat_open_folder(const char *path) {
     DWORD a = GetFileAttributesW(w);
     if (a == INVALID_FILE_ATTRIBUTES || !(a & FILE_ATTRIBUTE_DIRECTORY)) return free(w), 0;
     // the shell can take a while to answer: not on the caller's thread (the present path)
-    HANDLE t = CreateThread(NULL, 0, open_folder_main, w, 0, NULL);
+    HANDLE t = CreateThread(NULL, 0, shell_open_main, w, 0, NULL);
+    if (!t) return free(w), 0;
+    CloseHandle(t);
+    return 1;
+}
+
+// A link the menu offers (the update window's Release page): https only, opened by the shell on a thread of its own
+// as the folder is.
+int plat_open_url(const char *url) {
+    if (strncmp(url, "https://", 8)) return 0;
+    wchar_t *w = malloc(WPATH * sizeof *w);
+    if (!w || !widen(url, w, WPATH)) return free(w), 0;
+    HANDLE t = CreateThread(NULL, 0, shell_open_main, w, 0, NULL);
     if (!t) return free(w), 0;
     CloseHandle(t);
     return 1;
