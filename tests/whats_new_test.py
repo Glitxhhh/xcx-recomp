@@ -22,7 +22,7 @@ import make_release as mr  # noqa: E402
 from installer import whats_new  # noqa: E402
 
 FRAGMENTS = {
-    '261.md': 'area: Graphics\nhighlight: Bloom\nsetting: XCX_BLOOM\npicture: bloom.webp\n'
+    '261.md': 'area: Graphics\nhighlight: Bloom\nsetting: XCX_BLOOM\npicture: bloom.png\n'
               '- A Bloom setting on the Graphics tab (#261, by TechnoOerba)\n- Bloom follows the sun (by WarpedEdge)\n',
     '204.md': 'area: Game and menus\n- 30 manual save slots as pages (#204, by WarpedEdge)\n',
     '300.md': 'area: Crashes\n- Crash after landing (#232)\n',
@@ -85,7 +85,7 @@ class NotesTest(unittest.TestCase):
             got = json.loads(r.install()[1].read_text(encoding='utf-8'))
         self.assertEqual(got['highlights'], [
             {'title': 'Bloom', 'text': 'A Bloom setting on the Graphics tab', 'setting': 'XCX_BLOOM',
-             'picture': 'bloom.webp'},
+             'picture': 'bloom.png'},
             {'title': 'Mod folders', 'text': 'Mods load from subfolders', 'setting': '', 'picture': ''}])
 
     def test_contributors_once_in_order_and_internal_stays_out_of_sections(self):
@@ -136,7 +136,8 @@ class NotesTest(unittest.TestCase):
         bad = {
             'setting: XCX_A\n- x': 'go with a "highlight',
             'highlight: T\nsetting: bloom\n- x': 'settings key',
-            'highlight: T\npicture: ../x.webp\n- x': 'plain file name',
+            'highlight: T\npicture: ../x.png\n- x': 'plain file name',
+            'highlight: T\npicture: x.webp\n- x': 'reads PNG and JPEG',
             'highlight: T\nhighlight: U\n- x': 'twice',
         }
         for body, why in bad.items():

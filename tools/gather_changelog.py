@@ -40,7 +40,7 @@ NAME = re.compile(r'^([1-9][0-9]*)\.md$')
 AREA_LINE = re.compile(r'^area:\s*(.+?)\s*$', re.IGNORECASE)
 META_LINE = re.compile(r'^(highlight|setting|picture):\s*(.*?)\s*$', re.IGNORECASE)
 SETTING_KEY = re.compile(r'^XCX_[A-Z0-9_]+$')
-PICTURE_NAME = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]*\.(webp|png|jpg|jpeg)$')
+PICTURE_NAME = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]*\.(png|jpg|jpeg)$')
 TAIL = re.compile(r'\s*\(((?:#[0-9]+(?:, #[0-9]+)*)?(?:, )?(?:by [^()]+)?)\)$')
 VERSION = re.compile(r'^[0-9]+(\.[0-9]+)*([-+][0-9A-Za-z.-]+)?$')
 CHANGELOG_HEADER = ('# Changelog\n\n'
@@ -112,7 +112,8 @@ def parse_full(path):
         if meta.get('setting') and not SETTING_KEY.match(meta['setting']):
             raise EntryError(f'{path.name}: setting: takes a settings key like XCX_BLOOM (got "{meta["setting"]}")')
         if meta.get('picture') and not PICTURE_NAME.match(meta['picture']):
-            raise EntryError(f'{path.name}: picture: takes a plain file name like bloom.webp (got "{meta["picture"]}")')
+            raise EntryError(f'{path.name}: picture: takes a plain file name like bloom.png; the game reads PNG and JPEG '
+                             f'(got "{meta["picture"]}")')
         highlight = {'title': meta['highlight'], 'setting': meta.get('setting', ''), 'picture': meta.get('picture', '')}
     return int(m.group(1)), area, lines, highlight
 

@@ -32,15 +32,15 @@ other lines by area. Add up to three lines between `area:` and the first change 
 area: Graphics
 highlight: Bloom
 setting: XCX_BLOOM
-picture: bloom.webp
+picture: bloom.png
 - A Bloom setting on the Graphics tab (#261, by TechnoOerba)
 ```
 
 - `highlight: <title>` makes the fragment a highlight (a short title, a few words). Its first change line is the
   highlight's text. The change lines also stay in the notes under the area.
 - `setting: <key>` (optional) is the settings key the window offers to open, like `XCX_BLOOM`.
-- `picture: <file>` (optional) is a plain file name (`.webp`, `.png`, `.jpg` or `.jpeg`). It is recorded in the notes; the
-  packages do not carry pictures yet.
+- `picture: <file>` (optional) is a plain file name: `.png`, `.jpg` or `.jpeg`, since the game has no WebP decoder.
+  It is recorded in the notes; the packages do not carry pictures yet.
 - A closing bracket with `by` in it is always read as credits, so word other brackets without it.
 - `Internal` changes cannot be highlights. Use them rarely: one or two a release.
 - `python tools/gather_changelog.py --check` checks these lines too.
