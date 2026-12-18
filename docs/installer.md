@@ -301,8 +301,9 @@ A canceled or failed setup resumes from the last finished step (`xcx-install.jso
 
 ## Updating from the game
 
-The game can update itself (issue #627): it downloads the newer release, unpacks it into
-`<game>/update/setup-<version>/` and, after it quits, runs that release's CLI on its own folder (`installer/update.py`).
+The game can update itself ([in-game-updates.md](in-game-updates.md)): it downloads the newer release into
+`<game>/update/setup-<version>/` (unpacked on Windows, the AppImage on Linux) and, after it quits, runs that release's
+CLI on its own folder (`installer/update.py`).
 The player's game files are not needed while the new release expects the same ones (the extraction's key is
 unchanged); when it does need them, the helper stops in the check, before any step changes the folder, and the player
 runs Setup by hand. RecompLauncher updates its games itself, so under it (`RECOMPLAUNCHER` set) every one of these

@@ -130,6 +130,9 @@ TESTS = [
      "the trail bent grass keeps, on paths made in the test, and that the grass shaders read it where it is written"),
     (['tests/update_check_test.py', '-v'], BOTH, [],
      'the in-game update check: release list, version order, skip, launcher refusal, state file'),
+    (['tests/update_get_test.py', '-v'], BOTH, [],
+     'the in-game update download: SHA-256 check, unpack (Windows), cancel, offline, no room, the helper at quit, a '
+     'failed install that must not run again'),
 ]
 
 # (test, the OSes it is left out on, why)
