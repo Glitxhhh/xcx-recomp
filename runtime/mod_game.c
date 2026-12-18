@@ -84,6 +84,8 @@ int mod_game_saved_version(const char *owner, char *out, int cap) { return mod_s
 
 _Static_assert(MOD_GAME_OWNERS >= MOD_LIMIT, "a let-in answer for every Lua package");
 
+uint32_t mod_game_let_in_generation(void) { return romfs_mods_generation() + 1; }
+
 int mod_game_let_in(const char *owner) {
     // A Lua package runs until the game restarts, while its data half follows the Mods tab: a mod that was on as a data
     // mod when its script first asked (data) and has been switched off since is left out, so it is never half on.

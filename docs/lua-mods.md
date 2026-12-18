@@ -14,7 +14,7 @@ mods/
     main.lua
 ```
 
-`enabled.txt` contains one ID per line. Empty lines and lines starting with `#` are ignored; LF and CRLF are accepted. Whitespace is otherwise significant. Removing an ID disables that package on the next launch. Duplicate IDs are rejected. Limits: 2,048 activation-file bytes and 16 distinct enabled IDs; exceeding the ID count rejects the configuration. Invalid individual IDs do not prevent unrelated packages from loading.
+`enabled.txt` contains one ID per line. Empty lines and lines starting with `#` are ignored; LF and CRLF are accepted. Whitespace is otherwise significant. Removing an ID disables that package on the next launch. Duplicate IDs are rejected. Limits: 32,768 activation-file bytes (the same for `catalog.txt`) and 64 distinct enabled IDs. Past 64, the first 64 in the file load and the rest stay off, each named in the log; the game's Mods tab and XCX Setup refuse to turn on a 65th and name the ones a hand-edited list leaves off. A `catalog.txt` entry that is off takes a row only while fewer than 64 packages are listed. Why 64: [mod-logic.md](mod-logic.md), "How many Lua mods". Invalid individual IDs do not prevent unrelated packages from loading.
 
 IDs start with lowercase a–z and contain only lowercase a–z, digits, `.`, `_` or `-`, with at most 64 bytes. They are installation identities, not labels or paths. A package must have these files with exactly these names. Linux opens fixed components relative to directory handles, rejecting symlinks and non-regular files. The explicit installation root is trusted; do not update its contents while the process is running. Windows source wiring exists, but its filesystem behavior still needs native acceptance.
 
@@ -111,7 +111,7 @@ return {
   `host.log`) or a
   field added after the event first shipped (`event.seq`, `event.time`, `save.loaded.saved_version`). A mod written for
   a newer build asks before it uses what it needs.
-- `host.limits` holds this build's limits as numbers: `mods`, `memory` (bytes per mod), `steps_per_call`,
+- `host.limits` holds this build's limits as numbers: `mods`, `memory` (bytes per mod), `memory_total` (all mods), `steps_per_call`,
   `steps_per_event` (with one listener), `steps_floor` (added and kept back per listener), `event_queue`,
   `action_queue`, `actions_per_frame`, `toast_bytes`. They may change in any build; read them instead of copying the
   numbers in these docs.
@@ -191,7 +191,7 @@ All Lua calls run on one dedicated host thread. The game/render/input threads do
 
 Experimental limits for this initial interface (current values; scripts read them in `host.limits`):
 
-- 1 MiB retained Lua payload per mod, including parser/bootstrap allocations. Shrunk blocks remain charged. Native stacks, allocator headers, snapshots and logging buffers are outside that payload count.
+- 1 MiB retained Lua payload per mod, including parser/bootstrap allocations, and 32 MiB for all mods together (an allocation past either fails the same way). Shrunk blocks remain charged. Native stacks, allocator headers, snapshots and logging buffers are outside that payload count.
 - 20,000 Lua instructions per protected call, in 100-instruction hook intervals.
 - Per event, a pool of 24,000 instructions plus 1,000 per mod that hears it, shared by those mods, including a 100-instruction reservation per callback for hook tails. The mods before a listener can't use the 1,000 kept for it and for the ones after it, so a handler that stays under 900 (the 1,000 less the 100 each call is charged) is never cut short however many mods hear it. Each event, settings action and provider call gets its own pool; a burst of game events doesn't share one. `host.started`: one pool a batch, and a mod starts only while a whole call's 20,000 are left; the rest wait for the next batch after a 1 ms sleep, so none is cut short. Game events: a recipient cut short is counted on its row in the Mods tab.
 - When what a mod may use runs out mid-callback, it is to blame only if it used more than its fair share (the pool divided by the mods that hear the event, less the 100 reservation): it faults. Within its share it is cut short without a fault, and its row in the Mods tab says how many events it missed and which mod used the most; that mod's row says others missed events because of it. Partial effects of a cut or faulted callback are not rolled back. The settings queue holds 32 actions, coalesces by mod/field, and processes at most eight per batch. Queue overflow rejects the new action visibly. Unstarted actions defer.

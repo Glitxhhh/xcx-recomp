@@ -16,8 +16,8 @@
 #define CALL_BUDGET 20000
 // The steps one game event gives all the mods that hear it: a base, and a floor per listener that the mods before a
 // listener can't take from it (budget_start, hook). A mod that stays within DISPATCH_FLOOR steps never misses an event
-// for the others, however many there are; the most one event costs grows by DISPATCH_FLOOR a listener, so 16 mods
-// that all hear it cap it at 40000 steps. Each call is charged 100 steps before it starts, so the floor a handler may
+// for the others, however many there are; the most one event costs grows by DISPATCH_FLOOR a listener, so 64 mods
+// that all hear it cap it at 88000 steps (docs/mod-logic.md, "How many Lua mods"). Each call is charged 100 steps before it starts, so the floor a handler may
 // spend is DISPATCH_FLOOR - 100. These are current values, not promises: a script reads them in host.limits.
 #define DISPATCH_BASE 24000
 #define DISPATCH_FLOOR 1000
@@ -36,6 +36,7 @@ typedef struct {
     int game_fault;                  // it stopped in a game event (phase 12): back at the next save load (revive)
     int cut;                         // its call was stopped for the shared budget, within its own share (budget_cut)
     unsigned missed, crowded;        // events it missed for the shared budget; events others missed while it led
+    uint32_t let_gen; int let_ok;    // mod_game_let_in's answer for it, and the generation it holds for (let_in)
     char needs[48];                  // the first event it listens for that this build doesn't have (newer_note)
 } ModState;
 struct ModRuntime {
@@ -48,6 +49,7 @@ struct ModRuntime {
     // The steps one event, action or provider call gives all the mods that hear it (budget_start): the pool, its fair
     // share per listener, the floor kept back for the listeners still to come, and the mod that has used the most.
     int pool, share, reserve, top_used; ModState *top;
+    size_t used;           // the bytes of every Lua state together (MOD_MEMORY_TOTAL)
 };
 static void sync_view(ModState *m);
 static void retire_native(ModState *m) {
@@ -71,16 +73,16 @@ static void fail(ModState *m,const char *s) { message(m,"error",s,strlen(s)); m-
 static void *allocate(void *context,void *ptr,size_t old,size_t n) {
     ModState *m=context; Allocation *block=ptr?(Allocation *)ptr-1:NULL;
     size_t capacity=block?block->capacity:0; (void)old;
-    if (!n) { free(block); m->used-=capacity; return NULL; }
+    if (!n) { free(block); m->used-=capacity; m->runtime->used-=capacity; return NULL; }
     if (n<=capacity) return ptr; // Lua requires shrinking requests to succeed.
     ++m->attempts;
 #ifdef XCX_MOD_TESTING
     const char *id=getenv("MOD_FAIL_ID"), *phase=getenv("MOD_FAIL_PHASE"), *after=getenv("MOD_FAIL_AFTER");
     if (id && phase && !strcmp(id,m->package->id) && !strcmp(phase,phase_names[m->phase]) && m->attempts>(after?strtoul(after,NULL,10):0)) { ++m->denied; return NULL; }
 #endif
-    if (n-capacity>MOD_MEMORY_LIMIT-m->used) { ++m->denied; return NULL; }
+    if (n-capacity>MOD_MEMORY_LIMIT-m->used || n-capacity>MOD_MEMORY_TOTAL-m->runtime->used) { ++m->denied; return NULL; }
     Allocation *p=realloc(block,sizeof(*p)+n); if (!p) return NULL;
-    p->capacity=n; m->used=m->used-capacity+n; if (m->used>m->peak) m->peak=m->used;
+    p->capacity=n; m->used=m->used-capacity+n; m->runtime->used=m->runtime->used-capacity+n; if (m->used>m->peak) m->peak=m->used;
     return p+1;
 }
 // Every 100 steps. One call may take CALL_BUDGET steps, and all the mods that hear one event the pool together, less
@@ -258,27 +260,27 @@ static int call(ModState *m,lua_CFunction fn,int args,int results,int phase) {
     return status==LUA_OK;
 }
 static int unavailable(ModRuntime *rt,ModState *m) {
-    for (int i=0;i<rt->plan->count;++i) if ((m->package->dependencies&(1u<<i)) && (!rt->states[i].initialized || rt->states[i].failed)) return 1;
+    for (int i=0;i<rt->plan->count;++i) if (mod_set_has(&m->package->dependencies,i) && (!rt->states[i].initialized || rt->states[i].failed)) return 1;
     return 0;
 }
 ModRuntime *mod_runtime_start(ModPlan *plan,ModLog log,ModCancelled cancelled) {
     ModRuntime *rt=calloc(1,sizeof *rt); if (!rt) { log("mods: runtime allocation failed"); mod_ui_start_failed("Native mod runtime allocation failed; restart to retry."); return NULL; }
     rt->plan=plan; rt->log=log;rt->cancelled=cancelled;
     rt->providers=mod_providers_start(plan,log);
-    unsigned processed=0;
+    ModSet processed={0};
     for (int i=0;i<plan->count;++i) {
         ModState *m=&rt->states[i]; m->runtime=rt; m->package=&plan->mods[i]; m->failed=m->package->rejected;
         strcpy(m->view.id,m->package->id);strcpy(m->view.version,m->package->version);snprintf(m->view.name,sizeof m->view.name,"%s",m->package->name[0]?m->package->name:m->package->id);
         m->view.status=m->failed?MOD_INCOMPATIBLE:MOD_STARTING;
         for (int r=0;r<6;++r) m->refs[r]=LUA_NOREF;
         for (int r=0;r<MOD_GAME_KINDS;++r) m->game_refs[r]=LUA_NOREF;
-        if (m->failed) processed|=1u<<i;
+        if (m->failed) mod_set_add(&processed,i);
     }
     for (int step=0;step<plan->count;++step) {
         int chosen=-1;
-        for (int i=0;i<plan->count;++i) if (!(processed&(1u<<i)) && (plan->mods[i].dependencies&processed)==plan->mods[i].dependencies) { chosen=i; break; }
+        for (int i=0;i<plan->count;++i) if (!mod_set_has(&processed,i) && mod_set_within(&plan->mods[i].dependencies,&processed)) { chosen=i; break; }
         if (chosen<0 || (cancelled && cancelled())) break;
-        processed|=1u<<chosen; rt->order[rt->count++]=chosen; ModState *m=&rt->states[chosen];
+        mod_set_add(&processed,chosen); rt->order[rt->count++]=chosen; ModState *m=&rt->states[chosen];
         if (unavailable(rt,m)) { fail(m,"dependency unavailable"); continue; }
         m->L=lua_newstate(allocate,m,0);
 #ifdef XCX_MOD_TESTING
@@ -716,7 +718,13 @@ static int online_register_addon(lua_State *L){
 }
 // api=2 (mod_game.h): actions the game does at its next safe point. Numbers are whole, 0 to 4294967295; an action
 // that is refused returns false (the reason is in the log).
-static int let_in(ModState *m){return !m->package->json||mod_game_let_in(m->package->id);}
+// Asked once per change of the mods (mod_game_let_in_generation), not per event: it is on every listener's path.
+static int let_in(ModState *m){
+    if(!m->package->json)return 1;
+    uint32_t g=mod_game_let_in_generation();
+    if(!m->let_gen||m->let_gen!=g){m->let_ok=mod_game_let_in(m->package->id);m->let_gen=g;}
+    return m->let_ok;
+}
 static uint32_t whole(lua_State *L,int i){lua_Integer v=luaL_checkinteger(L,i);if(v<0||v>4294967295LL)luaL_error(L,"a whole number from 0 to 4294967295");return (uint32_t)v;}
 static int action_flag(lua_State *L){ModState *m=owner(L);const char *name=luaL_checkstring(L,1);uint32_t v=whole(L,2);lua_pushboolean(L,let_in(m)&&mod_game_flag(m->package->id,name,v));return 1;}
 static int action_give(lua_State *L){ModState *m=owner(L);uint32_t t=whole(L,1),id=whole(L,2),n=whole(L,3);lua_pushboolean(L,let_in(m)&&mod_game_give(m->package->id,t,id,n));return 1;}
@@ -740,7 +748,7 @@ static int host_has(lua_State *L){
 // api=2: this build's limits, read at run time instead of taken from the docs (they may change in any build).
 static void push_limits(lua_State *L){
     static const struct { const char *name; lua_Integer value; } limits[]={
-        {"mods",MOD_LIMIT},{"memory",MOD_MEMORY_LIMIT},{"steps_per_call",CALL_BUDGET},{"steps_per_event",DISPATCH_BASE+DISPATCH_FLOOR},
+        {"mods",MOD_LIMIT},{"memory",MOD_MEMORY_LIMIT},{"memory_total",MOD_MEMORY_TOTAL},{"steps_per_call",CALL_BUDGET},{"steps_per_event",DISPATCH_BASE+DISPATCH_FLOOR},
         {"steps_floor",DISPATCH_FLOOR},{"event_queue",MOD_GAME_QUEUE},{"action_queue",MOD_GAME_ACTION_QUEUE},
         {"actions_per_frame",MOD_GAME_ACTIONS_PER_FRAME},{"toast_bytes",MOD_GAME_TOAST_BYTES}};
     lua_createtable(L,0,(int)(sizeof limits/sizeof limits[0]));

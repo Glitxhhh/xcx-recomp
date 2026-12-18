@@ -48,6 +48,9 @@ int mod_game_saved_version(const char *owner, char *out, int cap);
 // Whether a package described by mod.json is let in as a data mod (romfs_mods_unmet: its requires, game_versions, all
 // or nothing). A mod left out hears no game event and gets no action taken, as its data is left out. Remembered until the mods change (romfs_mods_generation).
 int mod_game_let_in(const char *owner);
+// Changes whenever mod_game_let_in may answer differently (the mods changed); never 0. The Lua runtime asks
+// mod_game_let_in again only then (runtime/mod_runtime.c, let_in).
+uint32_t mod_game_let_in_generation(void);
 
 #ifdef __cplusplus
 }

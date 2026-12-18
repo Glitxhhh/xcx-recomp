@@ -78,16 +78,16 @@ class GameEvents(unittest.TestCase):
         for id in ('aalight','ddlight','eelight','fflight'):
             self.assertIn(f'{id} log game: light row 2021',out); self.assertIn(f'{id} log game: light row 2022',out)
         self.assertNotIn('missed',out)
-    def test_16_mods_each_get_their_floor(self):
-        # the most Lua mods that run (MOD_LIMIT): a heavy one first and 15 that use most of their 1000-step floor;
+    def test_64_mods_each_get_their_floor(self):
+        # the most Lua mods that run (MOD_LIMIT): a heavy one first and 63 that use most of their 1000-step floor;
         # every one hears every defeat
         self.heavy('aaheavy',9000)
-        ids=['m%02d'%i for i in range(15)]
+        ids=['m%02d'%i for i in range(63)]
         for id in ids: self.heavy(id,200)
         self.enable('aaheavy',*ids)
         out=self.run_host('bench:4')
         self.assertNotIn('missed',out); self.assertNotIn(' error',out)
-        self.assertEqual(out.count(' ready '),16)
+        self.assertEqual(out.count(' ready '),64)
     def test_a_burst_of_events_reaches_every_mod(self):
         # each event has its own shared budget: 24 defeats in a row, three mods using about two thirds of it together
         for id in ('one','two','three'): self.heavy(id,2500)
@@ -116,7 +116,7 @@ class GameEvents(unittest.TestCase):
                             "..' steps '..host.limits.steps_per_call..' mods '..host.limits.mods..' toast '..host.limits.toast_bytes) end,"
                             " shutdown=function() end, events={['host.started']=function() end}}")
         self.enable('asks'); out=self.run_host()
-        self.assertIn('has true true false false steps 20000 mods 16 toast 95',out)
+        self.assertIn('has true true false false steps 20000 mods 64 toast 95',out)
     def test_an_event_from_a_newer_build_is_a_note(self):
         # an api=2 mod listening for an event this build lacks still runs; the Mods tab and the log say what it needs
         self.package('ahead',"return {init=function() end, shutdown=function() end, events={['host.started']=function() end,\n"
