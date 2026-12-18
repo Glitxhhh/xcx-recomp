@@ -1,0 +1,58 @@
+// Tutorials of our own features, shown in the game's own tip window (runtime/tutorials.c; the game side is
+// recomp/tutorials.py; a guide for feature authors in docs/tutorials.md). A feature registers a tutorial (a title and up
+// to TUTORIAL_PAGES pages, each a picture and a text); it opens like the game's first-time tips, is listed in
+// System > Gameplay Tips once it has been shown, and can be opened there again. What was shown is kept in the mod state
+// (runtime/mod_state.c) under the feature's owner id, never in the game's save.
+#pragma once
+#include "cpu.h"
+#include <stddef.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+enum { TUTORIAL_PAGES = 8, TUTORIALS_MAX = 16 };
+// The tabs of Gameplay Tips a tutorial may go on
+enum { TUTORIAL_COMBAT, TUTORIAL_FIELD, TUTORIAL_MENU, TUTORIAL_SYSTEM };
+
+typedef struct {
+    const char *picture;   // a picture added with tutorials_picture; NULL (or one that couldn't be written) shows the
+                           // game's own "no image" frame
+    const char *text;      // lines ended by \n (the window doesn't wrap), three at most; the game's text tags work
+} TutorialPage;
+
+typedef struct {
+    const char *owner;     // the mod state owner its marks are kept under; tutorials_add registers it (mod_state_owner)
+    const char *id;        // unique among all features (prefix it with the feature's name), kept in the mod state:
+                           // never change it
+    const char *title;
+    int category;          // TUTORIAL_COMBAT ... TUTORIAL_SYSTEM
+    int npages;
+    TutorialPage page[TUTORIAL_PAGES];
+    const char *(*tr)(const char *english);   // the text in the game's language, which must stay valid; NULL keeps it
+} Tutorial;
+
+// At boot, or later on the game thread (the tables are made again). t stays the caller's and must live on. One with an
+// empty, taken or over 86-byte id, another tab, no title or a page without text is left out (logged).
+void tutorials_add(const Tutorial *t);
+// At boot, before tutorials_init (boot.c): a 704 x 400 baseline JPEG under a name of its own ([a-z0-9_], 1 to 40 bytes);
+// the bytes must live on.
+void tutorials_picture(const char *name, const unsigned char *jpeg, size_t n);
+
+// On the game thread, inside a hook (they call the game). On another build than 2.0.0, and while a save is loading or
+// before one is (the marks are the save's), they do nothing and answer 0.
+int tutorial_seen(const char *id);             // shown before in this save (or this run, when the state can't be kept)
+int tutorial_first(Cpu *c, const char *id);    // the first time only: opens its window over what is on screen and marks
+                                               // it shown; 0 = shown before, it can't, or the player wants no tip
+                                               // windows (then it is only listed in Gameplay Tips)
+int tutorial_showing(Cpu *c);                  // 1 while a tip window is up
+int tutorial_list_open(Cpu *c, const char *id);   // Gameplay Tips on the tutorial's tab, the cursor on it
+int tutorial_list_showing(Cpu *c);                // 1 while Gameplay Tips is up
+
+// fs_host.c: the host path of a picture of ours for a RomFS path; 0 when it isn't one.
+int tutorials_file(const char *path, char *out, size_t cap);
+void tutorials_init(void);   // boot.c: writes the pictures
+
+#ifdef __cplusplus
+}
+#endif

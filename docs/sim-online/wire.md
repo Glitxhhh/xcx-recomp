@@ -89,7 +89,7 @@ What a joiner guarantees:
 - **Whether the header is the sender's.** The joiner believes the header it is given. On `loopback` that is the
   sender's own. A backend whose datagrams pass through a hub someone else runs has to protect the header's fields
   along with the payload (kind, generation, sequence, split id, part and parts), or a forwarder could relabel a part
-  of one message as a part of another. That belongs to the `dtls` backend (step 5a of #396).
+  of one message as a part of another. On `dtls` the whole datagram, header included, travels inside the pair link.
 - **Which datagrams reach a joiner at all:** the sender is the link a datagram arrived on, a datagram of another
   generation is dropped before the joiner, and each backend states its replay rule.
 - **Counting.** The transport keeps one sequence and one split id per destination and continues the sequence from the

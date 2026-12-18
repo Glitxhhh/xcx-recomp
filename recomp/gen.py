@@ -65,6 +65,7 @@ import enemy_index  # noqa: E402
 import layout_files  # noqa: E402
 import file_cancel  # noqa: E402
 import load_menu  # noqa: E402
+import tutorials  # noqa: E402
 import romfs_mods  # noqa: E402
 import avatar_hair  # noqa: E402
 import avatar_beard  # noqa: E402
@@ -72,6 +73,7 @@ import mod_state  # noqa: E402
 import native_ui  # noqa: E402
 import regions  # noqa: E402
 import session_test  # noqa: E402
+import coop_hooks  # noqa: E402
 import jumptables  # noqa: E402
 import patches  # noqa: E402
 import regs  # noqa: E402
@@ -266,6 +268,7 @@ class Emitter:
         self.save_pages = save_pages.verified(mod)
         self.file_cancel = file_cancel.verified(mod)
         self.load_menu = load_menu.verified(mod)
+        self.tutorials = tutorials.verified(mod)
         self.dev_warp = dev_warp.verified(mod)
         self.grass_empty = grass_empty.verified(mod)
         self.render_lists = render_lists.verified(mod)
@@ -275,6 +278,7 @@ class Emitter:
         self.mod_state = mod_state.verified(mod)
         self.regions = regions.verified(mod)
         self.session_test = session_test.verified(mod)
+        self.coop_hooks = coop_hooks.verified(mod)
         self.native_ui = native_ui.verified(mod)
         self.starts = starts
         self.patched = patched or {}   # {address: (set index, [replacement words])} (recomp/patches.py)
@@ -508,6 +512,8 @@ class Emitter:
                 raise ValueError(f'File cancel: hook site {entry:#x} is in a function with an unresolved jump')
             if self.load_menu and load_menu.entry(mod, entry):
                 raise ValueError(f'Load menu: hook site {entry:#x} is in a function with an unresolved jump')
+            if self.tutorials and tutorials.entry(mod, entry):
+                raise ValueError(f'Tutorials: hook site {entry:#x} is in a function with an unresolved jump')
             if self.dev_warp and dev_warp.entry(mod, entry):
                 raise ValueError(f'Dev warp: hook site {entry:#x} is in a function with an unresolved jump')
             if self.mod_state and mod_state.entry(mod, entry):
@@ -524,6 +530,8 @@ class Emitter:
                 raise ValueError(f'Avatar beard: hook site {entry:#x} is in a function with an unresolved jump')
             if self.session_test and session_test.entry(mod, entry):
                 raise ValueError(f'Session test: hook site {entry:#x} is in a function with an unresolved jump')
+            if self.coop_hooks and coop_hooks.entry(mod, entry):
+                raise ValueError(f'Co-op session: hook site {entry:#x} is in a function with an unresolved jump')
             if self.native_ui and native_ui.entry(mod, entry):
                 raise ValueError(f'Native UI: hook site {entry:#x} is in a function with an unresolved jump')
             fb = f'fb_{entry:x}'
@@ -551,6 +559,8 @@ class Emitter:
                 out.append('    ' + hook)
             if self.load_menu and (hook := load_menu.entry(mod, entry)):
                 out.append('    ' + hook)
+            if self.tutorials and (hook := tutorials.entry(mod, entry)):
+                out.append('    ' + hook)
             if self.dev_warp and (hook := dev_warp.entry(mod, entry)):
                 out.append('    ' + hook)
             if self.render_lists and (hook := render_lists.entry(mod, entry)):
@@ -567,6 +577,8 @@ class Emitter:
                 out.append('    ' + hook)
             if self.session_test and (hook := session_test.entry(mod, entry)):
                 out.append('    ' + hook)
+            if self.coop_hooks and (hook := coop_hooks.entry(mod, entry)):
+                out.append('    ' + hook)
             if self.native_ui and (hook := native_ui.entry(mod, entry)):
                 out.append('    ' + hook)
             if fp.used:
@@ -582,6 +594,8 @@ class Emitter:
                 refs.add(t)
                 invoke = appendage.call(mod, a, t) if self.appendage else f'{fname(t)}(c);'
                 if self.regions and (hook := regions.call(mod, a, t)):
+                    invoke = hook
+                if self.coop_hooks and (hook := coop_hooks.call(mod, a, t)):
                     invoke = hook
                 return f'c->x[30] = {hx(a + 4)}; {spill}{invoke}{reload_call}'
             self.stats['external_calls'] += 1
@@ -1069,6 +1083,7 @@ def main():
     table = patches.load(args.patches, mods) if args.patches else patches.Table()
     file_cancel.validate_patches(table)
     load_menu.validate_patches(table)
+    tutorials.validate_patches(table)
     dev_warp.validate_patches(table)
     grass_empty.validate_patches(table)
     mod_state.validate_patches(table)
@@ -1078,6 +1093,7 @@ def main():
     enemy_index.validate_patches(table)
     regions.validate_patches(table)
     session_test.validate_patches(table)
+    coop_hooks.validate_patches(table)
     native_ui.validate_patches(table)
     if args.mod_menu_hook:
         mod_menu.validate_patches(table)

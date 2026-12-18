@@ -1,5 +1,6 @@
-// A prop group chunk put together at run time: what runtime/map_place.c (game models by reference) and
-// runtime/map_ground.c (a mod's own ground) share. The chunk's layout is described at the top of map_place.c.
+// Map chunks put together at run time: what runtime/map_place.c (game models by reference), runtime/map_ground.c (a mod's
+// own ground) and runtime/map_sea.c (a mod's own sea) share. A prop group chunk's layout is described at the top of
+// map_place.c, the environment model's at the top of map_sea.c.
 #pragma once
 #include <math.h>
 #include <stddef.h>
@@ -18,6 +19,7 @@
 #define FAN 8          // children of a parent node
 #define MAX_LEVELS 16  // render tree levels (0xffff nodes make at most 6)
 
+static inline uint32_t rd16(const uint8_t *p) { return (uint32_t)(p[0] | p[1] << 8); }
 static inline uint32_t rd32(const uint8_t *p) { uint32_t v; memcpy(&v, p, 4); return v; }
 static inline void wr32(uint8_t *p, uint32_t v) { memcpy(p, &v, 4); }
 static inline float rdf(const uint8_t *p) { float v; memcpy(&v, p, 4); return v; }
