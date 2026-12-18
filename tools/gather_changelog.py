@@ -13,6 +13,9 @@ lines by area in the release notes' order and prints the body for the release pa
                                                            # section at the top of CHANGELOG.md and delete the
                                                            # gathered files, and write release-notes.json, the
                                                            # data of the game's What's new window (commit the result)
+    python tools/gather_changelog.py --release 0.1.23 --highlights 261,302
+                                                           # the same, with the proposed highlights of #261 and #302
+                                                           # as the release's highlights, in that order
 
 Lines are printed as they are written: the files hold the final wording, the person writing the release edits the
 result.
@@ -35,6 +38,7 @@ NOTES_FILE = ROOT / 'release-notes.json'   # the release's "What's new" data; th
 AREAS = ['Crashes', 'Graphics', 'Frame rate and pacing', 'Game and menus', 'Mods', 'Setup and install', 'Internal']
 VISIBLE_AREAS = AREAS[:-1]
 MAX_LINES = 2
+MAX_HIGHLIGHTS = 3   # a release's highlights: the What's new window shows a few, above the lines by area
 
 NAME = re.compile(r'^([1-9][0-9]*)\.md$')
 AREA_LINE = re.compile(r'^area:\s*(.+?)\s*$', re.IGNORECASE)
@@ -175,10 +179,44 @@ def split_line(line):
     return text[:m.start()].rstrip(), names
 
 
-def build_notes(version, parsed):
+def parse_picks(text):
+    """'261, 302' -> [261, 302]; raises ValueError for anything but distinct pull request numbers."""
+    parts = [part.strip() for part in text.split(',')]
+    if not all(re.fullmatch(r'#?[1-9][0-9]*', part) for part in parts):
+        raise ValueError
+    picks = [int(part.lstrip('#')) for part in parts]
+    if len(set(picks)) != len(picks):
+        raise ValueError
+    return picks
+
+
+def pick_problems(parsed, picks):
+    """Why the picked highlights don't fit this release's files, one line each (empty when they all do)."""
+    proposed = {pr for pr, _, _, hl in parsed if hl}
+    areas = {pr: area for pr, area, _, _ in parsed}
+    problems = [f'more than {MAX_HIGHLIGHTS} highlights; the window shows a few'] if len(picks) > MAX_HIGHLIGHTS else []
+    for n in picks:
+        if n not in areas:
+            problems.append(f'#{n}: no changelog/{n}.md in this release')
+        elif areas[n] == 'Internal':
+            problems.append(f'#{n}: an Internal change cannot be a highlight')
+        elif n not in proposed:
+            problems.append(f'#{n}: changelog/{n}.md proposes no highlight (add a "highlight: <title>" line)')
+    return problems
+
+
+def proposals(parsed):
+    """The proposed highlights, one line each, for the person cutting the release."""
+    return [f'  #{pr} {hl["title"]}' for pr, _, _, hl in sorted(parsed, key=lambda e: e[0]) if hl]
+
+
+def build_notes(version, parsed, picks=()):
     """The release's What's new data from [(pr, area, lines, highlight)], in the shape of whats-new.json:
-    {version, highlights, sections (visible areas, release-notes order), contributors (first spelling, once each)}."""
+    {version, highlights, sections (visible areas, release-notes order), contributors (first spelling, once each)}.
+    Highlights are the proposals of the pull requests in picks, in that order: the person cutting the release
+    chooses them (--highlights); a proposal not picked is only a line under its area."""
     highlights, by_area, people, seen = [], {a: [] for a in VISIBLE_AREAS}, [], set()
+    chosen = {}
     for pr, area, lines, hl in sorted(parsed, key=lambda e: e[0]):
         for line in lines:
             text, names = split_line(line)
@@ -188,9 +226,10 @@ def build_notes(version, parsed):
                 if n.lower() not in seen:
                     seen.add(n.lower())
                     people.append(n)
-        if hl:
-            highlights.append({'title': hl['title'], 'text': split_line(lines[0])[0], 'setting': hl['setting'],
-                               'picture': hl['picture']})
+        if hl and pr in picks:
+            chosen[pr] = {'title': hl['title'], 'text': split_line(lines[0])[0], 'setting': hl['setting'],
+                          'picture': hl['picture']}
+    highlights = [chosen[n] for n in picks if n in chosen]
     return {'version': version, 'highlights': highlights,
             'sections': [{'name': a, 'lines': by_area[a]} for a in VISIBLE_AREAS if by_area[a]],
             'contributors': people}
@@ -233,12 +272,23 @@ def main(argv=None):
     mode.add_argument('--release', metavar='VERSION',
                       help='also add the notes to CHANGELOG.md and delete the gathered files')
     ap.add_argument('--date', help='date for the CHANGELOG.md section (with --release; default: today, YYYY-MM-DD)')
+    ap.add_argument('--highlights', metavar='PRS',
+                    help='with --release: the pull requests whose proposed highlights the release shows, in order, '
+                         'like 261,302 (default: none)')
     ap.add_argument('--notes', type=Path, default=NOTES_FILE, help=argparse.SUPPRESS)
     ap.add_argument('--dir', type=Path, default=CHANGELOG_DIR, help=argparse.SUPPRESS)
     ap.add_argument('--changelog', type=Path, default=CHANGELOG_FILE, help=argparse.SUPPRESS)
     args = ap.parse_args(argv)
     if args.date and not args.release:
         ap.error('--date goes with --release')
+    if args.highlights is not None and not args.release:
+        ap.error('--highlights goes with --release')
+    picks = []
+    if args.highlights is not None:
+        try:
+            picks = parse_picks(args.highlights)
+        except ValueError:
+            ap.error(f'--highlights takes distinct pull request numbers, like 261,302 (got "{args.highlights}")')
     if args.date:
         try:
             datetime.date.fromisoformat(args.date)
@@ -264,16 +314,30 @@ def main(argv=None):
         return 1
     if args.check:
         return 0
+    parsed = [parse_full(f) for f in files]   # gather() has checked every file
+    problems = pick_problems(parsed, picks)
+    if problems:
+        print('--highlights:\n' + '\n'.join(problems), file=sys.stderr)
+        return 1
     body = render(entries)
     if not body:
         print('No changelog files to gather.', file=sys.stderr)
         return 1 if args.release else 0
     sys.stdout.write(body)
+    offered = proposals(parsed)
+    if picks:
+        titles = {pr: hl['title'] for pr, _, _, hl in parsed if hl}
+        print('\nHighlights: ' + ', '.join(f'#{n} {titles[n]}' for n in picks), file=sys.stderr)
+    elif offered and args.release:
+        print('\nThis release has no highlights (--highlights picks them). Proposed:\n' + '\n'.join(offered),
+              file=sys.stderr)
+    elif offered:
+        print('\nProposed highlights (pick them with --release <VERSION> --highlights <PR>,<PR>):\n'
+              + '\n'.join(offered), file=sys.stderr)
     if not args.release:
         return 0
 
-    parsed = [parse_full(f) for f in files]   # gather() has checked every file
-    args.notes.write_text(json.dumps(build_notes(args.release, parsed), ensure_ascii=False, indent=1) + '\n',
+    args.notes.write_text(json.dumps(build_notes(args.release, parsed, picks), ensure_ascii=False, indent=1) + '\n',
                           encoding='utf-8')
     date = args.date or datetime.date.today().isoformat()
     args.changelog.write_text(prepend_release(old, args.release, render(entries, 'heading'), date), encoding='utf-8')

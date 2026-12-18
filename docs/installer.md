@@ -458,7 +458,9 @@ test tag>` prints what the build adds since that tag, for its "New since" notes;
 
 For a release (which branch, and what goes into a patch: [releasing.md](releasing.md)):
 
-1. On the release branch (`release-X.Y`), bump `VERSION`, run `python tools/gather_changelog.py --release <VERSION>`, commit and push.
+1. On the release branch (`release-X.Y`), bump `VERSION`, run `python tools/gather_changelog.py --release <VERSION>`
+   (with `--highlights <PR>,<PR>` for the What's new highlights: a run without `--release` lists the proposals),
+   commit and push.
    The script prints the release notes from the `changelog/<PR>.md` files (grouped by area, in the release notes'
    order), adds them to the top of `CHANGELOG.md`, writes `release-notes.json` (the "What's new" data) and deletes the
    gathered files ([changelog/README.md](../changelog/README.md)). Commit `release-notes.json` with the rest: the

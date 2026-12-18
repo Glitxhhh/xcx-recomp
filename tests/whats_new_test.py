@@ -43,10 +43,12 @@ class Release:
             (self.dir / name).write_text(text, encoding='utf-8')
         self.notes = self.base / 'release-notes.json'
 
-    def release(self, version='0.2.1'):
-        with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+    def release(self, version='0.2.1', highlights=None, out=None):
+        extra = [] if highlights is None else ['--highlights', highlights]
+        err = out if out is not None else io.StringIO()
+        with redirect_stdout(io.StringIO()), redirect_stderr(err):
             return gc.main(['--release', version, '--dir', str(self.dir), '--changelog', str(self.base / 'CHANGELOG.md'),
-                            '--notes', str(self.notes)])
+                            '--notes', str(self.notes), *extra])
 
     def install(self, release='0.2.1+973c626', dev=False, carry=True):
         """Setup on a folder: the release folder holds the notes when carry, the game folder is returned."""
@@ -78,15 +80,87 @@ class NotesTest(unittest.TestCase):
         self.assertEqual(graphics['lines'], ['A Bloom setting on the Graphics tab', 'Bloom follows the sun'])
         self.assertEqual(next(s for s in got['sections'] if s['name'] == 'Crashes')['lines'], ['Crash after landing'])
 
-    def test_highlights_carry_setting_and_picture(self):
+    def test_picked_highlights_carry_setting_and_picture_in_the_picked_order(self):
         with Release(FRAGMENTS) as r:
-            r.release()
+            self.assertEqual(r.release(highlights='302, #261'), 0)
             self.assertEqual(r.install()[0], 'written')
             got = json.loads(r.install()[1].read_text(encoding='utf-8'))
         self.assertEqual(got['highlights'], [
+            {'title': 'Mod folders', 'text': 'Mods load from subfolders', 'setting': '', 'picture': ''},
             {'title': 'Bloom', 'text': 'A Bloom setting on the Graphics tab', 'setting': 'XCX_BLOOM',
-             'picture': 'bloom.png'},
-            {'title': 'Mod folders', 'text': 'Mods load from subfolders', 'setting': '', 'picture': ''}])
+             'picture': 'bloom.png'}])
+
+    def test_proposals_are_not_highlights_until_picked(self):
+        with Release(FRAGMENTS) as r:
+            err = io.StringIO()
+            self.assertEqual(r.release(out=err), 0)
+            notes = json.loads(r.notes.read_text(encoding='utf-8'))
+        self.assertEqual(notes['highlights'], [])
+        self.assertIn('A Bloom setting on the Graphics tab', notes['sections'][1]['lines'])
+        self.assertIn('#261 Bloom', err.getvalue())
+        self.assertIn('#302 Mod folders', err.getvalue())
+
+    def test_one_pick_of_three_proposals(self):
+        files = dict(FRAGMENTS, **{'303.md': 'area: Graphics\nhighlight: Fog\n- Thicker fog (#303)\n'})
+        with Release(files) as r:
+            self.assertEqual(r.release(highlights='303'), 0)
+            notes = json.loads(r.notes.read_text(encoding='utf-8'))
+        self.assertEqual([h['title'] for h in notes['highlights']], ['Fog'])
+
+    def test_bad_picks_are_refused_before_anything_is_written(self):
+        cases = {'204': 'proposes no highlight', '999': 'no changelog/999.md', '301': 'Internal',
+                 '261,261': 'distinct', 'x': 'distinct', '': 'distinct', '0': 'distinct', '261,,302': 'distinct',
+                 '1_0': 'distinct'}
+        for picks, why in cases.items():
+            with Release(FRAGMENTS) as r, self.subTest(picks=picks):
+                err = io.StringIO()
+                try:
+                    code = r.release(highlights=picks, out=err)
+                except SystemExit as e:   # argparse refuses a malformed list
+                    code = e.code
+                self.assertNotEqual(code, 0)
+                self.assertIn(why, err.getvalue())
+                self.assertFalse(r.notes.exists())
+                self.assertFalse((r.base / 'CHANGELOG.md').exists())
+                self.assertEqual(len(list(r.dir.glob('*.md'))), len(FRAGMENTS))
+
+    def test_more_than_three_picks_are_refused(self):
+        files = dict(FRAGMENTS, **{f'{n}.md': f'area: Graphics\nhighlight: T{n}\n- Change {n}\n' for n in (310, 311)})
+        with Release(files) as r:
+            err = io.StringIO()
+            self.assertEqual(r.release(highlights='261,302,310,311', out=err), 1)
+            self.assertIn('more than 3', err.getvalue())
+            self.assertFalse(r.notes.exists())
+
+    def test_no_proposals_no_list_and_no_highlights(self):
+        plain = {k: v for k, v in FRAGMENTS.items() if 'highlight:' not in v}
+        with Release(plain) as r:
+            err = io.StringIO()
+            self.assertEqual(r.release(out=err), 0)
+            self.assertNotIn('ropose', err.getvalue())
+            self.assertEqual(json.loads(r.notes.read_text(encoding='utf-8'))['highlights'], [])
+
+    def test_a_plain_run_lists_proposals_on_stderr_only(self):
+        plain = {k: v for k, v in FRAGMENTS.items() if 'highlight:' not in v}
+        stripped = {k: '\n'.join(line for line in v.splitlines() if not line.startswith(('highlight:', 'setting:',
+                                                                                         'picture:'))) + '\n'
+                    for k, v in FRAGMENTS.items()}
+        outs = []
+        for files in (FRAGMENTS, stripped):
+            with Release(files) as r:
+                out, err = io.StringIO(), io.StringIO()
+                with redirect_stdout(out), redirect_stderr(err):
+                    self.assertEqual(gc.main(['--dir', str(r.dir)]), 0)
+                outs.append((out.getvalue(), err.getvalue()))
+        self.assertEqual(outs[0][0], outs[1][0])
+        self.assertIn('#261 Bloom', outs[0][1])
+        self.assertEqual(outs[1][1], '')
+        self.assertTrue(plain)
+
+    def test_highlights_only_with_release(self):
+        with Release(FRAGMENTS) as r, redirect_stderr(io.StringIO()), redirect_stdout(io.StringIO()):
+            with self.assertRaises(SystemExit):
+                gc.main(['--dir', str(r.dir), '--highlights', '261'])
 
     def test_contributors_once_in_order_and_internal_stays_out_of_sections(self):
         with Release(FRAGMENTS) as r:
@@ -164,7 +238,7 @@ class NotesTest(unittest.TestCase):
 
     def test_text_that_cannot_be_utf8_leaves_no_file(self):
         with Release(FRAGMENTS) as r:
-            r.release()
+            r.release(highlights='261')
             r.install()
             notes = json.loads(r.notes.read_text(encoding='utf-8'))
             notes['highlights'][0]['title'] = '\ud800'
