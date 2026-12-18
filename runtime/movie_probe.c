@@ -337,6 +337,7 @@ int probe_movie(void) {
     C = plat_aligned_alloc(sizeof(Cpu), 64);
     CHECK(C, "Cpu allocation");
     memset(C, 0, sizeof *C);
+    rt_fpcr_threshold(C);   // the lifted entries run on it directly, without rt_call's rt_fpcr_sync
 
     uint64_t obj_mem[2] = {0}, obj = U(obj_mem);
     volatile int32_t ev[4] = {0};

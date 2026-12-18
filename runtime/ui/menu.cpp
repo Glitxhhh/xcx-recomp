@@ -51,6 +51,7 @@ extern "C" {
 #include "perfmon.h"
 #include "platform/platform.h"
 #include "romfs_mods.h"
+#include "mod_state.h"
 #include "mod_whole.h"
 #include "swkbd.h"
 #include "sysinfo.h"
@@ -1010,7 +1011,8 @@ static void tab_game(float scale) {
     opt_group(UI_MENU_LANG_GROUP);
     row_game_lang();
     static const UiTextId langs[] = {UI_MENU_MENU_LANG_AUTO, UI_MENU_LANGNAME_EN, UI_MENU_LANGNAME_RU,
-                                     UI_MENU_LANGNAME_ZH_HANS, UI_MENU_LANGNAME_ZH_HANT, UI_MENU_LANGNAME_JA, UI_MENU_LANGNAME_KO};
+                                     UI_MENU_LANGNAME_ZH_HANS, UI_MENU_LANGNAME_ZH_HANT, UI_MENU_LANGNAME_JA, UI_MENU_LANGNAME_KO, UI_MENU_LANGNAME_FR, UI_MENU_LANGNAME_IT, UI_MENU_LANGNAME_ES,
+                                     UI_MENU_LANGNAME_DE, UI_MENU_LANGNAME_NL, UI_MENU_LANGNAME_PT};
     opt_choice("XCX_MENU_LANG", UI_MENU_MENU_LANG, langs, sizeof langs / sizeof *langs, UI_MENU_MENU_LANG_DESC);
     opt_group(UI_MENU_DAY_NIGHT_GROUP);   // the in-game clock and its light: Day length, Dawn and dusk, Night darkness
     row_day_length();
@@ -4080,7 +4082,11 @@ static uint64_t g_notice_until;
 static bool g_notice_asked;
 
 static bool notice_active(bool open) {
-    if (!g_notice_asked) {
+    // a load moved the party off land that isn't there now (runtime/mod_state.c): said once F1 is closed
+    if (!open && mod_state_take_moved()) {
+        snprintf(g_notice, sizeof g_notice, "%s", menu_text(UI_MODS_NOTICE_MOVED));
+        g_notice_until = plat_now_ns() + NOTICE_SECONDS * 1000000000ull;
+    } else if (!g_notice_asked) {
         if (open) return false;   // asked once F1 is closed: asking writes it down as shown
         char first[65];
         int n = mod_whole_notice(first, sizeof first);
