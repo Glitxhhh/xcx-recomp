@@ -158,6 +158,10 @@ In the game (two copies on one PC, loopback, small windows):
   game carried that ride to the joiner's lift model, and when it ended the joiner's platform took the top with the
   arrival's animation.
 
-Not shown in the game: the owner's game over (the unit check only); in this repository's runs, a ride of a joiner's
-and two players pressing at once (the unit check only here; played in the mod).
+Not shown in the game: the owner's game over (the unit check only); in this repository's runs, a ride of a joiner's and
+two players pressing at once (the unit check only here; played in the mod). A joiner's own press right after a
+first-sight take, with no load in between, is not shown anywhere: in the mod's played session (V475) the join's travel
+loaded the area again between the first sight and the joiner's first ride, which then started and ended right. The
+first-sight take gives no arrival animation; after a carried ride a model without it started nothing on the next ride
+(the mod's V474), so if a run shows the model stuck here, the first-sight take gets the same arrival calls.
 
