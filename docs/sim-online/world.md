@@ -79,6 +79,16 @@ cannot take now (another one waits) is asked for again at the next update.
 The others still make fast travels of their own, as in 4b: they leave the owner until its next fast travel or game
 over. A player's own game over is its own.
 
+**A place the joiner's own story has not reached.** The travels go wherever the owner is, past the map's check that the
+landmark is found (main+0x562ba8), as a mission takes every player to its place. What changes on the joiner is only
+where its party stands. In the game, a chapter 1 save (story step 1005, level 10) joined an owner of chapter 13 on
+Oblivia's South Coast and saved there by hand; loaded again offline, without a room, it is the same chapter 1 game
+standing on the South Coast, among level 50 enemies, with its own story marker 6.9 km away, the same story step,
+accepted quests, funds and level. The same save followed the owner's fast travel to Armory Alley in another run, and the
+game autosaved there. A player who stays in such a place after the session can leave it as offline, by a fast travel of
+its own to a landmark its save has found. Not seen: what such a travel does on a landmark that the joiner has not found
+yet (whether it counts as found, with its reward, as when the player walks up to it).
+
 ## Lifts
 
 A lift is three kinds of object: its consoles, its gates and its platform. The platform (vtable main+0x1c4e660) runs a
