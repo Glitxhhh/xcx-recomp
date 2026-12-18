@@ -77,6 +77,7 @@ import coop_hooks  # noqa: E402
 import jumptables  # noqa: E402
 import patches  # noqa: E402
 import regs  # noqa: E402
+import vlocals  # noqa: E402
 from check_content import GENERATED_MARKER  # noqa: E402
 from layout import layout, write as write_layout  # noqa: E402
 from lifter import hx  # noqa: E402
@@ -103,6 +104,12 @@ EST_SIMD = 75
 EST_SIMD_LDST = 48
 EST_FN = 38          # per function: signature, FN_ENTER, closing brace
 EST_BR_LABELS = 10   # per instruction of a function with a `br`: switch cases, or labels if it falls back
+
+
+def fn_head(name, static=False):
+    """The head of a generated function: callers pass the plain Cpu pointer, and the body works with it rebased behind an
+    empty asm (runtime/cpu.h rt_cpu_rebase), so x0-x30 and sp take 8-bit displacements. (Based on TotK Recomp.)"""
+    return f'{"static " if static else ""}void {name}(Cpu *c_) {{ Cpu *const c = rt_cpu_rebase(c_);'
 
 
 def fname(a):
@@ -254,7 +261,7 @@ class Emitter:
     """C for the functions of one module. starts is the set of every function start of the module."""
 
     def __init__(self, mod, starts, patched=None, reg_locals=regs.LOCALS, callee_saved=True, spins=None, mod_menu_hook=False,
-                 avatar_hair_hook=False):
+                 avatar_hair_hook=False, v_locals=vlocals.LOCALS):
         # Everything the emitted text depends on is also in the --emit-cache keys (generator_key, module_key,
         # chunk_key): a new argument goes into opts in main(), or into chunk_key.
         self.mod_menu_hook = mod_menu_hook and mod.name == "main"
@@ -285,6 +292,7 @@ class Emitter:
         self.spins = spins or {}       # {spin wait back-edge: its head} (recomp/patches.py `spin`)
         self.reg_locals = reg_locals   # recomp/regs.py: registers per function in C locals
         self.kept = regs.CALLEE_SAVED if callee_saved else frozenset()   # not reloaded after a call
+        self.v_locals = v_locals   # recomp/vlocals.py: V registers per function in C locals (0: all in c->v)
         self.uses_patches = False
         self.stats = Counter()
         self.unsupported = Counter()
@@ -538,13 +546,13 @@ class Emitter:
             cases = ' '.join(f'case {hx(t)}: goto L_{t:x};' for t in range(entry, end, 4))
             redispatch = f'{MUSTTAIL} {fb}(c);'
             out = [f'static void {fb}(Cpu *c);',
-                   f'void {fname(entry)}(Cpu *c) {{', f'    FN_ENTER({hx(entry)});', f'    c->pc = {hx(entry)};',
+                   fn_head(fname(entry)), f'    FN_ENTER({hx(entry)});', f'    c->pc = {hx(entry)};',
                    f'    {redispatch}', '}',
-                   f'static void {fb}(Cpu *c) {{', f'    switch (c->pc) {{ {cases} default: break; }}',
+                   fn_head(fb, static=True), f'    switch (c->pc) {{ {cases} default: break; }}',
                    f'    {MUSTTAIL} rt_dispatch(c);']
         else:
             redispatch = f'{MUSTTAIL} rt_dispatch(c);'
-            out = [f'void {fname(entry)}(Cpu *c) {{', f'    FN_ENTER({hx(entry)});']
+            out = [fn_head(fname(entry)), f'    FN_ENTER({hx(entry)});']
             if self.battle_results and (hook := battle_results.entry(mod, entry)):
                 out.append('    ' + hook)
             if self.battle_spoils and (hook := battle_spoils.entry(mod, entry)):
@@ -679,6 +687,21 @@ class Emitter:
         def emit(i, line):
             body.append((i, line))
 
+        def fcmp_cond(i):
+            """A B.cond right after an FCMP/FCMPE tests the FCMP's operands directly (recomp/flags.py fcmp_cond) when
+            only the FCMP reaches it and nothing runs between them: the function keeps its flags local, and the last
+            line emitted is the FCMP's plain op line and the only line of it, so no label (a branch target, a jump
+            table case), patch site or generator hook sits on either word. The FCMP still writes the packed flags for
+            any other reader; None keeps the B.cond on them. (Based on TotK Recomp.)"""
+            if not (fp and fp.used) or i == 0 or insns[i - 1].kind != 'op' or len(body) < 1:
+                return None
+            if body[-1] != (i - 1, '    ' + op(i - 1, insns[i - 1].code)) or (len(body) > 1 and body[-2][0] == i - 1):
+                return None
+            e = flags.fcmp_cond(insns[i - 1].code or '', insns[i].cond)
+            if e:
+                self.stats['fcmp_bcond_direct'] += 1
+            return e
+
         k = None
         for i, ins in enumerate(insns):
             a = entry + 4 * i
@@ -721,7 +744,7 @@ class Emitter:
                 if self.spins.get(a) == ins.target and entry <= ins.target < end:
                     j = f'rt_spin_gate(c, {hx(ins.target)}); {j}'   # a pass of a spin wait
                     self.stats['spin_gates'] += 1
-                emit(i, '    ' + j if k == 'b' else f'    if ({fx(i, ins.cond)}) {{ {j} }}')
+                emit(i, '    ' + j if k == 'b' else f'    if ({fx(i, fcmp_cond(i) or ins.cond)}) {{ {j} }}')
             elif k == 'bl':
                 emit(i, '    ' + call(ins.target, a))
             elif k == 'blr':
@@ -762,6 +785,8 @@ class Emitter:
         else:
             out += [line for _, line in body]
         out.append('}')
+        if self.v_locals:
+            out = vlocals.rewrite('\n'.join(out), self.v_locals, self.stats).split('\n')
         self.stats['functions'] += 1
         self.stats['instructions'] += len(insns)
         return out, refs
@@ -798,8 +823,9 @@ def chunk_text(name, number, emitter, fns):
         hook_header += '#include "avatar_beard.h"\n'
     if any('grass_empty_' in s for s in body):
         hook_header += '#include "grass_empty.h"\n'
-    return (header(f'{name} chunk {number:04d}') + '#include "cpu.h"\n#include "simd.h"\n' + hook_header + '\n' + protos + '\n'
-            + '\n\n'.join(body) + '\n')
+    vdef = '#define RT_VLOCALS 1\n' if emitter.v_locals else ''   # runtime/simd.h: the V-locals accessors
+    return (header(f'{name} chunk {number:04d}') + vdef + '#include "cpu.h"\n#include "simd.h"\n' + hook_header + '\n'
+            + protos + '\n' + '\n\n'.join(body) + '\n')
 
 
 def write_if_changed(path, text):
@@ -1004,6 +1030,8 @@ def generator_key(opts):
             files.add(Path(f).resolve())
     for f in sorted(files):
         h.update(f.relative_to(ROOT).as_posix().encode() + b'\0' + f.read_bytes() + b'\0')
+    # recomp/vlocals.py reads the helpers it knows from runtime headers: their names shape the emitted text too
+    h.update(repr(sorted(vlocals.KNOWN)).encode())
     return h.hexdigest()
 
 
@@ -1059,6 +1087,9 @@ def main():
     ap.add_argument('--no-callee-saved-trust', action='store_true',
                     help='reload X19-X29 and SP after every call too, instead of trusting AAPCS64 (slower; for '
                          'telling a broken callee from a generator bug)')
+    ap.add_argument('--v-locals', type=int, default=vlocals.LOCALS, choices=range(33), metavar='0..32',
+                    help='V registers per function kept in C locals that clang holds in XMM registers, the most used '
+                         f'ones (recomp/vlocals.py; default {vlocals.LOCALS}, 0: all in the Cpu)')
     ap.add_argument("--mod-menu-hook", action="store_true", help="validated XCX 2.0.0 registered Online-child insertion")
     ap.add_argument('--avatar-hair-hook', action='store_true',
                     help='validated XCX 2.0.0 character creator hooks: every hairstyle of both genders on every face, the '
@@ -1068,7 +1099,7 @@ def main():
                          'for development builds that keep --out between runs')
     args = ap.parse_args()
     opts = {'reg_locals': args.reg_locals, 'callee_saved': not args.no_callee_saved_trust, 'mod_menu_hook': args.mod_menu_hook,
-            'avatar_hair_hook': args.avatar_hair_hook}
+            'avatar_hair_hook': args.avatar_hair_hook, 'v_locals': args.v_locals}
 
     t0 = time.perf_counter()
     mods = layout(args.exefs)
@@ -1246,6 +1277,7 @@ def main():
                 'flag_entry_reads': stats['flag_entry_reads'],
                 'flag_reads_after_call': stats['flag_reads_after_call'],
                 'flag_publishing_exits': stats['flag_publishing_exits'],
+                'fcmp_bcond_direct': stats['fcmp_bcond_direct'],
                 'spin_gates': stats['spin_gates'],
                 'unsupported': stats['unsupported'],
                 'external_branches': stats['external_branches'],
@@ -1254,6 +1286,7 @@ def main():
                 'largest_chunk_bytes': max((r['bytes'] for r in rs), default=0),
                 'chunks_written': sum(r['written'] for r in rs) + table_written,
                 'stale_chunks_removed': removed,
+                **{k: v for k, v in sorted(stats.items()) if k.startswith('v_')},   # recomp/vlocals.py
             },
             'unsupported_census': dict(unsupported.most_common(50)),
             'timings': {

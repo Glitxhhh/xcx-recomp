@@ -7,6 +7,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+// The generated chunks define RT_VLOCALS (gen.py --v-locals); the extracted functions use its accessors.
+#define RT_VLOCALS 1
 #include "cpu.h"
 #include "simd.h"
 
@@ -65,7 +67,7 @@ static void reset_world(void) {
 // wrote a glyph run at all.
 static void run_once(uint32_t code, uint8_t snap[SNAP], int *emitted) {
     memset(Lb, 0, sizeof Lb); memset(Rb, 0, sizeof Rb); memset(Bb, 0, sizeof Bb); memset(Ab, 0, sizeof Ab);
-    Cpu c; memset(&c, 0, sizeof c); c.sp = (uintptr_t)stack + 0x800;
+    Cpu c; memset(&c, 0, sizeof c); rt_fpcr_threshold(&c); c.sp = (uintptr_t)stack + 0x800;
     c.x[0] = (uintptr_t)Lb; c.x[1] = (uintptr_t)Fb; c.x[2] = (uintptr_t)Ob; c.x[3] = (uintptr_t)Mb; c.x[4] = (uintptr_t)Xb;
     c.x[5] = mode;
     f_7000a204cc(&c);
@@ -73,7 +75,7 @@ static void run_once(uint32_t code, uint8_t snap[SNAP], int *emitted) {
     put64(Lb + 0x60, (uintptr_t)Rb); put64(Lb + 0x4b0, (uintptr_t)Bb); put64(Bb + 0x58, (uintptr_t)Ab);
     if (use_tint) for (int i = 0; i < 4; i++) putf(Lb + 0x68 + i * 4, tint[i]);
     if (limit_count >= 0) put32(Lb + 0x49c, (uint32_t)limit_count);
-    Cpu d; memset(&d, 0, sizeof d); d.sp = (uintptr_t)stack + 0x800;
+    Cpu d; memset(&d, 0, sizeof d); rt_fpcr_threshold(&d); d.sp = (uintptr_t)stack + 0x800;
     d.x[0] = (uintptr_t)Lb; d.x[1] = code;
     hook_calls = 0;
     f_7000a21afc(&d);
@@ -172,9 +174,9 @@ int main(void) {
     // No source at all: the method does nothing.
     { static uint8_t s[SNAP]; int e; put64(Lb, 0); uint64_t saved = rd64((uintptr_t)Xb + 0); (void)saved;
       memset(Lb, 0, sizeof Lb); memset(Rb, 0, sizeof Rb);
-      Cpu c; memset(&c, 0, sizeof c); c.x[0] = (uintptr_t)Lb; c.x[1] = (uintptr_t)Fb; c.x[3] = (uintptr_t)Mb; c.x[4] = 0; c.sp = (uintptr_t)stack + 0x800;
+      Cpu c; memset(&c, 0, sizeof c); rt_fpcr_threshold(&c); c.x[0] = (uintptr_t)Lb; c.x[1] = (uintptr_t)Fb; c.x[3] = (uintptr_t)Mb; c.x[4] = 0; c.sp = (uintptr_t)stack + 0x800;
       f_7000a204cc(&c); put64(Lb + 0x60, (uintptr_t)Rb);
-      Cpu d; memset(&d, 0, sizeof d); d.sp = (uintptr_t)stack + 0x800; d.x[0] = (uintptr_t)Lb; d.x[1] = 3; f_7000a21afc(&d);
+      Cpu d; memset(&d, 0, sizeof d); rt_fpcr_threshold(&d); d.sp = (uintptr_t)stack + 0x800; d.x[0] = (uintptr_t)Lb; d.x[1] = 3; f_7000a21afc(&d);
       e = 0; for (int i = 0; i < 0x28; i++) e |= Rb[i] != 0; CHECK(!e); (void)s;
       IconLookup lk; CHECK(icon_lookup(0, 3, &lk) == ICON_NO_SOURCE); }
     printf("oracle: %u code/offset/mode combinations; table words 0..5 of the selected record only; fallback, count, tint, "
