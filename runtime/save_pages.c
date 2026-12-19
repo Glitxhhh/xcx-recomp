@@ -173,8 +173,8 @@ enum {
     ROW_SIZE = 0xc5b0,
     SCENE_COUNT = 0xf1af8,     // u32 number of rows
     SCENE_BATCH = 0xf1afc,     // u32, the row loader's flags: bit 0 while a batch of rows loads, thumbnails included
-    SCENE_LOADING = 0x121b08,  // u32, 1 while the rows load
-    SCENE_READY = 0x121b0c,    // u32, bit 0 once the screen is ready for input
+    SCENE_LOADING = 0x121b08,  // u8, 1 while the rows load; the bytes after it are other flags (+2: a save was made here)
+    SCENE_SHOWN = 0x121b0c,    // u8, 1 once the list's opening animation was started
 };
 #define W32(a, v) (*(volatile uint32_t *)(uintptr_t)(a) = (v))
 #define W8(a, v) (*(volatile uint8_t *)(uintptr_t)(a) = (v))
@@ -191,8 +191,8 @@ void save_pages_reload(uint64_t scene) {
     // before. This is the game's own update where it reads a row again after a save (main+0x666190); on opening the screen
     // it raises bit 1 too (main+0x667388), which nothing reads.
     W32(scene + SCENE_BATCH, (R32(scene + SCENE_BATCH) & ~7u) | 1);
-    W32(scene + SCENE_READY, 0);
-    W32(scene + SCENE_LOADING, 1);
+    W8(scene + SCENE_SHOWN, 0);
+    W8(scene + SCENE_LOADING, 1);
 }
 
 // The game's button bits in the mask of buttons pressed this frame.
