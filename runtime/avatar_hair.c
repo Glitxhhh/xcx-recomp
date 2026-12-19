@@ -804,7 +804,17 @@ void avatar_hair_present(void) {
             continue;
         }
         if (trace_on()) tr_count(&tr.questions, 1);
-        if (player_model_is_players(copies[k].ctl) != PLAYER_MODEL_YES) continue;
+        if (player_model_is_players(copies[k].ctl) != PLAYER_MODEL_YES) {
+            static uint64_t explained_at;   // XCX_HAIR_TRACE: what the holder search did since the last line, once per 300 ticks
+            if (trace_on() && now - explained_at >= 300) {
+                PlayerModelCounts m = player_model_counts();
+                explained_at = now;
+                rt_log("avatar hair: the copy %#llx is still not known: %u questions, %u looks, %u clashes, %u answered not known without a look, "
+                       "%u holder records kept (%u the player's), the farthest %u KiB from its controller", (unsigned long long)copies[k].ctl,
+                       m.questions, m.looks, m.clashes, m.unknowns, m.holders, m.players, m.far_kib);
+            }
+            continue;
+        }
         plat_mutex_lock(&field_lock);
         for (int i = 0; i < FIELD_CTLS; i++)
             if (field_ctls[i].ctl == copies[k].ctl && field_ctls[i].copy) {

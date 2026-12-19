@@ -71,6 +71,7 @@ static void answer(uint64_t ctl, int a) {
         }
 }
 
+PlayerModelCounts player_model_counts(void) { PlayerModelCounts c = {0}; return c; }   // the trace line that explains a copy still not known
 static void answers_reset(void) { memset(answers, 0, sizeof answers); }
 
 static void put16(uint8_t *at, uint16_t v) { memcpy(at, &v, 2); }
