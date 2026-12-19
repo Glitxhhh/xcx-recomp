@@ -676,6 +676,18 @@ static void check_field(void) {
     ticks += 30;
     CHECK(!unchanged(fhair, elem(ftbl, 1)), "the player's model was dropped for a ninth controller");
 
+    // a model the game rebuilds while the creator is up (opened from the field) is kept and fitted once the creator has closed
+    uint8_t *rb_tbl, *rb_hair = place_skin(big + 0x3c000, 1, &rb_tbl);
+    Ctl rebuilt = make_ctl(0xc);
+    answer(A(rebuilt.ctl), PLAYER_MODEL_YES);
+    creator_ui_seen(A(ui));
+    loop(&rebuilt);
+    hold(&rebuilt, 4, rb_hair);
+    CHECK(unchanged(rb_hair, elem(rb_tbl, 1)), "the field's hair was fitted while the creator is up");
+    ticks += CREATOR_UI_LIVE_TICKS + 1;
+    CHECK(creator_ui() == 0, "the creator is still up");
+    CHECK(!unchanged(rb_hair, elem(rb_tbl, 1)), "a model kept while the creator was up is not fitted after it closed");
+
     // a female face wearing a male hairstyle: the female avatars are asked, the male ones not
     q = questions;
     record(65, 100);
@@ -689,9 +701,9 @@ static void check_field(void) {
     CHECK(questions == q, "no game data: a question");
     put64((uint8_t *)(uintptr_t)(MAIN_BASE + GAME_DATA), A(gd));
 
-    Ctl ctls[] = {player, hired, copy, npc, late, nine[0], nine[1], nine[2], nine[3], nine[4], nine[5], nine[6], nine[7]};
+    Ctl ctls[] = {player, hired, copy, npc, late, rebuilt, nine[0], nine[1], nine[2], nine[3], nine[4], nine[5], nine[6], nine[7]};
     for (size_t i = 0; i < sizeof ctls / sizeof *ctls; i++) free_ctl(&ctls[i]);
-    void *bufs[] = {big, gtbl, late_tbl, vtbl, ctbl_[0], ctbl_[1], ctbl_[2], ctbl_[3], ctbl_[4], rig[0], rig[1], block, far_block, ftbl, ftbl2, mtbl, otbl, ctbl, ctbl2, ltbl, ntbl, ntbl2, slow_block, stbl, stbl2, stbl3};
+    void *bufs[] = {big, gtbl, late_tbl, rb_tbl, vtbl, ctbl_[0], ctbl_[1], ctbl_[2], ctbl_[3], ctbl_[4], rig[0], rig[1], block, far_block, ftbl, ftbl2, mtbl, otbl, ctbl, ctbl2, ltbl, ntbl, ntbl2, slow_block, stbl, stbl2, stbl3};
     for (size_t i = 0; i < sizeof bufs / sizeof *bufs; i++) free(bufs[i]);
 }
 

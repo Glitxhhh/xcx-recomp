@@ -766,7 +766,10 @@ static void field_reask(void) {
 }
 
 void avatar_hair_field_ctl(uint64_t ctl) {
-    if (!ctl || !fit_on() || creator_ui()) return;   // in the creator its own fit runs
+    // Not gated on the creator: the creator's own fit runs while it is up, and field_ibind leaves the field's fit off for as
+    // long (creator_ui), so a model the game rebuilds in that window (a creator opened from the field) is kept here and
+    // fitted as soon as the creator has closed, without waiting for another loop.
+    if (!ctl || !fit_on()) return;
     int fresh, hg = field_cross_gender(&fresh);
     if (hg < 0) return;
     if (fresh) field_reask();
