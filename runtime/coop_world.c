@@ -1,4 +1,4 @@
-// The room's owner's clock and weather on the other games (docs/sim-online/world.md).
+// The room's owner's clock, weather and travels on the other games (docs/sim-online/world.md).
 //
 // In an online mission the host's game sends both to the others itself: its set-time routine main+0xed8b0 sends
 // session message 0xd (hour, minute) when its flag is set and the game is the host of a session (main+0xeda60), and its
@@ -12,7 +12,11 @@
 // there (coop_game.c), and this file reads and applies them with the same two routines.
 #include "coop_world.h"
 
+#include <math.h>
+#include <stdatomic.h>
+
 #include "coop_guest.h"
+#include "dev_warp.h"
 
 // The clock: a float at *(main+0x1d56048) + 0x30, 1800 a game hour, behind its "constructed" byte at *(main+0x1d56040)
 // (as the clock's getter main+0x1e7e34 reads it).
@@ -63,4 +67,46 @@ unsigned coop_world_apply(Cpu *c, const CoopWorld *want) {
         done |= COOP_WORLD_SET_WEATHER;
     }
     return done;
+}
+
+// ---- travelling with the owner
+// The moves are the dev warp's (runtime/dev_warp.c), which makes the game's own: within its NEAR range in the zone the
+// party's move of the game's area warp, otherwise the map jump main+0x130258 with the request laid out as the fast
+// travel fills it, and for a skip travel id the fast travel main+0x128bc0 itself. One move at a time; a request while
+// another waits is refused and asked for again.
+int coop_world_place(CoopPlace *at) {
+    *at = (CoopPlace){.zone = dev_warp_zone()};
+    return dev_warp_player_pos(at->p) && dev_warp_player_facing(&at->facing) && isfinite(at->facing);
+}
+
+int coop_world_go(const CoopPlace *to) {
+    for (unsigned i = 0; i < 3; i++)
+        if (!isfinite(to->p[i])) return 0;
+    return dev_warp_request(to->zone, to->p, isfinite(to->facing) ? to->facing : NAN);
+}
+
+int coop_world_go_skip(uint32_t skip_travel_id) {
+    return skip_travel_id && skip_travel_id <= UINT16_MAX && dev_warp_request_skip(skip_travel_id);
+}
+
+// The map's fast travel calls main+0x128bc0(skip travel id, 0) at main+0x562bcc (main+0x562ba8, after its checks); a
+// fast travel another part of the game or the runtime makes has another return address and is not counted.
+static atomic_uint map_travels, map_travel_id;
+void rt_coop_map_travel(Cpu *c) {
+    if (c->x[30] != COOP_MAIN(0x562bd0)) return;
+    atomic_store_explicit(&map_travel_id, (uint32_t)c->x[0], memory_order_relaxed);
+    atomic_fetch_add_explicit(&map_travels, 1, memory_order_release);
+}
+unsigned coop_world_map_travels(uint32_t *last_id) {
+    unsigned n = atomic_load_explicit(&map_travels, memory_order_acquire);
+    *last_id = atomic_load_explicit(&map_travel_id, memory_order_relaxed);
+    return n;
+}
+
+// The game's downed and game-over steps (main+0x94980, from the field update) keep their state in the object at
+// *(main+0x1f91e30): the u32 at +0x8 is 3 while the party is down and its countdown runs, and 4 for the game over,
+// whose sequence (main+0x94e64) takes the party back to a landmark and resets the world.
+int coop_world_game_over(void) {
+    uint64_t over = coop_u64(COOP_MAIN(0x1f91e30), 0);
+    return over && coop_u32(over, 8) == 4;
 }

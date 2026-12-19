@@ -25,6 +25,25 @@ int coop_world_read(CoopWorld *now);
 enum { COOP_WORLD_SET_CLOCK = 1, COOP_WORLD_SET_WEATHER = 2 };
 unsigned coop_world_apply(Cpu *c, const CoopWorld *want);
 
+// A place in the world: the zone (0: not known, or the open sea), the position and the way the party faces, in the
+// game's degrees (0 is +z, 90 is +x).
+typedef struct {
+    uint32_t zone;
+    float p[3];
+    float facing;
+} CoopPlace;
+
+// Where this game's party leader is, on foot or in the Skell they pilot. 0 with no player (the title, a load).
+int coop_world_place(CoopPlace *at);
+// Asks for this game's party to travel there, or to make the game's fast travel to a skip travel id, at the game's next
+// frame update. 0 when it cannot be asked for now (another move waits); ask again later.
+int coop_world_go(const CoopPlace *to);
+int coop_world_go_skip(uint32_t skip_travel_id);
+// How many fast travels this game's player made from the map, and the skip travel id of the last one.
+unsigned coop_world_map_travels(uint32_t *last_id);
+// 1 while this game runs its game over: the party is down and the game takes it back to a landmark.
+int coop_world_game_over(void);
+
 // Whether the clock at minute have is to be set to minute want: COOP_WORLD_MINUTES_APART or more, the shorter way
 // round midnight.
 static inline int coop_world_clock_differs(unsigned want, unsigned have) {

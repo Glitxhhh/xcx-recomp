@@ -34,10 +34,16 @@ enum {
     TYPE_TOPIC = 2,         // three u8: the session messages' value (coop_topic.h); repeated until its answer
     TYPE_TOPIC_HAVE = 3,    // the answer: the sequence of the value that was taken
 };
-// DOMAIN_WORLD: only the owner's game sends these, to each other game (coop_world.h). Each says how things are now, so
-// it is repeated rather than answered.
+// DOMAIN_WORLD: the owner's game sends these to each other game (coop_world.h, docs/sim-online/world.md); only the
+// answers go the other way.
 enum {
-    TYPE_WORLD = 1,         // u16 minute of the day, u16 weather type
+    TYPE_WORLD = 1,         // u16 minute of the day, u16 weather type; how things are now, repeated, not answered
+    TYPE_PLACE = 2,         // u32 zone, f32 x, y, z, facing: where the owner is, for a game that has joined; repeated
+                            // with the owner's place of the moment until its answer
+    TYPE_PLACE_HAVE = 3,    // the answer: this game travelled to the owner
+    TYPE_TRAVEL = 4,        // u32 skip travel id: the owner made that fast travel from its map; repeated until its
+                            // answer
+    TYPE_TRAVEL_HAVE = 5,   // the answer: this game made it too
 };
 enum {
     STATUS_WORLD = 1,       // this game's player stands in the world
@@ -96,6 +102,17 @@ static struct {
     uint32_t world_had;                     // the sequence of the last one taken
     int world_given;
     unsigned world_set;                     // how many times this game's clock or weather was set
+    // the owner: which stations still have to answer its place and its last fast travel, with the sequences asked for
+    unsigned place_open, travel_open;
+    uint32_t place_sequence[STATIONS + 1], travel_sequence, travel_id;
+    unsigned travels;                       // coop_world_map_travels as far as it was sent
+    uint64_t place_sent, travel_sent;
+    int over;                               // the owner's game over: 1 seen, 2 its world has gone since
+    // the others: the owner's place and fast travel to make, with the sequence to answer; place_done: the sequence of
+    // the place this game has travelled to, or that a fast travel of the owner's took it past
+    CoopPlace place;
+    uint32_t place_had, place_done, travel_had, travel_want;
+    int place_given, travel_given;
 } g;
 static atomic_int awake;                    // there is a room, or a session to end: what the update reads first
 static int registered;
@@ -222,7 +239,8 @@ void coop_game_message(const CoopPeer *from, unsigned kind, const uint8_t *bytes
 // ---- messages to the other games
 static void domain_send(unsigned station, unsigned domain, unsigned type, uint32_t sequence, const void *fields,
                         size_t size) {
-    uint8_t m[HEADER + 8] = {(uint8_t)domain, (uint8_t)type};
+    uint8_t m[HEADER + 24] = {(uint8_t)domain, (uint8_t)type};
+    if (size > sizeof m - HEADER) return;
     for (unsigned i = 0; i < 4; i++) m[4 + i] = (uint8_t)(sequence >> 8 * i);
     if (size) memcpy(m + HEADER, fields, size);
     coop_addon_send(station, COOP_WIRE_STATE, m, HEADER + size);
@@ -311,6 +329,11 @@ static void begin(Cpu *c, uint64_t controller, uint64_t now) {
     g.world_sent = g.world_tried = 0;
     g.world_had = 0;
     g.world_given = 0;
+    g.place_open = g.travel_open = 0;
+    g.place_given = g.travel_given = 0;
+    g.place_done = 0;
+    g.over = 0;
+    g.travels = coop_world_map_travels(&g.travel_id);
     rt_log("coop: starting the game's play session as station %u (%s)", g.room.self, host ? "host" : "joining");
     if (!coop_start_begin(c, controller, host, g.provider)) {
         end("the game did not build it");
@@ -336,12 +359,15 @@ static void stations(Cpu *c, uint64_t actor, uint64_t now) {
             g.seen[s] = 0;
             g.value_open &= ~(1u << s);
             g.value_had[s] = 0;
+            g.place_open &= ~(1u << s);
+            g.travel_open &= ~(1u << s);
         }
         if (!g.seen[s] && arrival && (g.flags & STATUS_SESSION) && (g.room.status[s] & STATUS_SESSION) &&
             coop_provider_add(c, g.provider, s)) {
             rt_log("coop: station %u enters the play session", s);
             g.seen[s] = arrival;
             coop_players_join(s);
+            if (g.room.self == HOST) g.place_open |= 1u << s, g.place_sequence[s] = ++g.sequence, g.place_sent = 0;
             if (g.value_sequence) g.value_open |= 1u << s, g.value_sent = 0;
         }
     }
@@ -369,7 +395,9 @@ static void topic_send(Cpu *c, uint64_t now) {
 
 // The owner's clock and weather: the owner sends them to every station in the session when they change and every
 // WORLD_MS; another game gives them to its world once its player stands there (coop_world.c).
+static void travel_share(Cpu *c, uint64_t actor, uint64_t now);
 static void world_share(Cpu *c, uint64_t actor, uint64_t now) {
+    travel_share(c, actor, now);
     if (g.room.self == HOST) {
         CoopWorld w;
         if (!coop_world_read(&w)) return;
@@ -392,6 +420,67 @@ static void world_share(Cpu *c, uint64_t actor, uint64_t now) {
                g.world.minute / 60u, g.world.minute % 60u, g.world.weather);
 }
 
+// Travelling with the owner. A game that joins travels to where the owner is; when the owner makes a fast travel from
+// its map, the others make the same one; after the owner's game over, once its world is back where the game put its
+// party again, the others travel to it. The owner repeats each until it is answered, with its place of the moment, so a
+// game that is loading gets it once it stands in the world again.
+static void travel_share(Cpu *c, uint64_t actor, uint64_t now) {
+    (void)c;
+    if (g.room.self == HOST) {
+        uint32_t id = 0;
+        unsigned travels = coop_world_map_travels(&id);
+        if (travels != g.travels) {
+            g.travels = travels;
+            g.travel_id = id;
+            g.travel_sequence = ++g.sequence;
+            g.travel_open = 0;
+            g.travel_sent = 0;
+            for (unsigned s = 1; s <= STATIONS; s++)
+                if (g.seen[s]) g.travel_open |= 1u << s;
+            rt_log("coop: this game's fast travel to skip travel %u goes to the others", id);
+        }
+        if (g.travel_open && (!g.travel_sent || now - g.travel_sent >= REPEAT_MS)) {
+            g.travel_sent = now;
+            uint8_t f[4];
+            for (unsigned i = 0; i < 4; i++) f[i] = (uint8_t)(g.travel_id >> 8 * i);
+            for (unsigned s = 1; s <= STATIONS; s++)
+                if (g.travel_open & 1u << s) domain_send(s, DOMAIN_WORLD, TYPE_TRAVEL, g.travel_sequence, f, 4);
+        }
+        unsigned over = coop_world_game_over();
+        if (over) g.over = 1;
+        else if (g.over == 1 && !actor) g.over = 2;
+        else if (g.over == 2 && actor) {
+            g.over = 0;
+            g.place_sent = 0;
+            for (unsigned s = 1; s <= STATIONS; s++)
+                if (g.seen[s]) g.place_open |= 1u << s, g.place_sequence[s] = ++g.sequence;
+            rt_log("coop: this game's party is back after its game over; the others travel to it");
+        }
+        CoopPlace at;
+        if (g.place_open && (!g.place_sent || now - g.place_sent >= REPEAT_MS) && actor && coop_world_place(&at)) {
+            g.place_sent = now;
+            uint8_t f[20];
+            memcpy(f, &at.zone, 4), memcpy(f + 4, at.p, 12), memcpy(f + 16, &at.facing, 4);
+            for (unsigned s = 1; s <= STATIONS; s++)
+                if (g.place_open & 1u << s) domain_send(s, DOMAIN_WORLD, TYPE_PLACE, g.place_sequence[s], f, sizeof f);
+        }
+        return;
+    }
+    if (!actor) return;
+    // a fast travel of the owner takes this game where the owner is, so it counts as the travel of the join too
+    if (g.travel_given && g.travel_want && coop_world_go_skip(g.travel_want)) {
+        rt_log("coop: this game follows the owner's fast travel to skip travel %u", g.travel_want);
+        g.travel_want = 0;
+        if (g.place_given) g.place_done = g.place_had;
+        domain_send(HOST, DOMAIN_WORLD, TYPE_TRAVEL_HAVE, g.travel_had, NULL, 0);
+    } else if (g.place_given && g.place_done != g.place_had && coop_world_go(&g.place)) {
+        rt_log("coop: this game travels to the owner, zone %u at %.1f %.1f %.1f", g.place.zone, g.place.p[0],
+               g.place.p[1], g.place.p[2]);
+        g.place_done = g.place_had;
+        domain_send(HOST, DOMAIN_WORLD, TYPE_PLACE_HAVE, g.place_had, NULL, 0);
+    }
+}
+
 // One message from a member. 0: not yet, the game has not been shown its station or has not started the topic.
 static int take(Cpu *c, const Message *m) {
     unsigned s = m->station;
@@ -403,10 +492,39 @@ static int take(Cpu *c, const Message *m) {
     }
     uint32_t sequence = sequence_of(m);
     if (m->bytes[0] == DOMAIN_WORLD) {
-        // only from the owner, which a pair's own key proves (docs/sim-online/link.md), and never to the owner
-        if (s == HOST && g.room.self != HOST && m->bytes[1] == TYPE_WORLD && m->size >= HEADER + 4 &&
+        const uint8_t *f = m->bytes + HEADER;
+        if (g.room.self == HOST) {      // the answers
+            if (m->bytes[1] == TYPE_PLACE_HAVE && sequence == g.place_sequence[s]) g.place_open &= ~(1u << s);
+            if (m->bytes[1] == TYPE_TRAVEL_HAVE && sequence == g.travel_sequence) g.travel_open &= ~(1u << s);
+            return 1;
+        }
+        if (s != HOST) return 1;        // the rest only from the owner, which a pair's own key proves (link.md)
+        if (m->bytes[1] == TYPE_PLACE && m->size >= HEADER + 20) {
+            if (g.place_given && sequence == g.place_done) {
+                domain_send(HOST, DOMAIN_WORLD, TYPE_PLACE_HAVE, sequence, NULL, 0);   // made; the answer was lost
+            } else if (!g.place_given || (int32_t)(sequence - g.place_had) >= 0) {
+                memcpy(&g.place.zone, f, 4), memcpy(g.place.p, f + 4, 12), memcpy(&g.place.facing, f + 16, 4);
+                g.place_had = sequence;
+                g.place_given = 1;
+            }
+            return 1;
+        }
+        if (m->bytes[1] == TYPE_TRAVEL && m->size >= HEADER + 4) {
+            if (g.travel_given && sequence == g.travel_had && !g.travel_want) {
+                domain_send(HOST, DOMAIN_WORLD, TYPE_TRAVEL_HAVE, sequence, NULL, 0);   // made; the answer was lost
+            } else if (!g.travel_given || (int32_t)(sequence - g.travel_had) > 0) {
+                g.travel_want = (uint32_t)f[0] | (uint32_t)f[1] << 8 | (uint32_t)f[2] << 16 | (uint32_t)f[3] << 24;
+                g.travel_had = sequence;
+                g.travel_given = 1;
+                if (!g.travel_want || g.travel_want > UINT16_MAX) {     // no travel this game can make
+                    g.travel_want = 0;
+                    domain_send(HOST, DOMAIN_WORLD, TYPE_TRAVEL_HAVE, sequence, NULL, 0);
+                }
+            }
+            return 1;
+        }
+        if (m->bytes[1] == TYPE_WORLD && m->size >= HEADER + 4 &&
             (!g.world_given || (int32_t)(sequence - g.world_had) > 0)) {
-            const uint8_t *f = m->bytes + HEADER;
             CoopWorld world = {(uint16_t)(f[0] | f[1] << 8), (uint16_t)(f[2] | f[3] << 8)};
             if (world.minute < COOP_WORLD_DAY) {
                 g.world = world;

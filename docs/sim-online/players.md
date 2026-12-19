@@ -120,9 +120,9 @@ member's record is put back without its character. The game shows the member whe
 
 ## Not in this piece
 
-Fights, Skells, and fast travel or a game over as shared events come with later
-pieces. A player who rides a Skell is not shown riding. A player's weapon files that the receiving game has never
-loaded are not loaded ahead: the game does that when it loads a mission.
+Fights and Skells come with later pieces; travelling with the owner, its fast travels and its game over are in
+[world.md](world.md). A player who rides a Skell is not shown riding. A player's weapon files that the receiving game
+has never loaded are not loaded ahead: the game does that when it loads a mission.
 
 ## What is tested
 
