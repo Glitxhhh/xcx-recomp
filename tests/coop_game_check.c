@@ -83,6 +83,11 @@ static void put64(uint64_t a, uint64_t v) { memcpy((void *)(uintptr_t)a, &v, siz
 static void put32(uint64_t a, uint32_t v) { memcpy((void *)(uintptr_t)a, &v, sizeof v); }
 static void put8(uint64_t a, uint8_t v) { *(uint8_t *)(uintptr_t)a = v; }
 static uint8_t get8(uint64_t a) { return *(uint8_t *)(uintptr_t)a; }
+static uint32_t get32(uint64_t a) {
+    uint32_t v;
+    memcpy(&v, (void *)(uintptr_t)a, sizeof v);
+    return v;
+}
 static uint64_t get64(uint64_t a) {
     uint64_t v;
     memcpy(&v, (void *)(uintptr_t)a, sizeof v);
@@ -484,11 +489,12 @@ static int party_call(Cpu *c, uint64_t fn, const uint64_t *a, uint64_t x8, uint6
 
 static int world_call(Cpu *c, uint64_t fn, const uint64_t *a, uint64_t *result);
 static int lift_call(uint64_t fn, const uint64_t *a, uint64_t *result);
+static int foe_call(Cpu *c, uint64_t fn, const uint64_t *a, uint64_t x8, uint64_t *result);
 uint64_t rt_call(Cpu *c, uint64_t fn, int n, ...) {
-    uint64_t a[4] = {0}, x8 = c->x[8], controller = GAME(CTRL);
+    uint64_t a[8] = {0}, x8 = c->x[8], controller = GAME(CTRL);
     va_list ap;
     va_start(ap, n);
-    for (int i = 0; i < n && i < 4; i++) a[i] = va_arg(ap, uint64_t);
+    for (int i = 0; i < n && i < 8; i++) a[i] = va_arg(ap, uint64_t);
     va_end(ap);
     CHECK(!locked, "a call into the game with the adapter's lock held");
     if (fn >= FN_BASE) {
@@ -501,6 +507,7 @@ uint64_t rt_call(Cpu *c, uint64_t fn, int n, ...) {
         return 0;
     }
     uint64_t result;
+    if (foe_call(c, fn - MOD_MAIN_BASE, a, x8, &result)) return result;
     if (party_call(c, fn - MOD_MAIN_BASE, a, x8, &result)) return result;
     if (world_call(c, fn - MOD_MAIN_BASE, a, &result)) return result;
     if (lift_call(fn - MOD_MAIN_BASE, a, &result)) return result;
@@ -617,6 +624,132 @@ static int world_call(Cpu *c, uint64_t fn, const uint64_t *a, uint64_t *result) 
         return 1;
     }
     return 0;
+}
+
+// ---- enemies (coop_enemies.c): their bodies and battle blocks, their objects, the list of remote enemies
+enum { FOES_AT = 0x5f10000, FOE_OBJECTS = 16, FOE_OBJECT_BYTES = 0x2000, FOE_BATTLE_BYTES = 0x4000, FOE_BATTLES = 8 };
+static struct {
+    int on;                         // the test's calls are answered here
+    unsigned objects, battles, made, updates, built, retired, demoted, unregistered, parts_gone;
+    uint64_t made_args[8], made_stack[2];
+} foe;
+static uint64_t foe_object_at(unsigned i) { return GAME(FOES_AT) + FOE_OBJECT_BYTES * (uint64_t)i + 0x20; }
+static uint64_t foe_list(void) { return GAME(FOES_AT + 0x40000); }
+static void foes_reset(void) {
+    memset(&foe, 0, sizeof foe);
+    foe.on = 1;
+    memset((void *)(uintptr_t)GAME(FOES_AT), 0, 0x60000);
+    put64(GAME(0x1dfc490), GAME(FOES_AT + 0x50000)), put64(GAME(FOES_AT + 0x50000 + 0x88), foe_list());
+    put32(foe_list() + 0x108c, 64), put8(foe_list() + 0xe46, 0xff);
+    put64(GAME(0x1d55f48), GAME(FOES_AT + 0x50100)), put64(GAME(FOES_AT + 0x50100), GAME(FOES_AT + 0x50200));
+}
+// A body of an enemy where x and z are, with its enemy, level and HP.
+static uint64_t foe_body(uint16_t data, uint16_t level, int32_t hp, float x, float z) {
+    uint64_t a, battle = GAME(FOES_AT + 0x20000) + FOE_BATTLE_BYTES * (uint64_t)(foe.battles++ % FOE_BATTLES);
+    actor_new(&a);
+    float at[3] = {x, 0, z}, cosine = 1;
+    put8(a + 0xb4, 5), memcpy((void *)(uintptr_t)(a + 0x28c), &data, 2), memcpy((void *)(uintptr_t)(a + 0x50), at, 12);
+    memcpy((void *)(uintptr_t)(a + 0x38), &cosine, 4);
+    put64(a + 0x200, battle), put32(battle + 0x250, (uint32_t)hp);
+    memcpy((void *)(uintptr_t)(battle + 0x3e3e), &level, 2);
+    return a;
+}
+// A placement spawns that body here, as the game's local spawn does: the body factory, then the set-up.
+static void foe_spawned(uint64_t actor, uint32_t bank, uint32_t ordinal, uint32_t scale) {
+    uint16_t data;
+    memcpy(&data, (void *)(uintptr_t)(actor + 0x28c), 2);
+    Cpu at = {0};
+    at.x[0] = data, at.x[1] = scale, at.x[30] = GAME(0x384ea8);
+    rt_coop_enemy_body(&at);
+    memset(&at, 0, sizeof at);
+    at.x[0] = actor, at.x[1] = bank, at.x[2] = ordinal, at.x[3] = data, at.x[30] = GAME(0x384bcc);
+    rt_coop_enemy_placed(&at);
+}
+// The spawn's entry with the network argument 0, from a placement: what the hook answers, and the argument after it.
+static int foe_spawn(unsigned *network, uint64_t from) {
+    Cpu at = {0};
+    at.x[0] = 0x1234, at.x[6] = 0, at.x[30] = GAME(from);
+    int answered = rt_coop_enemy_spawn(&at);
+    *network = (unsigned)at.x[6];
+    return answered ? (at.x[0] == 0 ? 1 : 2) : 0;
+}
+// A placement's spawning update from its caller (or another): 1 when the hook keeps it from running.
+static int foe_placement(uint64_t from) {
+    Cpu at = {0};
+    at.x[0] = 0x1234, at.x[30] = GAME(from);
+    return rt_coop_enemy_placement(&at);
+}
+// An object of the owner's enemy as the session made it on this game: id, station, state of its arrival.
+static uint64_t foe_object(unsigned i, uint64_t id, unsigned station, int mine, uint16_t data, uint8_t level) {
+    uint64_t o = foe_object_at(i);
+    memset((void *)(uintptr_t)(o - 0x20), 0, FOE_OBJECT_BYTES);
+    put64(o, GAME(0x1c557f8)), put64(o + 0x10, o - 0x20), put64(o + 0x20, id), put64(o + 0x28, station);
+    put8(o + 0x30, (uint8_t)mine), put32(o + 0x180, 100);
+    memcpy((void *)(uintptr_t)(o + 0x21a), &data, 2), put8(o + 0x21e, level);
+    put64(o + 0x58, (uint64_t)-1);
+    return o;
+}
+static void foe_arrived(uint64_t o) {           // its keys and HP have come, and its record
+    put64(o + 0x58, 1), put8(o + 0x260, 1), put32(o + 0x264, 500), put64(o + 0x38, o + 0x1900);
+}
+static void foe_read(uint64_t o, uint64_t from) {
+    Cpu at = {0};
+    at.x[0] = o, at.x[30] = GAME(from);
+    rt_coop_enemy_read(&at);
+}
+static int foe_call(Cpu *c, uint64_t fn, const uint64_t *a, uint64_t x8, uint64_t *result) {
+    *result = 0;
+    if (!foe.on) return 0;
+    switch (fn) {
+    case 0x443de8: {        // the interface makes the object of a body that stands: a weak reference in x8's pair
+        memcpy(foe.made_args, a, sizeof foe.made_args);
+        foe.made_stack[0] = get64(c->sp), foe.made_stack[1] = get64(c->sp + 8);
+        CHECK(in_guest(x8, 16) && a[0] == GAME(INTERFACE_AT), "the object's call: x8 %llx", (unsigned long long)x8);
+        uint64_t o = foe_object(foe.objects++, 0x1000000000000ull + foe.made, 1, 1, (uint16_t)a[4],
+                                (uint8_t)foe.made_stack[0]);
+        put32(o + 0x60, (uint32_t)foe.made_stack[1]);
+        foe.made++;
+        put64(x8, o), put64(x8 + 8, o - 0x20);
+        return 1;
+    }
+    case 0x13e17f0: *result = GAME(FOES_AT + 0x58000) + 0x80 * (uint64_t)foe.made; return 1;   // a network part
+    case 0x1ed56c: put64(a[0] + 0x1d8, a[2]); return 1;
+    case 0x1ed5c4: put64(a[0] + 0x1d8, 0), foe.parts_gone++; return 1;
+    case 0x43af2c:
+        CHECK(get64(a[0] + 0x1788) == (get64(a[0] + 0x64) & 0xffff), "the object's state was not posted first");
+        foe.updates++;
+        return 1;
+    case 0x43b0f0: foe.demoted++; return 1;
+    case 0xbae8b0: foe.unregistered++; return 1;
+    case 0x45a3e0:          // the typed lookup by id: the object with a weak reference, or nothing
+        put64(x8, 0), put64(x8 + 8, 0);
+        CHECK(a[0] == GAME(FOES_AT + 0x50200), "the lookup's table");
+        for (unsigned i = 0; i < foe.objects + 8 && i < FOE_OBJECTS; i++) {
+            uint64_t o = foe_object_at(i);
+            if (get64(o) != GAME(0x1c557f8) || get64(o + 0x20) != a[1]) continue;
+            put64(o - 0x10, get64(o - 0x10) + 1);
+            put64(x8, o), put64(x8 + 8, o - 0x20);
+            break;
+        }
+        return 1;
+    case 0x124360: {        // the builder of a copy: a body tied to the object, the tail of the remote list
+        uint64_t id = get64(a[0]), list = foe_list(), body = 0;
+        for (unsigned i = 0; i < FOE_OBJECTS; i++)
+            if (!body && get64(foe_object_at(i)) == GAME(0x1c557f8) && get64(foe_object_at(i) + 0x20) == id)
+                body = foe_body((uint16_t)get32(a[0] + 0x1a), get8(a[0] + 0x22), 500, 0, 0),
+                put64(body + 0x1c8, foe_object_at(i));
+        if (!body) return *result = 3, 1;
+        put32(list + 0x108c, get32(list + 0x108c) - 1);
+        uint8_t tail = (uint8_t)(get8(list + 0xe46) + 1);
+        put8(list + 0xe46, tail), put32(list + 0xe40 + 8ull * tail, get64(body + 0x130));
+        CHECK(!get8(a[0] + 0x10) && !get8(a[0] + 0x11) && (get32(a[0] + 0x20) & 0xffff) == 100,
+              "the copy's description");
+        foe.built++;
+        return 1;
+    }
+    case 0x1ef7e0: foe.retired++, actor_gone((uint32_t)get64(a[0] + 0x130)); return 1;
+    default: return 0;
+    }
 }
 
 // ---- a lift platform (coop_lift.c): the image's state addresses, the platform, its data and its model
@@ -1796,6 +1929,125 @@ static void lifts(void) {
           "coop_lift_ended, coop_lift_begun");
 }
 
+static unsigned foe_shared(uint64_t actor) { return get64(actor + 0x1c8) && get64(actor + 0x1d8); }
+static void enemies(void) {
+    // the owner: two enemies stood before the session, the nearer one is shared first
+    party_reset(0);
+    foes_reset();
+    cpu.sp = GAME(FOES_AT + 0x5f000);         // the game's stack, for the arguments a call takes there
+    unsigned network;
+    CHECK(!foe_spawn(&network, 0x384bac) && !network, "a spawn without a session");
+    CHECK(!foe_placement(0x382aac), "a placement held without a session");
+    uint64_t farther = foe_body(4027, 45, 900, 300, 0), nearer = foe_body(4025, 39, 700, 10, 0);
+    foe_spawned(farther, 7, 3, 100), foe_spawned(nearer, 7, 4, 120);
+    uint64_t lost = foe_body(4032, 43, 600, 5, 0);
+    Cpu at = {0};
+    at.x[0] = 4032, at.x[1] = 100, at.x[30] = GAME(0x384000);         // made by another caller: not noted
+    rt_coop_enemy_body(&at);
+    at.x[0] = lost, at.x[1] = 1, at.x[2] = 1, at.x[3] = 4032, at.x[30] = GAME(0x384bcc);
+    rt_coop_enemy_placed(&at);
+    players_room(2);
+    put8(GAME(CTRL + 0x10e8), 1);
+    steps(1);
+    CHECK(foe.made == 1 && foe_shared(nearer) && !foe_shared(farther) && !foe_shared(lost), "the nearer enemy first");
+    CHECK(!foe_placement(0x382aac), "the owner's placement was held");
+    uint32_t handle = (uint32_t)get64(nearer + 0x130);
+    CHECK(foe.made_args[1] == get64(GAME(0x1f97dbc)) % 0x100000000ull && foe.made_args[2] == 7 &&
+          foe.made_args[3] == 4 && foe.made_args[4] == 4025 && foe.made_args[7] == 120 && foe.made_stack[0] == 39 &&
+          foe.made_stack[1] == (handle & 0x7ffff), "the object's call: placement %llu %llu enemy %llu scale %llu "
+          "level %llu token %llx", (unsigned long long)foe.made_args[2], (unsigned long long)foe.made_args[3],
+          (unsigned long long)foe.made_args[4], (unsigned long long)foe.made_args[7],
+          (unsigned long long)foe.made_stack[0], (unsigned long long)foe.made_stack[1]);
+    float place[3];
+    memcpy(place, (void *)(uintptr_t)foe.made_args[5], 12);
+    CHECK(place[0] == 10 && place[2] == 0, "the place given");
+    steps(1);
+    CHECK(foe.made == 2 && foe_shared(farther) && !foe_shared(lost),
+          "the farther one next, not one that was not noted");
+    unsigned updates = foe.updates;
+    steps(3);
+    CHECK(foe.updates == updates + 6, "each shared object is updated each step: %u", foe.updates - updates);
+    steps(2);
+    CHECK(foe.made == 2, "an object asked for again");
+    // a spawn while the session is up: the network argument, unless the game's byte says it would make nothing
+    CHECK(!foe_spawn(&network, 0x384bac) && network == 1, "the owner's spawn without the network argument");
+    CHECK(!foe_spawn(&network, 0x385358) && !network, "another caller's spawn was changed");
+    put8(GAME(CTRL + 0x10e8), 0);
+    CHECK(!foe_spawn(&network, 0x384bac) && !network, "a network spawn the game would refuse");
+    put8(GAME(CTRL + 0x10e8), 1);
+    uint64_t made = foe_body(4032, 43, 600, 50, 0), object = foe_object(foe.objects++, 0x1000000000099ull, 1, 1, 4032,
+                                                                        43);
+    put64(made + 0x1c8, object), put64(made + 0x1d0, object - 0x20), put64(made + 0x1d8, 1);
+    foe_spawned(made, 2, 2, 100);
+    updates = foe.updates, steps(1);
+    CHECK(foe.updates == updates + 3, "a network spawn's object is not updated: %u", foe.updates - updates);
+    // the game removed an object: it is updated no more
+    put64(nearer + 0x1c8, 0), put64(nearer + 0x1d0, 0);
+    steps(1), updates = foe.updates, steps(1);
+    CHECK(foe.updates == updates + 2, "a removed object was updated");
+    // the end: each enemy keeps its body and loses its object (the players' end takes its own player's part)
+    unsigned parts = foe.parts_gone;
+    coop_game_room(0, 0);
+    steps(30);
+    CHECK(!get64(farther + 0x1c8) && !get64(farther + 0x1d8) && !get64(made + 0x1c8) && foe.demoted == 2 &&
+          foe.parts_gone == parts + 3 && !foe.retired && log_has("2 enemies of this game's keep their bodies"),
+          "the owner's end: %u demoted, %u parts gone: %s", foe.demoted, foe.parts_gone, logged);
+    CHECK(!foe_spawn(&network, 0x384bac) && !network, "a spawn after the end");
+
+    // a joining game: its own enemies give way, its placements make none, the owner's are built from their objects
+    party_reset(0);
+    foes_reset();
+    uint64_t own = foe_body(4025, 40, 700, 0, 0);
+    foe_spawned(own, 7, 4, 100);
+    joined_room(2, 1);
+    put8(GAME(CTRL + 0x10e8), 0);
+    steps(1);
+    CHECK(!coop_actor((uint32_t)get64(own + 0x130)) && foe.retired >= 1 && log_has("give way to the owner's"),
+          "the joining game's own enemy stayed");
+    unsigned retired = foe.retired;
+    CHECK(foe_placement(0x382aac), "a joining game's placement spawned during the session");
+    CHECK(!foe_placement(0x382000), "another caller's placement update was held");
+    CHECK(!foe_spawn(&network, 0x384bac) && !network, "a joining game's spawn was changed");
+    uint64_t o1 = foe_object(0, 0x1000000000001ull, 1, 0, 4027, 45), o2 = foe_object(1, 0x1000000000002ull, 1, 0, 4032,
+                                                                                     43);
+    uint64_t mine = foe_object(2, 0x2000000000001ull, 2, 1, 4032, 43);
+    foe.objects = 3;
+    foe_read(o1, 0x3b00d8), foe_read(o2, 0x3b00d8), foe_read(mine, 0x3b00d8), foe_read(o1, 0x3b00d8);
+    foe_read(foe_object(3, 0x1000000000003ull, 1, 0, 4032, 43), 0x3b0000);         // another caller: not noted
+    foe.objects = 4;
+    steps(1);
+    CHECK(!foe.built, "a copy built before its object arrived");
+    foe_arrived(o1), foe_arrived(o2), foe_arrived(foe_object_at(3));
+    steps(1);
+    CHECK(foe.built == 2 && log_has("the owner's enemy 4027 (level 45) is shown here"), "the copies: %u", foe.built);
+    uint32_t copy = get32(foe_list() + 0xe40 + 8ull * get8(foe_list() + 0xe46));
+    CHECK(get64(coop_actor(copy) + 0x1c8) == o2, "the last copy is not tied to its object");
+    steps(3);
+    CHECK(foe.built == 2, "a copy built twice");
+    // a copy that goes while this game's world stays is not built again; after a change of scene it is
+    actor_gone(copy), steps(2);
+    CHECK(foe.built == 2, "a copy the game removed was built again");
+    own_player(), steps(40);
+    CHECK(foe.built == 3, "a copy was not built again in a new world");
+    // no room in the game's list: none is built
+    put32(foe_list() + 0x108c, 0);
+    uint64_t o3 = foe_object(4, 0x1000000000004ull, 1, 0, 4032, 43);
+    foe.objects = 5, foe_arrived(o3), foe_read(o3, 0x3b00d8), steps(2);
+    CHECK(foe.built == 3, "a copy built with a full list");
+    put32(foe_list() + 0x108c, 10), steps(1);
+    CHECK(foe.built == 4, "a copy not built when the list had room again");
+    // the owner removed an object: its copy's entry goes, and it is not built
+    memset((void *)(uintptr_t)(o1 - 0x20), 0, FOE_OBJECT_BYTES), steps(2);
+    CHECK(foe.built == 4, "a removed enemy was built");
+    // the end: the copies are retired
+    coop_game_room(0, 0);
+    steps(30);
+    CHECK(foe.retired >= retired + 2 && log_has("copies of the owner's enemies retired"), "the joining game's end");
+    CHECK(!foe_spawn(&network, 0x384bac), "a spawn refused after the end");
+    CHECK(!foe_placement(0x382aac), "a joining game's placement held after the end");
+    foe.on = 0;
+}
+
 int main(void) {
 #ifdef _WIN32
     void *at = VirtualAlloc((void *)(uintptr_t)MOD_MAIN_BASE, GUEST_BYTES, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
@@ -1827,6 +2079,7 @@ int main(void) {
     world_state();
     travel_with_owner();
     lifts();
+    enemies();
     printf("coop_game_check: %d checks, %d failed\n", checks, failures);
     return failures != 0;
 }

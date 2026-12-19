@@ -39,6 +39,7 @@ each with its own pages.
 | [provider.md](provider.md) | co-op authors, reviewers | the game's own play session in a co-op room: its network backend, start and end, session messages, hook sites |
 | [players.md](players.md) | co-op authors, reviewers | the members' characters in each other's world: party entries, the story members meanwhile, what stays out of the save |
 | [world.md](world.md) | co-op authors, reviewers | the room's creator's clock and weather on the other games, travelling with the creator, and lifts |
+| [enemies.md](enemies.md) | co-op authors, reviewers | the room's creator's enemies on the other games: the spawn, the objects, the copies |
 | [design.md](design.md) | everyone | how simulated online hooks the game, who owns each Online option, what is code |
 | [hooks.md](hooks.md) | reviewers, contributors | every patch site, what it replaces and why |
 | [saves.md](saves.md) | everyone | what is written where, and why a save stays safe |
