@@ -673,7 +673,7 @@ static uint32_t field_ticket;   // under field_lock: the last generation handed 
 
 // answer: SKIN_*; first, at, used: ticks (first met, last decided, last served). used is stamped on a hit under the shared
 // lock (atomically) and is what the table evicts by.
-typedef struct { uint64_t skin, tbl, first, at, used; uint32_t gen; int8_t answer; } SkinOwner;
+typedef struct { uint64_t skin, tbl, first, at, used; uint32_t gen, rig_gen; int8_t answer; } SkinOwner;   // rig_gen: kept_gen
 enum { SKIN_NO_HAIR = -2, SKIN_OTHERS = -1, SKIN_MALE = 0, SKIN_FEMALE = 1 };
 static SkinOwner skin_owner[SKIN_SETS][SKIN_WAYS];   // under fit_lock (shared to read; used is atomic)
 // under fit_lock; an anchor counts only for the generation it was found in, so a model the game builds where a dropped
@@ -908,12 +908,15 @@ static int skin_players(uint64_t skin, uint64_t tbl, uint32_t gen) {
     SkinOwner *set = skin_owner[(uint32_t)((skin >> 4) * 0x9e3779b1u) >> 24];   // 8 bits of the hash: SKIN_SETS sets
     uint64_t now = frame_step_ticks();
     int answer = SKIN_OTHERS, hit = 0;
-    plat_mutex_lock_shared(&fit_lock);   // every bone of every skinned model comes here: the threads read side by side
+    plat_mutex_lock_shared(&fit_lock);
+    // The answer depends on the wearer's skeleton too (SKIN_NO_HAIR while none is kept, or when its head sits where the hair's
+    // does), and avatar_hair_pose swaps it in a session that never opens the creator: an answer is kept for one kept_gen.
+    uint32_t rig_gen = kept_gen;   // every bone of every skinned model comes here: the threads read side by side
     for (int i = 0; i < SKIN_WAYS && !hit; i++) {
         SkinOwner *o = &set[i];
         uint64_t age = o->at - o->first, gap = age > SKIN_RECHECK ? age : SKIN_RECHECK;
         if (age < SKIN_GIVE_UP && gap > SKIN_GIVE_UP - age) gap = SKIN_GIVE_UP - age;   // the last ask falls on the give-up tick
-        hit = o->skin == skin && o->tbl == tbl && o->gen == gen &&
+        hit = o->skin == skin && o->tbl == tbl && o->gen == gen && o->rig_gen == rig_gen &&
               (o->answer != SKIN_OTHERS || age >= SKIN_GIVE_UP || now - o->at < gap);
         answer = o->answer;
         if (hit && __atomic_load_n(&o->used, __ATOMIC_RELAXED) != now) __atomic_store_n(&o->used, now, __ATOMIC_RELAXED);
@@ -931,8 +934,8 @@ static int skin_players(uint64_t skin, uint64_t tbl, uint32_t gen) {
         }
         if (set[i].used < set[at].used) at = i;
     }
-    uint64_t first = set[at].skin == skin && set[at].tbl == tbl && set[at].gen == gen ? set[at].first : now;
-    set[at] = (SkinOwner){skin, tbl, first, now, now, gen, (int8_t)answer};
+    uint64_t first = set[at].skin == skin && set[at].tbl == tbl && set[at].gen == gen && set[at].rig_gen == rig_gen ? set[at].first : now;
+    set[at] = (SkinOwner){skin, tbl, first, now, now, gen, rig_gen, (int8_t)answer};   // the kept_gen from before the decision: a swap meanwhile makes it stale
     plat_mutex_unlock(&fit_lock);
     return answer;
 }

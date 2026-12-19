@@ -688,6 +688,29 @@ static void check_field(void) {
     CHECK(creator_ui() == 0, "the creator is still up");
     CHECK(!unchanged(rb_hair, elem(rb_tbl, 1)), "a model kept while the creator was up is not fitted after it closed");
 
+    // the wearer's skeleton is swapped (the pose hook keeps a new one while the creator is up): a skin decided with the
+    // old one is decided again. A male skeleton whose head joint is 24 mm under the female hair's (under FAR_MIN) and whose
+    // hair bones are named otherwise makes the female hair no other gender's hair for that wearer: SKIN_NO_HAIR; the
+    // skeleton back makes it the player's again.
+    uint8_t *rq_tbl, *rq_hair = place_skin(big + 0x38000, 1, &rq_tbl), *rq2_tbl, *rq2_hair = place_skin(big + 0x3a000, 1, &rq2_tbl);
+    hold(&player, 22, rq_hair);
+    hold(&player, 23, rq2_hair);
+    CHECK(!unchanged(rq_hair, elem(rq_tbl, 1)), "the hair of the player's model not fitted before the skeleton swap");
+    uint8_t *rig_near = make_rig_head(0, 1.619), *rig_back = make_rig_head(0, head_y[0]);
+    strcpy((char *)rig_near + 0x4000 + 16 * FRONT, "JU_front"), strcpy((char *)rig_near + 0x4000 + 16 * SIDE, "JU_side");
+    int kept_before = kept_logs;
+    creator_ui_seen(A(ui)), pose(rig_near);
+    CHECK(kept_logs == kept_before + 1, "the new skeleton was not kept (%d)", kept_logs - kept_before);
+    ticks += CREATOR_UI_LIVE_TICKS + 1;
+    CHECK(unchanged(rq_hair, elem(rq_tbl, 1)), "a hair kept as fitted for the old skeleton is still fitted for the new one");
+    CHECK(unchanged(rq2_hair, elem(rq2_tbl, 1)), "a hair first met with the new skeleton is fitted");
+    creator_ui_seen(A(ui)), pose(rig_back);
+    ticks += CREATOR_UI_LIVE_TICKS + 1;
+    CHECK(!unchanged(rq_hair, elem(rq_tbl, 1)), "the skeleton back: the first hair is not fitted");
+    CHECK(!unchanged(rq2_hair, elem(rq2_tbl, 1)), "the skeleton back: a hair kept as no hair is not fitted");
+    put64(player.part + 0xb0 + 0x180 * 22, 0), put64(player.part + 0xb0 + 0x180 * 23, 0);
+    free(rig_near), free(rig_back);
+
     // a female face wearing a male hairstyle: the female avatars are asked, the male ones not
     q = questions;
     record(65, 100);
@@ -703,7 +726,7 @@ static void check_field(void) {
 
     Ctl ctls[] = {player, hired, copy, npc, late, rebuilt, nine[0], nine[1], nine[2], nine[3], nine[4], nine[5], nine[6], nine[7]};
     for (size_t i = 0; i < sizeof ctls / sizeof *ctls; i++) free_ctl(&ctls[i]);
-    void *bufs[] = {big, gtbl, late_tbl, rb_tbl, vtbl, ctbl_[0], ctbl_[1], ctbl_[2], ctbl_[3], ctbl_[4], rig[0], rig[1], block, far_block, ftbl, ftbl2, mtbl, otbl, ctbl, ctbl2, ltbl, ntbl, ntbl2, slow_block, stbl, stbl2, stbl3};
+    void *bufs[] = {big, gtbl, late_tbl, rq_tbl, rq2_tbl, rb_tbl, vtbl, ctbl_[0], ctbl_[1], ctbl_[2], ctbl_[3], ctbl_[4], rig[0], rig[1], block, far_block, ftbl, ftbl2, mtbl, otbl, ctbl, ctbl2, ltbl, ntbl, ntbl2, slow_block, stbl, stbl2, stbl3};
     for (size_t i = 0; i < sizeof bufs / sizeof *bufs; i++) free(bufs[i]);
 }
 
