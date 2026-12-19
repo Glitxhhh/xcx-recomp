@@ -272,12 +272,13 @@ static unsigned station_in(uint64_t pair, uint8_t state) {
 enum {
     PARTY_AT = 0x1df58d0, RECORDS_AT = 0x5830000, SAVE_AT = 0x5840000, ACTORS_AT = 0x5860000, ACTOR_BYTES = 0x400,
     OBJECTS_AT = 0x5900000, OBJECT_BYTES = 0x2000, INTERFACE_AT = 0x5858000, QUEUE_AT = 0x5859000, OWN_OBJECT = 0,
+    COMPANION_OBJECT = 40,
 };
 static struct {
     unsigned rows;                  // of actors so far; 16 is the first
     struct { uint32_t handle, weapon[2]; int in; } going[16];
     struct { unsigned entry; uint64_t object; int in; } coming[16];
-    int built, returned, updates, unregistered, parts, own_made, told_looks;
+    int built, returned, updates, unregistered, parts, own_made, told_looks, companions_made, told_companion;
     float yaw;
     uint32_t none;                  // a build was asked for with no place for it
 } party;
@@ -374,8 +375,12 @@ static int party_call(Cpu *c, uint64_t fn, const uint64_t *a, uint64_t x8, uint6
     *result = 0;
     switch (fn) {
     case 0x446720: {
-        uint64_t o = object_new(OWN_OBJECT, 1);
-        party.own_made++;
+        unsigned entry = (unsigned)get64(a[1] + 8) & 0xffffffffu;
+        CHECK(entry < 4, "an object for party entry %u", entry);
+        uint64_t o = object_new(entry ? COMPANION_OBJECT + entry : OWN_OBJECT, 1);
+        put8(o + 0x1d8, (uint8_t)entry);
+        if (entry) party.companions_made++;
+        else party.own_made++;
         CHECK(a[0] == GAME(INTERFACE_AT) && get8(a[1] + 0x34) == 1, "the own player's description");
         CHECK(in_guest(x8, 16), "no place for the own player's object in x8");
         if (!in_guest(x8, 16)) return 1;
@@ -399,12 +404,21 @@ static int party_call(Cpu *c, uint64_t fn, const uint64_t *a, uint64_t x8, uint6
     }
     case 0xd5dc: memset((void *)(uintptr_t)a[0], 0, 0x348); return 1;
     case 0x34a700: memcpy((void *)(uintptr_t)a[0], (void *)(uintptr_t)GAME(SAVE_AT + 0xf8), 0x348); return 1;
-    case 0x449710:
-        CHECK(a[0] == GAME(INTERFACE_AT) && a[1] == 3 && get64(a[2]) == object_at(OWN_OBJECT) &&
-              get64(a[2] + 8) == object_at(OWN_OBJECT) - 0x20, "the player's looks went to another object");
+    case 0x449710: {
+        uint64_t o = get64(a[2]);
+        CHECK(a[0] == GAME(INTERFACE_AT) && a[1] == 3 && get64(a[2] + 8) == o - 0x20, "looks for no object");
+        if (get8(o + 0x56a)) put8(o + 0x56a, 0);        // the first data: no new version
+        else put8(o + 0x560, (uint8_t)(get8(o + 0x560) + 1));
+        if (o != object_at(OWN_OBJECT)) {
+            unsigned entry = (unsigned)((o - object_at(COMPANION_OBJECT)) / OBJECT_BYTES);
+            CHECK(entry >= 1 && entry <= 3 && a[3] == data_at(entry), "a companion's object was given other data");
+            party.told_companion++;
+            return 1;
+        }
         CHECK(!memcmp((void *)(uintptr_t)a[3], (void *)(uintptr_t)GAME(SAVE_AT + 0xf8), 0x348), "other looks");
         party.told_looks++;
         return 1;
+    }
     case 0x43e140: party.updates++; return 1;
     case 0x43e4c0: put8(a[0] + 0x1d8, (uint8_t)a[1]); return 1;
     case 0x43e380: party.unregistered++; return 1;
@@ -986,11 +1000,14 @@ static void three_players(void) {
     save_of(after);
     CHECK(!memcmp(before, after, sizeof after), "another player is in a save of the same frame");
 
-    // one leaves: its entry's member is back, the others stay
+    CHECK(!party.companions_made, "a companion was shown in an entry that a player holds");
+    // one leaves: its entry's member is back, and the others are shown it as a companion; the other players stay
     member(3, 0);
     steps(12);
-    CHECK(held == 0xa && coop_players_shown() == 0x14 && in_entry(2) && !holder(2) && party.returned == 1,
+    CHECK(held == 0xa && coop_players_shown() == 0x14 && in_entry(2) && party.returned == 1,
           "one left: held %#x, shown %#x", held, coop_players_shown());
+    CHECK(party.companions_made == 1 && holder(2) == object_at(COMPANION_OBJECT + 2) && party.told_companion == 1 &&
+          !get8(object_at(COMPANION_OBJECT + 2) + 0x560), "its member as a companion: %s", logged);
     CHECK(!memcmp(data[2], (void *)(uintptr_t)data_at(2), 0x748) && get8(record_at(2) + 0x12) == 2, "its record");
     CHECK(party.yaw > 28.6f && party.yaw < 28.7f, "its heading: %f degrees", party.yaw);
     CHECK(strstr(game.told, "-3 "), "its station stays: '%s'", game.told);
@@ -1209,6 +1226,73 @@ static void companions(void) {
     CHECK(log_has("has ended after") && !held, "the end: %s", logged);
 }
 
+static void owner_companions(void) {
+    int had = blocks;
+    party_reset(1u << 1 | 1u << 2);             // two companions; the joiner takes the empty last entry
+    players_room(1);
+    uint64_t p2 = arrives(2);
+    for (int i = 0; i < 12; i++) read_player(2), steps(1);
+    uint64_t c1 = object_at(COMPANION_OBJECT + 1), c2 = object_at(COMPANION_OBJECT + 2);
+    CHECK(holder(3) == p2 && party.companions_made == 2 && holder(1) == c1 && holder(2) == c2, "shown: %s", logged);
+    CHECK(get8(c1 + 0x1d8) == 1 && get8(c2 + 0x1d8) == 2 && owners(c1) == 2, "the companions' objects");
+    CHECK(party.told_companion == 2 && !get8(c1 + 0x560) && !get8(c2 + 0x560), "their first data made a new version");
+    int updates = party.updates;
+    steps(1);
+    CHECK(party.updates == updates + 3, "%d objects updated", party.updates - updates);
+
+    // the main menu asks whether each member is free before it opens Active Members: the joiner's entry is, here
+    Cpu menu = {0};
+    menu.x[30] = GAME(0xf18f0), menu.x[0] = 0;
+    CHECK(rt_coop_member_free(&menu) && menu.x[0] == 1, "the joiner's entry was not free on the owner");
+    menu.x[30] = GAME(0xf1858), menu.x[0] = 7;
+    CHECK(!rt_coop_member_free(&menu) && menu.x[0] == 7, "a companion's entry was answered");
+    menu.x[30] = GAME(0x123456);
+    CHECK(!rt_coop_member_free(&menu), "another caller was answered");
+
+    // Active Members: another member stands in entry 1, as one character built again
+    go(in_entry(1)), steps(3);
+    put8(data_at(1), 77);
+    member_in(1), put8(data_at(1), 77);
+    steps(3);
+    CHECK(party.companions_made == 2 && party.told_companion == 3 && get8(c1 + 0x560) == 1 && holder(1) == c1,
+          "the new member: %d made, %d told: %s", party.companions_made, party.told_companion, logged);
+    // a change of scene: the same member, another character
+    put32(entry_at(2) + 0xc, 0), steps(2);
+    CHECK(owners(c2) == 2, "a companion's object went in a change of scene");
+    member_in(2), steps(2);
+    CHECK(holder(2) == c2 && party.told_companion == 3, "after the change of scene");
+    // the member of entry 2 leaves the party
+    go(in_entry(2)), steps(3);
+    put8(record_at(2) + 0x12, 0);
+    steps(2);
+    CHECK(!owners(c2) && log_has("party entry 2 shows no companion"), "a member that left: %s", logged);
+
+    coop_game_room(0, 0);
+    steps(15);
+    // the characters that the game removed took their network parts with them; the one that stays has none
+    CHECK(log_has("has ended after") && !owners(c1) && !holder(1) && !coop_u64(coop_actor(in_entry(1)), 0x1d8),
+          "the end: %s", logged);
+    CHECK(blocks == had, "%d blocks left", blocks - had);
+
+    // on a joiner, the owner stops showing a companion: the session lets go of its object, the member comes back
+    party_reset(1u << 1 | 1u << 2);
+    joined_room(2, 1);
+    uint64_t c = companion_arrives(1, 1), p1 = arrives(1);
+    for (int i = 0; i < 14; i++) read_object(c), read_player(1), steps(3);
+    CHECK(holder(1) == c && holder(3) == p1, "shown: %s", logged);
+    Cpu asked = {0};
+    asked.x[30] = GAME(0xf18f0);
+    CHECK(!rt_coop_member_free(&asked), "a joiner opened Active Members for the owner's party");
+    int returned = party.returned;
+    control_release(&cpu, c - 0x20, 0);
+    steps(20);
+    CHECK(held == 8 && party.returned == returned + 1 && in_entry(1) && !holder(1) && !owners(c),
+          "a companion no longer shown: held %#x: %s", held, logged);
+    coop_game_room(0, 0);
+    steps(30);
+    CHECK(log_has("has ended after") && !held, "the end: %s", logged);
+}
+
 int main(void) {
 #ifdef _WIN32
     void *at = VirtualAlloc((void *)(uintptr_t)MOD_MAIN_BASE, GUEST_BYTES, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
@@ -1236,6 +1320,7 @@ int main(void) {
     one_request();
     interrupted();
     companions();
+    owner_companions();
     printf("coop_game_check: %d checks, %d failed\n", checks, failures);
     return failures != 0;
 }

@@ -42,5 +42,7 @@ int rt_coop_record_queue(Cpu *c);
 void rt_coop_player_dressed(Cpu *c);
 // Before the game writes a save.
 void rt_coop_save(Cpu *c);
+// The game asks whether a party member is free (main+0x1f8254): 1 when it was answered, in x0.
+int rt_coop_member_free(Cpu *c);
 
 #endif
