@@ -259,12 +259,15 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_MENU_ANISO_16X] = "16x",
     [UI_MENU_UPSCALER] = "Upscaler",
     [UI_MENU_UPSCALER_DESC] = "How the picture is scaled when the window is larger than the game resolution. FSR keeps "
-                              "edges and detail sharper than bilinear. NVIDIA DLSS (RTX cards) and AMD FSR 4 (Radeon "
+                              "edges and detail sharper than bilinear. Bilinear + sharpen scales bilinearly and then "
+                              "sharpens like FSR, for less GPU time than FSR, and also sharpens at the game "
+                              "resolution. NVIDIA DLSS (RTX cards) and AMD FSR 4 (Radeon "
                               "RX 9000, 7000 and 6000 cards) also replace the game's anti-aliasing: native "
                               "anti-aliasing (DLAA, FSR 4 Native AA) at a render scale of Game or 100, upscaling at "
                               "75, 67 or 50. Switching to or from DLSS or FSR 4 takes effect after a restart.",
     [UI_MENU_UPSCALER_FSR] = "AMD FSR 1", [UI_MENU_UPSCALER_BILINEAR] = "Bilinear",
     [UI_MENU_UPSCALER_DLSS] = "NVIDIA DLSS", [UI_MENU_UPSCALER_FSR4] = "AMD FSR 4",
+    [UI_MENU_UPSCALER_RCAS] = "Bilinear + sharpen",
     [UI_MENU_PICTURE_FIT] = "Picture shape",
     [UI_MENU_PICTURE_FIT_DESC] = "When the window's shape differs from the game resolution's (a 16:9 game on the Steam "
                                  "Deck's 16:10 screen), keep the picture's proportions with black bars, or stretch it "
@@ -358,8 +361,10 @@ static const char *const text_en[UI_TEXT_COUNT] = {
                            "people slow busy places a lot (in the Commercial District at 4x, about 66 instead of "
                            "90 fps). Applies at once.",
     [UI_MENU_CROWD_ORIGINAL] = "Original", [UI_MENU_CROWD_STEP] = "%sx",
-    [UI_MENU_SHARPNESS] = "FSR sharpness",
-    [UI_MENU_SHARPNESS_DESC] = "Sharpening after FSR scaling; 0 turns it off.",
+    [UI_MENU_SHARPNESS] = "Sharpness",
+    [UI_MENU_SHARPNESS_DESC] = "Strength of the sharpening (AMD RCAS) after AMD FSR 1 and Bilinear + sharpen; 0 turns "
+                               "it off.",
+    [UI_MENU_SHARPNESS_BILINEAR] = "Bilinear does not sharpen.",
     [UI_MENU_BRIGHTNESS] = "Brightness",
     [UI_MENU_BRIGHTNESS_DESC] = "Lower it if daylight, water or white armour burn out to white. 100% is the game's own level.",
     [UI_MENU_HDR_GROUP] = "HDR",
@@ -717,7 +722,8 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_MENU_OV_WINDOW] = "Window", [UI_MENU_OV_OUTPUT] = "Game image", [UI_MENU_OV_SCENE] = "3D scene",
     [UI_MENU_OV_SCALING] = "Scaling", [UI_MENU_OV_LIMIT] = "Frame limit", [UI_MENU_OV_PRESENT] = "Presentation",
     [UI_MENU_OV_FMT_SIZE] = "%ux%u", [UI_MENU_OV_FMT_SCENE] = "%ux%u, %.0f%%",
-    [UI_MENU_OV_FMT_FSR] = "AMD FSR 1, sharpness %d%%", [UI_MENU_OV_SCALE_NONE] = "none (1:1)",
+    [UI_MENU_OV_FMT_FSR] = "AMD FSR 1, sharpness %d%%", [UI_MENU_OV_FMT_RCAS] = "Bilinear + sharpen, sharpness %d%%",
+    [UI_MENU_OV_SCALE_NONE] = "none (1:1)",
     [UI_MENU_OV_SCALE_BILINEAR] = "bilinear",
     [UI_MODS_MAP_PIECES] = "Map pieces (the world map as the game's own plus the mods' changes, put together when the map first loaded)",
     [UI_MODS_MAP_STALE] = "The mods' map pieces have changed since the game started. The map is put together once per start, so the change applies after a restart.",
@@ -986,12 +992,15 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MENU_ANISO_8X] = "8x", [UI_MENU_ANISO_16X] = "16x",
     [UI_MENU_UPSCALER] = "Масштабирование",
     [UI_MENU_UPSCALER_DESC] = "Как растягивается картинка, когда окно больше разрешения игры. FSR чётче билинейного. "
+                              "«Билинейное + резкость» растягивает билинейно и добавляет резкость как в FSR, "
+                              "за меньшее время GPU, чем FSR, и повышает резкость и при разрешении игры. "
                               "NVIDIA DLSS (карты RTX) и AMD FSR 4 (карты Radeon RX 9000, 7000 и 6000) также "
                               "заменяют сглаживание игры: собственное сглаживание (DLAA, FSR 4 Native AA) при масштабе "
                               "«Как в игре» или 100, апскейл при 75, 67 или 50. Переход на DLSS или FSR 4 и обратно — "
                               "после перезапуска.",
     [UI_MENU_UPSCALER_FSR] = "AMD FSR 1", [UI_MENU_UPSCALER_BILINEAR] = "Билинейное",
     [UI_MENU_UPSCALER_DLSS] = "NVIDIA DLSS", [UI_MENU_UPSCALER_FSR4] = "AMD FSR 4",
+    [UI_MENU_UPSCALER_RCAS] = "Билинейное + резкость",
     [UI_MENU_PICTURE_FIT] = "Пропорции картинки",
     [UI_MENU_PICTURE_FIT_DESC] = "Когда форма окна отличается от формы разрешения игры (игра 16:9 на экране Steam Deck "
                                  "16:10), сохранять пропорции картинки с чёрными полосами или растягивать её на всё окно.",
@@ -1078,8 +1087,10 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
                            "значения умножают это. Сначала включите «Подготовка кадра для GPU в отдельном потоке» "
                            "(«Дополнительно»): без неё людные места тормозят. Действует сразу.",
     [UI_MENU_CROWD_ORIGINAL] = "Как в игре", [UI_MENU_CROWD_STEP] = "%sx",
-    [UI_MENU_SHARPNESS] = "Резкость FSR",
-    [UI_MENU_SHARPNESS_DESC] = "Повышение резкости после масштабирования FSR; 0 выключает его.",
+    [UI_MENU_SHARPNESS] = "Резкость",
+    [UI_MENU_SHARPNESS_DESC] = "Насколько AMD FSR 1 и «Билинейное + резкость» повышают резкость после масштабирования "
+                               "(AMD RCAS); 0 выключает её.",
+    [UI_MENU_SHARPNESS_BILINEAR] = "Билинейное не повышает резкость.",
     [UI_MENU_BRIGHTNESS] = "Яркость",
     [UI_MENU_BRIGHTNESS_DESC] = "Уменьшите, если дневной свет, вода или белая броня выгорают до белого. 100% — уровень самой игры.",
     [UI_MENU_HDR_GROUP] = "HDR",
@@ -1436,7 +1447,8 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MENU_OV_WINDOW] = "Окно", [UI_MENU_OV_OUTPUT] = "Изображение игры", [UI_MENU_OV_SCENE] = "3D-сцена",
     [UI_MENU_OV_SCALING] = "Масштабирование", [UI_MENU_OV_LIMIT] = "Лимит кадров", [UI_MENU_OV_PRESENT] = "Вывод кадров",
     [UI_MENU_OV_FMT_SIZE] = "%ux%u", [UI_MENU_OV_FMT_SCENE] = "%ux%u, %.0f%%",
-    [UI_MENU_OV_FMT_FSR] = "AMD FSR 1, резкость %d%%", [UI_MENU_OV_SCALE_NONE] = "нет (1:1)",
+    [UI_MENU_OV_FMT_FSR] = "AMD FSR 1, резкость %d%%", [UI_MENU_OV_FMT_RCAS] = "Билинейное + резкость, резкость %d%%",
+    [UI_MENU_OV_SCALE_NONE] = "нет (1:1)",
     [UI_MENU_OV_SCALE_BILINEAR] = "билинейное",
     [UI_MODS_MAP_PIECES] = "Части карты (карта мира из собственной карты игры и изменений модов, собранная при первой загрузке карты)",
     [UI_MODS_MAP_STALE] = "Части карты в модах изменились после запуска игры. Карта собирается один раз за запуск, поэтому изменение вступит в силу после перезапуска.",
@@ -1610,8 +1622,7 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_CROWD_DESC] = "NLA 街上行人从多远开始出现并淡出。“原始”沿用游戏原有距离（约 25 米）；数值越高范围越大。提高前请先在“高级”页开启 GPU 帧准备独立线程：否则多出的人群会严重拖慢人口密集区域（商业区设为 4 倍时，帧率约 66 而非 90 FPS）。立即生效。",
     [UI_MENU_CROWD_ORIGINAL] = "原始",
     [UI_MENU_CROWD_STEP] = "%s 倍",
-    [UI_MENU_SHARPNESS] = "FSR 锐化",
-    [UI_MENU_SHARPNESS_DESC] = "FSR 缩放后的锐化量；0 为关闭。",
+    [UI_MENU_SHARPNESS] = "锐化",
     [UI_MENU_BRIGHTNESS] = "亮度",
     [UI_MENU_BRIGHTNESS_DESC] = "若日光、水面或白色装甲亮成一片白，请调低。100% 为游戏原有亮度。",
     [UI_MENU_HDR_GROUP] = "HDR",
