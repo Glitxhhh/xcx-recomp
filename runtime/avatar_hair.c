@@ -775,6 +775,26 @@ void avatar_hair_present(void) {
     }
 }
 
+// How many skins the controller ctl holds in its parts while it still reads as an avatar of gender g (flags, then every
+// part's slots as ctl_holds walks them): -1 when its pages are not mapped or it is no avatar of that gender any more (the
+// game freed it, or built another model at its address).
+static int ctl_skins(uint64_t ctl, int g) {
+    uint32_t flags;
+    int skins = 0;
+    if (!mem_alias_read(ctl + CTL_FLAGS, &flags, sizeof flags) || (flags & AVATAR_MASK) != (g ? AVATAR_FEMALE : AVATAR_MALE)) return -1;
+    for (int k = 0; k < CTL_PARTS; k++) {
+        uint64_t part;
+        if (!mem_alias_read(ctl + CTL_PART + 0x10u * (unsigned)k, &part, sizeof part) || !part || (part & 7)) continue;
+        for (int j = 0; j < PART_SLOTS; j++) {
+            uint64_t unit, s;
+            if (!mem_alias_read(part + PART_SLOT + (uint64_t)SLOT_BYTES * (unsigned)j, &unit, sizeof unit)) break;
+            if (!unit || (unit & 7)) continue;
+            skins += mem_alias_read(unit + UNIT_SKIN, &s, sizeof s) && s;
+        }
+    }
+    return skins;
+}
+
 void avatar_hair_field_ctl(uint64_t ctl) {
     // Not gated on the creator: the creator's own fit runs while it is up, and field_ibind leaves the field's fit off for as
     // long (creator_ui), so a model the game rebuilds in that window (a creator opened from the field) is kept here and
@@ -805,6 +825,11 @@ void avatar_hair_field_ctl(uint64_t ctl) {
         if (at < 0) {
             at = oldest;
             if (field_ctls[at].ctl) {   // every place is taken
+                if (trace_on())
+                    for (int i = 0; i < FIELD_CTLS; i++)
+                        rt_log("avatar hair: place %d: %#llx seq %llu %s, %d skins held, the game says %d", i, (unsigned long long)field_ctls[i].ctl,
+                               (unsigned long long)field_ctls[i].seq, field_ctls[i].copy ? "copy" : "model", ctl_skins(field_ctls[i].ctl, field_ctls[i].female),
+                               player_model_is_players(field_ctls[i].ctl));
                 if (oldest_copy >= 0) at = oldest_copy;
                 rt_log("avatar hair: %d controllers are kept, the %s %#llx is dropped for %#llx", FIELD_CTLS, field_ctls[at].copy ? "copy" : "model",
                        (unsigned long long)field_ctls[at].ctl, (unsigned long long)ctl);
