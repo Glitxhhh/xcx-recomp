@@ -6,6 +6,7 @@
 // row on the face's list everywhere at once: the grid's items, the cursor's start position, the pick and the stored
 // choice. The game keeps the choice as the hairstyle's ResourceID, so it stays when the creator closes.
 #include "avatar_hair.h"
+#include "avatar_record.h"
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -621,14 +622,8 @@ static int fit_one_bone(Cpu *c, uint64_t skin, uint64_t elem, uint64_t w, int fe
 // record, whichever controller's loop made it. The palette builder
 // (another thread) then decides once per skin whether one of the player's models
 // holds it, so a bone costs a lookup, and only the first bone of a new skin reads the controllers.
-#define GD_PLAYER_RECORD 0xf8   // the player's avatar record in the game data object (the creator's 0x94-byte layout)
 #define RECORD_FACE 0x44        // u16: the base face's row of RSC_PcList
 #define RECORD_HAIR 0x46        // u16: the worn hairstyle's row of RSC_PcList (ITM_AvatarHairList's ResourceID)
-#define FIELD_READ_GAP 30       // ticks between two reads of the player's record
-#define CTL_FLAGS 0x2bc         // u32 of the model controller: & AVATAR_MASK is AVATAR_MALE or AVATAR_FEMALE on an avatar
-#define AVATAR_MASK 0x1c
-#define AVATAR_MALE 0xc
-#define AVATAR_FEMALE 0x14
 // A controller holds its model's parts as CTL_PARTS 16-byte entries from CTL_PART; a part keeps slots of SLOT_BYTES from
 // PART_SLOT whose first word points to a unit, which holds the skin the palette builder serves at UNIT_SKIN. The hair's
 // unit was met up to 61 slots past a part, so PART_SLOTS are walked.
