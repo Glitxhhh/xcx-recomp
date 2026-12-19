@@ -146,6 +146,10 @@ mods. Write against them, not against what one build happens to do:
   a newer build, and that handler never runs. Any other unknown event name rejects the package.
 - **Reserved names:** IDs and names starting with `game.`, `host.`, `xcx.` or `_`, and `mod.<id>.` for a mod's own
   later use, are kept for the host.
+- **Pick an ID as `author.mod`** (`example.status`, `techno.stamps`). The ID is the mod's folder and the key its
+  saved values and region numbers are filed under, so two mods with the same ID can't both be installed and
+  the second takes over the first one's saves. Plain IDs still work, and a published mod keeps its ID: renaming it
+  cuts it off from what it saved.
 - **Versions** are three numbers, `major.minor.patch`. A mod that changes what it stores compares `saved_version` on
   `game.save.loaded` and moves its values forward.
 
