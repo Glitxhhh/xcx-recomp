@@ -254,7 +254,7 @@ static int read_line(const char *path, char *out, size_t n) {
 }
 
 // The Steam Deck: Valve's board, product Jupiter or Galileo (/sys/class/dmi/id); SteamDeck=1, which Steam sets on it.
-static int on_steam_deck(void) {
+int cfg_on_steam_deck(void) {
     const char *env = getenv("SteamDeck");
     if (env && !strcmp(env, "1")) return 1;
     char vendor[64], product[64];
@@ -271,7 +271,7 @@ static int profile_of(void) {
     const char *set = raw_get(PREFIX "DEVICE_PROFILE");
     if (set && !strcmp(set, "deck")) p = 1;
     else if (set && *set && strcmp(set, "auto")) p = 0;
-    else p = on_steam_deck();
+    else p = cfg_on_steam_deck();
     __atomic_store_n(&profile, p, __ATOMIC_RELEASE);
     return p;
 }
@@ -381,6 +381,22 @@ void cfg_each_active(void (*cb)(const char *key, const char *value, int from_env
         const char *e = getenv(var);
         if (e) cb(known[i], e, 1, ctx);
     }
+}
+
+static int private_key(const char *key) {
+    return !strcasecmp(key, "COOP_SECRET") || !strcasecmp(key, "COOP_ADDRESS") || !strcasecmp(key, "COOP_START");
+}
+
+typedef struct { void (*cb)(const char *key, const char *value, int from_env, void *ctx); void *ctx; } Shown;
+
+static void shown(const char *key, const char *value, int from_env, void *ctx) {
+    const Shown *s = ctx;
+    s->cb(key, *value && private_key(key) ? "(set)" : value, from_env, s->ctx);
+}
+
+void cfg_each_shown(void (*cb)(const char *key, const char *value, int from_env, void *ctx), void *ctx) {
+    Shown s = {cb, ctx};
+    cfg_each_active(shown, &s);
 }
 
 const CfgMeta *cfg_meta(const char *key) {

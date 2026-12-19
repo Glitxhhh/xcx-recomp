@@ -28,6 +28,7 @@
 #include "../runtime/romfs_mods.h"
 
 const char rt_game_name[] = "2.0.0";   // the game version
+int dev_warp_available(void) { return 1; }   // the 2.0.0 game: game events are there (runtime/dev_warp.c)
 const char rt_port_version[] = "0.0.0-test";
 
 static uint8_t *game_file(const char *key, size_t *n) {
@@ -108,6 +109,8 @@ void rt_mods_shutdown(void) {}
 const char *cfg_get(const char *name) { (void)name; return NULL; }
 int fs_save_busy(void) { return 0; }
 const RtConfig *rt_config(void) { return NULL; }
+int map_overlay_asked(void) { return 0; }   // (mod_state.c: no game, no map)
+int map_overlay_can_load(float x, float z) { (void)x, (void)z; return 1; }
 int romfs_mods_enabled(char (*ids)[65], int cap) { (void)ids; (void)cap; return 0; }
 int romfs_mods_numbered(char (*ids)[65], int cap) { return romfs_mods_enabled(ids, cap); }
 void romfs_mods_reload(void) {}

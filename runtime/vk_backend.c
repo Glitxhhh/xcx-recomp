@@ -173,7 +173,7 @@ typedef struct {
 enum { DR_POOL_FINI, DR_MAP_VIRTUAL, DR_TEX_RELEASE, DR_PROG_RELEASE, DR_FINISH, DR_READ_TEXELS, DR_WRITE_TEXELS,
        DR_GUEST_READ, DR_FRAME, DR_FULL, DR_CHECK, DR_N };
 static const char *const dr_name[DR_N] = {
-    "pool_fini", "map_virtual", "texture_release (queued)", "program_release", "finish", "read_texels (writer fence)",
+    "pool_fini", "map_virtual", "texture_release (queued)", "program_release (pinned)", "finish", "read_texels (writer fence)",
     "write_texels", "guest_read (writer fence)", "frame bound", "queue full", "check drain"};
 
 static PlatMutex rl = PLAT_MUTEX_INIT;
@@ -348,7 +348,15 @@ static void replay_log(uint64_t frame, int total) {
 // vk_backend_shutdown.
 void gfx_exit_log(void) {
     static int32_t done;
-    if (gfx_replay_async() && r_started && !plat_xchg32(&done, 1)) replay_log(game_frames, 1);
+    if (plat_xchg32(&done, 1)) return;
+    if (gfx_replay_async() && r_started) replay_log(game_frames, 1);
+    uint64_t progs;
+    uint32_t ctls;
+    nvn_program_pin_stats(&progs, &ctls);
+    if (progs || ctls)
+        rt_log("nvn: pinned %llu programs (%.1f KiB), %u shader controls (%.1f KiB)",
+               (unsigned long long)progs, progs * (double)sizeof(prog_t) / 1024.0,
+               ctls, ctls * (double)0x880 / 1024.0);
 }
 
 static void vk_be_present(const tex_t *t, const int crop[4], uint64_t at_ns) {
@@ -380,7 +388,8 @@ static void vk_be_present(const tex_t *t, const int crop[4], uint64_t at_ns) {
     replay_enqueue(&it);
 }
 
-// vk_pipeline.c drops a released program's pipelines here.
+// Weak hook (no-op unless overridden): vk_be_program_release runs on the guest thread with no replay queue drain,
+// so any future implementation must enqueue deferred work on the replay thread instead of touching replay state directly.
 WEAK void vk_program_release(const prog_t *p) { (void)p; }
 
 static int vk_be_pool_init(pool_t *p) { vk_sync_start(); return vk_pool_init(p); }
@@ -414,7 +423,17 @@ static void vk_be_texture_release(const tex_t *t) {
     plat_mutex_unlock(&rl);
     replay_enqueue(&it);
 }
-static void vk_be_program_release(const prog_t *p) { replay_drain(DR_PROG_RELEASE); vk_program_release(p); }
+// Recordings carry immutable pinned prog_t copies and control sections (nvn_api_obj.c prog_set_shaders /
+// nvn_api_cmd.c nvn_pin_program) and vk_program_release is a weak no-op, so finalizing or resetting a guest
+// NVNprogram needs no replay queue drain.
+static void vk_be_program_release(const prog_t *p) {
+    if (gfx_replay_async()) {
+        plat_mutex_lock(&rl);
+        dr_calls[DR_PROG_RELEASE]++, dr_tcalls[DR_PROG_RELEASE]++;
+        plat_mutex_unlock(&rl);
+    }
+    vk_program_release(p);
+}
 // Asynchronous: the handles (nvn_submit_prepare_async ran under the front end's submit lock) are copied and queued;
 // the value returned is the one the replay will signal.
 static uint64_t vk_be_submit(const uint64_t *handles, int n) {

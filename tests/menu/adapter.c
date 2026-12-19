@@ -20,7 +20,7 @@ static void page(uint64_t p,size_t n){assert(mmap((void*)p,n,3,MAP_PRIVATE|MAP_A
 static void initial(uint8_t *o){ST64((uint64_t)o+0x10c0,0x7002763140);ST32((uint64_t)o+0x10c8,8);}
 static void selected(uint8_t *o){uint64_t c=(uint64_t)o;ST32(c+0x10b0,3);ST32(c+0xda8,1);ST32(c+0x1108,5);ST32(c+0x1190,5);ST32(c+0x1188,6);ST32(c+0x1160+5*4,5);ST64(c+0x1198,block+8*0x30+5*0x30);}
 static void publish(int state){ModView v={0};strcpy(v.id,"alpha");strcpy(v.page_id,"preferences");v.status=state;mod_ui_publish(&v);}
-static void cpu(Cpu *c,uint64_t o,uint8_t *stack){*c=(Cpu){0};c->x[0]=o;c->sp=(uint64_t)(stack+4096);c->x[30]=0x1234;for(int i=19;i<30;++i)c->x[i]=0x123400+i;}
+static void cpu(Cpu *c,uint64_t o,uint8_t *stack){*c=(Cpu){0};rt_fpcr_threshold(c);c->x[0]=o;c->sp=(uint64_t)(stack+4096);c->x[30]=0x1234;for(int i=19;i<30;++i)c->x[i]=0x123400+i;}
 int main(void){page(0x7002762000,8192);page(0x7001d57000,4096);uint8_t flag=1;ST64(0x7001d57590,(uint64_t)&flag);
  uint64_t parents=0x7002763140,online=parents+5*0x30,children=0x7002762e10;for(int i=0;i<8*0x30;++i)((uint8_t*)parents)[i]=(uint8_t)i;for(int i=0;i<5*0x30;++i)((uint8_t*)children)[i]=(uint8_t)(i+7);
  ST64(online,0x7000838fcc);ST64(online+8,0);ST16(online+0x10,0x1256);ST64(online+0x18,children);ST32(online+0x20,5);ST8(online+0x28,0);
