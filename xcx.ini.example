@@ -138,7 +138,7 @@
 # locale = en-US
 # lang = en-US
 # Settings and overlay language (live). Leave unset to follow the system UI language.
-# en, ru, zh-Hans, zh-Hant, ja, ko. Regional variants use the same menu text.
+# en, ru, zh-Hans, zh-Hant, ja, ko, fr, it, es, de, nl, pt. Regional variants use the same menu text.
 # Chinese, Japanese and Korean require a matching system font. Without one the menu uses English.
 # This setting does not change the game's text or voices.
 # menu_lang = en
@@ -170,6 +170,7 @@
 # enemies', on_you only the enemies attacking the character you control. Shown while that character fights; hidden in
 # cutscenes. Takes effect at once. Game version 2.0.0 only.
 # target_lines = off
+
 # Online mode (the Game tab, group Online): off (default) leaves online play as the game has it. simulated lets
 # Connect to Server join a squad that lives on this computer, with no server; nothing connects to the internet. coop and
 # hybrid hand all or part of online play to a co-op add-on (docs/sim-online/coop.md); without one they run as
@@ -180,6 +181,11 @@
 # evenings; steady (default): about 7 to 24; lively: about 12 at night and often the full 32 in the evening. Busier
 # squads finish squad tasks faster. Takes effect within a few seconds.
 # sim_activity = steady
+
+# Check for updates (the Game tab, group Updates): daily (default) asks GitHub once a day, at the title screen, whether
+# a newer release is out; a card on the title screen and the version at the top right of the F1 menu then say so.
+# Nothing is sent but the request. off: no check. Never under RecompLauncher, which keeps the game up to date itself.
+# update_check = daily
 
 [audio]
 # none mixes without opening an audio device.

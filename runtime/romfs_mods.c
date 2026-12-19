@@ -1241,6 +1241,7 @@ void romfs_mods_load_started(void) {
     __atomic_or_fetch(&scene, 1, __ATOMIC_RELEASE);   // first: a file read in between must not use menu_load up
     __atomic_store_n(&menu_load, 1, __ATOMIC_RELEASE);
 }
+int romfs_mods_menu_loading(void) { return __atomic_load_n(&menu_load, __ATOMIC_ACQUIRE); }
 // 1 once a save is loaded (or a new game started): the world's files were read after the title screen's. 0 at the
 // title and before the game has read either (romfs_game_in_world counts that "not known yet" as in the world). One read
 // of the scene word, so the count and the title bit are from the same moment.

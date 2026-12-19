@@ -492,6 +492,7 @@ int plat_clipboard_set(const char *utf8);                 // replaces the clipbo
 // functions are gfx_window_sdl.c's: SDL wants its video thread for them, which they wait for a short while at most.
 size_t plat_clipboard_get(char *out, size_t cap);
 int plat_open_folder(const char *path);                   // shows the folder in the file manager; 1 on success
+int plat_open_url(const char *url);                     // opens an https:// link in the default browser; 1 when started
 
 // ---- dynamic libraries: a library some machines lack (a GPU vendor's), loaded at run time. A bare name is searched
 // in the system directories only. NULL when missing.
