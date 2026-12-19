@@ -16,6 +16,7 @@ uint64_t kern_now_ns(void) { return 5000000; }
 const char *test_key(const char *k) { (void)k; return NULL; }
 int mod_state_saved_version(const char *o, char *out, int cap) { (void)o, (void)out, (void)cap; return 0; }
 int mod_state_flag_value(const char *o, const char *n, uint32_t *v) { (void)o, (void)n, (void)v; return 0; }
+uint32_t mod_rules_value(const char *o, const char *n, int *found) { (void)o, (void)n; *found = 0; return 0; }
 int romfs_mods_unmet(const char *id, char *why, size_t cap) { (void)id, (void)why, (void)cap; return 0; }
 static uint32_t gen;
 uint32_t romfs_mods_generation(void) { return gen; }
@@ -39,6 +40,12 @@ const char *mod_event_name(uint32_t kind) {
         [MOD_EV_ZONE_ENTERED] = "zone.entered", [MOD_EV_FAST_TRAVELED] = "fast.traveled", [MOD_EV_PARTY_WIPED] = "party.wiped",
         [MOD_EV_ZONE_MOVED] = "zone.moved", [MOD_EV_CITY_ENTERED] = "city.entered"};
     return kind < MOD_EV_KINDS ? n[kind] : NULL;
+}
+const char *mod_event_field(uint32_t kind, int i) {
+    static const char *const defeated[] = {"row", "family", "kind"}, *const zone[] = {"zone", "from"};
+    if (kind == MOD_EV_ENEMY_DEFEATED) return i >= 0 && i < 3 ? defeated[i] : NULL;
+    if (kind == MOD_EV_ZONE_ENTERED || kind == MOD_EV_ZONE_MOVED || kind == MOD_EV_CITY_ENTERED) return i >= 0 && i < 2 ? zone[i] : NULL;
+    return NULL;
 }
 int mod_event_kind(const char *name) {
     for (uint32_t k = 1; k < MOD_EV_KINDS; k++)

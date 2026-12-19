@@ -45,7 +45,7 @@ typedef enum {
     UI_MENU_ANISO, UI_MENU_ANISO_DESC, UI_MENU_ANISO_GAME, UI_MENU_ANISO_2X, UI_MENU_ANISO_4X, UI_MENU_ANISO_8X,
     UI_MENU_ANISO_16X,
     UI_MENU_UPSCALER, UI_MENU_UPSCALER_DESC, UI_MENU_UPSCALER_FSR, UI_MENU_UPSCALER_BILINEAR, UI_MENU_UPSCALER_DLSS,
-    UI_MENU_UPSCALER_FSR4,
+    UI_MENU_UPSCALER_FSR4, UI_MENU_UPSCALER_RCAS,
     UI_MENU_PICTURE_FIT, UI_MENU_PICTURE_FIT_DESC, UI_MENU_PICTURE_FIT_KEEP, UI_MENU_PICTURE_FIT_STRETCH,
     UI_MENU_WORLD_GROUP,      // group heading over the world detail rows of the Graphics tab
     UI_MENU_EFFECTS_GROUP,    // group heading over the effect rows of the Graphics tab
@@ -69,7 +69,7 @@ typedef enum {
     UI_MENU_OBJECT_LOD_NOW,    // "now +%.0f m": the range Auto has in effect
     UI_MENU_CROWD, UI_MENU_CROWD_DESC, UI_MENU_CROWD_ORIGINAL,
     UI_MENU_CROWD_STEP,        // "%sx": one step of the crowd distance, %s the multiplier
-    UI_MENU_SHARPNESS, UI_MENU_SHARPNESS_DESC,
+    UI_MENU_SHARPNESS, UI_MENU_SHARPNESS_DESC, UI_MENU_SHARPNESS_BILINEAR,
     UI_MENU_BRIGHTNESS, UI_MENU_BRIGHTNESS_DESC,
     UI_MENU_HDR_GROUP,        // group heading over the HDR rows
     UI_MENU_HDR, UI_MENU_HDR_DESC, UI_MENU_HDR_PEAK, UI_MENU_HDR_PEAK_DESC, UI_MENU_HDR_GAME, UI_MENU_HDR_GAME_DESC,
@@ -237,6 +237,7 @@ typedef enum {
     UI_MENU_OV_FMT_SIZE,      // "%ux%u"
     UI_MENU_OV_FMT_SCENE,     // "%ux%u, %.0f%%": the scene and its share of the game image's width
     UI_MENU_OV_FMT_FSR,       // "AMD FSR 1, sharpness %d%%"
+    UI_MENU_OV_FMT_RCAS,      // "Bilinear + sharpen, sharpness %d%%"
     UI_MENU_OV_SCALE_NONE, UI_MENU_OV_SCALE_BILINEAR,
     // the Upscaler line: DLAA (DLSS at the game resolution), no temporal upscaler, and DLSS or FSR 4 waiting for a restart
     UI_MENU_OV_UPSCALER, UI_MENU_OV_TUP_DLAA, UI_MENU_OV_TUP_OFF,
@@ -247,6 +248,8 @@ typedef enum {
     UI_MENU_TAB_MODS,
     // The Mods tab's game-file mods (runtime/ui/mods_page.cpp)
     UI_MODS_STATUS_NO_SAVE,   // a status line's text at the title (runtime/mod_status.h)
+    UI_MODS_STATUS_RULES_LEFT_OUT,        // a mod.json's "logic" has an error (runtime/mod_rules.c, left_out_lines)
+    UI_MODS_STATUS_RULES_LEFT_OUT_RULE,   // the same, in its rule %d
     UI_MODS_LIBRARY, UI_MODS_LOADING, UI_MODS_DOWNLOADING, UI_MODS_WORKING, UI_MODS_REFRESH, UI_MODS_INSTALL,
     UI_MODS_UPDATE, UI_MODS_REMOVE, UI_MODS_REMOVE_CONFIRM, UI_MODS_BUILTIN, UI_MODS_ON, UI_MODS_STATE_AVAILABLE, UI_MODS_STATE_ON, UI_MODS_STATE_LUA_LIMIT,
     UI_MODS_STATE_OFF, UI_MODS_STATE_UPDATE, UI_MODS_NEEDS, UI_MODS_NEEDS_BAD, UI_MODS_NUMBERED,

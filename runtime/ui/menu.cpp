@@ -954,9 +954,13 @@ static void tab_graphics(float scale) {
     static const UiTextId mode[] = {UI_MENU_MODE_DOCKED, UI_MENU_MODE_HANDHELD};
     opt_choice("XCX_OPERATION_MODE", UI_MENU_OPERATION_MODE, mode, 2, UI_MENU_OPERATION_MODE_DESC);
     row_render_scale();
-    static const UiTextId up[] = {UI_MENU_UPSCALER_FSR, UI_MENU_UPSCALER_BILINEAR, UI_MENU_UPSCALER_DLSS,
-                                  UI_MENU_UPSCALER_FSR4};   // in the order of cfg_rows/graphics.inc's values
-    opt_choice("XCX_UPSCALER", UI_MENU_UPSCALER, up, 4, UI_MENU_UPSCALER_DESC);
+    // in the order of cfg_rows/graphics.inc's values
+    static const UiTextId up[] = {UI_MENU_UPSCALER_FSR, UI_MENU_UPSCALER_BILINEAR, UI_MENU_UPSCALER_RCAS,
+                                  UI_MENU_UPSCALER_DLSS, UI_MENU_UPSCALER_FSR4};
+    opt_choice("XCX_UPSCALER", UI_MENU_UPSCALER, up, 5, UI_MENU_UPSCALER_DESC);
+    // Sharpness is RCAS (vk_fsr.c): after FSR 1, after Bilinear + sharpen, and after FSR 1 when DLSS or FSR 4 leaves
+    // the window larger than the game resolution; only Bilinear never runs it
+    if (!strcmp(cfg_value("XCX_UPSCALER"), "bilinear")) opt_disable_next(UI_MENU_SHARPNESS_BILINEAR);
     opt_slider("XCX_SHARPNESS", UI_MENU_SHARPNESS, 0, 100, UI_MENU_SHARPNESS_DESC, 5, "%.0f %%");
     static const UiTextId aniso[] = {UI_MENU_ANISO_GAME, UI_MENU_ANISO_2X, UI_MENU_ANISO_4X, UI_MENU_ANISO_8X,
                                      UI_MENU_ANISO_16X};
@@ -2968,7 +2972,8 @@ static void perf_label(UiTextId label, const ImVec4 &c) {
 
 static float perf_gb(float mb) { return mb < 0 ? -1 : mb / 1024; }
 
-// The menu's name of a temporal upscaler setting value ("dlss", "fsr4"), NULL for the others (FSR 1, bilinear).
+// The menu's name of a temporal upscaler setting value ("dlss", "fsr4"), NULL for the others (FSR 1, bilinear,
+// Bilinear + sharpen).
 static const char *temporal_name(const char *v) {
     return !v ? NULL : !strcmp(v, "dlss") ? menu_text(UI_MENU_UPSCALER_DLSS)
                      : !strcmp(v, "fsr4") ? menu_text(UI_MENU_UPSCALER_FSR4) : NULL;
@@ -3002,9 +3007,10 @@ static void perf_picture(const MenuTarget *t, const ImVec4 &c) {
     snprintf(v[0], sizeof v[0], menu_text(UI_MENU_OV_FMT_SIZE), t->width, t->height);
     snprintf(v[1], sizeof v[1], menu_text(UI_MENU_OV_FMT_SIZE), (unsigned)t->image_w, (unsigned)t->image_h);
     snprintf(v[2], sizeof v[2], menu_text(UI_MENU_OV_FMT_SCENE), scene[0], scene[1], scene[0] * 100.0 / out[0]);
-    if (t->scaler == 2) {
+    if (t->scaler >= 2) {   // FSR 1 or bilinear + RCAS: both sharpen with RCAS
         int s = cfg_int("XCX_SHARPNESS");
-        snprintf(v[3], sizeof v[3], menu_text(UI_MENU_OV_FMT_FSR), s < 0 ? 0 : s > 100 ? 100 : s);
+        snprintf(v[3], sizeof v[3], menu_text(t->scaler == 3 ? UI_MENU_OV_FMT_RCAS : UI_MENU_OV_FMT_FSR),
+                 s < 0 ? 0 : s > 100 ? 100 : s);
     } else {
         snprintf(v[3], sizeof v[3], "%s", menu_text(t->scaler ? UI_MENU_OV_SCALE_BILINEAR : UI_MENU_OV_SCALE_NONE));
     }

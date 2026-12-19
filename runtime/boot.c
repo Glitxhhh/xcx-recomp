@@ -29,6 +29,7 @@
 #include "tutorials.h"
 #include "game_watch.h"
 #include "mod_events.h"
+#include "mod_rules.h"
 #include "mod_state.h"
 #include "nvn_api.h"
 #include "test_hooks.h"
@@ -480,6 +481,7 @@ void rt_frame_presented(const tex_t *t, uint64_t n) {
     game_watch_update();   // fast travels, wipes, zone moves, New LA, while a mod listens (runtime/game_watch.c)
     mod_state_update();   // a save the game loaded: its mods' state (runtime/mod_state.c)
     collect_box_update();   // the mods' collectibles in the item box (runtime/collect_box.c)
+    mod_rules_update();   // the enabled mods' rules, read again when the mods change (runtime/mod_rules.c)
     mod_events_update();   // save.loaded, zone.entered and the mods' toasts (runtime/mod_events.c)
     avatar_beard_present();   // the creator closed: its Mustache and Beard picks to their file (runtime/avatar_beard.c)
     int quit = 0;
@@ -572,6 +574,8 @@ void rt_boot(void) {
     mod_capabilities_builtin();   // the build's own capabilities (runtime/mod_state.c)
     // game events and actions for Lua mods: the 2.0.0 game, the build with the frame hook (docs/mod-logic.md)
     mod_capability_set("game-events", dev_warp_available());
+    // rules in a mod.json's "logic" (runtime/mod_rules.c): they run on the same events
+    mod_capability_set("mod-rules", dev_warp_available());
     // the capabilities registered so far (mod_capability_set), for XCX Setup's Mods window (mods/capabilities.txt)
     mod_capabilities_publish();
     dev_state_start();
