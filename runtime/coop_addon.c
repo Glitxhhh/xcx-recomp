@@ -117,7 +117,10 @@ static int room_of(const char *passcode, Room *room) {
 static void show_count(void) {
     char status[ONLINE_ADDON_STATUS_MAX + 1];
     snprintf(status, sizeof status, "%u / %u", coop_roster_count(g.session), (unsigned)COOP_MAX_PEERS);
-    if (online_addon_details_status(status)) g.count_due = 0;
+    if (online_addon_details_status(status)) {
+        g.count_due = 0;
+        rt_log("coop: the details screen shows %s", status);   // for a test's --expect, in place of a picture
+    }
 }
 
 static void on_session(void *context, int started, unsigned reason) {
@@ -134,8 +137,10 @@ static void on_session(void *context, int started, unsigned reason) {
             snprintf(status, sizeof status, "%u / %u", coop_roster_count(g.session), (unsigned)COOP_MAX_PEERS);
             OnlineAddonDetails details = {.passcode = passcode, .mode = ONLINE_ADDON_MODE_DEFAULT, .label = "Players:",
                                           .status = status, .field = g.room.invite.count ? "Copied" : NULL};
-            if (online_addon_report_details(g.wait, &details))
+            if (online_addon_report_details(g.wait, &details)) {
                 g.count_due = 1, g.count_shown = coop_roster_count(g.session);
+                rt_log("coop: the details screen shows %s", status);
+            }
             else
                 rt_log("coop: the card's wait %u did not take the answer (it timed out or the screen closed)", g.wait);
             g.wait = 0;

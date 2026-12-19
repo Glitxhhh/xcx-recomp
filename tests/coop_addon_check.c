@@ -416,6 +416,8 @@ static void test_join_card(void) {
     details_open = 1;
     for (int i = 0; i < 3; i++) coop_addon_poll();
     CHECK(!strcmp(told + strlen(want), "S:2 / 4 "), "the open screen got the count once: %s", told);
+    CHECK(log_has("coop: the details screen shows 1 / 4") && log_has("coop: the details screen shows 2 / 4"),
+          "the counts the screen took are in the log: %s", logged);
     details_later = 0;
     host_clear();
     coop_session_leave(other[0]);
