@@ -15,6 +15,7 @@
 
 #include "achievements.h"
 #include "avatar_beard.h"
+#include "avatar_hair.h"
 #include "cfg.h"
 #include "cheats.h"
 #include "dev_state.h"
@@ -477,6 +478,7 @@ void rt_frame_presented(const tex_t *t, uint64_t n) {
     mod_state_update();   // a save the game loaded: its mods' state (runtime/mod_state.c)
     collect_box_update();   // the mods' collectibles in the item box (runtime/collect_box.c)
     avatar_beard_present();   // the creator closed: its Mustache and Beard picks to their file (runtime/avatar_beard.c)
+    avatar_hair_present();   // a kept copy of the player's avatar asked about again (runtime/avatar_hair.c)
     int quit = 0;
     if (TEST_HOOKS_ON()) {
         quit = test_hooks_frame(n);   // a test plan that ended asks the run to end here

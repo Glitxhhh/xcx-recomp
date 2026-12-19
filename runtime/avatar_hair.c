@@ -665,6 +665,7 @@ static uint64_t field_seq;                // under field_lock
 // no controller is kept, else a generation bumped at every change of field_ctls; and the worn hairstyle's row.
 static uint32_t field_gen, field_res;
 static uint32_t field_ticket;   // under field_lock: the last generation handed out; it only goes up, so no generation comes twice
+static uint32_t copies_kept;    // how many kept controllers are copies (written under field_lock, read without it by avatar_hair_present)
 
 // answer: SKIN_*; first, at, used: ticks (first met, last decided, last served). used is stamped on a hit under the shared
 // lock (atomically) and is what the table evicts by.
@@ -692,12 +693,19 @@ static void field_bump(void) {   // under field_lock: a new generation, never 0 
     __atomic_store_n(&field_gen, g, __ATOMIC_RELEASE);
 }
 
+static void field_count_copies(void) {   // under field_lock, after any change of field_ctls
+    uint32_t n = 0;
+    for (int i = 0; i < FIELD_CTLS; i++) n += field_ctls[i].ctl && field_ctls[i].copy;
+    __atomic_store_n(&copies_kept, n, __ATOMIC_RELAXED);
+}
+
 // Forgets every controller and switches the field's fit off (generation 0): the record's hairstyle changed, so the decisions
 // per skin are made again. The next generation is a new one, so an answer kept before the clear cannot match it.
 static void field_clear(void) {
     plat_mutex_lock(&field_lock);
     memset(field_ctls, 0, sizeof field_ctls);
     __atomic_store_n(&field_gen, 0, __ATOMIC_RELEASE);
+    field_count_copies();
     plat_mutex_unlock(&field_lock);
     plat_mutex_lock(&fit_lock);
     anchors = 0;
@@ -705,16 +713,14 @@ static void field_clear(void) {
 }
 
 // The gender of the hairstyle the player's record wears while it is the other gender's than the record's face, else -1.
-// The record is read at most once every FIELD_READ_GAP ticks; the game's thread only. *fresh is 1 when this call read it.
-static int field_cross_gender(int *fresh) {
+// The record is read at most once every FIELD_READ_GAP ticks; the game's thread only.
+static int field_cross_gender(void) {
     static uint64_t read_at;   // frame_step_ticks() + 1 of the last read, 0 before any
     static int cross = -1;
     static uint32_t res_was;
     uint64_t now = frame_step_ticks();
-    *fresh = 0;
     if (read_at && now + 1 - read_at < FIELD_READ_GAP) return cross;
     read_at = now + 1;
-    *fresh = 1;
     uint64_t gd = LD64(MAIN_BASE + GAME_DATA);
     uint32_t face = gd ? LD16(gd + GD_PLAYER_RECORD + RECORD_FACE) : 0, res = gd ? LD16(gd + GD_PLAYER_RECORD + RECORD_HAIR) : 0;
     int hg = hair_res_gender(res), fg = face_res_gender(face), was = cross;
@@ -735,10 +741,18 @@ static int ctl_gender(uint64_t ctl) {
     return f == AVATAR_MALE ? 0 : f == AVATAR_FEMALE ? 1 : -1;
 }
 
-// Asks again about every kept copy: a model whose holder record is not written yet is a copy for a while, and its own loop
-// may not run again soon (it runs a few times per model load). A yes makes it the player's model. The game's thread only;
-// player_model_is_players keeps a not-known answer for 100 ms, so the question costs little.
-static void field_reask(void) {
+// Asks again about every kept copy, once per present and at most every FIELD_READ_GAP ticks: a model whose holder record
+// is not written yet is a copy for a while, and its own facial-hair loop runs only a few times per model load, so no loop
+// may be left to ask. A yes makes it the player's model. While no copy is kept (the usual case) this is one load. Called
+// from the present (boot.c rt_frame_presented), never from the palette builder's thread; player_model_is_players is safe
+// on any thread, and keeps a not-known answer for 100 ms, so the question costs little.
+void avatar_hair_present(void) {
+    static uint64_t asked_at;   // frame_step_ticks() + 1 of the last round of questions, 0 before any (the present's thread only)
+    if (!__atomic_load_n(&copies_kept, __ATOMIC_RELAXED)) return;
+    uint64_t now = frame_step_ticks();
+    if (asked_at && now + 1 - asked_at < FIELD_READ_GAP) return;
+    asked_at = now + 1;
+    if (!fit_on()) return;
     uint64_t copies[FIELD_CTLS];
     int n = 0;
     plat_mutex_lock(&field_lock);
@@ -756,6 +770,7 @@ static void field_reask(void) {
                 field_bump();
                 if (trace_on()) rt_log("avatar hair: controller %#llx is the player's model after all", (unsigned long long)copies[k]);
             }
+        field_count_copies();
         plat_mutex_unlock(&field_lock);
     }
 }
@@ -765,9 +780,8 @@ void avatar_hair_field_ctl(uint64_t ctl) {
     // long (creator_ui), so a model the game rebuilds in that window (a creator opened from the field) is kept here and
     // fitted as soon as the creator has closed, without waiting for another loop.
     if (!ctl || !fit_on()) return;
-    int fresh, hg = field_cross_gender(&fresh);
+    int hg = field_cross_gender();
     if (hg < 0) return;
-    if (fresh) field_reask();
     if (trace_on()) tr_count(&tr.ctls, 1);
     int g = ctl_gender(ctl), answer = g >= 0 && g != hg ? player_model_is_players(ctl) : PLAYER_MODEL_NO;
     if (trace_on() && g >= 0 && g != hg) tr_count(&tr.questions, 1);
@@ -801,6 +815,7 @@ void avatar_hair_field_ctl(uint64_t ctl) {
         if (trace_on())
             rt_log("avatar hair: controller %#llx (%s) kept as the player's %s", (unsigned long long)ctl, g ? "female" : "male", copy ? "copy" : "model");
     }
+    field_count_copies();
     plat_mutex_unlock(&field_lock);
 }
 

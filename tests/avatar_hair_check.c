@@ -575,6 +575,11 @@ static void check_field(void) {
     hold(&copy, 1, copy_near);
     CHECK(!unchanged(fhair, elem(ftbl, 1)), "the player's hair is not an anchor of the generation the copy was kept in");
     CHECK(unchanged(copy_near, elem(ntbl2, 1)), "the copy's hair next to the player's hair was fitted");
+    // a real cutscene's copy stays not known: the present's re-ask leaves it a copy, its hair unfitted
+    ticks += 30;
+    avatar_hair_present();
+    CHECK(unchanged(copy_other, elem(ctbl2, 1)), "the present's re-ask fitted a copy that is still not known");
+    CHECK(unchanged(copy_near, elem(ntbl2, 1)), "the present's re-ask fitted a copy's hair next to the player's");
     // the copy's loop asks again and the answer is now yes (its holder record is written): its hair is fitted
     answer(A(copy.ctl), PLAYER_MODEL_YES);
     ticks += 30;
@@ -625,20 +630,33 @@ static void check_field(void) {
     record(58, 100), loop(&player), record(58, 232), loop(&player);
     CHECK(unchanged(gen_hair, elem(gtbl, 1)), "an answer kept before a clear was served in the new generation");
 
-    // a model whose holder record is written later is a copy first, and the answer reaches it from another controller's loop
+    // a model whose holder record is written later is a copy first, and the present's re-ask promotes it with no facial-hair
+    // loop running at all (the loops stop a few ticks after a model load)
     uint8_t *late_tbl, *late_hair = place_skin(big + 0x28000, 1, &late_tbl);
     Ctl late = make_ctl(0xc);
     answer(A(late.ctl), PLAYER_MODEL_UNKNOWN);
     ticks += 30;
     loop(&late);
     hold(&late, 3, late_hair);
-    ticks += 30;
-    loop(&player);
+    // the loops are over: only the present's call runs. A copy that stays not known stays a copy, and is asked about at most
+    // once every 30 ticks however often the present calls.
+    avatar_hair_present();
+    int q0 = questions;
+    for (int k = 0; k < 29; k++) ticks += 1, avatar_hair_present();
+    CHECK(questions == q0, "the present asked again within 30 ticks (%d questions)", questions - q0);
+    ticks += 1;
+    avatar_hair_present();
+    CHECK(questions == q0 + 1, "the present did not ask once after 30 ticks (%d questions)", questions - q0);
     CHECK(unchanged(late_hair, elem(late_tbl, 1)), "a copy whose holder record is not written was fitted");
     answer(A(late.ctl), PLAYER_MODEL_YES);
     ticks += 30;
-    loop(&player);   // not the late controller's own loop
-    CHECK(!unchanged(late_hair, elem(late_tbl, 1)), "a copy known as the player's model by another controller's loop was not fitted");
+    avatar_hair_present();   // no loop of any controller runs
+    CHECK(!unchanged(late_hair, elem(late_tbl, 1)), "a copy known as the player's model by the present's re-ask was not fitted");
+    // the copy is the player's model now: nothing is kept as a copy, so the present asks no more
+    q0 = questions;
+    ticks += 100;
+    avatar_hair_present();
+    CHECK(questions == q0, "the present asked with no copy kept (%d questions)", questions - q0);
 
     // the table evicts by when a skin was last served, not when it was decided: a hair drawn all the time stays while other
     // skins of its set pass through (its decision is logged once; evicted, it would be decided and logged again)

@@ -41,5 +41,8 @@ void avatar_hair_pose(uint64_t wrap, uint64_t chr);
 void avatar_hair_ibind(Cpu *c, uint64_t skin, uint64_t elem);
 // The model controller's facial-hair loop (main+0x32c8a4, the game's thread; runtime/avatar_beard.c passes it on): while
 // the player's record wears a hairstyle of the other gender, an avatar controller of the record's gender is asked about
-// (runtime/player_model.c) and kept when it is the player's model or a copy of it, for avatar_hair_ibind; every kept copy is asked again at each read of the record.
+// (runtime/player_model.c) and kept when it is the player's model or a copy of it, for avatar_hair_ibind.
 void avatar_hair_field_ctl(uint64_t ctl);
+// Each present (runtime/boot.c rt_frame_presented): while a copy is kept, asks again about it every 30 ticks, and a yes makes
+// it the player's model. One load while no copy is kept.
+void avatar_hair_present(void);
