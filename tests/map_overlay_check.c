@@ -117,6 +117,14 @@ int romfs_mods_enabled(char (*ids)[65], int cap) {   // map_overlay.c reads the 
     return n;
 }
 
+// WHOLE: a folder of mods' whole map copies, by file name (romfs_mods.c finds them in the mods' romfs folders).
+// UNREADABLE: a copy that isn't there is named all the same, as one that can't be read
+int romfs_mod_file(const char *path, char *out, size_t cap) {
+    const char *dir = getenv("WHOLE"), *name = strrchr(path, '/');
+    if (!dir || !name || (size_t)snprintf(out, cap, "%s%s", dir, name) >= cap) return 0;
+    return getenv("UNREADABLE") || plat_file_size(out) >= 0;
+}
+
 // THREADS: four threads read the navmesh data file at once before anything else reads it (the game's loader threads at
 // a tile's first read): two from the start in the same steps (the same tiles at the same time), two from elsewhere.
 typedef struct { uint64_t h, size, start; uint8_t *buf; int fail; } Reader;
@@ -150,6 +158,17 @@ int main(int argc, char **argv) {
     printf("state %d\n", map_overlay_state());
     printf("claims-coli %d %d\n", map_overlay_claims("map/mapcoli/ma00a_grd.wihkar"),
            map_overlay_claims("map/mapcoli/ma02a_grd.wihkar"));
+    if (getenv("SPOTS")) {   // "x,z x,z ...": where a save can load
+        char spots[512];
+        snprintf(spots, sizeof spots, "%s", getenv("SPOTS"));
+        printf("can-load");
+        for (char *save = NULL, *t = strtok_r(spots, " ", &save); t; t = strtok_r(NULL, " ", &save)) {
+            float x = 0, z = 0;
+            sscanf(t, "%f,%f", &x, &z);
+            printf(" %d", map_overlay_can_load(x, z));
+        }
+        printf("\n");
+    }
     int held = 0;   // navmesh tiles open now (the build opens none of them)
     for (int i = 0; i < nmods; i++)
         for (int p = 0; prefetch_off && p < mods[i].npaths; p++)

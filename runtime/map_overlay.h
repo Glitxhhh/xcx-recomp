@@ -21,6 +21,15 @@ uint32_t map_overlay_read(uint64_t *out, uint64_t h, int64_t offset, void *buffe
 uint32_t map_overlay_size(int64_t *out, uint64_t h);
 void map_overlay_close(uint64_t h);
 
+// 1 when a save made at (x, z) of the world map can load there with the map as it is now: inside the map's first area,
+// or just past it, and on a navmesh tile of grid 0. With either missing the load never ends (docs/map-mods.md,
+// "Limits"). Reads the headers the game gets: built from pieces, else a mod's whole copies; 0 when no mod changes a
+// header, and 1 when a copy can't be read. So ask only about spots past the game's own land, and once
+// map_overlay_asked: the overlay is built once per run, with the mods on at that time.
+int map_overlay_can_load(float x, float z);
+// 1 once the game has asked for a map file in this run: the overlay is built, or there is nothing to build.
+int map_overlay_asked(void);
+
 // For the F1 Mods tab: whether the overlay was built this run (0 not yet, 1 on, -1 off: no map pieces could be used),
 // and line i of what it said (a mod's entries, an entry it lost to a higher mod, a mod or file left out; *left_out
 // set for the lines about something not used); 0 past the last line.
