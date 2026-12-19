@@ -145,6 +145,13 @@ int coop_addon_send(unsigned station, unsigned kind, const void *bytes, size_t s
     return 1;
 }
 unsigned coop_addon_budget(unsigned station) { return 100 + station; }
+static int toasts;
+static char toast[64];
+int online_addon_toast(const char *text) {
+    toasts++;
+    snprintf(toast, sizeof toast, "%s", text);
+    return 1;
+}
 void coop_addon_give_up(const char *why) {
     gave_up = why;
     coop_game_room(0, 0);
@@ -1677,6 +1684,78 @@ static void owner_companions(void) {
 // The owner's clock and weather: the owner sends them to every other game in the session, again when they change and
 // once a second; the others take them only from the owner, only once their player stands in the world, with the game's
 // own routines, and only what differs.
+// The range (9c): the owner's place in its world message, a joiner out of range past RANGE_FAR or in another zone, in
+// range again below RANGE_NEAR, and its return.
+static void owner_says(uint32_t sequence, uint32_t zone, float x, float z) {
+    uint8_t f[20] = {30, 2, 5, 0};      // 09:00, weather 5
+    float p[3] = {x, 7, z};
+    memcpy(f + 4, &zone, 4), memcpy(f + 8, p, 12);
+    world_message(1, TYPE_WORLD, sequence, f, sizeof f);
+}
+static void range(void) {
+    // the owner sends its place with its clock and weather while it stands in the world
+    party_reset(0);
+    memset(&warp, 0, sizeof warp);
+    warp.there = 1, warp.zone = 1501, warp.p[0] = 10, warp.p[2] = 20;
+    players_room(2);
+    steps(11);
+    int w = sent_world_type(2, TYPE_WORLD);
+    uint32_t z = 0;
+    float p[3] = {0};
+    if (w) memcpy(&z, sent[w - 1].bytes + HEADER + 4, 4), memcpy(p, sent[w - 1].bytes + HEADER + 8, 12);
+    CHECK(w && sent[w - 1].size == HEADER + 20 && z == 1501 && p[0] == 10 && p[2] == 20, "the owner's place was not sent");
+    CHECK(coop_game_range() == COOP_RANGE_NONE && !coop_game_return(), "the owner has a range");
+    coop_game_room(0, 0);
+    steps(30);
+
+    // a joiner
+    party_reset(0);
+    memset(&warp, 0, sizeof warp);
+    warp.there = 1, warp.zone = 1501;
+    toasts = 0;
+    joined_room(2, 2);
+    steps(3);
+    CHECK(coop_game_range() == COOP_RANGE_NONE, "a range before the owner's place");
+    owner_says(1, 1501, 150, 0), steps(2);
+    CHECK(coop_game_range() == COOP_RANGE_NEAR && !toasts && !coop_game_return(), "150 m: %d", coop_game_range());
+    owner_says(2, 1501, 0, 199), steps(2);
+    CHECK(coop_game_range() == COOP_RANGE_NEAR && !toasts, "199 m was out of range");
+    owner_says(3, 1501, 0, 201), steps(2);
+    CHECK(coop_game_range() == COOP_RANGE_FAR && toasts == 1 && !strcmp(toast, "You are far from the squad leader."),
+          "201 m: range %d, %d toasts", coop_game_range(), toasts);
+    owner_says(4, 1501, 160, 0), steps(2);
+    CHECK(coop_game_range() == COOP_RANGE_FAR && toasts == 1, "160 m was in range again");
+    owner_says(5, 1501, 300, 0), steps(2);
+    CHECK(toasts == 1, "a second toast while out of range");
+    owner_says(6, 1501, 149, 0), steps(2);
+    CHECK(coop_game_range() == COOP_RANGE_NEAR && log_has("in the owner's range again (149 m)"), "149 m: %s", logged);
+    owner_says(7, 1301, 0, 0), steps(2);
+    CHECK(coop_game_range() == COOP_RANGE_FAR && toasts == 2, "another zone was in range");
+    owner_says(6, 1501, 0, 0), steps(2);
+    CHECK(coop_game_range() == COOP_RANGE_FAR, "an older place was taken");
+    // the return: to the owner's last place, once
+    world(0), steps(2);
+    CHECK(coop_game_range() == COOP_RANGE_NONE && !coop_game_return(), "a range out of the world");
+    world(1), steps(25);                // the player stands in the world again (SETTLE_MS)
+    owner_says(8, 1301, -500, 40), steps(2);
+    CHECK(coop_game_range() == COOP_RANGE_FAR, "the range back in the world: %d", coop_game_range());
+    warp.refuse = 1;
+    CHECK(coop_game_return(), "the return was refused out of range");
+    steps(2);
+    CHECK(!warp.requests, "a refused travel was counted");
+    warp.refuse = 0;
+    CHECK(coop_game_return(), "the return was refused");
+    steps(2);
+    CHECK(warp.requests == 1 && warp.asked_zone == 1301 && warp.asked_p[0] == -500 && warp.asked_p[2] == 40 &&
+          log_has("returns to the owner, zone 1301 at -500.0 7.0 40.0"), "the return: %d requests: %s", warp.requests,
+          logged);
+    steps(5);
+    CHECK(warp.requests == 1, "the return was made twice");
+    coop_game_room(0, 0);
+    steps(30);
+    CHECK(coop_game_range() == COOP_RANGE_NONE, "a range after the room");
+}
+
 static void world_state(void) {
     party_reset(0);
     memset(&sky, 0, sizeof sky);
@@ -2335,6 +2414,7 @@ int main(void) {
     companions();
     owner_companions();
     world_state();
+    range();
     travel_with_owner();
     lifts();
     enemies();

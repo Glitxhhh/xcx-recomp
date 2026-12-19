@@ -1,6 +1,7 @@
 // The co-op game adapter (coop_game.h, docs/sim-online/provider.md).
 #include "coop_game.h"
 
+#include <math.h>
 #include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
@@ -25,6 +26,8 @@ enum {
     LEAVE_MS = 10000,               // a player that left has its party entry given back by then, whatever the game does
     END_MS = 10000,                 // an end that takes longer is reported, and a new room is left meanwhile
     INBOX_MAX = COOP_TP_BUDGET,     // messages of one station that the game has not taken yet
+    RANGE_FAR = 200,                // a joined game this far from the owner (metres, x and z) gets the notice and the return
+    RANGE_NEAR = 150,               // and is back in range again this near, so the edge does not flicker
     WORLD_MS = 1000,                // the owner's clock and weather are sent again after this; a value the game did not
                                     // take (during a load both routines do nothing) is applied again after this
 };
@@ -40,7 +43,8 @@ enum {
 // DOMAIN_WORLD: the owner's game sends these to each other game (coop_world.h, docs/sim-online/world.md); only the
 // answers go the other way, the lifts, which every game sends to every other, and a joined game's bosses.
 enum {
-    TYPE_WORLD = 1,         // u16 minute of the day, u16 weather type; how things are now, repeated, not answered
+    TYPE_WORLD = 1,         // u16 minute of the day, u16 weather type, then while the owner stands in the world its
+                            // place, u32 zone and f32 x, y, z; how things are now, repeated, not answered
     TYPE_PLACE = 2,         // u32 zone, f32 x, y, z, facing: where the owner is, for a game that has joined; repeated
                             // with the owner's place of the moment until its answer
     TYPE_PLACE_HAVE = 3,    // the answer: this game travelled to the owner
@@ -64,6 +68,8 @@ typedef struct Message {
     uint32_t arrival;
     uint8_t bytes[];
 } Message;
+
+static atomic_int range_now, return_asked;   // the range (9c), for the menu's thread: see range_update
 
 // The room as the add-on tells it. Under the lock.
 typedef struct {
@@ -120,6 +126,9 @@ static struct {
     CoopPlace place;
     uint32_t place_had, place_done, travel_had, travel_want;
     int place_given, travel_given;
+    // the others: the owner's place from its world message, and whether this game is out of range (9c)
+    CoopPlace leader;
+    int leader_given, away;
     // the lifts: what this game told last and when, and the sequence of the last ones taken from each station
     uint8_t lifts[COOP_LIFTS * COOP_LIFT_BYTES];
     unsigned lift_count;
@@ -317,6 +326,7 @@ static void end(const char *why) {
     if (g.state != RUNNING) return;
     rt_log("coop: the play session ends: %s", why);
     g.state = ENDING;
+    atomic_store(&range_now, COOP_RANGE_NONE);
     coop_lift_stop();
     g.since = plat_now_ms();
     g.topic_quiet = g.late = 0;
@@ -353,6 +363,9 @@ static void begin(Cpu *c, uint64_t controller, uint64_t now) {
     g.place_open = g.travel_open = 0;
     g.place_given = g.travel_given = 0;
     g.place_done = 0;
+    g.leader_given = g.away = 0;
+    atomic_store(&range_now, COOP_RANGE_NONE);
+    atomic_store(&return_asked, 0);
     g.over = 0;
     g.travels = coop_world_map_travels(&g.travel_id);
     g.lift_count = 0, g.lifts_sent = 0;
@@ -427,6 +440,7 @@ static void topic_send(Cpu *c, uint64_t now) {
 static void travel_share(Cpu *c, uint64_t actor, uint64_t now);
 static void lifts_share(uint64_t now);
 static void bosses_share(uint64_t now);
+static void range_update(uint64_t actor);
 static void world_share(Cpu *c, uint64_t actor, uint64_t now) {
     travel_share(c, actor, now);
     lifts_share(now);
@@ -439,11 +453,15 @@ static void world_share(Cpu *c, uint64_t actor, uint64_t now) {
         g.world = w;
         g.world_sent = now;
         g.sequence++;
-        uint8_t f[4] = {(uint8_t)w.minute, (uint8_t)(w.minute >> 8), (uint8_t)w.weather, (uint8_t)(w.weather >> 8)};
+        uint8_t f[20] = {(uint8_t)w.minute, (uint8_t)(w.minute >> 8), (uint8_t)w.weather, (uint8_t)(w.weather >> 8)};
+        CoopPlace at;
+        size_t size = 4;
+        if (actor && coop_world_place(&at) && at.zone) memcpy(f + 4, &at.zone, 4), memcpy(f + 8, at.p, 12), size = 20;
         for (unsigned s = 1; s <= STATIONS; s++)
-            if (g.seen[s]) domain_send(s, DOMAIN_WORLD, TYPE_WORLD, g.sequence, f, sizeof f);
+            if (g.seen[s]) domain_send(s, DOMAIN_WORLD, TYPE_WORLD, g.sequence, f, size);
         return;
     }
+    range_update(actor);
     if (!g.world_given || !actor || (g.world_tried && now - g.world_tried < WORLD_MS)) return;
     g.world_tried = now;
     unsigned set = coop_world_apply(c, &g.world);
@@ -451,6 +469,38 @@ static void world_share(Cpu *c, uint64_t actor, uint64_t now) {
         rt_log("coop: this game takes the owner's%s%s (%02u:%02u, weather %u)",
                set & COOP_WORLD_SET_CLOCK ? " clock" : "", set & COOP_WORLD_SET_WEATHER ? " weather" : "",
                g.world.minute / 60u, g.world.minute % 60u, g.world.weather);
+}
+
+// The range (9c). The owner's placements make its enemies near the owner and take them back farther out: in a measured
+// run (#396) most appeared within 150 m of the owner and went between 150 and 250 m. So a joined game that stands more
+// than RANGE_FAR from the owner, or in another zone, has left the shared world: it gets the add-on's toast once, and the
+// main menu's Return to Squad Leader row is enabled (mod_menu_adapter.c asks coop_game_range). It is in range again
+// below RANGE_NEAR. The return is the join's travel (coop_world_go) to the owner's place from its last world message;
+// the row asks for it from the menu's thread and this update makes it.
+int coop_game_range(void) { return atomic_load_explicit(&range_now, memory_order_acquire); }
+int coop_game_return(void) {
+    if (coop_game_range() != COOP_RANGE_FAR) return 0;
+    atomic_store_explicit(&return_asked, 1, memory_order_release);
+    return 1;
+}
+static void range_update(uint64_t actor) {
+    CoopPlace at;
+    if (!actor) atomic_store_explicit(&range_now, COOP_RANGE_NONE, memory_order_release);
+    if (!actor || !g.leader_given || !coop_world_place(&at) || !at.zone) return;
+    float dx = at.p[0] - g.leader.p[0], dz = at.p[2] - g.leader.p[2], d = sqrtf(dx * dx + dz * dz);
+    int other_zone = at.zone != g.leader.zone;
+    if (!g.away && (other_zone || d > RANGE_FAR)) {
+        g.away = 1;
+        rt_log("coop: this game is out of the owner's range (%s%.0f m)", other_zone ? "another zone, " : "", d);
+        online_addon_toast("You are far from the squad leader.");
+    } else if (g.away && !other_zone && d < RANGE_NEAR) {
+        g.away = 0;
+        rt_log("coop: this game is in the owner's range again (%.0f m)", d);
+    }
+    atomic_store_explicit(&range_now, g.away ? COOP_RANGE_FAR : COOP_RANGE_NEAR, memory_order_release);
+    if (atomic_exchange_explicit(&return_asked, 0, memory_order_acq_rel) && g.away && coop_world_go(&g.leader))
+        rt_log("coop: this game returns to the owner, zone %u at %.1f %.1f %.1f", g.leader.zone, g.leader.p[0],
+               g.leader.p[1], g.leader.p[2]);
 }
 
 // Travelling with the owner. A game that joins travels to where the owner is; when the owner makes a fast travel from
@@ -607,6 +657,13 @@ static int take(Cpu *c, const Message *m) {
                 g.world_had = sequence;
                 g.world_given = 1;
                 g.world_tried = 0;
+            }
+            if (m->size >= HEADER + 20) {
+                CoopPlace at = {0};
+                memcpy(&at.zone, f + 4, 4), memcpy(at.p, f + 8, 12);
+                at.facing = NAN;
+                if (at.zone && isfinite(at.p[0]) && isfinite(at.p[1]) && isfinite(at.p[2]))
+                    g.leader = at, g.leader_given = 1;
             }
         }
         return 1;
