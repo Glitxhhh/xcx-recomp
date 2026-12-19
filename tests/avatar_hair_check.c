@@ -539,18 +539,27 @@ static void check_field(void) {
     CHECK(unchanged(mhair, elem(mtbl, 1)), "a male hair next to the player's was fitted");
     CHECK(unchanged(other, elem(otbl, 1)), "the hired avatar's hair was fitted");
 
-    // a hair the game puts in the player's slot seconds after it is first drawn (after a map jump) is still found; one put
-    // there after the asking stopped (7200 ticks) is not
-    uint8_t *slow_block = calloc(1, 0x8000), *stbl, *stbl2;
+    // a hair the game puts in the player's slot seconds after it is first drawn (after a map jump) is still found, also
+    // one put there at +4000 ticks, after the asks at +30 ... +3840: the last ask is at +7200. One put there after that is
+    // not. The palette builder draws each skin every few ticks.
+    uint8_t *slow_block = calloc(1, 0x10000), *stbl, *stbl2, *stbl3;
     uint8_t *slow = place_skin(slow_block, 1, &stbl), *slow2 = place_skin(slow_block + 0x4000, 1, &stbl2);
-    CHECK(unchanged(slow, elem(stbl, 1)) && unchanged(slow2, elem(stbl2, 1)), "hairs in no slot were fitted");
-    ticks += 1000;
-    hold(&player, 7, slow);
-    CHECK(!unchanged(slow, elem(stbl, 1)), "a hair put in the player's slot 1000 ticks late not fitted");
-    ticks += 7200;
-    hold(&player, 8, slow2);
-    CHECK(unchanged(slow2, elem(stbl2, 1)), "a hair put in the player's slot after the asking stopped was fitted");
-    put64(player.part + 0xb0 + 0x180 * 7, 0), put64(player.part + 0xb0 + 0x180 * 8, 0);
+    uint8_t *slow3 = place_skin(slow_block + 0x8000, 1, &stbl3);
+    CHECK(unchanged(slow, elem(stbl, 1)) && unchanged(slow2, elem(stbl2, 1)) && unchanged(slow3, elem(stbl3, 1)), "hairs in no slot were fitted");
+    int drawn = 0;
+    for (int t = 0; t < 8400; t += 10) {
+        ticks += 10;
+        if (t == 1000) hold(&player, 7, slow);
+        if (t == 4000) hold(&player, 9, slow3);
+        if (t == 7500) hold(&player, 8, slow2);
+        int a = !unchanged(slow, elem(stbl, 1)), b = !unchanged(slow2, elem(stbl2, 1)), d = !unchanged(slow3, elem(stbl3, 1));
+        if (t == 2000) CHECK(a, "a hair put in the player's slot 1000 ticks late not fitted by +2000");
+        if (t == 7210) CHECK(d, "a hair put in the player's slot 4000 ticks late not fitted by +7210");
+        if (t == 8390) CHECK(!b, "a hair put in the player's slot after the asking stopped was fitted");
+        drawn += a + b + d;
+    }
+    CHECK(drawn > 0, "no hair was fitted");
+    put64(player.part + 0xb0 + 0x180 * 7, 0), put64(player.part + 0xb0 + 0x180 * 8, 0), put64(player.part + 0xb0 + 0x180 * 9, 0);
 
     // a cutscene's copy (not known): its hair stays unfitted, whether it is the player's file or another, and the palette
     // builder does not ask about it
@@ -626,7 +635,7 @@ static void check_field(void) {
 
     Ctl ctls[] = {player, hired, copy, npc};
     for (size_t i = 0; i < sizeof ctls / sizeof *ctls; i++) free_ctl(&ctls[i]);
-    void *bufs[] = {big, gtbl, rig[0], rig[1], block, far_block, ftbl, ftbl2, mtbl, otbl, ctbl, ctbl2, ltbl, ntbl, slow_block, stbl, stbl2};
+    void *bufs[] = {big, gtbl, rig[0], rig[1], block, far_block, ftbl, ftbl2, mtbl, otbl, ctbl, ctbl2, ltbl, ntbl, slow_block, stbl, stbl2, stbl3};
     for (size_t i = 0; i < sizeof bufs / sizeof *bufs; i++) free(bufs[i]);
 }
 

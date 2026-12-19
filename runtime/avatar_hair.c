@@ -643,9 +643,9 @@ static int fit_one_bone(Cpu *c, uint64_t skin, uint64_t elem, uint64_t w, int fe
 #define ANCHORS 8               // hair skins found in the player's slots, for the generation of the kept controllers
 #define ANCHOR_REACH 0x1800     // a hair skin this close to an anchor is the same model's (skin objects are 0x300 apart)
 // A hair skin that no kept controller held is asked again, SKIN_RECHECK ticks after it was first met and then after gaps
-// that double, until SKIN_GIVE_UP ticks have passed: the palette builder serves a skin before the game puts it in its
-// slot, after a map jump by several seconds. After that, and for skins that are no hair, the answer stands until the kept
-// controllers change.
+// that double (30, 60, 120, ... 3840 ticks after it was first met), the last gap cut short so that the last ask falls on
+// the SKIN_GIVE_UP tick: the palette builder serves a skin before the game puts it in its slot, after a map jump by
+// several seconds. After that ask, and for skins that are no hair, the answer stands until the kept controllers change.
 #define SKIN_RECHECK 30
 #define SKIN_GIVE_UP 7200
 
@@ -856,9 +856,10 @@ static int skin_players(uint64_t skin, uint64_t tbl, uint32_t gen) {
     plat_mutex_lock(&fit_lock);
     for (int i = 0; i < SKIN_WAYS && !hit; i++) {
         const SkinOwner *o = &set[i];
-        uint64_t gap = o->at - o->first > SKIN_RECHECK ? o->at - o->first : SKIN_RECHECK;
+        uint64_t age = o->at - o->first, gap = age > SKIN_RECHECK ? age : SKIN_RECHECK;
+        if (age < SKIN_GIVE_UP && gap > SKIN_GIVE_UP - age) gap = SKIN_GIVE_UP - age;   // the last ask falls on the give-up tick
         hit = o->skin == skin && o->tbl == tbl && o->gen == gen &&
-              (o->answer != SKIN_OTHERS || now - o->at < gap || now - o->first >= SKIN_GIVE_UP);
+              (o->answer != SKIN_OTHERS || age >= SKIN_GIVE_UP || now - o->at < gap);
         answer = o->answer;
     }
     plat_mutex_unlock(&fit_lock);
