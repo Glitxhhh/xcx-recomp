@@ -28,6 +28,12 @@ GPL projects (yuzu, suyu, OpenSmash-Ultimate, Unicorn inside the game binary) ca
 
 Use the issue form. Include the port version and game update from the title line of the settings menu (F1), your GPU and driver (Copy system info in the menu's Advanced tab copies them), the log (`logs\xcx.log` next to `xcx.exe`; after a crash, copy it before you start the game again), and the steps to reproduce. Screenshots are fine; recordings of long gameplay are not needed.
 
+Anyone can comment on an issue, so be careful with a fix offered in one. In a comment we may ask you for a log, a bug
+report zip, a changed setting or a run of `xcx.exe` with an option, but never to run a command that downloads something.
+A build with a fix comes only from the [Releases](https://github.com/jmars125/xcx-recomp/releases) page or from a link
+posted by someone with the Owner or Collaborator label next to their name. The Actions page also has builds of pull
+requests by anyone, so a link to it is not proof by itself. When you help someone, point them to Releases.
+
 ## Suggesting features
 
 Ideas and feature requests go to [Discussions > Ideas](https://github.com/jmars125/xcx-recomp/discussions/categories/ideas),
