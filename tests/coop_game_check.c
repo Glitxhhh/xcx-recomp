@@ -105,7 +105,7 @@ const RtLoaded *ldr_module(int i) { return i == 2 ? &sdk : NULL; }
 
 // ---- the answer table: the rows are asked by hand
 static int answer_rows;
-static int (*story_member)(Cpu *c, uint32_t site);
+static int (*story_member)(Cpu *c, uint32_t site), (*travel)(Cpu *c, uint32_t site);
 int session_answer_owner(const char *name) { return !strcmp(name, "test") ? 3 : -1; }
 static int answers_held;
 void session_answers_hold(int on) { answers_held = on; }
@@ -113,7 +113,7 @@ int session_answer_row(int owner, uint32_t check, uint32_t site, int answer, int
                        unsigned flags, const char *why) {
     CHECK(owner == 3 && check == SESSION_TEST_CHECK && answer == SESSION_DOWN && !flags && why, "row %#x", site);
     answer_rows++;
-    if (when) story_member = when;
+    if (when) *(site == 0xf0c14 ? &travel : &story_member) = when;
     return 1;
 }
 
@@ -617,6 +617,18 @@ static void story_members(void) {
         CHECK(story_member(&cpu, 0xc3b70) == yes[i], "party entry %u", i);
         cpu.x[19] = 99, cpu.x[21] = i;
         CHECK(story_member(&cpu, 0xc5b20) == yes[i], "party entry %u, the stand-in", i);
+    }
+    memset(&cpu, 0, sizeof cpu);
+}
+
+// The "not now" conditions of a fast travel ask for the map and for the map's state, and for others too.
+static void travel_answers(void) {
+    static const struct { uint32_t caller; int yes; } asks[] = {{0x562cb8, 1}, {0x4162dc, 1}, {0x4162f0, 0}, {0, 0}};
+    uint64_t frame = GAME(NOTES + 0x400);
+    for (unsigned i = 0; i < sizeof asks / sizeof *asks; i++) {
+        put64(frame + 0x18, GAME(asks[i].caller));
+        cpu.sp = frame;
+        CHECK(travel(&cpu, 0xf0c14) == asks[i].yes, "a fast travel asked for by main+%#x", asks[i].caller);
     }
     memset(&cpu, 0, sizeof cpu);
 }
@@ -1126,9 +1138,10 @@ int main(void) {
     }
     game_setup();
     if (!coop_game_register("test")) return 2;
-    CHECK(answer_rows == 7, "%d answer rows", answer_rows);
+    CHECK(answer_rows == 22, "%d answer rows", answer_rows);
     no_room();
     story_members();
+    travel_answers();
     host_of_three();
     joining();
     publishing();

@@ -100,6 +100,15 @@ static int asks_for_follower(Cpu *c, uint32_t site) {
     return slot >= 1 && slot <= 3 && coop_read(COOP_MAIN(0x1f90530), &records, sizeof records) &&
            coop_read(records + 0x28 + 0xb0ull * slot + 0x12, &mode, 1) && (mode & 0x23) == 2;
 }
+// One of the game's "not now" conditions for a fast travel is a session, which a fast travel would leave. Two of the
+// askers decide about the player's own map: the map itself and the state it reads each frame. The asker's own caller is
+// in its stack frame.
+static int asks_for_travel(Cpu *c, uint32_t site) {
+    (void)site;
+    uint64_t caller = 0;
+    return coop_read(c->sp + 0x18, &caller, sizeof caller) &&
+           (caller == COOP_MAIN(0x562cb8) || caller == COOP_MAIN(0x4162dc));
+}
 static void answers(const char *owner_name) {
     static const struct { uint32_t site; int (*when)(Cpu *c, uint32_t site); const char *why; } rows[] = {
         {0x6aa04, NULL, "a defeated enemy gives experience"},
@@ -109,6 +118,22 @@ static void answers(const char *owner_name) {
         {0xc3b70, asks_for_follower, "a story member keeps its character model"},
         {0xc3fd8, asks_for_follower, "a story member keeps its Skell's model"},
         {0xc5b20, asks_for_follower, "a story member has its stand-in for scenes"},
+        {0xf0c14, asks_for_travel, "the player can fast travel"},
+        // a mission's host runs these for everybody; here each game has its own world so far
+        {0xe5358, NULL, "a field action's gauge fills"},
+        {0xe5848, NULL, "a field action's gauge runs down"},
+        {0xe55f0, NULL, "a field action's gauge changes state"},
+        {0xe6768, NULL, "a field action's gauge changes state"},
+        {0xe6af4, NULL, "a field action's gauge changes state"},
+        {0xe56b0, NULL, "a field action's gauge counts its time"},
+        {0xe639c, NULL, "a field action's gauge is made"},
+        {0xe64f4, NULL, "a field action's gauge is made"},
+        {0xe2198, NULL, "the weather is the game's own"},
+        {0xe3868, NULL, "the weather is the game's own"},
+        {0xe42b0, NULL, "the weather is the game's own"},
+        {0xe45d8, NULL, "the weather is the game's own"},
+        {0xe2a48, NULL, "the weather is the game's own"},
+        {0xeda6c, NULL, "the clock is the game's own"},
     };
     int owner = session_answer_owner(owner_name);
     for (size_t i = 0; i < sizeof rows / sizeof *rows; i++)
