@@ -12,6 +12,7 @@
 #include <string.h>
 
 #include "cfg.h"
+#include "frame_queue.h"
 #include "gfx.h"
 #include "host.h"
 #include "nvn_api.h"
@@ -420,6 +421,7 @@ NVN_API(nvnProgramInitialize) {
 }
 static void prog_release(prog_t *o) {
     if (o->serial) gfx_backend()->program_release(o);
+    __atomic_store_n(&o->pinned, NULL, __ATOMIC_RELEASE);
     o->serial = 0;
 }
 // void nvnProgramFinalize(NVNprogram *p)
@@ -434,15 +436,21 @@ static int prog_set_shaders(prog_t *o, int n, const NVNshaderData *sd) {
         return 0;
     }
     prog_release(o);
+    memset(o->sd, 0, sizeof o->sd);
     o->nstage = (uint32_t)n;
-    if (n) memcpy(o->sd, sd, (size_t)n * sizeof *sd);
-    o->serial = nvn_new_serial();
+    if (n) {
+        for (int i = 0; i < n; i++) {
+            o->sd[i].data = sd[i].data;
+            o->sd[i].control = nvn_pin_shader_control(sd[i].control);
+        }
+        o->serial = nvn_new_serial();
+        __atomic_store_n(&o->pinned, nvn_pin_program(o), __ATOMIC_RELEASE);
+    }
     NVN_LOG("ProgramSetShaders %p n=%d data0=%#llx", (void *)o, n, n ? (unsigned long long)sd[0].data : 0ull);
     return 1;
 }
 // NVNboolean nvnProgramSetShaders(NVNprogram *p, int n, const NVNshaderData *sd)
 NVN_API(nvnProgramSetShaders) {
-    NVN_BLOCKING();
     ret_x(c, prog_set_shaders(arg_p(c, 0), (int)arg_x(c, 1), arg_p(c, 2)));
 }
 // NVNboolean nvnProgramSetShadersExt(NVNprogram *p, int n, const NVNshaderDataExt *sd): no prototype in nvn.h; the
@@ -450,7 +458,6 @@ NVN_API(nvnProgramSetShaders) {
 typedef struct { NVNbufferAddress data; const void *control; uint64_t reserved; } shader_data_ext;
 _Static_assert(sizeof(shader_data_ext) == 0x18, "NVNshaderDataExt stride");
 NVN_API(nvnProgramSetShadersExt) {
-    NVN_BLOCKING();
     prog_t *o = arg_p(c, 0);
     int n = (int)arg_x(c, 1);
     const shader_data_ext *sd = arg_p(c, 2);
@@ -714,8 +721,7 @@ static void acquire_gpu_wait(win_t *o, int idx) {
 }
 
 // NVNwindowAcquireTextureResult nvnWindowAcquireTexture(NVNwindow *w, NVNsync *s, int *index): blocks here, not in the
-// present, until the image's previous present plus one period has passed (the game often presents with a lock held).
-// That is the time the next frame goes to the display, so the image is free as soon as that time is reached.
+// present, until the display deadline set by nvnQueuePresentTexture (the game often presents with a lock held).
 NVN_API(nvnWindowAcquireTexture) {
     win_t *o = arg_p(c, 0);
     sync_t *s = arg_p(c, 1);
@@ -730,6 +736,7 @@ NVN_API(nvnWindowAcquireTexture) {
         perf_end(PERF_PACE, p0);
     }
     acquire_gpu_wait(o, idx);
+    oe_wait_resumed();
     // The sync means "the display no longer reads this image". Presents are copies queued in submit order, so it is
     // already satisfied: fenced = 3 with fence 0.
     if (s) {
@@ -741,8 +748,8 @@ NVN_API(nvnWindowAcquireTexture) {
 
 // void nvnQueuePresentTexture(NVNqueue *q, NVNwindow *w, int index): queues the copy and returns at once. The display
 // time comes from the pacer: the back end's present thread holds the host present until then (back-edge pacing, as the
-// Switch's display flips at vblank), so the present cadence does not follow the replay time; one period later the
-// image is free for the next acquire. Added latency: the slack of the frame (period minus its work), as on the Switch.
+// Switch's display flips at vblank). Normally the game waits one more period to reuse the image. With the frame
+// queue it can start at the slot itself, trading up to a frame of input latency for more time to draw.
 NVN_API(nvnQueuePresentTexture) {
     win_t *o = arg_p(c, 1);
     int idx = (int)arg_x(c, 2);
@@ -759,7 +766,7 @@ NVN_API(nvnQueuePresentTexture) {
     uint64_t slot = now + pace(&o->pace, now, period);
     gfx_backend()->present(t, o->crop, slot);
     o->ticket[idx] = o->presents;
-    o->avail[idx] = slot + period;
+    o->avail[idx] = frame_reuse_time(slot, period);
     o->gpu[idx] = nvn_fence_last();
     frame_step_present(slot, o->interval);   // frame_rate.c: the real-time step follows the display times
     rt_frame_presented(t, o->presents);

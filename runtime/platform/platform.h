@@ -270,7 +270,8 @@ void plat_crash_hook(void (*fn)(const PlatCrash *c));
 // frame is never counted); their count. For rt_fatal's report.
 int plat_backtrace(uintptr_t *frames, int max, int skip);
 int plat_mem_read(uint64_t addr, void *out, size_t n);    // copies n bytes, 0 instead of faulting on unmapped memory
-int plat_mem_readable(uint64_t addr, uint64_t n);         // every page of [addr, addr + n) can be read; no fault
+int plat_mem_readable(uint64_t addr, uint64_t n);         // every page of [addr, addr + n) can be read; no fault;
+                                                          // 0 for a range past the top of the address space
 void *plat_aligned_alloc(size_t size, size_t align);      // free with plat_aligned_free; NULL on failure
 void plat_aligned_free(void *p);
 
@@ -326,6 +327,9 @@ int plat_udp_send(PlatUdp *u, uint64_t to, const void *bytes, size_t n);
 // Waits up to ms for one datagram. Returns its length with *from set, 0 when none came in time, -1 on an error that
 // will not go away. A datagram longer than cap returns cap + 1 and is gone. One thread at a time.
 int plat_udp_recv(PlatUdp *u, uint64_t *from, void *buf, size_t cap, uint32_t ms);
+// The IPv4 address of this computer that its way to the internet begins at, in host order; on a home network the one
+// the other computers there reach it at. 0 without a network. Sends nothing.
+uint32_t plat_udp_own_ip4(void);
 void plat_udp_close(PlatUdp *u);            // no thread is inside plat_udp_recv or plat_udp_send
 
 // ---- files. Paths are UTF-8 with either separator; each implementation converts to what the OS wants.
@@ -341,6 +345,10 @@ int plat_file_replace(const char *from, const char *to);  // rename, replacing t
 // Writes path.<pid>.<tid>.tmp, flushes it to the disk and renames it over path: a crash leaves the old file or the new
 // one, never a torn or zero-filled one. 1 on success.
 int plat_file_write_atomic(const char *path, const void *data, size_t n);
+// A file other processes may write at the same time, readers seeing the old content or the new, never a mix; nothing is
+// flushed (a crash may leave it torn: for files checked when read, such as the shader cache's). Linux: path.<pid>.<tid>
+// .tmp renamed over path. Windows: plat_file_write, whose handle shares nothing while it writes. 1 on success.
+int plat_file_write_shared(const char *path, const void *data, size_t n);
 int plat_file_flush(const char *path);                   // flushes a written file's data to the disk; 1 on success
 int plat_file_sync(FILE *f);                              // fflush, then the file's data to the disk; 1 on success
 // fseek and ftell with 64-bit offsets (a long is 32 bits on Windows).
@@ -425,6 +433,13 @@ PlatFile *plat_fs_create(const char *path, int *err);     // a new file for writ
 int64_t plat_file_pwrite(PlatFile *f, const void *buf, uint32_t n, uint64_t off);   // bytes written, -1 on error
 int plat_file_set_size(PlatFile *f, uint64_t size);       // PLAT_FS_*
 int plat_file_fsync(PlatFile *f);                         // the file's data to the disk; 1 on success
+// An advisory lock across processes on a file opened with plat_fs_open. Threads of one process share it, so they need
+// a lock of their own as well. It covers no bytes of the file: other handles still read them. Waits up to timeout_ms:
+// PLAT_LOCK_OK, PLAT_LOCK_TIMEOUT (another process holds it, or an error), PLAT_LOCK_NONE (the file system has no
+// locks: nothing is held, and plat_file_unlock must not be called).
+enum { PLAT_LOCK_NONE = -1, PLAT_LOCK_TIMEOUT = 0, PLAT_LOCK_OK = 1 };
+int plat_file_lock(PlatFile *f, uint32_t timeout_ms);
+void plat_file_unlock(PlatFile *f);
 int plat_temp_dir(char *out, size_t cap);                 // the user's temporary directory, no trailing separator
 int plat_exe_path(char *out, size_t cap);                 // path of the running executable; 0 on failure
 uintptr_t plat_exe_base(void);                            // where the executable is loaded
@@ -477,6 +492,7 @@ int plat_clipboard_set(const char *utf8);                 // replaces the clipbo
 // functions are gfx_window_sdl.c's: SDL wants its video thread for them, which they wait for a short while at most.
 size_t plat_clipboard_get(char *out, size_t cap);
 int plat_open_folder(const char *path);                   // shows the folder in the file manager; 1 on success
+int plat_open_url(const char *url);                     // opens an https:// link in the default browser; 1 when started
 
 // ---- dynamic libraries: a library some machines lack (a GPU vendor's), loaded at run time. A bare name is searched
 // in the system directories only. NULL when missing.
@@ -498,6 +514,9 @@ void plat_cpu_load(PlatLoad *l, float *total_pct, float *proc_pct, float *temp_c
 // the desktop compositor's included), the same for this process's use alone (-1 where the system gives no share per
 // process), and the adapter's dedicated memory in use in MB. Any GPU vendor.
 void plat_gpu_load(PlatLoad *l, float *load_pct, float *game_pct, float *vram_used_mb);
+// Physical bytes available for optional allocations and remaining commit. Linux uses MemAvailable
+// for both. A failed reading gives zero for both so the worker releases its spares.
+uint64_t plat_memory_available(uint64_t *commit);
 // Physical memory in MB: in use and installed on the machine, and this process's working set.
 void plat_mem_info(float *used_mb, float *total_mb, float *proc_mb);
 // This process's memory in bytes: resident (the working set) and private (Windows: committed private bytes; Linux: the

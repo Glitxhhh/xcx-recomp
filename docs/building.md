@@ -285,22 +285,38 @@ tag pushed to a fork, or a run started by hand, runs it without a pull request:
   (`runtime/cfg_rows/`) that `xcx.ini.example` lacks or gives another default, and patterns earlier reviews caught in the added lines (narrow
   Windows path calls, `open` without `O_CLOEXEC`, `setenv` while the game runs, unbounded string calls, `pacman -Sy`).
 
-The lifter (`recomp/`) and the CPU headers (`runtime/cpu.h`, `runtime/simd.h`) are checked against Unicorn. Every lifter
+The build and test jobs also run on each push to `master` and twice a week, which fills the toolchain caches every
+pull request restores: the downloads, the unpacked Linux LLVM and sniper SDK, and the built hactool, `xcx_xlate` and
+Linux Tcl/Tk. `tools/ci_cache_keys.py` makes each key from the pins, patches and build scripts of what that cache holds,
+so a change to any of them misses on purpose: a pull request that changes one builds it cold, and the next run on
+`master` saves the new cache. The builds made with compilers that are not pinned (MSYS2's gcc, the .NET SDK) are made
+again at least monthly. A pull request based on another branch restores only the caches whose keys match `master`'s.
+
+The lifter (`recomp/`) and the CPU headers (`runtime/cpu.h`, `runtime/simd.h`, `runtime/simd_fp.h`) are checked against Unicorn. Every lifter
 change passes these, all run with `.venv`:
 
 | Test | Checks | Game files |
 |---|---|---|
 | `tests\diff\lift.py` | instructions sampled from the extracted modules; `--coverage` lists every word the lifter rejects or traps | yes |
-| `tests\diff\simd.py` | the whole FP/SIMD encoding space | no |
+| `tests\diff\simd.py` | the whole FP/SIMD encoding space; `--v-locals 8` through the V-locals accessors | no |
 | `tests\diff\atomic.py` | exclusive load/store sequences and ARMv8.1 atomics | no |
 | `tests\diff\func.py` | whole functions as the generator emits them, loops, jump tables and calls included (calls go to a stub that checks the registers at the call) | yes |
 | `tests\flags_check.py` | the function-local flag helpers of `runtime\cpu.h` against its packed ones | no |
+| `tests\fcmp_cond_check.py` | the direct FCMP conditions of `recomp/flags.py` against the packed flags | no |
+| `tests\tbl_check.py` | TBL/TBX of `runtime\simd.h` against the byte loop | no |
+| `tests\vlocals_test.py` | the V-locals rewrite of `recomp/vlocals.py` on made-up functions | no |
+| `tests\fpslim_check.py` | the scalar and vector FP ops against those before the TotK Recomp ports, under every FPCR mode (reads the old headers from git history, or `--base-dir`) | no |
 | `tests\save_pages_check.py` | the save slot pages: name mapping, page range, label, names file, pad hook | no |
 | `tests\save_pages_hook_test.py` | the C the save slot pages emit at the Save/Load screen's pad site | no |
 | `tests\excl_mt.py` | the exclusive monitor helpers under contention and ABA, on several threads | no |
 | `tests\jumptables_check.py` | `recomp/jumptables.py` against a Unicorn oracle; must report 0 disagreements, on 1.4.3 too | yes |
 
 Screens are checked by replaying button presses and saving pictures of the window: [ui-testing.md](ui-testing.md).
+
+On Windows, `xcx.exe --probe-vkdevice` reports the change in process private bytes during a temporary 64 MiB
+device allocation. It requires a discrete GPU, VK_EXT_memory_budget and at least 256 MiB free on a device-only
+memory type. A rise of at least 32 MiB counts as a charge. Other threads can affect the reading and some drivers
+charge only on first use. An unavailable reading leaves the device test result alone. Normal launches skip the probe.
 
 Runtime probes, each a mode of `xcx.exe` (the list is at the top of `runtime/main.c`): `--probe-kernel`,
 `--probe-vkexec`, `--probe-nvn-tex` and `--probe-shader` cover most runtime changes. `--probe-cheats` checks the cheat

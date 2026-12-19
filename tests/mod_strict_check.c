@@ -28,6 +28,8 @@ uint8_t *bdat_game_copy(const char *mount, const char *key, size_t *n, char *why
 }
 const char *romfs_mount_name(void) { return getenv("XCX_TEST_GAME") ? "rom" : ""; }
 const char *romfs_mods_dir(void) { return getenv("XCX_MOD_DIR"); }
+int map_overlay_asked(void) { return 0; }   // (mod_state.c: no game, no map)
+int map_overlay_can_load(float x, float z) { (void)x, (void)z; return 1; }
 void rt_log(const char *fmt, ...) {
     va_list ap;
     va_start(ap, fmt);
@@ -46,6 +48,7 @@ const char *cfg_get(const char *name) { (void)name; return NULL; }
 int fs_save_busy(void) { return 0; }
 const RtConfig *rt_config(void) { return NULL; }
 int romfs_mods_enabled(char (*ids)[65], int cap) { (void)ids; (void)cap; return 0; }
+int romfs_mods_numbered(char (*ids)[65], int cap) { return romfs_mods_enabled(ids, cap); }
 void romfs_mods_reload(void) {}
 uint32_t romfs_mods_generation(void) { return 1; }
 int romfs_mods_at_title(void) { return 1; }

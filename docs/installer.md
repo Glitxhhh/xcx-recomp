@@ -126,7 +126,8 @@ what is in `mods/`:
   `map/ma9990.wismhd` is a game file, so they are named as map pieces, not as files the game lacks.
 - A region mod's paint files, `zone/zone0001/<name>.json` ([region-paint.md](region-paint.md)), are installed as they
   come and painted onto the game's region map by the game at start-up. The layout check counts them as the game's
-  when `zone/zone0001.atr` is a game file, so they are named as paint files, not as files the game lacks.
+  when `zone/zone0001.atr` is a game file, so they are named as paint files, not as files the game lacks. A chart
+  past the region map, `zone/chart.json` and its paint files `zone/chart/<name>.json`, is counted the same way.
 - A zone's placement records as JSON, `gimmick/<zone>/arrangement_<x>/<name>.json`
   ([placement-files.md](placement-files.md)), are installed as they come and combined into the game's
   `gimmick/<zone>/arrangement_<x>.gimk` by the game when the zone loads. The layout check counts them as the game's
@@ -175,6 +176,8 @@ what is in `mods/`:
   window's State column says so in the F1 Mods tab's words, from what the game wrote at its last start
   (`mods/capabilities.txt`), or says what the mod needs when that file is missing or older than the game: [mod-state.md](mod-state.md),
   "Mods that need a capability".
+- An enabled mod that is all or nothing and doesn't fit the game, or is made for another game version, shows "On, not
+  applied at the last start" with the game's reason, from `mods/mod-status.txt`: [mod-all-or-nothing.md](mod-all-or-nothing.md).
 - When two game-file mods have the same file, the one higher in `mods/romfs-enabled.txt` wins; a mod turned on goes
   to the top, and the F1 Mods tab's **Mod priority** list moves mods up and down. Data tables (`bdat/*.bdat`) that several
   of them have are merged instead (`runtime/bdat_merge.c`), table by table and row by row against the game's own
@@ -204,7 +207,9 @@ curl on Linux, `runtime/mod_zip.c` unpacks), with the same checks and folder lay
 that it reads every name as UTF-8 and refuses one that is not (Setup reads a name without the zip's UTF-8 flag as
 CP437), refuses a path of 1024 bytes or more than 128 parts, and compares case in ASCII only. Both write
 `mods/<id>/library.ini` (name, author, version, kind; a part also group and group_name), so each sees the other's
-installs and updates. Its list holds 64 mods; past that, the tab says how many are not listed.
+installs and updates. Both also read a mod's own descriptions there (`description`, `description.ru`,
+`description.zh-Hans`), and neither removes a mod the build ships, which the game lists in `mods/builtin-mods.txt`
+([builtin-mods.md](builtin-mods.md)). Its list holds 64 mods; past that, the tab says how many are not listed.
 
 Setup's look (`installer/theme.py`) takes the colors of the F1 menu (`runtime/ui/menu.cpp`, `style_init`).
 
@@ -271,17 +276,17 @@ Setup's look (`installer/theme.py`) takes the colors of the F1 menu (`runtime/ui
      FidelityFX SDK repository at tag v2.4.0 (`Kits/FidelityFX/signedbin`, about 36 MB) and check each one's size
      and SHA-256; one already there with the pinned hash is not downloaded again.
    - Linux: AMD ships no Linux library, so the step builds one: fsr4up-vk's `amd_fidelityfx_upscaler_vk.so`, an
-     implementation of the same API that carries AMD's FSR 4 shaders and network data. It downloads AMD's upscaler DLL
-     (as on Windows) and fsr4up-vk's source archive at a pinned commit (both checked by size and SHA-256), reads the
-     DLL as data with fsr4up-vk's `tools/setup.py` (the setup's own Python, `-I`: nothing in the DLL runs) and compiles
-     the library with the setup's clang against its sniper sysroot (`installer/fsr4up.py`). On a Ryzen 5 7600X the
-     build takes about 10 s, plus the downloads (about 36 MB for the DLL, 0.1 MB for the source), and needs about
-     200 MB of temporary space. A release uses nothing from the system for it; a dev layout on Linux (a repository)
+     implementation of the same API that carries AMD's FSR 4 shaders and network data. fsr4up-vk's source is in the
+     release (`third_party/fsr4up-vk`, unmodified at a pinned commit; the build checks one SHA-256 over its files). The
+     step downloads AMD's upscaler DLL (as on Windows, checked by size and SHA-256), reads it as data with fsr4up-vk's
+     `tools/setup.py` (the setup's own Python, `-I`: nothing in the DLL runs) and compiles the library with the setup's
+     clang against its sniper sysroot (`installer/fsr4up.py`). On a Ryzen 5 7600X the build takes about 10 s, plus the
+     download (about 36 MB), and needs about 200 MB of temporary space. A release uses nothing from the system for it; a dev layout on Linux (a repository)
      builds with the system's clang, against `/` as the sysroot and `/usr/include`'s Vulkan headers.
    The SDK's licence (both DLLs are under its MIT terms), downloaded first, goes to the folder's `licenses/` as
    `AMD-FidelityFX-SDK-license.md`; on Linux fsr4up-vk's `LICENSE` and `THIRD_PARTY_NOTICES.md` (its notices for the
    AMD code and data it carries) go there as `fsr4up-vk-LICENSE` and `fsr4up-vk-THIRD_PARTY_NOTICES.md`, and the build
-   does not start when the archive lacks them. The libraries are put in place last, so a failed download or build leaves
+   does not start when the source lacks them. The libraries are put in place last, so a failed download or build leaves
    the old ones. A library in the folder that is neither the pinned one nor what the last run installed is the player's:
    it is kept, with a warning, and the other DLL is still fetched. A failed download or build warns: the game runs
    without FSR 4 (the upscaler setting keeps the game's FXAA and the log says why), and the next run of the setup
@@ -393,6 +398,7 @@ AppRun                starts python/bin/python3 -m installer.gui (no bytecode wr
 xcx-setup             the tarball's start script: AppRun with the same arguments
 xcx-setup.desktop, xcx-setup.png
 installer/, recomp/, tools/, data/, licenses/, THIRD_PARTY_NOTICES.md, xcx.ini.example, VERSION   as on Windows
+third_party/fsr4up-vk/   fsr4up-vk's source, which the FidelityFX step builds (Linux only)
 python/               python-build-standalone 3.14 (with tkinter) + the installer's packages; a .pth puts the folder,
                       tools/ and recomp/ on sys.path
 llvm/                 LLVM 23 (clang, lld, llvm-ar) and llvm/sysroot: the files of the Steam Runtime 3 "sniper" SDK the
@@ -438,7 +444,7 @@ Each run builds `XCX-Setup-<version>-windows.zip` on Windows and `XCX-Setup-<ver
 `check_content`, the check-only installer pass and the window's `--selftest` inside `tools/make_release.py` and
 `tools/make_release_linux.py`. Runners have no GPU, so the host check runs on Mesa's CPU Vulkan driver
 (`.github/actions/software-vulkan`). A second runner then unpacks each package and repeats those checks
-(`tools/check_release.py`), and on Linux also starts a fake build with `--play` through `AppRun` and `xcx-setup`. Downloads are cached from `toolchain/release-dl/`.
+(`tools/check_release.py`), and on Linux also starts a fake build with `--play` through `AppRun` and `xcx-setup`. Downloads are kept in `toolchain/release-dl/`, each checked against its pin. A release run restores the PR checks' download cache from `master` (`tools/ci_cache_keys.py`) and saves none; everything in the packages is unpacked and built from those checked downloads in the run. In a local run and in the PR checks, the Linux hactool, `xcx_xlate` and Tcl/Tk builds in `toolchain/release-work/` are reused while their sources, the LLVM and the sysroot are unchanged (each tree's `.built` stamp); delete a tree to build it again.
 
 For a test build, push a tag `test-<name>` on the commit to try (`git tag test-issue123 && git push origin
 test-issue123`), or start the Release workflow on a branch from the Actions tab (`gh workflow run release.yml --ref
@@ -447,9 +453,9 @@ test-issue123`), or start the Release workflow on a branch from the Actions tab 
 started by hand); link the run in the issue for the reporter. `python tools/gather_changelog.py --since <previous
 test tag>` prints what the build adds since that tag, for its "New since" notes; it changes no files.
 
-For a release:
+For a release (which branch, and what goes into a patch: [releasing.md](releasing.md)):
 
-1. On the release branch, bump `VERSION`, run `python tools/gather_changelog.py --release <VERSION>`, commit and push.
+1. On the release branch (`release-X.Y`), bump `VERSION`, run `python tools/gather_changelog.py --release <VERSION>`, commit and push.
    The script prints the release notes from the `changelog/<PR>.md` files (grouped by area, in the release notes'
    order), adds them to the top of `CHANGELOG.md` and deletes the gathered files ([changelog/README.md](../changelog/README.md)).
 2. Tag that commit `v<VERSION>` and push the tag. A tag that differs from `VERSION` stops the run. A passing run
@@ -470,7 +476,7 @@ For a release:
 
 4. Install from both packages with real game files and play the build.
 5. Publish the draft (a person, on the release page or with `gh release edit v<VERSION> --draft=false --latest`), then
-   merge the release branch.
+   merge the release branch into `master` through a pull request ([releasing.md](releasing.md)).
 
 Without Actions, the same two scripts build the packages locally; on Windows run `tools/build_hactool.py` and
 `tools/build_xlate.py` first (`tools/make_release.py` copies their output).

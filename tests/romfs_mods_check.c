@@ -73,6 +73,24 @@ int mod_strict_refused(const char *folder, char *why, size_t cap, int *later) {
     if (why && cap) snprintf(why, cap, "%s", bad ? "mod.json: region \"isle\": leave \"id\" out" : "");
     return bad;
 }
+// All or nothing (runtime/mod_whole.c's mod_whole_refused) stands in: mod oldgame names another game version; mod
+// unfit is all or nothing with a file that doesn't fit, which only a look at its files (the rebuild's) tells.
+static int whole_files_asked;
+const char *mod_whole_game_version(void) { return "2.0.0"; }
+int mod_whole_reason(int unmet, const char *why, char *out, size_t cap) {   // as runtime/mod_whole.c says it
+    if (unmet == ROMFS_MOD_VERSION) snprintf(out, cap, "made for game version %s; this game is 2.0.0", why);
+    else if (unmet == ROMFS_MOD_UNFIT) snprintf(out, cap, "all or nothing, and not all of it fits: %s", why);
+    else return 0;
+    return 1;
+}
+int mod_whole_refused(const char *folder, char *why, size_t cap, int *later, int files) {
+    if (later) *later = 0;
+    whole_files_asked += files && !strcmp(folder, "unfit");
+    int v = !strcmp(folder, "oldgame") ? MOD_WHOLE_VERSION : files && !strcmp(folder, "unfit") ? MOD_WHOLE_FILES : 0;
+    if (why && cap) snprintf(why, cap, "%s", v == MOD_WHOLE_VERSION ? "9.9.9"
+                                             : v ? "romfs/a/b.dat.xpatch: made from another copy of the file" : "");
+    return v;
+}
 // Placement files: combined (a made-up path) only for the location file, as if the others could not be; what the
 // combine was given is kept for the checks.
 static int whole_calls, whole_n, whole_full, whole_json;
@@ -108,6 +126,30 @@ int mod_ids_set_of(uint32_t number, char *folder, size_t fcap, char *name, size_
     return 1;
 }
 void mod_ids_sets_start(void) {}
+// Variants (runtime/mod_state.c's mod_state_variants) stand in: mods va's and vb's picked ones,
+// "<folder>[,<folder>...]" in mod.json's order; "!" one can't be used (judge left the mod out, so here only a mod.json changed since).
+static const char *picked;
+int mod_state_variants(const char *folder, char (*romfs)[MOD_VARIANT_PATH], int cap, char *why, size_t wcap) {
+    if (why && wcap) why[0] = 0;
+    if ((strcmp(folder, "va") && strcmp(folder, "vb")) || !picked) return 0;
+    if (!strcmp(picked, "!")) {
+        snprintf(why, wcap, "variant variants/hard: its settings page has no field level");
+        return -1;
+    }
+    int n = 0;
+    for (const char *p = picked; *p && n < cap;) {
+        const char *e = strchr(p, ',');
+        size_t len = e ? (size_t)(e - p) : strlen(p);
+        snprintf(romfs[n++], MOD_VARIANT_PATH, "%.*s", (int)len, p);
+        p += len + (e != NULL);
+    }
+    return n;
+}
+int mod_state_variant_dir(const char *dir, const char *folder, const char *romfs) {
+    char path[1400];
+    snprintf(path, sizeof path, "%s/%s/%s", dir, folder, romfs);
+    return plat_fs_kind(path) == PLAT_FS_DIR;
+}
 // No row waits for where its table ends here (runtime/mod_ids.c, mod_ids_rows_waiting): nothing is settled.
 int mod_ids_rows_waiting(const char *mod, uint32_t *tables, int cap) {
     (void)mod; (void)tables; (void)cap;
@@ -569,8 +611,29 @@ int main(void) {
     verify(romfs_mods_priority(ids, ROMFS_MODS_MAX) == 2 && !strcmp(ids[0], "numbered"), "the list still holds it");
     verify(romfs_mods_unmet("numbered", why, sizeof why) == ROMFS_MOD_NUMBERED && strstr(why, "leave \"id\" out"),
            "the verdict with the fix");
-    verify(strstr(logged, "romfs mods: numbered left out: a mod names what it adds, and this one gives it a number: "
+    verify(strstr(logged, "romfs mods: numbered left out: what a mod adds must go by name alone: "
                           "mod.json: region \"isle\": leave \"id\" out") != NULL, "and the log says it");
+    // all or nothing: a mod made for another game version, and one with a file that doesn't fit, are left out whole
+    // with the reason; the file look happens at the rebuild, and a reader asking about a mod no rebuild judged only
+    // reads its mod.json
+    put("romfs-enabled.txt", "oldgame\nunfit\na\n");
+    logged[0] = 0;
+    whole_files_asked = 0;
+    game_reads();
+    verify(!romfs_mod_file("rom:/f/unfit_only.bin", out, sizeof out), "an unfit mod's file is not served");
+    verify(!romfs_mod_file("rom:/f/oldgame_only.bin", out, sizeof out), "nor one for another game version");
+    verify(romfs_mods_enabled(ids, ROMFS_MODS_MAX) == 1 && !strcmp(ids[0], "a"), "neither is loaded");
+    verify(romfs_mods_priority(ids, ROMFS_MODS_MAX) == 3, "the list still holds both");
+    verify(romfs_mods_unmet("unfit", why, sizeof why) == ROMFS_MOD_UNFIT && strstr(why, "b.dat.xpatch"),
+           "the unfit verdict with its file");
+    verify(romfs_mods_unmet("oldgame", why, sizeof why) == ROMFS_MOD_VERSION && strstr(why, "9.9.9"),
+           "the version verdict");
+    verify(whole_files_asked >= 1, "the rebuild looked at the unfit mod's files");
+    verify(strstr(logged, "romfs mods: unfit not applied: all or nothing, and not all of it fits: romfs/a/b.dat.xpatch") != NULL &&
+           strstr(logged, "romfs mods: oldgame not applied: made for game version 9.9.9; this game is ") != NULL, "and the log says both");
+    whole_files_asked = 0;
+    verify(!romfs_mods_unmet("unfit-later", why, sizeof why) && !whole_files_asked,
+           "a mod no rebuild judged: no file look from a reader");
     // a mod that needs something and has a number: what it needs is said, its files aren't looked at
     globe_on = 0;
     strict_asked = 0;
@@ -602,6 +665,107 @@ int main(void) {
     before_mount = romfs_mods_generation();
     game_reads();
     verify(romfs_mods_generation() == before_mount, "with the list unchanged, nothing is looked at again");
+
+    // variants (docs/mod-settings.md, "Variants"): the picked ones' files win over romfs/'s, an earlier one's over a
+    // later one's; romfs/'s other files are served as ever. A JSON table of a variant stands in for romfs/'s of that name.
+    put("va/romfs/f/v.bin", "base");
+    put("va/romfs/f/base_only.bin", "base");
+    put("va/variants/hard/f/v.bin", "hard");
+    put("va/variants/hard/f/hard_only.bin", "hard");
+    put("va/variants/easy/f/v.bin", "easy");
+    put("va/romfs/bdat/vz/t.json", "{}");
+    put("va/romfs/bdat/vz/u.json", "{}");
+    put("va/variants/hard/bdat/vz/t.json", "{}");
+    put("romfs-enabled.txt", "va\n");
+    picked = NULL;
+    game_reads();
+    verify(romfs_mod_file("rom:/f/v.bin", out, sizeof out) && ends(out, "/va/romfs/f/v.bin") &&
+               !romfs_mod_file("rom:/f/hard_only.bin", out, sizeof out),
+           "a variant not picked: romfs/ alone");
+    picked = "variants/hard";
+    romfs_mods_reload();
+    game_reads();
+    verify(romfs_mod_file("rom:/f/v.bin", out, sizeof out) && ends(out, "/va/variants/hard/f/v.bin"),
+           "the picked variant's file wins over romfs/'s");
+    verify(romfs_mod_file("rom:/f/base_only.bin", out, sizeof out) && ends(out, "/va/romfs/f/base_only.bin") &&
+               romfs_mod_file("rom:/f/hard_only.bin", out, sizeof out) && ends(out, "/va/variants/hard/f/hard_only.bin"),
+           "romfs/'s other files and the variant's own are served");
+    verify(strstr(logged, "romfs mods: va: variant variants/hard used") != NULL, "the log says which variant is used");
+    {
+        BdatModFiles in[MOD_CAP];
+        int ok = 1, merge = 0, nin = gather("bdat/vz.bdat", in, &ok, &merge);
+        int hard = 0, base = 0;
+        for (int x = 0; nin == 1 && x < in[0].njson; x++) {
+            hard += strstr(in[0].json[x], "/va/variants/hard/bdat/vz/t.json") != NULL;
+            base += strstr(in[0].json[x], "/va/romfs/bdat/vz/u.json") != NULL;
+        }
+        verify(nin == 1 && in[0].njson == 2 && hard == 1 && base == 1,
+               "a variant's JSON table stands in for romfs/'s of its name; the others stay, one copy each");
+        free_gathered(in, nin);
+    }
+    picked = "variants/easy,variants/hard";
+    romfs_mods_reload();
+    game_reads();
+    verify(romfs_mod_file("rom:/f/v.bin", out, sizeof out) && ends(out, "/va/variants/easy/f/v.bin") &&
+               romfs_mod_file("rom:/f/hard_only.bin", out, sizeof out),
+           "two picked: the earlier one's file wins, the later one's own are served");
+    put("va/variants/extra/f/extra_only.bin", "extra");
+    picked = "variants/easy,variants/hard,variants/extra";
+    romfs_mods_reload();
+    game_reads();
+    verify(romfs_mod_file("rom:/f/v.bin", out, sizeof out) && ends(out, "/va/variants/easy/f/v.bin") &&
+               romfs_mod_file("rom:/f/hard_only.bin", out, sizeof out) &&
+               romfs_mod_file("rom:/f/extra_only.bin", out, sizeof out) &&
+               ends(out, "/va/variants/extra/f/extra_only.bin"),
+           "three picked: each one's own files served, the first one's wins");
+    picked = "!";
+    logged[0] = 0;
+    romfs_mods_reload();
+    game_reads();
+    verify(!romfs_mod_file("rom:/f/v.bin", out, sizeof out) &&
+               !romfs_mod_file("rom:/f/base_only.bin", out, sizeof out) &&
+               strstr(logged, "va not applied: a variant can't be used: variant variants/hard") != NULL,
+           "variants that can't be read since judge: the mod left out, said in the log");
+    // a mod whose files are all a variant's: no romfs/ folder
+    put("vb/variants/only/f/vb_only.bin", "only");
+    put("romfs-enabled.txt", "vb\n");
+    picked = "variants/only";
+    romfs_mods_reload();
+    game_reads();
+    verify(romfs_mod_file("rom:/f/vb_only.bin", out, sizeof out) && ends(out, "/vb/variants/only/f/vb_only.bin"),
+           "a mod without romfs/: its picked variant is served");
+    picked = NULL;
+
+    // a chart's files (runtime/far_zone.c): every mod's copy, case folded as every mod file is, paint files in key
+    // order, a deeper file none of them; and none while the list is not the one the game started with
+    put("a/romfs/Zone/Chart.JSON", "{}");
+    put("a/romfs/zone/Chart/B.json", "{}");
+    put("a/romfs/zone/chart/a.json", "{}");
+    put("a/romfs/zone/chart/deep/x.json", "{}");
+    put("a/romfs/zone/chart/notes.txt", "");
+    put("b/romfs/zone/chart/a.json", "{}");
+    romfs_mods_restore_list();   // the list as the game started with it
+    romfs_mods_reload();
+    game_reads();
+    {
+        RomfsChartMod m[ROMFS_MODS_MAX];
+        int n = romfs_mods_chart(m, ROMFS_MODS_MAX);
+        verify(n == 2 && !strcmp(m[0].id, "a") && !strcmp(m[1].id, "b"), "a chart's files: every mod that has any");
+        verify(n == 2 && m[0].manifest && ends(m[0].manifest, "/Chart.JSON") && !m[1].manifest,
+               "the manifest in any letter case, and none for a mod without one");
+        verify(n == 2 && m[0].npaint == 2 && ends(m[0].paint[0], "/a.json") && ends(m[0].paint[1], "/B.json") &&
+                   m[1].npaint == 1 && strstr(m[1].paint[0], "/b/romfs/") && ends(m[1].paint[0], "/a.json"),
+               "the paint files directly in the folder, in key order, each mod's own copy");
+        romfs_mods_chart_free(m, n > 0 ? n : 0);
+        n = romfs_mods_chart(m, 1);
+        verify(n == 1 && !strcmp(m[0].id, "a"), "a cap of one gives the top mod");
+        romfs_mods_chart_free(m, n > 0 ? n : 0);
+        put("romfs-enabled.txt", "b\na\n");
+        game_reads();
+        verify(romfs_mods_chart(m, ROMFS_MODS_MAX) == -2, "none with the list changed since start-up");
+        romfs_mods_restore_list();
+        game_reads();
+    }
 
     if (!failures) printf("ok %d\n", checks);
     return failures;

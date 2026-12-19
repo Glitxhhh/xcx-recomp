@@ -16,6 +16,7 @@
 // game's online code as shipped. Read at start only, like the game's text file our wording goes in (sim_text.c), so a
 // run is wholly simulated or wholly as shipped, never half of each.
 #include "cfg.h"
+#include "coop_addon.h"
 #include "host.h"
 #include "platform/platform.h"
 #include "test_hooks.h"
@@ -82,9 +83,19 @@ static void sim_logged_in(Cpu *c) {
 // main+0x4dd310 (online state, connected) and main+0x4dd3b8 (connected and the logged-in user matches).
 // In a squad is one answer for both sides (online_session): ours, or a co-op add-on's (Hybrid) through
 // online_ext_session, so the game's screens see the add-on's squad as connected too.
+//
+// One caller always hears no: main+0x1197ac, which the game's per-frame update (through main+0x1196c8) runs on a
+// global state object. When connected, it sets that object's online bits, and with them set the BLADE Barracks shows
+// the room's defaults (no saved colors, every wall decal at once) and the Customization Center's camera stays on the
+// console, so changes made there show nothing (jmars125/xcx-recomp#523). With this caller answered no, the barracks
+// shows the player's own room and the console works as offline, in our squad or an add-on's; squad tasks, the squad
+// screen and notices ask elsewhere. The answer table (session_answers.c) answers only during an add-on's session, so
+// this caller is matched here.
+enum { ROOM_STATE_CHECK_RET = 0x1197c8 };   // return address of the call in main+0x1197ac
 static void sim_connected(Cpu *c) {
-    int in = online_session() != SESSION_NONE;
-    log_call(1, in ? "connected? yes" : "connected? no (not in a squad yet)", c);
+    int squad = online_session() != SESSION_NONE;
+    int in = squad && c->x[30] - ldr_module(0)->base != ROOM_STATE_CHECK_RET;
+    log_call(1, in ? "connected? yes" : squad ? "connected? no (the barracks room state)" : "connected? no (not in a squad yet)", c);
     c->x[0] = (uint64_t)in;
 }
 static void sim_user_ok(Cpu *c) {
@@ -437,7 +448,10 @@ int sim_online_active(void) { return sim_set >= 0 && rt_patch_enabled(sim_set); 
 void sim_online_poll(void) {
     static int was_loaded;   // the controller-read thread only
     int loaded = rt_world_loaded();
-    if (was_loaded && !loaded) party_slots_reset();   // back at the title: held party entries end with the world
+    if (was_loaded && !loaded) {    // back at the title: held party entries end with the world, and a co-op room
+        party_slots_reset();
+        coop_addon_title();
+    }
     was_loaded = loaded;
     if (sim_set < 0) return;
     if (sim_online_active()) {

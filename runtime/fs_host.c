@@ -29,6 +29,7 @@
 #include "mod_state.h"
 #include "minimap_tiles.h"
 #include "collect_sheets.h"
+#include "tutorials.h"
 #include "region_layout.h"
 #include "platform/platform.h"
 #include "romfs_mods.h"
@@ -1000,6 +1001,7 @@ static uint32_t open_file(uint64_t *out, const char *path, int mode) {
         if (mode == FS_OPEN_READ && region_layout_file(path, p, sizeof p)) fs_trace("regions", path);
         else if (mode == FS_OPEN_READ && minimap_tiles_file(path, p, sizeof p)) fs_trace("tiles", path);
         else if (mode == FS_OPEN_READ && collect_sheets_file(path, p, sizeof p)) fs_trace("collect", path);
+        else if (mode == FS_OPEN_READ && tutorials_file(path, p, sizeof p)) fs_trace("tutorials", path);
         else if (mode == FS_OPEN_READ && romfs_mod_file(path, p, sizeof p)) fs_trace("mod", path);
         else if (mode == FS_OPEN_READ && creator_layout_file(path, p, sizeof p)) fs_trace("creator", path);
         else return romfs_open(out, path, mode);
@@ -1184,10 +1186,10 @@ static uint32_t entry_type(int *out, const char *path) {
         // a served map file (runtime/map_overlay.c), a loose mod's file (runtime/romfs_mods.c), a panel layout
         // served with rows for mod regions, the minimap's or map screen's grid and tiles for mods' tiles, or the
         // creator's 8-row list layout, or a Collectopedia picture sheet grown with mods' pictures
-        // (runtime/collect_sheets.c)
+        // (runtime/collect_sheets.c), or a tutorial's picture (runtime/tutorials.c)
         if (out && (map_overlay_serves(path) || romfs_mod_file(path, NULL, 0) || region_layout_file(path, NULL, 0) ||
                     minimap_tiles_file(path, NULL, 0) || creator_layout_file(path, NULL, 0) ||
-                    collect_sheets_file(path, NULL, 0))) {
+                    collect_sheets_file(path, NULL, 0) || tutorials_file(path, NULL, 0))) {
             *out = FS_ENTRY_FILE;
             return 0;
         }
@@ -1960,6 +1962,7 @@ int probe_fs(void) {
     pcpu = plat_aligned_alloc(sizeof(Cpu), 64);
     need(pcpu != NULL, "probe Cpu");
     memset(pcpu, 0, sizeof *pcpu);
+    rt_fpcr_threshold(pcpu);
     uint8_t *stack = mem_kernel_alloc(0x10000, 16);
     pcpu->sp = (uint64_t)(uintptr_t)stack + 0x10000;
     pcpu->excl_addr = ~0ull;

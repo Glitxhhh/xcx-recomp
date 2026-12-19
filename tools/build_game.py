@@ -114,6 +114,24 @@ CPU_LEVELS = ('x86-64-v3', 'x86-64-v2')
 # name carries its source path by default; the base name alone keeps the names equal between the training build and a
 # build from another tree (a worktree, an install).
 PGO_NAMES = ['-mllvm', '-static-func-full-module-prefix=false']
+
+# CodeGenPrepare folds a field address such as &c->x[20] (the base register plus a displacement) into each load and
+# store only after scanning every user of the address, and gives up past 100 users. In a large lifted function the
+# address of a hot field, of a V register's slot in c->v or of the Cpu pointer itself has hundreds of users, so it
+# stays a value of its own, live across the function: a register while there is one, then a stack slot reloaded
+# before each access. A higher limit lets every access take the displacement form. The option is LLVM's own; a clang
+# that does not know it builds without it. (Based on TotK Recomp.)
+CGP_SCAN = ['-mllvm', '-cgp-max-address-users-to-scan=100000']
+
+
+def set_cgp_scan():
+    """Add CGP_SCAN to the generated code's flags when CLANG accepts it."""
+    r = subprocess.run([str(CLANG)] + CGP_SCAN + ['-x', 'c', '-S', '-o', os.devnull, '-'], input='',
+                       capture_output=True, text=True)
+    if r.returncode == 0:
+        GEN_FLAGS.extend(CGP_SCAN)
+    else:
+        print(f'build_game: {CLANG} does not take {" ".join(CGP_SCAN)}; generated code builds without it', flush=True)
 PGO_INPUT = None   # the .profdata of --pgo FILE: every compile depends on it, so a new profile rebuilds them
 
 
@@ -153,8 +171,8 @@ if WIN:
 else:
     # -no-pie: the lifted modules' function tables (hundreds of thousands of pointers) need no load-time relocation.
     # $ORIGIN: a libSDL3.so.0 next to xcx comes before the system's (the release's portable folder).
-    LINK_FLAGS = ['-fuse-ld=lld', '-no-pie', '-Wl,-z,noexecstack', "'-Wl,-rpath,$$ORIGIN'",
-                  '"-Wl,-Map=$builddir/xcx.map"']
+    LINK_FLAGS = ['-fuse-ld=lld', '-no-pie', '-Wl,-z,noexecstack', '-Wl,-z,keep-text-section-prefix',
+                  "'-Wl,-rpath,$$ORIGIN'", '"-Wl,-Map=$builddir/xcx.map"']
     LINK_LIBS = ['-lvulkan', '-lSDL3', '-lopus', '-lvpx', '-lzstd', '-l:libstdc++.a', '-lm', '-lpthread', '-ldl']
     VMA_INCLUDE = Path('/usr/include')   # vk_mem_alloc.h; Arch (AUR) vulkan-memory-allocator, Debian libvulkan-memory-allocator-dev
 # Without a system vk_mem_alloc.h, the header the Windows release pins (tools/make_release.py, VMA 3.4.0) is fetched once
@@ -320,6 +338,8 @@ def runtime_object(out, src):
     """obj/runtime/<path below runtime>.o, so platform/win32.c cannot collide with a top-level win32.c."""
     src = Path(src)
     rel = src.relative_to(RUNTIME) if src.is_relative_to(RUNTIME) else Path(src.name)
+    if src.is_relative_to(ROOT / 'deps' / 'mbedtls'):   # its sha256.c and ours would be one member of libxcxrt.a
+        rel = Path('mbedtls_' + src.name)
     return out / 'obj' / 'runtime' / rel.with_suffix('.o')
 
 
@@ -362,12 +382,48 @@ def port_version():
     return path.read_text(encoding='utf-8').strip() if path.is_file() else 'unknown'
 
 
+# Only bytes ld.lld's ScriptLexer accepts in unquoted tokens and llvm::GlobPattern matches literally
+# (no whitespace, delimiters, comment starters '#', '/*', glob wildcards, or non-ASCII UTF-8 bytes).
+# GlobPattern matches raw bytes where '?' matches one byte, so encode with os.fsencode before substituting.
+LD_GLOB_SAFE = frozenset(b'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_./-')
+
+
+def lifted_ld_text(mods, out):
+    """Augmenting LLD script isolating lifted modules into .text.lifted after .text so PGO/cdsort or LTO cannot
+    interleave host runtime code inside runtime/kernel.c ap_init's [g_gen_lo, g_gen_hi] async-preemption range."""
+    obj_glob = ''.join(chr(b) if b in LD_GLOB_SAFE else '?' for b in os.fsencode(flag_path(out / 'obj')))
+    bands = (
+        '.text.hot .text.hot.*',
+        '.text .text.startup .text.startup.* .text.unknown .text.unknown.* .text.exit .text.exit.*',
+        '.text.unlikely .text.unlikely.* .text.split .text.split.*',
+        '.text.*',
+    )
+    # Keep {obj_glob}/{mod}/*.o unquoted (LLD treats double-quoted file patterns as literals and matches 0 files) and
+    # keep .text.lifted before .text.hot (LLD matches input sections in script order, first match wins).
+    entries = [f'    {obj_glob}/{mod}/*.o({band})' for band in bands for mod in mods]
+    return '\n'.join([
+        '/* Written by tools/build_game.py; do not edit. */',
+        'SECTIONS {',
+        '  .text.lifted : ALIGN(64) {',
+        *entries,
+        '  }',
+        '} INSERT AFTER .text;',
+        'SECTIONS {',
+        '  .text.hot : ALIGN(64) {',
+        '    *(.text.hot .text.hot.*)',
+        '  }',
+        '} INSERT BEFORE .text;',
+        '',
+    ])
+
+
 def ninja_file(gen, out, mods, pool_depth, skip=(), prebuilt=False, runtime_lib=None, make_lib=False):
     """build.ninja text, and the object lists per module. With prebuilt the generated objects already exist in
     out/obj and are link inputs without a compile edge. runtime_lib: a prebuilt library replaces the runtime objects
     except INSTALL_SIDE. make_lib: build only that library, from the runtime objects except INSTALL_SIDE."""
     lua = None
     if not runtime_lib:
+        import mbedtls_units
         from prepare_lua import prepare
         lua = prepare(out / 'lua')
     inc = f'-I {cmd_path(RUNTIME)} -I {cmd_path(gen)}'
@@ -376,7 +432,14 @@ def ninja_file(gen, out, mods, pool_depth, skip=(), prebuilt=False, runtime_lib=
     rt_inc = f'{inc} -I {cmd_path(out)} -I {vma} -I {imgui}'   # romfs_config.h, vk_mem_alloc.h (+ deps headers), imgui.h
     if lua:
         rt_inc += f' -I {cmd_path(lua)}'
+        rt_inc += ''.join(f' -I {cmd_path(d)}' for d in mbedtls_units.INCLUDES)   # runtime/coop_link.c
     libs = [f'-L {cmd_path(DEPS / "lib")}'] + (LLVM_LINK_LIBS if WIN else LINK_LIBS) if DEPS else LINK_LIBS
+    ldflags = list(LINK_FLAGS)
+    ld_script = None
+    if not WIN and not make_lib and any(mods.values()):
+        ld_script = out / 'lifted.ld'
+        write_if_changed(ld_script, lifted_ld_text(mods, out))
+        ldflags.append(f'-T {cmd_path(ld_script)}')
     lines = [
         '# Written by tools/build_game.py; do not edit.',
         'ninja_required_version = 1.10',
@@ -384,7 +447,7 @@ def ninja_file(gen, out, mods, pool_depth, skip=(), prebuilt=False, runtime_lib=
         f'cc = {cmd_arg(CLANG.as_posix())}',
         f'genflags = {" ".join(GEN_FLAGS)} {inc}',
         f'rtflags = {" ".join(RT_FLAGS)} {rt_inc}',
-        f'ldflags = {" ".join(LINK_FLAGS)}',
+        f'ldflags = {" ".join(ldflags)}',
         f'libs = {" ".join(libs)}',
         '',
         'pool gen',
@@ -429,6 +492,7 @@ def ninja_file(gen, out, mods, pool_depth, skip=(), prebuilt=False, runtime_lib=
     if lua:
         sources += sorted(p for p in lua.glob('*.c') if p.name not in {'lua.c', 'luac.c', 'linit.c'}
                           and (not p.name.endswith('lib.c') or p.name in lua_libs))
+        sources += mbedtls_units.units()
     if make_lib:
         sources = [p for p in sources if p.name not in INSTALL_SIDE]
     elif runtime_lib:
@@ -463,8 +527,9 @@ def ninja_file(gen, out, mods, pool_depth, skip=(), prebuilt=False, runtime_lib=
         lines += ['', 'rule link_lib',
                   f'  command = $cc $ldflags @$out.rsp -Wl,--whole-archive {cmd_path(runtime_lib)} -Wl,--no-whole-archive $libs -o $out',
                   '  rspfile = $out.rsp', '  rspfile_content = $in_newline', '  description = LINK $out']
-    lines += ['', f'build {ninja_path(exe)}: {rule} ' + ' '.join(ninja_path(o) for o in every) +
-              (f' | {ninja_path(runtime_lib)}' if runtime_lib else ''),
+    link_deps = [d for d in (runtime_lib, ld_script) if d]
+    imp = (' | ' + ' '.join(ninja_path(d) for d in link_deps)) if link_deps else ''
+    lines += ['', f'build {ninja_path(exe)}: {rule} ' + ' '.join(ninja_path(o) for o in every) + imp,
               'build objects: phony ' + ' '.join(ninja_path(o) for o in every), f'default {ninja_path(exe)}', '']
     return '\n'.join(lines), objs, exe
 
@@ -856,6 +921,7 @@ def main():
         if not tool.is_file():
             sys.exit(f'{tool} not found: install ' + ('MSYS2 UCRT64 clang, lld and ninja' if WIN else 'clang, lld and ninja')
                      + ' (docs/building.md)')
+    set_cgp_scan()
     if not (gen / 'layout.json').is_file():
         sys.exit(f'{gen / "layout.json"} not found: run the generator first')
 

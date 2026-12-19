@@ -20,6 +20,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/file.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/prctl.h>
@@ -693,6 +694,7 @@ int plat_full_path(const char *path, char *out, size_t cap) {
 void plat_file_mkdir_p(const char *path) {
     char tmp[PATH_MAX];
     if (snprintf(tmp, sizeof tmp, "%s", path) >= (int)sizeof tmp) return;
+    if (!mkdir(tmp, 0755) || errno == EEXIST) return;   // the folder itself first: usually there (see win32.c)
     for (char *p = tmp + 1; *p; p++) {
         if (*p == '/' || *p == '\\') {
             char c = *p;
@@ -803,6 +805,19 @@ int plat_file_write_atomic(const char *path, const void *data, size_t n) {
         sync_dir_of(path);
         return 1;
     }
+    unlink(tmp);
+    return 0;
+}
+
+int plat_file_write_shared(const char *path, const void *data, size_t n) {
+    char tmp[PATH_MAX + 48];
+    int len = snprintf(tmp, sizeof tmp, "%s.%u.%u.tmp", path, plat_process_id(), plat_thread_id());
+    if (len < 0 || len >= (int)sizeof tmp) return 0;
+    int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    if (fd < 0) return 0;
+    int ok = write_all(fd, data, n);
+    ok = close(fd) == 0 && ok;
+    if (ok && !rename(tmp, path)) return 1;
     unlink(tmp);
     return 0;
 }
@@ -1243,8 +1258,9 @@ int plat_mem_read(uint64_t addr, void *out, size_t n) {
 }
 
 int plat_mem_readable(uint64_t addr, uint64_t n) {
-    uint8_t b;
     uint64_t end = addr + (n ? n : 1);
+    if (end < addr) return 0;   // a range past the top of the address space (a -1 pointer)
+    uint8_t b;
     for (uint64_t a = addr; a < end; a = (a | 4095) + 1)
         if (!plat_mem_read(a, &b, 1)) return 0;
     return 1;
@@ -1438,6 +1454,22 @@ int plat_file_set_size(PlatFile *f, uint64_t size) { return ftruncate(fd_of(f), 
 
 int plat_file_fsync(PlatFile *f) { return fsync(fd_of(f)) == 0; }
 
+// flock: held by the open file, released when it closes or the process dies. Tried without waiting, then again after
+// a yield or a 1 ms sleep, until timeout_ms.
+int plat_file_lock(PlatFile *f, uint32_t timeout_ms) {
+    uint64_t until = plat_now_ms() + timeout_ms;
+    for (int tries = 0;; tries++) {
+        if (!flock(fd_of(f), LOCK_EX | LOCK_NB)) return PLAT_LOCK_OK;
+        if (errno == EINTR) continue;
+        if (errno == ENOLCK || errno == EOPNOTSUPP || errno == ENOSYS || errno == EINVAL) return PLAT_LOCK_NONE;
+        if (errno != EWOULDBLOCK || plat_now_ms() >= until) return PLAT_LOCK_TIMEOUT;
+        if (tries < 16) sched_yield();
+        else plat_sleep_ms(1);
+    }
+}
+
+void plat_file_unlock(PlatFile *f) { flock(fd_of(f), LOCK_UN); }
+
 int plat_temp_dir(char *out, size_t cap) {
     const char *t = getenv("TMPDIR");
     if (!t || !*t) t = "/tmp";
@@ -1595,8 +1627,8 @@ void plat_exit_hook_run(void) {
     if (hook) hook();
 }
 
-// SIGHUP (the terminal closed) ends the process past plat_exit: the hook runs (main.c's only deletes a file, which is
-// safe in a signal handler), then the default action. SIGTERM (Steam's Exit game) and SIGINT are SDL's: it installs its
+// SIGHUP (the terminal closed) ends the process past plat_exit: the hook runs (main.c's wakes the co-op add-on's
+// thread when a room is up and deletes a file, both safe in a signal handler), then the default action. SIGTERM (Steam's Exit game) and SIGINT are SDL's: it installs its
 // own handlers only where they are still the default, and turns them into a window close through plat_exit. Before SDL
 // is up (the first seconds of a start) they end the process with the marker left, which the next start reports.
 static void exit_signal(int sig) {
@@ -1771,15 +1803,13 @@ static void reap_main(void *arg) {
     waitpid((pid_t)(intptr_t)arg, NULL, 0);
 }
 
-// xdg-open picks the desktop's file manager; it runs detached, so a slow answer does not hold up the caller, and a
-// thread of its own reaps it so it does not stay a zombie.
-int plat_open_folder(const char *path) {
-    struct stat st;
-    if (stat(path, &st) || !S_ISDIR(st.st_mode)) return 0;
+// xdg-open picks the desktop's program (file manager, browser); it runs detached, so a slow answer does not hold up the
+// caller, and a thread of its own reaps it so it does not stay a zombie.
+static int xdg_open(const char *what) {
     posix_spawnattr_t a;
     posix_spawnattr_init(&a);
     posix_spawnattr_setflags(&a, POSIX_SPAWN_SETSID);
-    char *argv[] = {"xdg-open", (char *)path, NULL};
+    char *argv[] = {"xdg-open", (char *)what, NULL};
     pid_t pid;
     int e = posix_spawnp(&pid, "xdg-open", NULL, &a, argv, environ);
     posix_spawnattr_destroy(&a);
@@ -1787,6 +1817,15 @@ int plat_open_folder(const char *path) {
     plat_thread_spawn(reap_main, (void *)(intptr_t)pid, "reap", 64 << 10);
     return 1;
 }
+
+int plat_open_folder(const char *path) {
+    struct stat st;
+    if (stat(path, &st) || !S_ISDIR(st.st_mode)) return 0;
+    return xdg_open(path);
+}
+
+// A link the menu offers (the update window's Release page): https only, to the desktop's browser through xdg-open.
+int plat_open_url(const char *url) { return strncmp(url, "https://", 8) ? 0 : xdg_open(url); }
 
 // ---- dynamic libraries
 
@@ -1906,20 +1945,29 @@ void plat_gpu_load(PlatLoad *l, float *load_pct, float *game_pct, float *vram_us
     if (read_u64_file(path, &v)) *vram_used_mb = (float)(v >> 20);
 }
 
+static uint64_t system_memory(uint64_t *total) {
+    FILE *f = fopen("/proc/meminfo", "r");
+    if (!f) return 0;
+    char line[128];
+    unsigned long long avail = 0, k;
+    while (fgets(line, sizeof line, f)) {
+        if (total && sscanf(line, "MemTotal: %llu kB", &k) == 1) *total = k;
+        if (sscanf(line, "MemAvailable: %llu kB", &avail) == 1 && (!total || *total)) break;
+    }
+    fclose(f);
+    return avail;
+}
+
+uint64_t plat_memory_available(uint64_t *commit) {
+    *commit = system_memory(NULL) << 10;
+    return *commit;
+}
+
 void plat_mem_info(float *used_mb, float *total_mb, float *proc_mb) {
     *used_mb = *total_mb = *proc_mb = -1;
-    FILE *f = fopen("/proc/meminfo", "r");
-    if (f) {
-        char line[128];
-        unsigned long long total = 0, avail = 0, k;
-        while (fgets(line, sizeof line, f)) {
-            if (sscanf(line, "MemTotal: %llu kB", &k) == 1) total = k;
-            else if (sscanf(line, "MemAvailable: %llu kB", &k) == 1) avail = k;
-        }
-        fclose(f);
-        if (total) *total_mb = (float)(total >> 10), *used_mb = (float)((total - avail) >> 10);
-    }
-    f = fopen("/proc/self/statm", "r");
+    uint64_t total = 0, avail = system_memory(&total);
+    if (total) *total_mb = (float)(total >> 10), *used_mb = (float)((total - avail) >> 10);
+    FILE *f = fopen("/proc/self/statm", "r");
     unsigned long long size, resident;
     if (f && fscanf(f, "%llu %llu", &size, &resident) == 2) *proc_mb = (float)(resident * (uint64_t)sysconf(_SC_PAGESIZE) >> 20);
     if (f) fclose(f);

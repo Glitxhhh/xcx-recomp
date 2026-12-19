@@ -26,9 +26,9 @@ still there when they are turned on again.
   {
     "id": "ashen-shoal",
     "version": "1",
-    "regions": [ { "name": "ashen-shoal", "set": "ashen" }, { "name": "ashen-reef" } ],
-    "flags":   [ { "name": "discovered/ashen-reef", "type": 1 } ],
-    "rewards": [ { "name": "ashen-reef/5" } ]
+    "regions": [ { "name": "shoal", "set": "shoal" }, { "name": "reef" } ],
+    "flags":   [ { "name": "discovered/reef", "type": 1 } ],
+    "rewards": [ { "name": "reef/5" } ]
   }
   ```
 
@@ -39,11 +39,14 @@ still there when they are turned on again.
   name, so a later version of the mod keeps the player's progress as long as the names stay. `mod.json` may also name
   new rows and FrontierNav sites (`rows`, `sites`, [mod-ids.md](mod-ids.md)), and a region of the game's it takes over
   (`"game": 20`). `requires` names what the build must have for the mod to load ("Mods that need a capability" below).
+  `all_or_nothing` and `game_versions` make the mod load whole or not at all, and only on the game builds it names
+  ([mod-all-or-nothing.md](mod-all-or-nothing.md)).
   `id` defaults to the folder's name; like folder ids it is lower case letters, digits, `.`, `_` and `-`, at most 63
   bytes. Names are at most 95 bytes, with no quote, backslash or control character (UTF-8 is fine). `regions` lists
   the map regions that are the mod's own land (see "Leaving a mod's land"), up to 16, by the numbers they were given; a
   region's `set` names the region set its field objects are in ([regions.md](regions.md), "Region sets"), of which the
-  mod state keeps nothing. `type` is the game's flag type (the first argument of its flag test). A mod.json that breaks
+  mod state keeps nothing. `type` is the game's flag type (the first argument of its flag test). A flag with an
+  `answer` is answered by the runtime and never stored ([mod-flag-answers.md](mod-flag-answers.md)). A mod.json that breaks
   a rule, or isn't JSON (nested at most 32 deep), is left out with a log line; its saved state is kept.
 - A name declared twice in one mod: the second is left out, with a log line. A `mod.json` with regions as names needs a
   build with the hand-out: an older one reads it as not JSON and uses none of it. An older build skips rows and sites,
@@ -85,17 +88,29 @@ renamed to `state-<slot>.json.bad`, so it is never overwritten.
   save is only reached through the title screen or that Load, so a save time that moves in the world with neither since
   belongs to the same play (a fast travel re-stamps it): the state follows the new time and keeps its values.
 - **Leaving a mod's land.** The file records the region the player saved in and the last spot outside every mod's
-  `regions`, sampled twice a second while playing (a spot counts once the next sample is outside too: right after a
-  warp the position changes before the region does). A save made on a mod's land and loaded with that mod off would put
-  the party in the sea or a void; the party is moved to that spot instead (all four positions of the game data, before
-  the world loads them), and the log says so.
+  `regions`, sampled twice a second while playing. A spot counts once the next sample is outside too, and none counts in
+  the 10 seconds after a jump or a load (the position changes seconds before the region does). Interiors that are worlds
+  of their own, and land past the game's own (about 10.5 km from the middle of the map), never count. A save made on a
+  mod's land may load where that land isn't there:
+  - On the game's own map (an island in its sea): when the mod the region belongs to is off, the party goes to that
+    spot.
+  - Past the game's own land: when the map as it is now has no first area or no navmesh tile there
+    ([map-mods.md](map-mods.md), "Land far from the middle"), whichever mod was switched off, removed or left out, and
+    whether the land had a region or not. The loading screen would never end there. With the ground still there the
+    party stays, its region's mod on or off.
+
+  The whole party is moved before the world loads, with its Skells. A player who flew out there and saved in the Skell
+  starts where they got in. A save with no such spot (made without a state file, or by an older build that took the far
+  land itself for the spot) starts at a landing in Primordia. The log says where the party went, and a
+  line at the top left says why. The save file is not written: with the mod back on and the game restarted, the save
+  loads where it was made, until the player saves over it.
 - **FrontierNav sites.** The game saves a site's state (found, the data probe on it) in its own save data by site
   number. A mod's site keeps its number as long as the records file does ([mod-ids.md](mod-ids.md)); with that file
   lost, on another computer, or after its number went to another mod while it was off, it has another one. So the file
   records every mod site by mod id and name, with its number and its state in that save:
 
   ```json
-  "sites": { "mods": { "ashen-shoal": { "fn/ashen-shoal": [110, 1, 0, 0] } }, "save_time": 1797025283 }
+  "sites": { "mods": { "ashen-shoal": { "relay": [110, 1, 0, 0] } }, "save_time": 1797025283 }
   ```
 
   When the save loads, each recorded site's state goes to the number the site has now, before the world loads. A number
@@ -116,7 +131,10 @@ that a player turns off like any other:
   the mod id rule, up to 8). A feature is on while an enabled mod names it. If several do, the one highest in the
   priority list owns it (`mod_state_feature` in `runtime/mod_state.h`). The mod needs no game files. To tune the
   feature, it can change the game tables the feature reads, which the bdat merge combines like any other change
-  ([bdat-merge.md](bdat-merge.md)).
+  ([bdat-merge.md](bdat-merge.md)). One is `enemy-index-stages` ([enemy-index-stages.md](enemy-index-stages.md)).
+- **Options and answered flags.** A mod can give the features it names numbers in `mod.json` (`"options"`), and the
+  feature can answer the mod's flags and hear them being set, so the mod's tables and scripts talk with it through the
+  game's own flag calls ([mod-flag-answers.md](mod-flag-answers.md)).
 - **Values.** Runtime code keeps per-save numbers of its own in a `values` object inside a section
   (`mod_state_value`, `mod_state_set_value`), in one of two places:
   - Under the id of the mod that turns the feature on. While that mod is off, the values stay dormant like its flags,
@@ -140,10 +158,12 @@ may lack, or has switched off. Such a mod says so in its `mod.json`:
 - **Capabilities** are names the runtime's own code registers, on or off (`mod_capability_set` in
   `runtime/mod_state.h`); a name follows the mod id rule, and a build has at most 32. Which ones a build has, and when
   each is on, is up to the code that registers it, at boot before the game opens its first file (`runtime/boot.c` is
-  the place). The mod loader keeps no list of its own. This build registers none yet, so every name a mod requires is
-  unmet here. Capabilities are not other mods: `requires` here names no mod (unlike `requires=` in a Lua mod's
-  `mod.ini`, which lists the mods it needs), and a mod id written there is a capability no build has, so the mod is
-  never loaded.
+  the place). The mod loader keeps no list of its own. This build registers these, always on: `row-keys`
+  ([mod-ids.md](mod-ids.md), "Row keys"), `flag-answers` ([mod-flag-answers.md](mod-flag-answers.md)),
+  `settings-pages`, `setting-flags` and `setting-variants` ([mod-settings.md](mod-settings.md)), and `patch-names`
+  ([file-patches.md](file-patches.md), "Numbers of the mod's own flags"). Capabilities are not other mods: `requires`
+  here names no mod (unlike `requires=` in a Lua mod's `mod.ini`, which lists the mods it needs), and a mod id written
+  there is a capability no build has, so the mod is never loaded.
 - **A mod whose requirement is unknown to this build, or off, is left out as if it were turned off.** Each time
   `runtime/romfs_mods.c` builds its map of the mods' files (a change of the enabled mods, a mod updated in place, or a
   capability switched), it asks each enabled mod once (`mod_requires_unmet`) and keeps the answer; everything else
@@ -224,7 +244,8 @@ begins with `discovered/` is kept by number, with a line in the log.
 
 `mod_state` in `xcx.ini` (`[files]`), or `XCX_MOD_STATE`: `1` (default) on, `0` off (any other value is on). Off,
 mods' flag ids reach the game's own flag storage as they would without this feature, the Collectopedia's flag ids stay
-as the game forms them, and no state file is written. Read at the first frame.
+as the game forms them, no state file is written, and the party is never moved off land that isn't there. Read at the
+first frame.
 
 ## How it works
 
@@ -261,7 +282,8 @@ when the in-game menu's Data > Load loads a save. `runtime/boot.c` calls it once
 
 ## Cost
 
-- A flag test or set of the game's own flags: one comparison. A mod flag: a lock and a search of the enabled mods'
+- A flag test or set of the game's own flags: one comparison and one bit test (flags the runtime hooks,
+  [mod-flag-answers.md](mod-flag-answers.md)). A mod flag: a lock and a search of the enabled mods'
   declarations and of the stored values (a few microseconds with a few hundred of each).
 - Collectibles, while a mod names some: once a frame a lock, a pass over the box's list (up to 300 + the mods' entries
   of 12 bytes) and two compares of the save's 3.6 KB block; a value is written to the mod state only when a mod's
@@ -273,7 +295,10 @@ when the in-game menu's Data > Load loads a save. `runtime/boot.c` calls it once
 - Each of the 17 Collectopedia adds: a call and one comparison for a game row; for a mod row, the mod flag cost above.
   A change of a mod row's mark is logged, one line.
 - Each save with mods: one small JSON file per slot written, without a flush of its own (the Commit flushes the save).
-- With no game-file mod that has a `mod.json`, and no mod flag ever set, nothing is written or logged.
+- While a save loads: eight positions of the game data are compared with the edge of the game's own land each frame;
+  only one past it has the map's headers looked at, once.
+- With no game-file mod that has a `mod.json`, and no mod flag ever set, nothing is written, and nothing logged unless a
+  save from land that isn't there is loaded.
 
 ## Limits
 
@@ -299,3 +324,7 @@ when the in-game menu's Data > Load loads a save. `runtime/boot.c` calls it once
   read for the menu's Load, from the end of the title screen for a save picked there).
 - The spot outside mod land is the last one sampled; a save made on a mod's land in a session that never left it uses
   the spot from the file it loaded.
+  An older build could take a mod's island for that spot after a fast travel onto it; such a save still loads in the
+  sea where the island was. A spot sampled in a flying Skell is in the air. A player
+  who got into a Skell on a mod's island, flew past the game's own land and saved there starts where they got in, so in
+  the sea when both lands are gone.

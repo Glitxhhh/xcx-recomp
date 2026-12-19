@@ -30,7 +30,8 @@ reads rows by id in the data the game loaded, whatever put them there ([installe
 [bdat-merge.md](bdat-merge.md) cover how mods reach that data).
 
 - **Region map**: the region's id on its cells in the world's region map, `zone/zone0001.atr` (a mod paints its cells
-  with a paint file: [region-paint.md](region-paint.md)).
+  with a paint file: [region-paint.md](region-paint.md)). Land past that map, more than 10 km from Mira's origin, gets
+  its cells from a mod's chart ([region-paint.md](region-paint.md#past-the-world-map)).
 - **Region list rows**: a row for the region in `FLD_FieldNameList` (its name, a name condition, the field it lies in,
   and its discovery flag `flg`), and rows with its id in `MNU_ZoneNameConvert`, `FLD_WeatherRefer` and
   `FLD_ZoneEnvSe`. The region list is read by position (row = id - 1), so a far region needs the rows up to its id.
@@ -71,16 +72,16 @@ which the objects' loading and lookups use in place of any row of the game's, an
 
 - **Its name**: the region's entry in `mod.json` names the set, and the recomp gives the set a number no other mod has
   ([mod-ids.md](mod-ids.md)). Regions of a mod that name the same set share it, for example an island and the water
-  around it: to the field objects they are one region. Two mods may both call a set `ashen`; each has its own.
+  around it: to the field objects they are one region. Two mods may both call a set `shoal`; each has its own.
 
 ```json
-"regions": [ { "name": "ashen-shoal", "set": "ashen" }, { "name": "ashen-reef", "set": "ashen" } ]
+"regions": [ { "name": "shoal", "set": "shoal" }, { "name": "reef", "set": "shoal" } ]
 ```
 
   The region needs its hexagon table (`SEG_TerminalZone<id>`, above): without one it is no region of the mod's to the
   runtime, and the log says that its set is not used.
 
-- **The files**, in the mod's `romfs/gimmick/@<set>/` (`romfs/gimmick/@ashen/`), each optional:
+- **The files**, in the mod's `romfs/gimmick/@<set>/` (`romfs/gimmick/@shoal/`), each optional:
   `arrangement_itempopdata.gimk` (collection points), `arrangement_tboxpopdata.gimk` (treasure boxes),
   `arrangement_sepopdata.gimk` (sounds) and `arrangement_locationdata.gimk` (locations). A mod gives its records, as
   JSON in a folder named after the file (`gimmick/@<set>/arrangement_itempopdata/<any>.json`,
@@ -99,7 +100,7 @@ which the objects' loading and lookups use in place of any row of the game's, an
 
 - **The item list**: what a collection point gives is its label's row of `Litemlist<zone>` in `bdat/common.bdat`, with
   the zone beside the label, so it doesn't depend on the region. A record without `zone` has the set's own number there:
-  its list is a new table of the mod's, `"table": "Litemlist@set:ashen"`, with the columns of the game's lists
+  its list is a new table of the mod's, `"table": "Litemlist@set:shoal"`, with the columns of the game's lists
   (`Litemlist1501`) and a row per label ([making-a-region-mod.md](making-a-region-mod.md), step 6, has one). A record
   with `zone` uses a row of that zone's list (`1501`: Primordia's).
 
@@ -119,8 +120,8 @@ Shortcuts). Its entry in `mod.json` ([mod-ids.md](mod-ids.md)) may name a neighb
 `"before"`:
 
 ```json
-"regions": [ { "name": "ashen-shoal", "after": "cauldros" },
-             { "name": "ashen-reef", "after": "ashen-shoal" } ]
+"regions": [ { "name": "shoal", "after": "primordia" },
+             { "name": "reef", "after": "shoal" } ]
 ```
 
 - The neighbor is a game region: `primordia`, `noctilum`, `oblivia`, `sylvalum`, `cauldros`, `industrial-district`,

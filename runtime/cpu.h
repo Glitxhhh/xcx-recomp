@@ -6,8 +6,13 @@
 #include <string.h>
 
 typedef struct __attribute__((aligned(16))) Cpu {
-    uint64_t x[32];          // x0-x30 (x[31] unused; sp is separate)
-    uint64_t sp;             // 256
+    // x0-x30, then sp at 248 in x[31]'s slot: generated code addresses the Cpu from c + 128 (rt_cpu_rebase), so every
+    // general register and sp sit within an 8-bit displacement. x[31] is sp; a copy of c->x copies sp too.
+    union {
+        uint64_t x[32];
+        struct { uint64_t xlo_[31]; uint64_t sp; };   // 248
+    };
+    uint64_t _pad_sp;        // 256: sp's old slot, kept so pc and every later offset stay as they were
     uint64_t pc;             // 264: target for indirect dispatch
     uint64_t nzcv;           // 272: flags in bits 31..28
     uint64_t tpidr;          // 280
@@ -18,18 +23,34 @@ typedef struct __attribute__((aligned(16))) Cpu {
     uint64_t fpcr;           // 320: guest FPCR/FPSR (portable FP/SIMD lowering only; the asm path uses the host's)
     uint64_t fpsr;           // 328
     uint64_t excl_val_hi;    // 336: upper half of a 128-bit exclusive pair (LDXP/LDAXP of two X registers)
-    uint8_t _pad[512 - 344];
+    uint64_t _pad0;          // 344
+    float fp_th_s[4];        // 352: FP result check threshold, every lane (rt_fpcr_threshold, runtime/simd_fp.h FOKT)
+    double fp_th_d[2];       // 368
+    __uint128_t fp_arg[3];   // 384: operands of a vector FP op handed to its slow path (runtime/simd_fp.h FN(vredo))
+    uint8_t _pad[512 - 432];
     __uint128_t v[32];       // 512
 } Cpu;
 
-_Static_assert(offsetof(Cpu, sp) == 256, "sp");
+_Static_assert(offsetof(Cpu, sp) == 248 && offsetof(Cpu, sp) == offsetof(Cpu, x[31]), "sp");
 _Static_assert(offsetof(Cpu, pc) == 264, "pc");
 _Static_assert(offsetof(Cpu, nzcv) == 272, "nzcv");
 _Static_assert(offsetof(Cpu, fpcr) == 320, "fpcr");
 _Static_assert(offsetof(Cpu, fpsr) == 328, "fpsr");
+_Static_assert(offsetof(Cpu, fp_th_s) == 352 && offsetof(Cpu, fp_th_d) == 368, "fp_th");
+_Static_assert(offsetof(Cpu, fp_arg) == 384, "fp_arg");
 _Static_assert(offsetof(Cpu, v) == 512, "v");
 
 typedef void (*GuestFn)(Cpu *);
+
+// The Cpu pointer a generated function works with (recomp/gen.py fn_head: `Cpu *const c = rt_cpu_rebase(c_);`). It is
+// the same address, but clang sees it only as an opaque c_ + 128 minus 128, so it keeps c_ + 128 in a register and
+// reaches fields 0..255 (x0-x30, sp) with an 8-bit displacement instead of a 32-bit one: 3 bytes less per access.
+// Callers still pass and receive the plain pointer. (Based on TotK Recomp.)
+static inline __attribute__((always_inline)) Cpu *rt_cpu_rebase(Cpu *p) {
+    char *b = (char *)p + 128;
+    __asm__("" : "+r"(b));
+    return (Cpu *)(b - 128);
+}
 
 // ---- runtime services (runtime/*.c)
 int rt_mod_menu_select(uint64_t controller);
@@ -39,12 +60,28 @@ uint64_t rt_mod_menu_label(uint64_t view,uint64_t level,uint64_t visible,uint64_
 uint64_t rt_mod_menu_message(uint64_t view,uint64_t level,uint64_t span,uint64_t offset,uint64_t original);
 int rt_battle_results_ask(Cpu *c);             // battle_results.c: 1 = answered "is a notice still up" for the game
 int rt_battle_results_hold(Cpu *c);            // 1 = this notice piece stands still this frame
+int rt_battle_spoils_step(Cpu *c);             // battle_spoils.c: the spoils window without showing it
+int rt_battle_spoils_open(Cpu *c);
+int rt_battle_spoils_busy(Cpu *c);
+int rt_battle_spoils_hud(Cpu *c);
 void rt_battle_music_pick(Cpu *c);             // battle_music.c: before the game picks the music layer to play
 void rt_battle_music_lock(Cpu *c, int start);  // battle_music.c: before a battle lock starts or ends
 void rt_file_cancel_check(uint64_t holder);   // file_cancel.c: a file holder may only cancel its own read
 void rt_load_menu_update(uint64_t menu);   // load_menu.c: the main menu's Data row (Save and Load)
 int rt_load_menu_handler(Cpu *c);
 int rt_load_menu_label(Cpu *c);
+void rt_coop_controller_update(Cpu *c, uint64_t controller);   // coop_game.c: the co-op session's step
+int rt_coop_start_host(Cpu *c);         // coop_start.c, the co-op session's start: 1 = answered, as in the next five
+int rt_coop_start_join(Cpu *c);
+int rt_coop_start_config(Cpu *c);
+int rt_coop_start_connection(Cpu *c);
+void rt_coop_start_left(Cpu *c);       // and a station that left it
+int rt_coop_start_over(Cpu *c);         // and its end at the title
+int rt_coop_topic_allocator(Cpu *c);    // coop_topic.c, its messages
+int rt_coop_topic_subscribe(Cpu *c);
+int rt_coop_topic_publish(Cpu *c);
+void rt_tutorials_tables(void);                // tutorials.c: our tips in the game's tip tables
+int rt_tutorial_mark(Cpu *c, uint32_t bits, int set);
 int rt_session_test(Cpu *c);            // session_answers.c: 1 = answered the game's session test (x0) for its caller
 void rt_dev_warp_frame(Cpu *c);         // dev_warp.c: makes XCX_DEV_WARP's and requested warps, on the game thread
 void dev_grant_frame(Cpu *c);           // dev_grant.c: XCX_DEV_GRANT's grants, from rt_dev_warp_frame behind TEST_HOOKS_ON()
@@ -53,6 +90,10 @@ void rt_render_list_open(Cpu *c);
 void rt_render_list_close(Cpu *c);
 int rt_render_list_flip(Cpu *c);
 int rt_map_objects_frame(Cpu *c);       // render_lists.c: the map objects' frame step waits for their manager
+void rt_layout_files_setup(Cpu *c);     // layout_files.c: a layout node keeps its layout file until it is destroyed
+void rt_layout_files_destroy(Cpu *c);
+int rt_layout_files_release(Cpu *c);
+void rt_layout_files_update(Cpu *c);
 // Entry hook of the native Online screens (recomp/native_ui.py). Nonzero: the call is answered (result in x0) and the
 // generated function returns at once.
 int rt_native_ui_hook(unsigned id, Cpu *c);
@@ -65,12 +106,24 @@ void rt_brk(Cpu *c, uint32_t imm, uint64_t pc) __attribute__((noreturn));
 void rt_udf(Cpu *c, uint64_t pc) __attribute__((noreturn));
 uint64_t rt_ticks(void);
 
+// The FP fast paths of runtime/simd_fp.h test FPCR.RMode and the result in one compare: a result is good when its
+// magnitude differs from c->fp_th_*. In round-to-nearest the threshold is the smallest normal, so NaN and +-smallest
+// normal fail as before; under a directed RMode it is NaN, both compares are unordered and every result goes through
+// the redo path, which rounds in the FPCR mode. It must follow every change of c->fpcr: rt_fpcr_sync sets it (rt_call,
+// fiber resume, MSR FPCR all run it before guest code), and so does code that creates a Cpu or copies fpcr into one.
+// A zeroed threshold is wrong, not merely slow: it passes +-smallest normal. (Based on TotK Recomp.)
+static inline void rt_fpcr_threshold(Cpu *c) {
+    int directed = (c->fpcr & (3u << 22)) != 0;
+    for (int i = 0; i < 4; i++) c->fp_th_s[i] = directed ? __builtin_nanf("") : 0x1p-126f;
+    for (int i = 0; i < 2; i++) c->fp_th_d[i] = directed ? __builtin_nan("") : 0x1p-1022;
+}
+
 #if defined(__aarch64__)
 static inline uint64_t rt_get_fpcr(void) { uint64_t v; __asm__ volatile("mrs %0, fpcr" : "=r"(v)); return v; }
 static inline uint64_t rt_get_fpsr(void) { uint64_t v; __asm__ volatile("mrs %0, fpsr" : "=r"(v)); return v; }
 static inline void rt_set_fpcr(uint64_t v) { __asm__ volatile("msr fpcr, %0" :: "r"(v)); }
 static inline void rt_set_fpsr(uint64_t v) { __asm__ volatile("msr fpsr, %0" :: "r"(v)); }
-static inline void rt_fpcr_sync(const Cpu *c) { (void)c; }
+static inline void rt_fpcr_sync(Cpu *c) { rt_fpcr_threshold(c); }
 #else
 // Host FP state is not the guest's here: code lifted with --simd=c keeps FPCR/FPSR in Cpu (c->fpcr, zeroed
 // with the Cpu), so the host-side reset in thread start-up has nothing to do.
@@ -82,7 +135,9 @@ static inline void rt_set_fpsr(uint64_t v) { (void)v; }
 // the slow paths of runtime/simd.h, which switch RC around one operation). The FP helpers rely on it without checking,
 // so it is set wherever FPCR or the host FP context changes: MSR FPCR (recomp/lifter.py), rt_call (thread and fiber
 // entry, host code calling guest code), fiber resume (runtime/kernel.c fiber_resumed; fibers keep their own MXCSR).
-static inline void rt_fpcr_sync(const Cpu *c) {
+// It also sets the FP result check threshold (rt_fpcr_threshold).
+static inline void rt_fpcr_sync(Cpu *c) {
+    rt_fpcr_threshold(c);
     unsigned cur = __builtin_ia32_stmxcsr();
     unsigned want = (cur & ~0xE040u) | (c->fpcr & (1u << 24) ? 0x8040u : 0);   // FTZ 0x8000, DAZ 0x40, RC 0x6000
     if (cur != want) __builtin_ia32_ldmxcsr(want);

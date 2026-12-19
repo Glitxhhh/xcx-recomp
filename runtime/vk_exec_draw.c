@@ -23,6 +23,7 @@
 #include <string.h>
 
 #include "cfg.h"
+#include "grass_bend.h"
 #include "host.h"
 #include "nvn_api.h"
 #include "nvn_hmap.h"
@@ -38,8 +39,9 @@
 #define MAX_DESC 1024
 #define CHUNK_BYTES (4u << 20)
 #define ZERO_BYTES 65536u
-#define SUPPORT_BYTES 1424u   // Ryujinx SupportBuffer (std140): alpha_test, is_bgra[8], viewport_inverse, viewport_size, ...;
+#define SUPPORT_BASE 1424u    // Ryujinx SupportBuffer (std140): alpha_test, is_bgra[8], viewport_inverse, viewport_size, ...;
                               // 1408: HDR parameters (support_fill)
+#define SUPPORT_MAX (SUPPORT_BASE + 4u * GRASS_BEND_FLOATS)   // then the bending grass's inputs, while it is on
 #define NVN_STAGE_VS 0
 #define NVN_STAGE_FS 1
 #define NVN_STAGE_CS 5
@@ -118,9 +120,8 @@ static struct {
     NVNbufferRange vin[16];              // the ranges they were resolved from, under vk_mem_gen vgen
     uint64_t vgen;
     int vb_valid;
-    uint8_t support[SUPPORT_BYTES];      // last support buffer and where it lives
-    float sup_in[3];                     // the support_fill arguments it was filled from
-    VkBuffer sup_buf;
+    float sup_in[3];                     // the support_fill arguments the last support buffer was filled from, and where
+    VkBuffer sup_buf;                    // it lives (its contents: sup_last)
     VkDeviceSize sup_off;
     int sup_valid;
     uint8_t c0[3][VK_C0_BYTES];          // last c0 bank per stage (vertex, fragment, compute) and where it lives
@@ -801,7 +802,7 @@ static int bind_range(VkExec *ex, uint64_t addr, uint64_t size, uint64_t align, 
     if (n > max) n = max;
     if (!n) return 0;
     if (sp.offset % align == 0) {
-        VK_MEM_USE(sp);
+        VK_MEM_USE(sp, n, !size);
         *out = (VkDescriptorBufferInfo){sp.buffer, sp.offset, n};
         if (written) vk_mem_gpu_wrote(&sp, n), vk_usnap_drop(addr, n);
         count_use(sp.cls, use, n);
@@ -1253,34 +1254,56 @@ static void feedback_written(VkExec *ex, const VkPipeState *s, uint32_t reads) {
 // draw's work before the depth test (its vertex stage, or the binning of its primitives) takes part; what exactly is
 // not known. A by-region barrier may name no earlier stage inside a pass, so the pass ends and begins again instead:
 // its full barrier (vk_exec_pass_begin) makes every later command wait.
-// It goes before every draw of a pass with at least four colour targets (the G-buffer) whose program differs from the
-// previous draw's. Standing in dense grass at grass distance 3, 5160x2160 on the RX 9070 under RADV 26.3: 6.6 ms of GPU
-// time a frame without it, 8.6 ms with it. A by-region barrier that also names the vertex stage as a destination (out
-// of what Vulkan allows inside a pass, but RADV 26.3 then waits before the next draw begins) stopped the flicker too,
-// at 7.7 ms. XCX_VK_DRAW_BARRIER=0/1 forces it off or on; default on RDNA 4.
+// A new pass before every draw of a pass with at least four colour targets (the G-buffer) whose program differs from
+// the previous draw's stops it. Standing in dense grass at grass distance 3, 5160x2160 on the RX 9070 under RADV 26.3:
+// 6.6 ms of GPU time a frame without it, 8.6 ms with it. A by-region barrier that also names the vertex stage as a
+// destination (out of what Vulkan allows inside a pass, but RADV 26.3 then waits before the next draw begins) stopped
+// the flicker too, at 7.7 ms.
+// Older AMD cards have the same flicker: on an RX 550 (GCN, issue 251) and on RDNA 3 (issue 310) a new pass at every
+// program change stopped it as well. So the barrier is on by default on every AMD GPU; XCX_VK_DRAW_BARRIER=0/1 forces
+// it off or on.
+// It goes only where a grass draw meets another program: before a grass draw whose program differs from the previous
+// draw's, and before the first draw of another program after a grass draw, so every grass run is ordered against the
+// draws around it as above. A split at every program change cost 3.7 ms a frame in New Los Angeles, where programs
+// change far more often than in a grass field (RX 9070 XT, 3440x1440, AMD's driver: 74 fps with it, 102 without;
+// issue 521). Grass draws are the ones the game makes from its grass renderer (nvn_api_cmd.c draw_flags).
+// XCX_VK_DRAW_BARRIER_ALL=1 (test) splits at every program change.
 enum { DRAW_BARRIER_TARGETS = 4 };
 
 static int draw_barrier_on(void) {
     static int on = -1;
     if (on < 0) {
         const char *e = cfg_get("XCX_VK_DRAW_BARRIER");
-        on = e && *e ? strcmp(e, "0") != 0 : vk_caps.rdna4;
-        rt_log("vk_exec: draw barriers: %s", on ? "a new pass at each program change in G-buffer passes" : "off");
+        on = e && *e ? strcmp(e, "0") != 0 : vk_caps.amd;
+        const char *all = cfg_get("XCX_VK_DRAW_BARRIER_ALL");
+        if (on && all && *all && strcmp(all, "0") != 0) on = 2;
+        rt_log("vk_exec: draw barriers: %s", on == 2 ? "a new pass at each program change in G-buffer passes"
+                                             : on    ? "a new pass where grass meets another program in G-buffer passes"
+                                                     : "off");
     }
     return on;
 }
 
+static uint32_t draw_flags_now;   // p_draw / p_draw_idx flags of the draw being prepared (DRAW_GRASS)
+
 // Before the pipeline lookup of a draw with shaders vs and fs (prepare_draw): a new pass when the draw follows another
-// of the open pass, the pass has DRAW_BARRIER_TARGETS colour targets or more and the program changes.
+// of the open pass, the pass has DRAW_BARRIER_TARGETS colour targets or more, the program changes and this draw or
+// the previous one is grass (any draw with XCX_VK_DRAW_BARRIER_ALL).
 static void draw_barrier_prepare(VkExec *ex, const GfxShader *vs, const GfxShader *fs) {
     static uint32_t last_pass;                // pass_serial of the last draw
     static const GfxShader *last_vs, *last_fs;
-    if (!draw_barrier_on() || !ex->in_pass) return;
-    if (last_pass == ex->pass_serial && ex->pass_ncolor >= DRAW_BARRIER_TARGETS && (vs != last_vs || fs != last_fs)) {
+    static int last_grass;
+    int grass = (draw_flags_now & DRAW_GRASS) != 0;
+    vk_exec_frame.grass_draws += (uint64_t)grass;   // counted with the barrier off too (XCX_TRACE=gfx)
+    int mode = draw_barrier_on();
+    if (!mode || !ex->in_pass) return;
+    if (last_pass == ex->pass_serial && ex->pass_ncolor >= DRAW_BARRIER_TARGETS && (vs != last_vs || fs != last_fs) &&
+        (mode == 2 || grass || last_grass)) {
+        vk_exec_frame.draw_splits++;
         vk_exec_pass_end(ex);
         vk_exec_pass_begin(ex);
     }
-    last_pass = ex->pass_serial, last_vs = vs, last_fs = fs;
+    last_pass = ex->pass_serial, last_vs = vs, last_fs = fs, last_grass = grass;
 }
 
 static void tex_info_full(VkExec *ex, const GfxShaderRes *r, uint64_t h, int storage, int separate,
@@ -1406,6 +1429,9 @@ static VkDescriptorSet alloc_set(VkExec *ex, VkDescriptorSetLayout layout) {
     return VK_NULL_HANDLE;
 }
 
+static uint8_t sup_last[SUPPORT_MAX];   // the last support buffer's contents, while B.sup_valid
+static uint32_t support_bytes(void) { return grass_bend_on() ? SUPPORT_MAX : SUPPORT_BASE; }   // the same all run
+
 static void support_in(const VkExec *ex, float in[3]) {   // what support_fill reads: viewport size, point size
     in[0] = ex->in_pass && ex->has_vp ? ex->vp[0][2] : (float)ex->pass_w;
     in[1] = ex->in_pass && ex->has_vp ? ex->vp[0][3] : (float)ex->pass_h;
@@ -1413,7 +1439,7 @@ static void support_in(const VkExec *ex, float in[3]) {   // what support_fill r
 }
 
 static void support_fill(uint8_t *b, float w, float h, float point_size) {
-    memset(b, 0, SUPPORT_BYTES);
+    memset(b, 0, support_bytes());
     float inv[4] = {w > 0 ? 2.0f / w : 0, h > 0 ? 2.0f / h : 0, 0, 0}, size[4] = {w, h, 0, 0};
     memcpy(b + 144, inv, 16);
     memcpy(b + 160, size, 16);
@@ -1425,6 +1451,9 @@ static void support_fill(uint8_t *b, float w, float h, float point_size) {
         vk_hdr_support(hdr);
         memcpy(b + 1408, hdr, 16);
     }
+    // Read by shaders/grass_bend.glsl only. It changes at presents, which no command buffer spans: a new one starts
+    // without a support buffer (cb_res), so the draws need not compare it.
+    if (grass_bend_on()) grass_bend_support(b + SUPPORT_BASE);
 }
 
 // XCX_BIND_STATS=1: bindings and descriptors per draw of each stage (Task 2.2's choice of the pushed stage), and how
@@ -1694,18 +1723,19 @@ static void bind_resources(VkExec *ex, const VkPipeInfo *info) {
             float in[3];
             support_in(ex, in);
             if (!B.sup_valid || memcmp(in, B.sup_in, sizeof in)) {   // support_fill reads only these
-                uint8_t tmp[SUPPORT_BYTES];
+                uint8_t tmp[SUPPORT_MAX];
+                const uint32_t sn = support_bytes();
                 support_fill(tmp, in[0], in[1], in[2]);
                 memcpy(B.sup_in, in, sizeof in);
-                if (!B.sup_valid || memcmp(tmp, B.support, SUPPORT_BYTES)) {   // a new buffer only when the contents changed
+                if (!B.sup_valid || memcmp(tmp, sup_last, sn)) {   // a new buffer only when the contents changed
                     VkBuffer sb;
                     VkDeviceSize so;
-                    memcpy(scratch(ex, SUPPORT_BYTES, &sb, &so), tmp, SUPPORT_BYTES);
-                    memcpy(B.support, tmp, SUPPORT_BYTES);
+                    memcpy(scratch(ex, sn, &sb, &so), tmp, sn);
+                    memcpy(sup_last, tmp, sn);
                     B.sup_buf = sb, B.sup_off = so, B.sup_valid = 1;
                 }
             }
-            o->buffer = (VkDescriptorBufferInfo){B.sup_buf, B.sup_off, SUPPORT_BYTES};
+            o->buffer = (VkDescriptorBufferInfo){B.sup_buf, B.sup_off, support_bytes()};
         } else if (b->kind == GFX_RES_UBO) {
             for (uint32_t k = 0; k < cnt; k++) o[k].buffer = ubo_info(ex, st, r->slot + (int)k);
         } else if (b->kind == GFX_RES_SSBO) {
@@ -1909,8 +1939,8 @@ static void bind_vertex_buffers(VkExec *ex) {
         }
         VkMemSpan sp;
         if (!r->address || !vk_mem_resolve(r->address, 1, &sp)) continue;
-        VK_MEM_USE(sp);
         uint64_t n = r->size && r->size < sp.avail ? r->size : sp.avail;
+        VK_MEM_USE(sp, n, !r->size);
         vb[b] = sp.buffer, vo[b] = sp.offset, vsz[b] = n, vcls[b] = sp.cls, vpool[b] = sp.pool;
     }
     memcpy(B.vcls, vcls, sizeof vcls), memcpy(B.vpool, vpool, sizeof vpool);
@@ -2748,8 +2778,8 @@ static int mo_desc(VkExec *ex, const VkPipeInfo *info, MoDraw *q) {
             if (!MQ.sup.buffer || memcmp(in, MQ.sup_in, sizeof in)) {
                 VkBuffer sb;
                 VkDeviceSize so;
-                support_fill(scratch(ex, SUPPORT_BYTES, &sb, &so), in[0], in[1], in[2]);
-                MQ.sup = (VkDescriptorBufferInfo){sb, so, SUPPORT_BYTES};
+                support_fill(scratch(ex, support_bytes(), &sb, &so), in[0], in[1], in[2]);
+                MQ.sup = (VkDescriptorBufferInfo){sb, so, support_bytes()};
                 memcpy(MQ.sup_in, in, sizeof in);
             }
             o->buffer = MQ.sup;
@@ -2823,8 +2853,9 @@ static uint32_t mo_vertex_buffers(VkExec *ex) {
         const NVNbufferRange *r = &ex->vbuf[b];
         VkMemSpan sp;
         if (!r->address || !vk_mem_resolve(r->address, 1, &sp)) continue;
-        VK_MEM_USE(sp);
-        v->b[b] = sp.buffer, v->o[b] = sp.offset, v->sz[b] = r->size && r->size < sp.avail ? r->size : sp.avail;
+        uint64_t n = r->size && r->size < sp.avail ? r->size : sp.avail;
+        VK_MEM_USE(sp, n, !r->size);
+        v->b[b] = sp.buffer, v->o[b] = sp.offset, v->sz[b] = n;
     }
     memcpy(MQ.vin, ex->vbuf, sizeof MQ.vin);
     MQ.vgen = gen;
@@ -3389,6 +3420,7 @@ static void bind_index(VkExec *ex, const void *data, uint64_t bytes, VkIndexType
 
 static void op_draw(VkExec *ex, const p_draw *d) {
     c0_binst = (uint32_t)d->base_instance;
+    draw_flags_now = d->flags;
     uint32_t inst = d->instances > 0 ? (uint32_t)d->instances : 1;
     if (d->count <= 0 || !prepare_draw(ex, d->prim, d->count, 0, inst, 0)) return;
     vk_exec_frame.draws++;
@@ -3439,6 +3471,7 @@ static int restart_for(const VkExec *ex, int prim, int itype) {
 
 static void op_draw_idx(VkExec *ex, const p_draw_idx *d) {
     c0_binst = (uint32_t)d->base_instance;
+    draw_flags_now = d->flags;
     static const uint32_t isize[3] = {1, 2, 4};
     if (d->itype < 0 || d->itype > 2) return warn_once(W_INDEX, "index type %d is unknown: draw skipped", d->itype);
     int restart = restart_for(ex, d->prim, d->itype);
@@ -3487,7 +3520,7 @@ static void op_draw_idx(VkExec *ex, const p_draw_idx *d) {
     } else if (sp.offset % isize[d->itype]) {
         return warn_once(W_INDEX, "index buffer %#llx is not aligned to its index size: draw skipped", (unsigned long long)d->ibuf);
     } else {
-        VK_MEM_USE(sp);
+        VK_MEM_USE(sp, bytes, 0);
         vkCmdBindIndexBuffer(ex->cb, sp.buffer, sp.offset, d->itype == NVN_INDEX_TYPE_UNSIGNED_SHORT ? VK_INDEX_TYPE_UINT16 : VK_INDEX_TYPE_UINT32);
         ex->recorded++;
         vk_mem_count(sp.cls, VK_MUSE_IB, bytes);
@@ -3503,6 +3536,7 @@ static void op_draw_idx(VkExec *ex, const p_draw_idx *d) {
 // inside a pass; gl_BaseInstance of the Vulkan draw is the argument's. Byte indices need the count to be widened: skipped.
 static void op_draw_idx_ind(VkExec *ex, const p_draw_idx_ind *d) {
     c0_binst = 0;
+    draw_flags_now = 0;
     if (d->itype != NVN_INDEX_TYPE_UNSIGNED_SHORT && d->itype != NVN_INDEX_TYPE_UNSIGNED_INT)
         return warn_once(W_INDEX, "indirect draw with index type %d: skipped", d->itype);
     VkMemSpan ib, ip;
@@ -3512,8 +3546,8 @@ static void op_draw_idx_ind(VkExec *ex, const p_draw_idx_ind *d) {
         return warn_once(W_INDEX, "index buffer %#llx is not backed or not aligned: indirect draws skipped", (unsigned long long)d->ibuf);
     if (!prepare_draw(ex, d->prim, 0x7fffffff, restart_for(ex, d->prim, d->itype), 0, d->ind)) return;
     vk_exec_frame.draws++;
-    VK_MEM_USE(ip);
-    VK_MEM_USE(ib);
+    VK_MEM_USE(ip, sizeof(VkDrawIndexedIndirectCommand), 0);
+    VK_MEM_USE(ib, ib.avail, 1);   // Only the GPU knows the indirect index count.
     vkCmdBindIndexBuffer(ex->cb, ib.buffer, ib.offset, d->itype == NVN_INDEX_TYPE_UNSIGNED_SHORT ? VK_INDEX_TYPE_UINT16 : VK_INDEX_TYPE_UINT32);
     vkCmdDrawIndexedIndirect(ex->cb, ip.buffer, ip.offset, 1, sizeof(VkDrawIndexedIndirectCommand));
     ex->recorded += 2;
@@ -3560,7 +3594,7 @@ static void op_dispatch_ind(VkExec *ex, const p_dispatch_ind *d) {
     VkPipeline p = vk_pipeline_compute(cs, &info);
     if (!p || !info) return warn_once(W_PIPELINE, "a compute pipeline could not be created: dispatches with it are skipped");
     vk_exec_barrier(ex);
-    VK_MEM_USE(ip);
+    VK_MEM_USE(ip, sizeof(VkDispatchIndirectCommand), 0);
     bind_pipeline(ex, VK_PIPELINE_BIND_POINT_COMPUTE, p);
     c0_dim[0] = c0_dim[1] = c0_dim[2] = 0;
     B.c0_valid[2] = 0;   // a fresh c0 range: the copy below must not change one an earlier dispatch reads
@@ -3588,7 +3622,7 @@ static void op_update_ub(VkExec *ex, const p_update_ub *u) {
     VkBuffer b;
     VkDeviceSize o;
     memcpy(scratch(ex, u->size, &b, &o), u->data, u->size);
-    VK_MEM_PICK(sp);
+    VK_MEM_PICK(sp, u->size);
     VkBufferCopy cp = {o, sp.offset, u->size};
     vkCmdCopyBuffer(ex->cb, b, sp.buffer, 1, &cp);
     vk_mem_gpu_wrote(&sp, u->size);

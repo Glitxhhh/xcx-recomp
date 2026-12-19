@@ -455,6 +455,8 @@ static void provisional(void) {
     clear();
     CHECK(!coop_hub_seat(&hub, 1, now) && !coop_hub_seat(&hub, 3, now) && !coop_hub_seat(&hub, 9, now));
     CHECK(coop_hub_seat(&hub, 2, now) && !coop_hub_seat(&hub, 2, now));
+    CHECK(!coop_hub_refuse(&hub, 0, now) && !coop_hub_refuse(&hub, 1, now) && !coop_hub_refuse(&hub, 2, now) &&
+          !coop_hub_refuse(&hub, 3, now) && !coop_hub_refuse(&hub, 9, now));     // only a seat that waits
     heard(0, COOP_HUB_PEER_JOINED, (uint8_t[]){2, 0x3, 1, 1}, 4);
     heard(1, COOP_HUB_PEER_JOINED, (uint8_t[]){2, 0x3, 1, 1}, 4);
     clear();
@@ -537,6 +539,47 @@ static void provisional(void) {
     join(6, 4, 0x7);
     coop_hub_tick(&hub, now - 100);
     CHECK(hub.seat[3].state == COOP_HUB_SEAT_PROVISIONAL);
+}
+
+// With host_mask, a host has one seat that waits at a time: a HELLO from its other addresses is not answered until
+// that seat is confirmed or taken back. In this test addresses 102 and 103 are one host, 104 and 105 another.
+static void one_wait_per_host(void) {
+    CoopHubConfig c = config(4, 1, GENERATION);
+    c.host_mask = ~(uint64_t)1;
+    CHECK(coop_hub_open(&hub, &c, now));
+    memset(peer, 0, sizeof peer);
+    join(0, 1, 0x1);
+    join(2, 2, 0x1);
+    clear();
+    say_hello(3, 0xabc3);
+    CHECK(!peer[3].count && hub.dropped[COOP_HUB_DROP_HOST_WAITS] == 1 && hub.seat[2].state == COOP_HUB_SEAT_FREE);
+    join(4, 3, 0x1);                                                    // another host is not held up
+    say_hello(5, 0xabc5);
+    CHECK(!peer[5].count && hub.dropped[COOP_HUB_DROP_HOST_WAITS] == 2);
+    join(2, 2, 0x1);                                                    // a lost WELCOME is still repeated
+    clear();
+    // Confirmed: the host's next game gets a seat, which waits in its turn.
+    CHECK(coop_hub_seat(&hub, 2, now));
+    join(3, 4, 0x3);
+    CHECK(hub.seat[3].state == COOP_HUB_SEAT_PROVISIONAL);
+    clear();
+    // Taken back when its time is over: the other host's next game gets the seat.
+    now += 3000;
+    coop_hub_tick(&hub, now);
+    CHECK(hub.seat[2].state == COOP_HUB_SEAT_FREE && hub.seat[3].state == COOP_HUB_SEAT_FREE);
+    clear();
+    join(5, 3, 0x3);
+    say_hello(4, 0xabc4);
+    CHECK(!peer[4].count && hub.dropped[COOP_HUB_DROP_HOST_WAITS] == 3);
+    // Without confirm_seats the mask changes nothing.
+    c = config(4, 0, GENERATION);
+    c.host_mask = ~(uint64_t)1;
+    CHECK(coop_hub_open(&hub, &c, now));
+    memset(peer, 0, sizeof peer);
+    join(0, 1, 0x1);
+    join(2, 2, 0x3);
+    join(3, 3, 0x7);
+    CHECK(!hub.dropped[COOP_HUB_DROP_HOST_WAITS]);
 }
 
 // With `challenge`, a HELLO takes a seat only with the cookie the hub sent to its address.
@@ -688,6 +731,7 @@ int main(void) {
     leaving();
     silence();
     provisional();
+    one_wait_per_host();
     cookies();
     unsigned before = checks;
     random_datagrams();

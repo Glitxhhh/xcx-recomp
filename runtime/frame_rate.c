@@ -82,6 +82,12 @@ static int xcx_rate = -2;
 static _Atomic uint32_t *xcx_words;
 static int xcx_cut;   // a cutscene runs at 30 fps: the step stays 1/30 s
 
+static void xcx_title_step_store(void) {   // each present and rate change: the title and the rate change on their own
+    uint32_t one = 0x3f800000;   // 1.0f
+    uint32_t v = romfs_game_in_world() ? one : atomic_load_explicit(&xcx_words[3], memory_order_relaxed);
+    atomic_store_explicit(&xcx_words[15], v, memory_order_release);   // +0x7c
+}
+
 static void xcx_rate_store(double hz, double fps) {   // hz: the game's vsync rate; fps: frames per second shown
     static double stored, stored_fps;
     if (hz == stored && fps == stored_fps) return;
@@ -100,12 +106,7 @@ static void xcx_rate_store(double hz, double fps) {   // hz: the game's vsync ra
     uint32_t f;
     memcpy(&f, &frame, 4);
     atomic_store_explicit(&xcx_words[14], f, memory_order_release);   // +0x78: the time one frame shows
-}
-
-static void xcx_title_step_store(void) {   // each present: the title and the rate change on their own
-    uint32_t one = 0x3f800000;   // 1.0f
-    uint32_t v = romfs_game_in_world() ? one : atomic_load_explicit(&xcx_words[3], memory_order_relaxed);
-    atomic_store_explicit(&xcx_words[15], v, memory_order_release);   // +0x7c
+    xcx_title_step_store();   // keep +0x7c aligned with +0x4c on rate changes before the next present
 }
 
 static void xcx_wait_store(double seconds) {
@@ -160,7 +161,6 @@ void frame_step_init(void) {
     if (rt_patch_enabled(xcx_rate)) {
         xcx_words = (_Atomic uint32_t *)((uint8_t *)rt_patch_page() + 0x40);
         xcx_rate_store(60, 60);
-        xcx_title_step_store();
         xcx_wait_store(1.0 / 60);
         frame_limit_live();
         rt_log("frame rate: one vsync per frame, the game steps the measured frame time (5-frame average of display "
@@ -222,7 +222,7 @@ static void frame_limit_live(void) {
     limit_hz = hz;
     if (fps60_set == -2) fps60_set = rt_patch_set("fps60");
     if (fps60_set >= 0) rt_patch_switch(fps60_set, hz != 30);
-    if (xcx_words) {
+    if (xcx_words && !xcx_cut) {
         double r = hz ? hz : gfx_window_refresh_hz();
         r = r < LIMIT_MIN_HZ ? 60 : r > LIMIT_MAX_HZ ? LIMIT_MAX_HZ : r;
         xcx_rate_store(r, r);
@@ -331,12 +331,34 @@ static void speed_report(uint64_t now, double step, int interval) {
     memset(win_hist, 0, sizeof win_hist);
 }
 
+typedef struct {
+    double sum, comp;
+} KahanClock;
+
+static inline double kahan_add(KahanClock *k, double x) {
+    double y = x - k->comp;
+    double t = k->sum + y;
+    k->comp = (t - k->sum) - y;
+    k->sum = t;
+    return t;
+}
+
+static inline void kahan_reset(KahanClock *k) {
+    k->sum = 0.0;
+    k->comp = 0.0;
+}
+
 static _Atomic int64_t world_us = -1;
 static _Atomic uint64_t game_us;   // game time stepped since the first present (frame_step_ticks)
+static KahanClock game_sec, world_sec;
 static uint64_t presents;
 
 int64_t frame_step_world_us(void) { return atomic_load_explicit(&world_us, memory_order_relaxed); }
-uint64_t frame_step_ticks(void) { return atomic_load_explicit(&game_us, memory_order_relaxed) * 60 / 1000000; }
+uint64_t frame_step_ticks(void) {
+    // +30 compensates up to -0.5 us rounding in llround(sec * 1e6) so exact multiples of 1/60 s
+    // (e.g. 33333 us at 60/120/180 fps) do not truncate down by one tick.
+    return (atomic_load_explicit(&game_us, memory_order_relaxed) * 60 + 30) / 1000000;
+}
 
 static void world_clock(double dt, double step) {
     presents++;
@@ -345,11 +367,14 @@ static void world_clock(double dt, double step) {
         // XCX: XCX's player lookup (player_pos) reads XCX's scene, so the clock starts at the first present instead.
         rt_log("frame step: world clock starts at present %llu, %.2f s after the guest started",
                (unsigned long long)presents, rt_guest_start_ns ? (kern_now_ns() - rt_guest_start_ns) / 1e9 : 0.0);
+        kahan_reset(&world_sec);
         atomic_store_explicit(&world_us, 0, memory_order_relaxed);
         return;
     }
     if (!step_word) step = dt > STEP_MAX_S ? STEP_MAX_S : dt;   // whole-vsync steps: the display time stands in
-    atomic_store_explicit(&world_us, w + (int64_t)(step * 1e6 + 0.5), memory_order_relaxed);
+    if (step < 0.0) step = 0.0;
+    double s = kahan_add(&world_sec, step);
+    atomic_store_explicit(&world_us, (int64_t)llround(s * 1e6), memory_order_relaxed);
 }
 
 void frame_step_present(uint64_t display_ns, int interval) {
@@ -366,7 +391,17 @@ void frame_step_present(uint64_t display_ns, int interval) {
             for (unsigned i = 0; i < sample_count; i++) sum += samples[i];
             step = sum / sample_count;
             if (step_word) step_store((float)step);
-            else if (!xcx_cut) xcx_rate_store(1.0 / step, 1.0 / step);
+            else if (!xcx_cut) {
+                double measured_hz = 1.0 / step;
+                // Snap steady capped live play (+/-0.5% of any explicit limit_hz) to exact target Hz so
+                // +0x40/+0x4c/+0x78 stay exact (e.g. 1.0f at 30, 0.5f at 60, 0.25f at 120) and frame-stepped
+                // countdowns and accumulators do not slip by an extra frame from tiny OS sleep jitter.
+                if (limit_hz > 0) {
+                    double target = (double)limit_hz;
+                    if (measured_hz >= target * 0.995 && measured_hz <= target * 1.005) measured_hz = target;
+                }
+                xcx_rate_store(measured_hz, measured_hz);
+            }
         }
     }
     if (xcx_words) xcx_title_step_store();
@@ -374,8 +409,8 @@ void frame_step_present(uint64_t display_ns, int interval) {
     // The game clock of untimed script lines: what the game stepped this frame, the patch page's step with the
     // real-time step (kept through a reset), whole vsyncs without it.
     double game = step_word || xcx_words ? step_now : (interval > 0 ? interval : 1) / 60.0;
-    atomic_store_explicit(&game_us, atomic_load_explicit(&game_us, memory_order_relaxed) + (uint64_t)(game * 1e6 + 0.5),
-                          memory_order_relaxed);
+    double gs = kahan_add(&game_sec, game > 0.0 ? game : 0.0);
+    atomic_store_explicit(&game_us, (uint64_t)llround(gs * 1e6), memory_order_relaxed);
     world_clock(dt, step);
     if (rt_trace & RT_TRACE_PERF) speed_report(display_ns, step, interval);
 }

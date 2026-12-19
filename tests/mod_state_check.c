@@ -16,6 +16,13 @@
 //   nogame                   the game data pointer is null (before the first load)
 //   region <r>               the current region
 //   leader <x> <y> <z>       the party leader's position
+//   skell <0-3> <x> <y> <z>  a party Skell's place in the game data; "skells": all four (0,0,0: none)
+//   walk <x> <y> <z>         the leader alone moves (the game data keeps the position it was loaded with)
+//   interior <n>             the world the party is in (0: Mira)
+//   land <0|1>               whether the map has land past the game's own (map_overlay_can_load); "asked": how often it
+//                            was asked
+//   mapasked <0|1>           whether the game has asked for the map yet (map_overlay_asked; 1 from the start)
+//   moved                    "moved <mod_state_take_moved()>"
 //   busy <0|1>               a save file is open for writing
 //   present <n>              n presents, each 1/fps seconds on the clock mod_state.c reads
 //   fps <n>                  the presents' rate (60 at the start)
@@ -29,6 +36,14 @@
 //   needs <folder>           "needs <unmet> <what it lacks, or ->" (mod_requires_unmet)
 //   publish                  writes mods/capabilities.txt (mod_capabilities_publish): "publish"
 //   loads                    "loads <mod_state_loads()> <mod_state_current()>"
+//   option <feature> <key>   "option <count> <numbers...>" (mod_state_option: -1 not given, 0 null)
+//   pageset <folder> <field> <v>  the Mods tab sets a field of a mod.json settings page (with XCX_TEST_MOD_SETTINGS)
+// Answered and heard flags (mod_state.h): every hook the commands register prints "heard ..." when it hears a set.
+//   answer <name> <v|->      registers an answer (mod_state_answer) that reads v ('-': declines, get returns 0)
+//   hook <owner> <name> <v>  the flag hooks (mod_state_flag_hook, registered at the first) answer that flag v and
+//                            take its sets ("heard hook ..."); hook2 the same with a second registration ("heard hook2")
+//   hookn <k>                registers k more hooks that answer and take nothing: "hookn <1 or 0 each>"
+//   gamehook <type> <id> <v|->  a game flag hook (mod_state_game_flag_hook) answering v ('-': listens only)
 //   site <n> <b0> <b1> <b2>  a FrontierNav site's 3 bytes in the game data (as the game's save holds them)
 //   sites                    "sites <n>:<b0>.<b1>.<b2> ..." of every mod site number (110-143) not at fe.0.0
 //   newgame                  the FrontierNav sites as a New Game has them (fe 00 00 each)
@@ -92,6 +107,10 @@ void *mem_kernel_alloc(uint64_t size, uint64_t align) {   // the runtime's guest
 }
 static int busy;
 static char committed[1100], working[1100];
+// runtime/map_overlay.c's answer for a spot past the game's own land: "land <0|1>" (1: the map has it)
+static int map_land, map_asked, game_asked = 1;
+int map_overlay_asked(void) { return game_asked; }
+int map_overlay_can_load(float x, float z) { (void)x, (void)z, map_asked++; return map_land; }
 
 void rt_log(const char *fmt, ...) {
     va_list ap;
@@ -164,6 +183,7 @@ int romfs_mods_enabled(char (*ids)[65], int cap) {
     free(t);
     return n;
 }
+int romfs_mods_numbered(char (*ids)[65], int cap) { return romfs_mods_enabled(ids, cap); }
 static uint32_t set_folders[8];   // "setfolder": the set numbers the mods' files use
 static int nset_folders;
 int romfs_mods_set_folders(uint32_t *out, int cap) {
@@ -193,6 +213,8 @@ void romfs_mods_load_started(void) { at_title = 1; }
 #define LOW (GAMEDATA_PTR & ~0xffffull)
 #define HIGH ((LEADER_POS + 0x10000) & ~0xffffull)
 static uint8_t gamedata[0x9B000], region_obj[0x100];
+static uint8_t world_obj[0x180];
+static uint64_t world_ptr;
 // The inventory collect_box.c reads (its pointer at main+0x1d55b58), mapped apart: the collectible list's record is
 // the inventory's tenth 40-byte record (begin, end, a flag, a counter pointer, then the capacity and the entry size).
 #define INVENTORY_SLOT (MAIN_BASE + 0x1d55b58ull)
@@ -244,6 +266,8 @@ static void map_guest(void) {
     }
     *(uint64_t *)(uintptr_t)GAMEDATA_PTR = (uint64_t)(uintptr_t)gamedata;
     *(uint64_t *)(uintptr_t)REGION_PTR = (uint64_t)(uintptr_t)region_obj;
+    world_ptr = (uint64_t)(uintptr_t)world_obj;
+    *(uint64_t *)(uintptr_t)WORLD_GOT = (uint64_t)(uintptr_t)&world_ptr;
     *(uint64_t *)(uintptr_t)INVENTORY_SLOT = (uint64_t)(uintptr_t)inventory;
     box_reset();
 }
@@ -264,12 +288,85 @@ static void copy_states(void) {   // the Commit's copy of the working copy's mod
     }
 }
 
+// ---- the hooks the script registers
+static struct { char name[64]; int answers; uint32_t v; } t_answers[16];
+static int t_nanswers;
+static int t_answer_get(const char *owner, const char *name, uint32_t *v, int which) {
+    (void)owner, (void)name;
+    if (!t_answers[which].answers) return 0;
+    *v = t_answers[which].v;
+    return 1;
+}
+static int t_answer_set(const char *owner, const char *name, uint32_t v, int which) {
+    printf("heard answer %s %s/%s %u\n", t_answers[which].name, owner, name, v);
+    return 1;
+}
+// one function pair per registration (the hooks get no context)
+#define T_ANSWER(i) \
+    static int t_get##i(const char *o, const char *n, uint32_t *v) { return t_answer_get(o, n, v, i); } \
+    static int t_set##i(const char *o, const char *n, uint32_t v) { return t_answer_set(o, n, v, i); }
+T_ANSWER(0) T_ANSWER(1) T_ANSWER(2) T_ANSWER(3)
+static ModFlagGet t_gets[] = {t_get0, t_get1, t_get2, t_get3};
+static ModFlagSet t_sets[] = {t_set0, t_set1, t_set2, t_set3};
+static struct { char owner[64], name[96]; uint32_t v; } t_hooked[8];
+static int t_nhooked;
+static int t_hook_get(const char *owner, const char *name, uint32_t *v) {
+    for (int i = 0; i < t_nhooked; i++)
+        if (!strcmp(t_hooked[i].owner, owner) && !strcmp(t_hooked[i].name, name)) {
+            *v = t_hooked[i].v;
+            return 1;
+        }
+    return 0;
+}
+static int t_hook_set(const char *owner, const char *name, uint32_t v) {
+    uint32_t ignored;
+    if (!t_hook_get(owner, name, &ignored)) return 0;
+    printf("heard hook %s/%s %u\n", owner, name, v);
+    return 1;
+}
+static struct { char owner[64], name[96]; uint32_t v; } t_hooked2[8];
+static int t_nhooked2;
+static int t_hook2_get(const char *owner, const char *name, uint32_t *v) {
+    for (int i = 0; i < t_nhooked2; i++)
+        if (!strcmp(t_hooked2[i].owner, owner) && !strcmp(t_hooked2[i].name, name)) {
+            *v = t_hooked2[i].v;
+            return 1;
+        }
+    return 0;
+}
+static int t_hook2_set(const char *owner, const char *name, uint32_t v) {
+    uint32_t ignored;
+    if (!t_hook2_get(owner, name, &ignored)) return 0;
+    printf("heard hook2 %s/%s %u\n", owner, name, v);
+    return 1;
+}
+// declines, after writing *v (a hook may): the caller must not take that as the flag's value
+static int t_none_get(const char *owner, const char *name, uint32_t *v) { (void)owner, (void)name, *v = 99; return 0; }
+static int t_none_set(const char *owner, const char *name, uint32_t v) { (void)owner, (void)name, (void)v; return 0; }
+static struct { uint32_t type, id, v; int answers; } t_game[24];
+static int t_ngame;
+static int t_game_get(uint32_t type, uint32_t id, uint32_t *v) {
+    for (int i = 0; i < t_ngame; i++)
+        if (t_game[i].type == type && t_game[i].id == id && t_game[i].answers) {
+            *v = t_game[i].v;
+            return 1;
+        }
+    return 0;
+}
+static void t_game_set(uint32_t type, uint32_t id, uint32_t v) { printf("heard game %u:%u %u\n", type, id, v); }
+
 int main(int argc, char **argv) {
     if (argc < 3) return 2;
     setvbuf(stdout, NULL, _IONBF, 0);
     snprintf(committed, sizeof committed, "%s", argv[1]);
     snprintf(working, sizeof working, "%s", argv[2]);
     map_guest();
+    if (getenv("XCX_TEST_MOD_SETTINGS")) {   // "@setting:" options: the mods' settings files (runtime/mod_settings.c)
+        extern void mod_settings_directory(const char *dir);
+        extern void mod_data_pages_install(void);
+        mod_settings_directory(getenv("XCX_TEST_MOD_SETTINGS"));
+        mod_data_pages_install();
+    }
     mod_state_set_save_dir(working);   // the game reads its save from the working copy
     char line[512];
     while (fgets(line, sizeof line, stdin)) {
@@ -321,12 +418,36 @@ int main(int argc, char **argv) {
             at_title = 0;
         } else if (!strcmp(cmd, "nogame")) {
             *(uint64_t *)(uintptr_t)GAMEDATA_PTR = 0;
+        } else if (!strcmp(cmd, "interior") && sscanf(line, "%*s %lu", &u1) == 1) {
+            memcpy(world_obj + 0x140, &(uint32_t){(uint32_t)u1}, 4);
         } else if (!strcmp(cmd, "region") && sscanf(line, "%*s %lu", &u1) == 1) {
             memcpy(region_obj + 0xb0, &(uint32_t){(uint32_t)u1}, 4);
         } else if (!strcmp(cmd, "leader") && sscanf(line, "%*s %f %f %f", &f1, &f2, &f3) == 3) {
             float v[3] = {f1, f2, f3};
             memcpy((void *)(uintptr_t)LEADER_POS, v, sizeof v);
             for (int p = 0; p < 4; p++) memcpy(gamedata + GD_POSITION + 16 * p, v, sizeof v);
+        } else if (!strcmp(cmd, "skell") && sscanf(line, "%*s %lu %f %f %f", &u1, &f1, &f2, &f3) == 4) {
+            float v[3] = {f1, f2, f3};
+            memcpy(gamedata + GD_POSITION + 16 * (4 + u1), v, sizeof v);
+        } else if (!strcmp(cmd, "skells")) {
+            printf("skells");
+            for (int p = 4; p < 8; p++) {
+                float v[3];
+                memcpy(v, gamedata + GD_POSITION + 16 * p, sizeof v);
+                printf(" %.0f,%.0f,%.0f", v[0], v[1], v[2]);
+            }
+            printf("\n");
+        } else if (!strcmp(cmd, "walk") && sscanf(line, "%*s %f %f %f", &f1, &f2, &f3) == 3) {
+            float v[3] = {f1, f2, f3};
+            memcpy((void *)(uintptr_t)LEADER_POS, v, sizeof v);
+        } else if (!strcmp(cmd, "land") && sscanf(line, "%*s %lu", &u1) == 1) {
+            map_land = (int)u1;
+        } else if (!strcmp(cmd, "mapasked") && sscanf(line, "%*s %lu", &u1) == 1) {
+            game_asked = (int)u1;
+        } else if (!strcmp(cmd, "asked")) {
+            printf("asked %d\n", map_asked);
+        } else if (!strcmp(cmd, "moved")) {
+            printf("moved %d\n", mod_state_take_moved());
         } else if (!strcmp(cmd, "busy") && sscanf(line, "%*s %lu", &u1) == 1) {
             busy = (int)u1;
         } else if (!strcmp(cmd, "present") && sscanf(line, "%*s %lu", &u1) == 1) {
@@ -343,6 +464,16 @@ int main(int argc, char **argv) {
             for (int i = 0; i < n; i++)
                 if (ids[i].label[0]) printf("label %s %s %d\n", ids[i].name, ids[i].label, ids[i].label_taken);
             free(ids);
+        } else if (!strcmp(cmd, "answers") && sscanf(line, "%*s %127s", a) == 1) {   // flags' answers, as the merge takes them
+            int n = 0;
+            BdatId *ids = mod_ids_of(a, &n);
+            for (int i = 0; i < n; i++)
+                if (ids[i].kind == BDAT_ID_FLAG) printf("answers %s %s\n", ids[i].name, ids[i].answer ? ids[i].answer : "-");
+            free(ids);
+        } else if (!strcmp(cmd, "idof") && sscanf(line, "%*s %127s", a) == 1) {
+            char id[64];
+            int is = mod_ids_id_of(a, id);
+            printf("idof %s %d \"%s\"\n", a, is, id);
         } else if (!strcmp(cmd, "site") && sscanf(line, "%*s %lu %127s", &u1, a) == 2) {
             unsigned v[3];
             if (u1 <= MOD_SITE_LAST && sscanf(line, "%*s %*u %u %u %u", &v[0], &v[1], &v[2]) == 3)
@@ -379,6 +510,47 @@ int main(int argc, char **argv) {
             char why[200];
             int unmet = mod_requires_unmet(a, why, sizeof why);
             printf("needs %d %s\n", unmet, unmet && why[0] ? why : "-");
+        } else if (!strcmp(cmd, "option") && sscanf(line, "%*s %127s %127s", a, b) == 2) {
+            double v[MOD_OPTION_VALUES];
+            int n = mod_state_option(a, b, v, MOD_OPTION_VALUES);
+            printf("option %d", n);
+            for (int i = 0; i < n; i++) printf(" %g", v[i]);
+            printf("\n");
+        } else if (!strcmp(cmd, "pageset") && sscanf(line, "%*s %127s %127s %lu", a, b, &u1) == 3) {
+            // the Mods tab changes a field of a mod.json settings page (runtime/mod_data_pages.c)
+            extern int mod_data_page_set(const char *folder, const char *field, int value, int done);
+            printf("pageset %d\n", getenv("XCX_TEST_MOD_SETTINGS") ? mod_data_page_set(a, b, (int)u1, 1) : 0);
+        } else if (!strcmp(cmd, "answer") && sscanf(line, "%*s %127s %127s", a, b) == 2) {
+            int i = t_nanswers < 4 ? t_nanswers : 3;
+            snprintf(t_answers[i].name, sizeof t_answers[i].name, "%s", a);
+            t_answers[i].answers = strcmp(b, "-") != 0;
+            t_answers[i].v = (uint32_t)strtoul(b, NULL, 10);
+            int ok = mod_state_answer(a, t_gets[i], t_sets[i]);
+            if (ok && t_nanswers < 4) t_nanswers++;
+            printf("answer %d\n", ok);
+        } else if (!strcmp(cmd, "hook") && sscanf(line, "%*s %63s %95s %lu", a, b, &u1) == 3 && t_nhooked < 8) {
+            if (!t_nhooked) mod_state_flag_hook(t_hook_get, t_hook_set);
+            snprintf(t_hooked[t_nhooked].owner, 64, "%s", a);
+            snprintf(t_hooked[t_nhooked].name, 96, "%s", b);
+            t_hooked[t_nhooked++].v = (uint32_t)u1;
+        } else if (!strcmp(cmd, "hook2") && sscanf(line, "%*s %63s %95s %lu", a, b, &u1) == 3 && t_nhooked2 < 8) {
+            if (!t_nhooked2) mod_state_flag_hook(t_hook2_get, t_hook2_set);
+            snprintf(t_hooked2[t_nhooked2].owner, 64, "%s", a);
+            snprintf(t_hooked2[t_nhooked2].name, 96, "%s", b);
+            t_hooked2[t_nhooked2++].v = (uint32_t)u1;
+        } else if (!strcmp(cmd, "hookn") && sscanf(line, "%*s %lu", &u1) == 1) {
+            int r[8], k = u1 < 8 ? (int)u1 : 8;   // registered first: a refusal logs a line of its own
+            for (int i = 0; i < k; i++) r[i] = mod_state_flag_hook(t_none_get, t_none_set);
+            printf("hookn");
+            for (int i = 0; i < k; i++) printf(" %d", r[i]);
+            printf("\n");
+        } else if (!strcmp(cmd, "gamehook") && sscanf(line, "%*s %lu %lu %127s", &u1, &u2, a) == 3 && t_ngame < 24) {
+            t_game[t_ngame].type = (uint32_t)u1, t_game[t_ngame].id = (uint32_t)u2;
+            t_game[t_ngame].answers = strcmp(a, "-") != 0;
+            t_game[t_ngame].v = (uint32_t)strtoul(a, NULL, 10);
+            int ok = mod_state_game_flag_hook((uint32_t)u1, (uint32_t)u2, t_game_get, t_game_set);
+            if (ok) t_ngame++;
+            printf("gamehook %d\n", ok);
         } else if (!strcmp(cmd, "feature") && sscanf(line, "%*s %127s", a) == 1) {
             char o[64] = "-";
             int ok = mod_state_feature(a, o, sizeof o);

@@ -22,7 +22,48 @@ __attribute__((weak)) void modlib_install(const char *) {}
 __attribute__((weak)) void modlib_remove(const char *) {}
 static char switched[65];   // the last modlib_set_enabled, as "<id> <on>"
 __attribute__((weak)) void modlib_set_enabled(const char *id, int on) { snprintf(switched, sizeof switched, "%s %d", id, on); }
-__attribute__((weak)) void mod_ui_snapshot(ModSnapshot *out) { memset(out, 0, sizeof *out); }
+static int lua_status = -1;   // a Lua mod "lua" on the page, with this status (MOD_LOADED, MOD_DISABLED); -1: none
+__attribute__((weak)) void mod_ui_snapshot(ModSnapshot *out) {
+    memset(out, 0, sizeof *out);
+    if (lua_status < 0) return;
+    out->count = 1;
+    snprintf(out->mods[0].id, sizeof out->mods[0].id, "lua");
+    out->mods[0].status = lua_status;
+}
+// runtime/mod_data_pages.c: mod "paged" has a settings page of three rows (the second shown only on the list's
+// second option); runtime/mod_page.c's texts: none
+static char page_set[96];   // the last mod_data_page_set, as "<mod> <field> <value> <done>"
+static int page_sets, page_saves;   // how many calls, and how many of them finished a change (done)
+static int paged_level = 4;  // the "level" row's value, as mod_data_page_set left it
+static ModView paged_view() {
+    ModView v;
+    memset(&v, 0, sizeof v);
+    snprintf(v.id, sizeof v.id, "paged");
+    snprintf(v.title, sizeof v.title, "Paged options");
+    v.page_version = 2, v.field_count = 3, v.status = MOD_LOADED;
+    ModField *f = v.fields;
+    snprintf(f[0].id, sizeof f[0].id, "mode"), snprintf(f[0].label, sizeof f[0].label, "Mode");
+    f[0].type = MOD_ENUM, f[0].option_count = 2, f[0].maximum = 1;
+    snprintf(f[0].options[0].id, 65, "calm"), snprintf(f[0].options[0].label, 97, "Calm");
+    snprintf(f[0].options[1].id, 65, "loud"), snprintf(f[0].options[1].label, 97, "Loud");
+    snprintf(f[1].id, sizeof f[1].id, "extra"), snprintf(f[1].label, sizeof f[1].label, "Extra");
+    f[1].type = MOD_BOOL, f[1].maximum = 1, f[1].shown_field = 1, f[1].shown_value = 1;
+    snprintf(f[2].id, sizeof f[2].id, "level"), snprintf(f[2].label, sizeof f[2].label, "Level");
+    f[2].type = MOD_INTEGER, f[2].maximum = 9, f[2].value = paged_level, f[2].next_start = 1;
+    return v;
+}
+int mod_data_page(const char *id, ModView *out) {
+    if (strcmp(id, "paged")) return 0;
+    *out = paged_view();
+    return 1;
+}
+int mod_data_page_set(const char *id, const char *field, int value, int done) {
+    snprintf(page_set, sizeof page_set, "%s %s %d %d", id, field, value, done);
+    page_sets++, page_saves += done != 0;
+    if (!strcmp(field, "level")) paged_level = value;
+    return 1;
+}
+int mod_ui_text(const char *, const char *, const char *, char *, size_t) { return 0; }
 __attribute__((weak)) void mod_ui_interaction(int) {}
 __attribute__((weak)) int rt_mods_ui_submit(const ModAction *) { return 0; }
 __attribute__((weak)) int rt_mods_ui_intent(const struct ModIntent *) { return 0; }
@@ -35,6 +76,17 @@ __attribute__((weak)) int romfs_mods_unmet(const char *, char *why, size_t cap) 
 __attribute__((weak)) uint32_t romfs_mods_generation(void) { return 1; }
 __attribute__((weak)) int romfs_mods_tables_changed(void) { return 0; }
 __attribute__((weak)) int bdat_merge_status(int, char *, size_t, int *) { return 0; }
+// runtime/mod_status.c's lines: one for alpha and one for beta (which is off) while status_shown
+static bool status_shown;
+int mod_status_line(const char *id, char *out, size_t cap) {
+    const char *line = !status_shown ? "" : !strcmp(id, "alpha") ? "Level 3, 120 points to the next"
+                                          : !strcmp(id, "beta") ? "a line for a mod that is off"
+                                          : !strcmp(id, "gamma") ? "No save loaded"
+                                          : !strncmp(id, "tweaks.p", 8) ? "a part's line"
+                                          : !strcmp(id, "lua") ? "a Lua mod's line" : "";
+    snprintf(out, cap, "%s", line);
+    return line[0] != 0;
+}
 __attribute__((weak)) int bdat_merge_mod_tag(const char *, char *out, size_t, int *flags) {
     out[0] = 0;
     if (flags) *flags = 0;
@@ -50,6 +102,8 @@ __attribute__((weak)) int romfs_mod_changed(const char *) { return 0; }
 __attribute__((weak)) int romfs_mods_restore_list(void) { return 0; }
 __attribute__((weak)) int romfs_mods_premerge(void) { return 0; }
 __attribute__((weak)) int romfs_mods_premerge_state(void) { return 0; }
+// The game version a mod made for other versions is compared with (runtime/mod_whole.c)
+__attribute__((weak)) const char *mod_whole_game_version(void) { return "2.0.0"; }
 __attribute__((weak)) int romfs_mods_auto_merge(void) { return 0; }
 __attribute__((weak)) void romfs_mods_set_auto_merge(int) {}
 __attribute__((weak)) int romfs_game_in_world(void) { return 0; }
@@ -76,6 +130,8 @@ const char *plat_ui_language(void) { return "en"; }
 int plat_font_path(const char *, char *, size_t) { return 0; }
 int64_t plat_file_size(const char *) { return -1; }
 }
+// option_rows.cpp's section heading, as the Classic menu style draws it (the page's layout is what this checks)
+void opt_section(const char *title) { ImGui::SeparatorText(title); }
 
 static int checks, failures;
 static void verify(bool yes, const char *what) {
@@ -168,6 +224,30 @@ int main() {
     verify(lib_group_count && !strcmp(lib_group_state[0], "2 of 6 parts on"), "the entry row counts the parts on");
     verify(lib_row_count == 3, "the entry starts shut: only the mods of their own are rows");
     verify(!has_row("Probe tweak") && has_row("Alpha") && has_row("Gamma"), "shut, the parts are not drawn");
+
+    // a feature's status line (mod_status.h): under its row and at the top of its pane, only while the mod is on
+    verify(lib_status_count == 0 && !lib_pane_status[0], "no status line before a feature sets one");
+    status_shown = true;
+    frame();
+    verify(lib_status_count == 2 && !strcmp(lib_status_row[0], "alpha") &&
+           !strcmp(lib_status[0], "Level 3, 120 points to the next") && !strcmp(lib_status_row[1], "gamma"),
+           "the status lines show under their mods' rows, not under beta's (off)");
+    verify(!strcmp(lib_pane_mod, "alpha") && !strcmp(lib_pane_status, "Level 3, 120 points to the next"),
+           "the picked mod's pane shows its status line too");
+    click(lib_group_low[0], lib_group_high[0]);
+    verify(lib_status_count == 4 && !strcmp(lib_status_row[1], "tweaks.p0") && !strcmp(lib_status_row[2], "tweaks.p1"),
+           "opened, the two parts that are on show their lines too (four rows with a line)");
+    click(lib_group_low[0], lib_group_high[0]);
+    lua_status = MOD_LOADED;
+    frame();
+    verify(!strcmp(lua_page_status, "a Lua mod's line"), "a Lua mod's settings page shows its line while it runs");
+    lua_status = MOD_DISABLED;
+    frame();
+    verify(!lua_page_status[0], "a disabled Lua mod's page shows none");
+    lua_status = -1;
+    status_shown = false;
+    frame();
+    verify(lib_status_count == 0 && !lib_pane_status[0], "a line taken away leaves the row");
 
     click(lib_group_low[0], lib_group_high[0]);
     verify(lib_row_count == 9, "a click opens the entry on its six parts");
@@ -336,6 +416,46 @@ int main() {
         line_shows &= lib_focus_line_bottom > 0 && lib_focus_line_bottom <= lib_box_bottom + 1;
     }
     verify(line_shows, "the d-pad down the list keeps each row's On / Off line in view");
+
+    // a mod with a settings page (runtime/mod_data_pages.c): its rows under the On box; Down from the On box goes to
+    // the page's first row (ImGui's own move would take the nearer list row in the next column), Down again to the
+    // next row shown, Up back; a mod that is off shows its page greyed
+    row("paged", "Paged", 1);
+    test_view.generation++;
+    frame();
+    for (int k = 0; k < 80 && strcmp(row_focused, "paged"); k++) step(ImGuiKey_GamepadDpadDown);
+    verify(!strcmp(row_focused, "paged"), "the d-pad reaches the mod with a settings page");
+    step(ImGuiKey_GamepadDpadRight);
+    verify(GImGui->NavId == lib_on_id, "Right goes to its On box");
+    auto widget = [&](const char *field) -> const ModsWidget * {
+        for (int i = 0; i < mods_widget_count; i++)
+            if (!strcmp(mods_widgets[i].mod, "paged") && !strcmp(mods_widgets[i].field, field)) return &mods_widgets[i];
+        return nullptr;
+    };
+    verify(widget("mode") && widget("level") && !widget("extra"), "the page's rows show, the hidden one left out");
+    step(ImGuiKey_GamepadDpadDown);
+    verify(widget("mode") && GImGui->NavId == widget("mode")->id, "Down from the On box goes to the page's first row");
+    step(ImGuiKey_GamepadDpadDown);
+    verify(widget("level") && GImGui->NavId == widget("level")->id, "Down again to the next row shown");
+    // the slider held (A), moved twice and let go (A): each move kept, one save at the end
+    page_sets = page_saves = 0;
+    step(ImGuiKey_GamepadFaceDown);
+    step(ImGuiKey_GamepadDpadRight);
+    step(ImGuiKey_GamepadDpadRight);
+    verify(page_sets == 2 && !page_saves && !strcmp(page_set, "paged level 6 0"), "a held slider's moves are kept, not saved");
+    step(ImGuiKey_GamepadFaceDown);
+    frame();
+    verify(page_sets == 3 && page_saves == 1 && !strcmp(page_set, "paged level 6 1"), "letting it go saves it once");
+    step(ImGuiKey_GamepadDpadUp);
+    step(ImGuiKey_GamepadDpadUp);
+    verify(GImGui->NavId == lib_on_id, "Up goes back to the On box");
+    verify(!widget("mode")->disabled, "a mod that is on: its rows can be changed");
+    test_view.rows[test_view.count - 1].enabled = 0;
+    test_view.generation++;
+    frame();
+    frame();
+    verify(widget("mode") && widget("mode")->disabled && widget("level")->disabled,
+           "a mod that is off: its page shows greyed");
 
     ImGui::DestroyContext();
     if (!failures) printf("ok %d\n", checks);

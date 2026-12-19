@@ -614,6 +614,10 @@ int plat_full_path(const char *path, char *out, size_t cap) {
 void plat_file_mkdir_p(const char *path) {
     wchar_t tmp[WPATH];
     if (!widen(path, tmp, WPATH)) return;
+    // The folder itself first: it is usually there already. Every call is a metadata operation that the volume serves
+    // one at a time across all threads (~13,000 a second on a 7800X3D), so walking the whole path on each call took
+    // half of the shader preparation's file system time (gfx_shader: two calls per translated shader).
+    if (CreateDirectoryW(tmp, NULL) || GetLastError() == ERROR_ALREADY_EXISTS) return;
     for (wchar_t *p = tmp + 1; *p; p++) {
         if (*p == L'\\' || *p == L'/') {
             wchar_t c = *p;
@@ -684,6 +688,8 @@ int plat_file_replace(const char *from, const char *to) {
     if (!widen(from, a, WPATH) || !widen(to, b, WPATH)) return 0;
     return MoveFileExW(a, b, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
 }
+
+int plat_file_write_shared(const char *path, const void *data, size_t n) { return plat_file_write(path, data, n); }
 
 int plat_file_write_atomic(const char *path, const void *data, size_t n) {
     char tmp[WPATH + 48];
@@ -1199,14 +1205,15 @@ int plat_mem_read(uint64_t addr, void *out, size_t n) {
 // 0.5 ms; the button icon checks (appendage_glyph.c) ask for a few hundred small ranges a frame. A read fails on
 // uncommitted and no-access pages. Larger ranges (whole textures, vk_texture.c) keep the query, which covers them in one call.
 int plat_mem_readable(uint64_t addr, uint64_t n) {
+    uint64_t end = addr + (n ? n : 1);
+    if (end < addr) return 0;   // a range past the top of the address space (a -1 pointer)
     if (n <= 16 * 4096) {
         uint8_t b;
-        uint64_t end = addr + (n ? n : 1);
         for (uint64_t a = addr; a < end; a = (a | 4095) + 1)
             if (!plat_mem_read(a, &b, 1)) return 0;
         return 1;
     }
-    for (uint64_t a = addr, end = addr + n; a < end || a == addr;) {
+    for (uint64_t a = addr; a < end;) {
         MEMORY_BASIC_INFORMATION mbi;
         if (!VirtualQuery((void *)(uintptr_t)a, &mbi, sizeof mbi) || mbi.State != MEM_COMMIT) return 0;
         if (mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD)) return 0;
@@ -1740,6 +1747,37 @@ int plat_file_set_size(PlatFile *f, uint64_t size) {
 
 int plat_file_fsync(PlatFile *f) { return FlushFileBuffers((HANDLE)f) != 0; }
 
+// A byte far past any real end of file: Windows byte-range locks are mandatory, so the lock must not cover data.
+#define FILE_LOCK_HIGH 0x7fffffffu
+
+// Tried without waiting, then again after a yield or a 1 ms sleep until timeout_ms: a waiting request cannot be given
+// up cleanly, and the holders keep the lock for one append. The handle is overlapped (fs_open), so a request a network
+// redirector answers later (ERROR_IO_PENDING) is waited for here, with FAIL_IMMEDIATELY at once, before ov goes away.
+int plat_file_lock(PlatFile *f, uint32_t timeout_ms) {
+    static __thread HANDLE ev;
+    if (!ev && !(ev = CreateEventW(NULL, TRUE, FALSE, NULL))) return PLAT_LOCK_TIMEOUT;
+    uint64_t until = plat_now_ms() + timeout_ms;
+    for (int tries = 0;; tries++) {
+        OVERLAPPED ov = {.Offset = 0, .OffsetHigh = FILE_LOCK_HIGH, .hEvent = ev};
+        DWORD n, e = 0;
+        if (LockFileEx((HANDLE)f, LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0, &ov)) return PLAT_LOCK_OK;
+        e = GetLastError();
+        if (e == ERROR_IO_PENDING) {
+            if (GetOverlappedResult((HANDLE)f, &ov, &n, TRUE)) return PLAT_LOCK_OK;
+            e = GetLastError();
+        }
+        if (e == ERROR_NOT_SUPPORTED || e == ERROR_INVALID_FUNCTION) return PLAT_LOCK_NONE;
+        if (e != ERROR_LOCK_VIOLATION || plat_now_ms() >= until) return PLAT_LOCK_TIMEOUT;
+        if (tries < 16) SwitchToThread();
+        else Sleep(1);
+    }
+}
+
+void plat_file_unlock(PlatFile *f) {
+    OVERLAPPED ov = {.Offset = 0, .OffsetHigh = FILE_LOCK_HIGH};
+    UnlockFileEx((HANDLE)f, 0, 1, 0, &ov);
+}
+
 int plat_temp_dir(char *out, size_t cap) {
     wchar_t w[MAX_PATH + 1];
     DWORD n = GetTempPathW(MAX_PATH + 1, w);
@@ -1920,8 +1958,20 @@ int plat_clipboard_set(const char *utf8) {
     return ok;
 }
 
-static DWORD WINAPI open_folder_main(void *arg) {
+// Opens a folder or a link (arg: its UTF-16 text, freed here) through the shell. ShellExecuteW may hand the request to
+// COM objects (a shell extension, a browser's protocol handler), so Microsoft asks for COM on the calling thread first,
+// apartment-threaded with OLE1 DDE off. ole32 is looked up at run time: the runtime and the tests that build this file
+// then need no extra library to link.
+typedef HRESULT(WINAPI *CoInitializeExFn)(LPVOID, DWORD);
+typedef void(WINAPI *CoUninitializeFn)(void);
+static DWORD WINAPI shell_open_main(void *arg) {
+    HMODULE ole = LoadLibraryExW(L"ole32.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    CoInitializeExFn init = ole ? (CoInitializeExFn)(void *)GetProcAddress(ole, "CoInitializeEx") : NULL;
+    CoUninitializeFn uninit = ole ? (CoUninitializeFn)(void *)GetProcAddress(ole, "CoUninitialize") : NULL;
+    HRESULT hr = init ? init(NULL, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) : E_FAIL;
     ShellExecuteW(NULL, L"open", arg, NULL, NULL, SW_SHOWNORMAL);
+    if (SUCCEEDED(hr) && uninit) uninit();
+    if (ole) FreeLibrary(ole);
     free(arg);
     return 0;
 }
@@ -1932,7 +1982,19 @@ int plat_open_folder(const char *path) {
     DWORD a = GetFileAttributesW(w);
     if (a == INVALID_FILE_ATTRIBUTES || !(a & FILE_ATTRIBUTE_DIRECTORY)) return free(w), 0;
     // the shell can take a while to answer: not on the caller's thread (the present path)
-    HANDLE t = CreateThread(NULL, 0, open_folder_main, w, 0, NULL);
+    HANDLE t = CreateThread(NULL, 0, shell_open_main, w, 0, NULL);
+    if (!t) return free(w), 0;
+    CloseHandle(t);
+    return 1;
+}
+
+// A link the menu offers (the update window's Release page): https only, opened by the shell on a thread of its own
+// as the folder is.
+int plat_open_url(const char *url) {
+    if (strncmp(url, "https://", 8)) return 0;
+    wchar_t *w = malloc(WPATH * sizeof *w);
+    if (!w || !widen(url, w, WPATH)) return free(w), 0;
+    HANDLE t = CreateThread(NULL, 0, shell_open_main, w, 0, NULL);
     if (!t) return free(w), 0;
     CloseHandle(t);
     return 1;
@@ -2122,6 +2184,24 @@ void plat_gpu_load(PlatLoad *l, float *load_pct, float *game_pct, float *vram_us
     }
     if (it && (l->luid[0] ? sum > 0 : best >= 0)) *vram_used_mb = (float)((l->luid[0] ? sum : best) / 1048576.0);
     free(it);
+}
+
+uint64_t plat_memory_available(uint64_t *commit) {
+    MEMORYSTATUSEX ms = {.dwLength = sizeof ms};
+    *commit = 0;
+    if (!GlobalMemoryStatusEx(&ms)) return 0;
+    uint64_t left = ms.ullAvailPageFile;
+    // A launcher can cap this process below what GlobalMemoryStatusEx reports for the system.
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION job;
+    if (QueryInformationJobObject(NULL, JobObjectExtendedLimitInformation, &job, sizeof job, NULL) &&
+        (job.BasicLimitInformation.LimitFlags & JOB_OBJECT_LIMIT_PROCESS_MEMORY)) {
+        PROCESS_MEMORY_COUNTERS_EX pm;
+        if (!GetProcessMemoryInfo(GetCurrentProcess(), (PROCESS_MEMORY_COUNTERS *)&pm, sizeof pm)) return 0;
+        uint64_t cap = job.ProcessMemoryLimit > pm.PrivateUsage ? job.ProcessMemoryLimit - pm.PrivateUsage : 0;
+        if (cap < left) left = cap;
+    }
+    *commit = left;
+    return ms.ullAvailPhys;
 }
 
 void plat_mem_info(float *used_mb, float *total_mb, float *proc_mb) {
