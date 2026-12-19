@@ -11,6 +11,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -20,6 +21,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 from installer import cli, ini, runner, state, update  # noqa: E402
+from installer import steps as installer_steps  # noqa: E402
 from installer.layout import Layout  # noqa: E402
 
 GAME_EXE = 'xcx.exe' if os.name == 'nt' else 'xcx'
@@ -64,6 +66,24 @@ class Fake(runner.Step):
             raise runner.InstallError('compile.failed', code=1, log='x')
         if FAKE.cancel == self.id:
             raise KeyboardInterrupt
+        from installer import steps
+        FAKE.env.append(steps.job_args())
+        FAKE.env.append(('memory', steps.memory_args()))
+        if FAKE.tool == self.id:   # a real tool (a sleeping Python) through run_tool, failing when it is killed
+            from installer import steps
+            script = ctx.temp / 'sleep.py'
+            script.parent.mkdir(parents=True, exist_ok=True)
+            script.write_text('import time\ntime.sleep(10)\n')
+            tool = SimpleNamespace(temp=ctx.temp, reporter=ctx.reporter, layout=SimpleNamespace(python=sys.executable,
+                                                                                                 root=ctx.temp))
+            code, log = steps.run_tool(tool, self.id, script, [])
+            if code:
+                raise runner.InstallError('compile.failed', code=code, log=str(log))
+        if FAKE.block == self.id:   # a long step: the run waits here until StageWatch stops it (10 s at most)
+            end = time.monotonic() + 10
+            while time.monotonic() < end:
+                time.sleep(0.05)
+            FAKE.block = None
         if self.id == 'extract':
             for name in ('romfs', 'exefs'):
                 (ctx.dest / name).mkdir(parents=True, exist_ok=True)
@@ -89,7 +109,7 @@ def fake_steps():
             Fake('prepare'), Fake('cleanup', always=True)]
 
 
-FAKE = SimpleNamespace(game='g1', ran=[], fail=None, cancel=None)
+FAKE = SimpleNamespace(game='g1', ran=[], fail=None, cancel=None, block=None, env=[], tool=None)
 
 
 class Bed(unittest.TestCase):
@@ -97,7 +117,8 @@ class Bed(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self.base = Path(self._tmp.name)
         self.game = self.base / 'game'
-        FAKE.game, FAKE.ran, FAKE.fail, FAKE.cancel = 'g1', [], None, None
+        FAKE.game, FAKE.ran, FAKE.fail, FAKE.cancel, FAKE.block, FAKE.env, FAKE.tool = 'g1', [], None, None, None, [], None
+        installer_steps.STOPPING.clear()   # a stop test leaves it set
         env = mock.patch.dict(os.environ)
         env.start()
         self.addCleanup(env.stop)
@@ -324,6 +345,78 @@ class StageTest(Bed):
         self.assertEqual(self.backups(), [])
         self.assertTrue(self.result()['ok'])
 
+    def test_stage_stops_on_the_stop_file_and_resumes(self):
+        stop = self.game / 'update' / update.STOP
+        FAKE.block = 'compile'
+        timer = threading.Timer(0.5, lambda: stop.write_text(''))
+        timer.start()
+        t0 = time.monotonic()
+        try:
+            self.assertEqual(self.stage(), update.CANCELLED)
+        finally:
+            timer.cancel()
+        self.assertLess(time.monotonic() - t0, 8)   # stopped, not waited out
+        self.assertEqual((self.result()['action'], self.result()['error']), ('stage', 'update.cancelled'))
+        self.assertEqual(self.exe(self.game), 'exe 0.2.0')   # the install is untouched
+        staged = self.game / 'update' / 'staged'
+        self.assertNotIn('staged', update.read_json(staged / update.STAGE_MARK))
+        stop.unlink()   # the game removes it before the next run
+        FAKE.ran = []
+        self.assertEqual(self.stage(), 0)
+        self.assertNotIn(('extract', 'staged'), FAKE.ran)   # resumed: the inputs are linked, not made again
+        self.assertEqual(update.read_json(staged / update.STAGE_MARK)['staged'], '0.2.1')
+
+    def test_a_killed_tool_reads_as_a_stop_not_a_failure(self):
+        # On Windows the kill (taskkill) can end the tool before the interrupt reaches the main thread: its exit code
+        # must not end the step as failed. Here the interrupt comes 0.5 s after the kill.
+        import _thread
+        real = _thread.interrupt_main
+        stop = self.game / 'update' / update.STOP
+        FAKE.tool = 'compile'
+        timer = threading.Timer(0.3, lambda: stop.write_text(''))
+        timer.start()
+        try:
+            with mock.patch('_thread.interrupt_main', lambda: threading.Timer(0.5, real).start()):
+                self.assertEqual(self.stage(), update.CANCELLED)
+        finally:
+            timer.cancel()
+        self.assertEqual(self.result()['error'], 'update.cancelled')
+        from installer import steps
+        self.assertFalse(steps.RUNNING)
+
+    def test_stage_stops_when_the_watched_process_ends(self):
+        proc = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(1)'])
+        FAKE.block = 'compile'
+        try:
+            t0 = time.monotonic()
+            code = self.cli('0.2.1', '--stage', str(self.game / 'update' / 'staged'), '--dest', str(self.game),
+                            '--watch-pid', str(proc.pid))
+        finally:
+            proc.wait()
+        self.assertEqual(code, update.CANCELLED)
+        self.assertLess(time.monotonic() - t0, 8)
+
+    def test_stage_jobs_reach_the_tools(self):
+        self.assertEqual(self.cli('0.2.1', '--stage', str(self.game / 'update' / 'staged'), '--dest', str(self.game),
+                                  '--jobs', '2'), 0)
+        self.assertIn(['--max-jobs', '2'], FAKE.env)
+        from installer import steps
+        self.assertEqual(steps.job_args(), [])   # for the run only
+        FAKE.env = []
+        self.assertEqual(self.stage(), 0)   # a run without --jobs: each tool's own budget
+        self.assertNotIn(['--max-jobs', '2'], FAKE.env)
+        self.assertIn([], FAKE.env)
+        self.assertIn(('memory', ['--free-memory']), FAKE.env)   # sized from the free memory at the title screen too
+        self.assertNotIn(('memory', []), FAKE.env)
+        self.assertEqual(steps.memory_args(), [])   # for the run only
+
+    def test_watch_and_jobs_only_with_stage(self):
+        for extra in (['--watch-pid', '5'], ['--jobs', '2']):
+            with self.assertRaises(SystemExit):
+                self.cli('0.2.1', '--apply-update', '--dest', str(self.game), *extra)
+        with self.assertRaises(SystemExit):
+            self.cli('0.2.1', '--stage', str(self.game / 'update' / 'staged'), '--dest', str(self.game), '--jobs', '0')
+
     def test_stage_refuses_a_folder_that_is_not_empty(self):
         other = self.base / 'game' / 'update' / 'staged'
         other.mkdir(parents=True)
@@ -371,17 +464,21 @@ class StageTest(Bed):
         self.assertEqual((self.game / 'profile' / 'save' / 'slot1.sav').read_bytes(), b'my save')
         self.assertEqual(len(self.backups()), 3)
 
-    def test_apply_staged_refuses_an_unfinished_or_stale_stage(self):
+    def test_apply_staged_updates_in_place_without_a_usable_stage(self):
+        # the game asked for the release as it closed: without a staging it can use, the long way installs it
         staged = self.game / 'update' / 'staged'
-        self.assertEqual(self.cli('0.2.1', '--apply-staged', str(staged), '--dest', str(self.game)), update.FAILED)
-        self.assertEqual(self.result()['error'], 'update.stage_not_staged')
-        self.assertEqual(self.stage(), 0)
+        self.assertEqual(self.cli('0.2.1', '--apply-staged', str(staged), '--dest', str(self.game)), 0)
+        self.assertEqual(self.exe(), 'exe 0.2.1')
+        self.assertEqual((self.result()['action'], self.result()['error']), ('apply-staged', ''))
+        self.assertEqual(self.stage('0.2.2'), 0)
         st = state.load(self.game)
         st['steps']['extract']['key'] = 'extract:other'   # the install's game files changed since
         state.save(self.game, st)
-        self.assertEqual(self.cli('0.2.1', '--apply-staged', str(staged), '--dest', str(self.game)), update.FAILED)
-        self.assertEqual(self.result()['error'], 'update.stage_stale')
-        self.assertEqual(self.exe(), 'exe 0.2.0')
+        FAKE.game, FAKE.ran = 'other', []
+        self.assertEqual(self.cli('0.2.2', '--apply-staged', str(staged), '--dest', str(self.game)), 0)
+        self.assertIn(('compile', self.game.name), FAKE.ran)   # built in place from the install's own inputs
+        self.assertEqual(self.exe(), 'exe 0.2.2')
+        self.assertFalse((staged / update.STAGE_MARK).exists())
 
     def test_a_failed_swap_puts_everything_back(self):
         self.assertEqual(self.stage(), 0)
@@ -534,6 +631,53 @@ class SwapSafetyTest(Bed):
         self.assertEqual(self.exe(), 'exe 0.2.0')
         self.assertFalse((self.game / 'update' / update.JOURNAL).exists())
 
+    def test_a_briefly_held_previous_folder_is_stored_all_the_same(self):
+        # Windows holds a file just moved into previous.part for a moment: the commit tries the rename again
+        real = os.replace
+        held = [2]
+
+        def replace(src, dst):
+            if Path(src).name == 'previous.part' and held[0]:
+                held[0] -= 1
+                raise PermissionError('held')
+            return real(src, dst)
+
+        with mock.patch('installer.update.rename', replace):
+            self.assertEqual(self.apply(), 0)
+        self.assertEqual(held[0], 0)
+        self.assertEqual(self.exe(self.game / 'update' / 'previous'), 'exe 0.2.0')
+        self.assertFalse((self.game / 'update' / 'previous.part').exists())
+        self.assertFalse((self.game / 'update' / update.JOURNAL).exists())
+
+    def test_a_previous_folder_held_for_long_is_left_for_the_next_run(self):
+        real = os.replace
+
+        def replace(src, dst):
+            if Path(src).name == 'previous.part':
+                raise PermissionError('held')
+            return real(src, dst)
+
+        with mock.patch('installer.update.rename', replace), mock.patch('installer.update.COMMIT_RETRY_SECONDS', 0.5):
+            self.assertEqual(self.apply(), 0)   # the new build is in either way
+        self.assertEqual(self.exe(), 'exe 0.2.1')
+        self.assertEqual(update.read_json(self.game / 'update' / update.JOURNAL)['phase'], 'commit')
+        self.assertEqual(self.cli('0.2.1', '--rollback', '--dest', str(self.game)), 0)   # finishes, then rolls back
+        self.assertEqual(self.exe(), 'exe 0.2.0')
+
+    def test_a_previous_folder_refused_for_another_reason_is_not_waited_for(self):
+        real = os.replace
+
+        def replace(src, dst):
+            if Path(src).name == 'previous.part':
+                raise OSError(5, 'not a lock')
+            return real(src, dst)
+
+        t0 = time.monotonic()
+        with mock.patch('installer.update.rename', replace):
+            self.assertEqual(self.apply(), 0)
+        self.assertLess(time.monotonic() - t0, update.COMMIT_RETRY_SECONDS)   # only PermissionError is tried again
+        self.assertEqual(update.read_json(self.game / 'update' / update.JOURNAL)['phase'], 'commit')
+
     def test_a_failed_undo_tries_every_move_and_reports_not_intact(self):
         # the 6th rename fails; undoing, the first undo attempt fails too: the others must still be tried
         replace = failing_replace(6, undo_fail_at=(7,))
@@ -602,16 +746,44 @@ class SwapSafetyTest(Bed):
         holder = subprocess.Popen([sys.executable, '-c', HOLD_LOCK, str(ROOT), str(lock)], stdout=subprocess.PIPE)
         try:
             self.assertEqual(holder.stdout.readline().strip(), b'locked')
-            self.assertEqual(self.apply(), update.REFUSED)
+            with mock.patch.object(update, 'LOCK_WAIT_SECONDS', 0.5):
+                self.assertEqual(self.apply(), update.REFUSED)
             self.assertEqual(self.result(), before)   # the holder's result file is left alone
+            # a holder that ends within the wait (the game's background build, stopping as the game quits, or one that
+            # died holding it, whose lock the operating system drops): it goes on
+            timer = threading.Timer(1.0, holder.kill)
+            timer.start()
+            with mock.patch.object(update, 'LOCK_WAIT_SECONDS', 20):
+                t0 = time.monotonic()
+                self.assertEqual(self.apply(), 0)
+                self.assertGreater(time.monotonic() - t0, 0.8)
+            timer.join()
         finally:
             holder.kill()   # dies holding it, as a crashed helper would
             holder.stdout.close()
             holder.wait()
-        self.assertEqual(self.apply(), 0)   # the operating system dropped the dead holder's lock
         fd = update.take_lock(lock)
         self.assertIsNotNone(fd)   # and this run let go of it
         update.release_lock(fd)
+
+    def test_the_lock_is_waited_for_while_the_game_closes(self):
+        # a background build that stops only with the game (its stop file could not be written) lets go of the lock
+        # after the game ends, which may be later than LOCK_WAIT_SECONDS after the quit
+        lock = self.game / 'update' / update.LOCK
+        holder = subprocess.Popen([sys.executable, '-c', HOLD_LOCK, str(ROOT), str(lock)], stdout=subprocess.PIPE)
+        game = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(1.5)'])
+        try:
+            self.assertEqual(holder.stdout.readline().strip(), b'locked')
+            timer = threading.Timer(1.8, holder.kill)
+            timer.start()
+            with mock.patch.object(update, 'LOCK_WAIT_SECONDS', 1.0):   # past the game's end, not past the quit
+                self.assertEqual(self.apply('--wait-pid', str(game.pid)), 0)
+            timer.join()
+        finally:
+            holder.kill()
+            holder.stdout.close()
+            holder.wait()
+            game.wait()
 
     def test_a_stale_pid_in_the_lock_file_does_not_block(self):
         # a live process's pid left in the file (a pid the system gave out again) means nothing without the lock
@@ -754,12 +926,14 @@ class ReviewFindingsTest(Bed):
         self.assertEqual(self.rollback(), 0)   # released: the leftovers go
         self.assertEqual([p.name for p in (self.game / 'update').glob('previous.*')], [])
 
-    def test_a_stage_made_from_another_build_is_refused(self):
+    def test_a_stage_made_from_another_build_is_built_again_in_place(self):
         mark = update.read_json(self.staged / update.STAGE_MARK)
         update.write_json(self.staged / update.STAGE_MARK, {**mark, 'from': '0.1.23'})
-        self.assertEqual(self.apply(), update.FAILED)
-        self.assertEqual(self.result()['error'], 'update.stage_stale')
-        self.assertEqual(self.exe(), 'exe 0.2.0')
+        FAKE.ran = []
+        self.assertEqual(self.apply(), 0)
+        self.assertIn(('compile', self.game.name), FAKE.ran)
+        self.assertEqual(self.exe(), 'exe 0.2.1')
+        self.assertFalse((self.game / 'update' / update.PREVIOUS).exists())   # the long way keeps no version
 
     def test_an_update_in_place_drops_the_stage_it_makes_stale(self):
         self.assertEqual(self.cli('0.2.2', '--apply-update', '--dest', str(self.game)), 0)

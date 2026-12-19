@@ -113,6 +113,10 @@ def main(argv=None):
     ap.add_argument('--rollback', action='store_true', help='swap the build kept by the last --apply-staged back in')
     ap.add_argument('--wait-pid', metavar='PID', help='first wait (up to 10 minutes) for this process to end')
     ap.add_argument('--relaunch', action='store_true', help='start the game afterwards, when there is one to start')
+    ap.add_argument('--watch-pid', type=int, metavar='PID', help='with --stage: also stop (resumably) when this '
+                                                                 'process ends (update/stage.stop always stops it)')
+    ap.add_argument('--jobs', type=int, metavar='N', help='with --stage: at most N parallel jobs for the lift and the '
+                                                          'compile')
     argv = list(sys.argv[1:] if argv is None else argv)
     after = []
     if '--' in argv:
@@ -148,6 +152,12 @@ def main(argv=None):
         ap.error('--wait-pid and --relaunch go with --apply-update, --apply-staged or --rollback')
     if args.stage and (args.wait_pid or args.relaunch):
         ap.error('--stage runs beside the game: no --wait-pid or --relaunch')
+    if not args.stage and (args.watch_pid is not None or args.jobs is not None):
+        ap.error('--watch-pid and --jobs go with --stage')
+    if args.watch_pid is not None and not 0 < args.watch_pid < 2 ** 31:
+        ap.error('--watch-pid takes a process id')
+    if args.jobs is not None and not 0 < args.jobs <= 1024:
+        ap.error('--jobs takes a number from 1')
     if unknown and not args.play:
         ap.error(f'unrecognized arguments: {" ".join(unknown)}')
     game_args = unknown + after
