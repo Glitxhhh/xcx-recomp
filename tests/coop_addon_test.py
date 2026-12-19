@@ -49,10 +49,10 @@ class CoopAddon(unittest.TestCase):
             libs = ['-lpthread', '-ldl', '-lm']
         rt = ROOT / 'runtime'
         # the game is left out: the check stubs the one call the platform file makes into it
-        # the check includes coop_addon.c itself
+        # the check includes coop_addon.c and platform/udp.c itself
         sources = [ROOT / 'tests' / 'coop_addon_check.c', rt / 'coop_session.c', rt / 'coop_transport.c',
                    rt / 'coop_hub.c', rt / 'coop_wire.c', rt / 'coop_invite.c',
-                   rt / 'platform' / 'udp.c', rt / 'platform' / plat, rt / 'platform' / 'common.c']
+                   rt / 'platform' / plat, rt / 'platform' / 'common.c']
         sources.append(rt / 'coop_link.c')
         library = mbedtls_units.build(cc, work, env)
         include = [f'-I{d}' for d in mbedtls_units.INCLUDES]
