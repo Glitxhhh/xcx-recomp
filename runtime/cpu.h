@@ -56,6 +56,7 @@ static inline __attribute__((always_inline)) Cpu *rt_cpu_rebase(Cpu *p) {
 int rt_mod_menu_select(uint64_t controller);
 void rt_mod_menu_install(uint64_t controller);
 void rt_mod_menu_invalidate(void);
+int rt_mod_menu_row(Cpu *c);
 uint64_t rt_mod_menu_label(uint64_t view,uint64_t level,uint64_t visible,uint64_t message);
 uint64_t rt_mod_menu_message(uint64_t view,uint64_t level,uint64_t span,uint64_t offset,uint64_t original);
 int rt_battle_results_ask(Cpu *c);             // battle_results.c: 1 = answered "is a notice still up" for the game

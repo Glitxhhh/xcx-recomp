@@ -26,7 +26,8 @@ place.
 ## What co-op does
 
 Two different saves stay together for hours, so the creator's game sends the two values itself, as a state message in
-the `WORLD` domain (domain 1, type 1: a u16 minute of the day and a u16 weather type), to each other game in the
+the `WORLD` domain (domain 1, type 1: a u16 minute of the day and a u16 weather type, then, while the creator's player
+stands in the world, its place for the range below: u32 zone, f32 x, y, z), to each other game in the
 session, at once when the weather changes or the clock jumps, and once a second besides. It needs no answer: a newer one
 replaces one that waits, and a game that joins late has it within a second. A `WORLD` message is taken only from the
 creator's station, which the pair's own key proves on `dtls` ([link.md](link.md)), and never by the creator.
@@ -89,6 +90,27 @@ game autosaved there. A player who stays in such a place after the session can l
 its own to a landmark its save has found. Not seen: what such a travel does on a landmark that the joiner has not found
 yet (whether it counts as found, with its reward, as when the player walks up to it).
 
+## The range
+
+The owner's placements make its enemies near the owner and take them back farther out. In a measured run (the owner
+warping out in steps of 50 m and back, field zone 1501), 27 of 41 enemies with a distance appeared within 150 m of the
+owner and 26 of 53 went between 150 and 250 m. A joiner far from the owner stands where the shared world has gone, so:
+
+- the creator's `WORLD` message carries its place (its party leader's, as for the travels), once a second;
+- a joined game more than 200 m from that place on the ground (x and z), or in another zone, is out of range. It gets
+  a field toast "You are far from the squad leader." once, in the co-op add-on's name (`mod_action_toast`, the card
+  mod logic's `toast` shows at the top left of the field; the add-on's own toast, `online_addon_toast`, draws only on
+  Squad Select), and is in range again below 150 m, so the edge does not flicker;
+- the main menu's Online list has a row "Return to Squad Leader" on every game in co-op mode
+  ([menu-rows.md](../menu-rows.md)). It is always in the list, so the list keeps its length as the player walks, and
+  greyed unless this is a joined game out of range; the game greys it, and refuses a press with its own sound, from
+  the row's answer. A press while it is enabled is the join's travel (`coop_world_go`) to the owner's last place.
+
+The row is the mod menu's runtime row (`mod_menu_runtime_row` in `runtime/mod_menu.h`, registered by
+`coop_game_register`): `runtime/mod_menu_adapter.c` builds it beside the mod page's row, runs the game's plain parent
+handler main+0x838fcc for it with a `this` one byte off, and answers the handler's ops 0 (shown) and 1 (can be chosen)
+for that `this` in a hook at the handler's entry.
+
 ## Lifts
 
 A lift is three kinds of object: its consoles, its gates and its platform. The platform (vtable main+0x1c4e660) runs a
@@ -136,7 +158,12 @@ other's resting place without its ride count rode the lift back down.
 
 ## What is tested
 
-`tests/coop_game_test.py`, `world_state`: the creator sends to every other game, again after a second and at once when
+`tests/coop_game_test.py`, `range`: the owner's place in its `WORLD` message; a joiner in range at 150 and 199 m, out of
+range at 201 m with one toast, still out at 160 m and without a second toast at 300 m, in range at 149 m, out of range
+in another zone, no range before the owner's place, out of the world or after the room; the menu row's callbacks
+follow the range; the return goes to the owner's last place once, and is asked again when the dev warp refused it.
+`tests/menu/contract.py` (the adapter): the runtime row alone and beside the mod page's row, the handler's answers for
+it and for the game's own rows, its label, message and press. `world_state`: the creator sends to every other game, again after a second and at once when
 the weather changes or the clock jumps, not for a clock that runs on, nothing after the room ended; a joiner beside
 another joiner takes the values only from the creator, not while its player is out of the world, sets only what
 differs (a minute apart, round midnight, weather 0, an older message), tries a value the game did not take again once

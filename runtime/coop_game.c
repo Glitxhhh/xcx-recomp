@@ -16,6 +16,8 @@
 #include "coop_start.h"
 #include "coop_topic.h"
 #include "coop_world.h"
+#include "mod_events.h"
+#include "mod_menu.h"
 
 enum {
     STATIONS = COOP_MAX_PEERS,      // stations are 1 to STATIONS
@@ -191,11 +193,18 @@ static void answers(const char *owner_name) {
         session_answer_row(owner, SESSION_TEST_CHECK, rows[i].site, SESSION_DOWN, rows[i].when, 0, rows[i].why);
 }
 
+static const char *toast_owner = "co-op";   // the add-on's name, for its field toasts (mod_action_toast)
+static int range_far(void) { return coop_game_range() == COOP_RANGE_FAR; }
+static void range_return(void) { coop_game_return(); }
+
 int coop_game_register(const char *owner) {
+    // The main menu's Online list gets Return to Squad Leader (9c). It stays in the list, so the list keeps its length,
+    // and is greyed unless this is a joined game out of the owner's range (range_update).
+    static const ModMenuRow back = {.label = "Return to Squad Leader", .enabled = range_far, .choose = range_return};
     if (registered) return 1;
     registered = coop_provider_register() && coop_topic_register() && coop_start_register() &&
                  coop_players_register() && coop_enemies_register();
-    if (registered) answers(owner);
+    if (registered) answers(owner), mod_menu_runtime_row(&back), toast_owner = owner;
     return registered;
 }
 
@@ -473,7 +482,7 @@ static void world_share(Cpu *c, uint64_t actor, uint64_t now) {
 
 // The range (9c). The owner's placements make its enemies near the owner and take them back farther out: in a measured
 // run (#396) most appeared within 150 m of the owner and went between 150 and 250 m. So a joined game that stands more
-// than RANGE_FAR from the owner, or in another zone, has left the shared world: it gets the add-on's toast once, and the
+// than RANGE_FAR from the owner, or in another zone, has left the shared world: it gets a field toast once, and the
 // main menu's Return to Squad Leader row is enabled (mod_menu_adapter.c asks coop_game_range). It is in range again
 // below RANGE_NEAR. The return is the join's travel (coop_world_go) to the owner's place from its last world message;
 // the row asks for it from the menu's thread and this update makes it.
@@ -492,15 +501,20 @@ static void range_update(uint64_t actor) {
     if (!g.away && (other_zone || d > RANGE_FAR)) {
         g.away = 1;
         rt_log("coop: this game is out of the owner's range (%s%.0f m)", other_zone ? "another zone, " : "", d);
-        online_addon_toast("You are far from the squad leader.");
+        mod_action_toast(toast_owner, "You are far from the squad leader.");
     } else if (g.away && !other_zone && d < RANGE_NEAR) {
         g.away = 0;
         rt_log("coop: this game is in the owner's range again (%.0f m)", d);
     }
     atomic_store_explicit(&range_now, g.away ? COOP_RANGE_FAR : COOP_RANGE_NEAR, memory_order_release);
-    if (atomic_exchange_explicit(&return_asked, 0, memory_order_acq_rel) && g.away && coop_world_go(&g.leader))
+    // A return the dev warp cannot take now (another move waits) is asked for again at the next update.
+    if (!atomic_load_explicit(&return_asked, memory_order_acquire)) return;
+    if (!g.away) atomic_store_explicit(&return_asked, 0, memory_order_release);
+    else if (coop_world_go(&g.leader)) {
+        atomic_store_explicit(&return_asked, 0, memory_order_release);
         rt_log("coop: this game returns to the owner, zone %u at %.1f %.1f %.1f", g.leader.zone, g.leader.p[0],
                g.leader.p[1], g.leader.p[2]);
+    }
 }
 
 // Travelling with the owner. A game that joins travels to where the owner is; when the owner makes a fast travel from

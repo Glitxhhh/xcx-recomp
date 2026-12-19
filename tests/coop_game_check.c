@@ -145,9 +145,12 @@ int coop_addon_send(unsigned station, unsigned kind, const void *bytes, size_t s
     return 1;
 }
 unsigned coop_addon_budget(unsigned station) { return 100 + station; }
+static const ModMenuRow *menu_row;      // the main menu's row co-op registered (mod_menu.c)
+void mod_menu_runtime_row(const ModMenuRow *row) { menu_row = row; }
 static int toasts;
 static char toast[64];
-int online_addon_toast(const char *text) {
+int mod_action_toast(const char *owner, const char *text) {
+    (void)owner;
     toasts++;
     snprintf(toast, sizeof toast, "%s", text);
     return 1;
@@ -1718,11 +1721,14 @@ static void range(void) {
     CHECK(coop_game_range() == COOP_RANGE_NONE, "a range before the owner's place");
     owner_says(1, 1501, 150, 0), steps(2);
     CHECK(coop_game_range() == COOP_RANGE_NEAR && !toasts && !coop_game_return(), "150 m: %d", coop_game_range());
+    CHECK(menu_row && !menu_row->enabled(), "the menu row was enabled in range");
     owner_says(2, 1501, 0, 199), steps(2);
     CHECK(coop_game_range() == COOP_RANGE_NEAR && !toasts, "199 m was out of range");
     owner_says(3, 1501, 0, 201), steps(2);
     CHECK(coop_game_range() == COOP_RANGE_FAR && toasts == 1 && !strcmp(toast, "You are far from the squad leader."),
           "201 m: range %d, %d toasts", coop_game_range(), toasts);
+    CHECK(menu_row && !strcmp(menu_row->label, "Return to Squad Leader") && !menu_row->shown && menu_row->enabled() &&
+          menu_row->choose, "the menu row out of range");
     owner_says(4, 1501, 160, 0), steps(2);
     CHECK(coop_game_range() == COOP_RANGE_FAR && toasts == 1, "160 m was in range again");
     owner_says(5, 1501, 300, 0), steps(2);
@@ -1740,11 +1746,11 @@ static void range(void) {
     owner_says(8, 1301, -500, 40), steps(2);
     CHECK(coop_game_range() == COOP_RANGE_FAR, "the range back in the world: %d", coop_game_range());
     warp.refuse = 1;
-    CHECK(coop_game_return(), "the return was refused out of range");
+    menu_row->choose();                 // as the menu's press
+    CHECK(atomic_load(&return_asked), "the press asked for no return");
     steps(2);
     CHECK(!warp.requests, "a refused travel was counted");
-    warp.refuse = 0;
-    CHECK(coop_game_return(), "the return was refused");
+    warp.refuse = 0;                    // asked for again at the next update, without another press
     steps(2);
     CHECK(warp.requests == 1 && warp.asked_zone == 1301 && warp.asked_p[0] == -500 && warp.asked_p[2] == 40 &&
           log_has("returns to the owner, zone 1301 at -500.0 7.0 40.0"), "the return: %d requests: %s", warp.requests,
