@@ -19,9 +19,10 @@ What the open source lacks, and where it comes from here:
 - The provider list and the driver-provider class: tools/fsr3lib/provider_list.cpp, ffx_provider_external.h.
 - Microsoft C runtime names: tools/fsr3lib/compat.h, force-included. miniz.h (never called): tools/fsr3lib/miniz.h.
 
-The SDK is read, never changed: sources are copied under <out>/src and patch_sources edits the copies.
+The SDK is read, never changed: sources are copied under <out>/src, check_sources compares them with the pinned SDK
+(SDK_COMMIT), and patch_sources edits the copies. <out> ends up with the library, AMD's license.md and BUILD-INFO.txt.
 
-    python tools/fsr3lib/build.py --sdk build/fsr4-dl/sdk/FidelityFX-SDK --out build/fsr3lib
+    python tools/fsr3lib/build.py --sdk <FidelityFX-SDK checkout> --out build/fsr3lib
         [--cxx clang++] [--target x86_64-linux-gnu --sysroot <dir> --fuse-ld lld] [--vulkan-include <dir>]
         [--jobs N]
 
@@ -44,6 +45,15 @@ import tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parents[1]))
+from installer.fsr4up import tree_sha256  # noqa: E402
+
+# The one SDK this builds from: tag v2.4.0 of https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK at this commit,
+# and the tree_sha256 of the files copy_sources takes out of it. The hash holds for a clone and for GitHub's zip of the
+# tag alike. To move to another SDK, change both, the version in docs/building.md and the row in THIRD_PARTY_NOTICES.md.
+SDK_TAG = 'v2.4.0'
+SDK_COMMIT = '7539ae8b6568ad29ed78a753404351daf3b5cca7'
+SDK_TREE_SHA256 = 'acf0dc3b3ef8fbfb1b8c5224d23f0402b74b72cc4d543ec46e647e521a490179'
 LIB_NAME = 'libffx_fsr3_vk.so'
 EXPORTS = ('ffxConfigure', 'ffxCreateContext', 'ffxDestroyContext', 'ffxDispatch', 'ffxQuery')
 
@@ -106,6 +116,14 @@ def copy_sources(sdk, src):
     shutil.copy2(kit / 'docs' / 'license.md', src / 'license.md')
 
 
+def check_sources(sdk, src):
+    """Ends the build unless the files copy_sources took are those of the pinned SDK."""
+    found = tree_sha256(src)
+    if found != SDK_TREE_SHA256:
+        sys.exit(f'{sdk}: not the FidelityFX SDK {SDK_TAG} (commit {SDK_COMMIT}), or its files were changed:\n'
+                 f'  tree hash {found}\n  expected  {SDK_TREE_SHA256}')
+
+
 def replace_once(path, old, new):
     text = path.read_text(encoding='utf-8')
     if text.count(old) != 1:
@@ -143,6 +161,13 @@ def patch_sources(src):
                  '        bestCandidate = hostVisibleLocal;\n'
                  '        outProperties = memProperties.memoryTypes[bestCandidate].propertyFlags;\n    }\n'
                  '    return bestCandidate;\n}\n')
+    # ffxPrintMessage drops every message outside Windows and Xbox, so a caller's message callback would never hear of
+    # an error. Here it gets them, at the debug level it asked for, as on Windows.
+    replace_once(src / 'api/internal/ffx_message.cpp',
+                 '#if defined(_GAMING_XBOX) || defined(_WINDOWS)\n    uint32_t msgTypeToDebugLevel',
+                 '#if defined(FFX_GCC)\n    if (s_messageCallback && s_debugLevel >= type + 1u)\n'
+                 '        s_messageCallback(type, message);\n'
+                 '#elif defined(_GAMING_XBOX) || defined(_WINDOWS)\n    uint32_t msgTypeToDebugLevel')
     # MSVC's ui64 literal suffix.
     replace_once(src / 'upscalers/fsr3/internal/ffx_provider_fsr3upscale.cpp', "0xF5A5'CA1Eui64", "0xF5A5'CA1Eull")
 
@@ -620,7 +645,7 @@ def check_exports(lib):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
-    ap.add_argument('--sdk', type=Path, required=True, help='FidelityFX-SDK checkout (tag v2.4.0)')
+    ap.add_argument('--sdk', type=Path, required=True, help=f'FidelityFX-SDK checkout or unpacked zip (tag {SDK_TAG})')
     ap.add_argument('--out', type=Path, required=True)
     ap.add_argument('--cxx', default='clang++')
     ap.add_argument('--target')
@@ -634,6 +659,9 @@ def main():
     out = args.out.resolve()
     src, gen = out / 'src', out / 'gen'
     copy_sources(args.sdk.resolve(), src)
+    check_sources(args.sdk, src)
+    # AMD's MIT notice, beside the library so that it goes wherever the library does
+    shutil.copyfile(src / 'license.md', out / 'license.md')
     patch_sources(src)
     formats = storage_formats(src)
     declare_formats(src, formats)
@@ -649,7 +677,8 @@ def main():
     compile_library(args, src, gen, out / 'obj', lib)
     check_exports(lib)
     (out / 'BUILD-INFO.txt').write_text(
-        f'FSR {version} from {args.sdk}\nshader compiler: {compiler.version}\n', encoding='utf-8')
+        f'FSR {version} from the FidelityFX SDK {SDK_TAG}\nSDK commit: {SDK_COMMIT}\n'
+        f'SDK files (tree_sha256): {SDK_TREE_SHA256}\nshader compiler: {compiler.version}\n', encoding='utf-8')
     print(f'fsr3lib: {lib} ({lib.stat().st_size} bytes)')
 
 

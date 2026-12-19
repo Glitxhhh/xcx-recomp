@@ -18,7 +18,11 @@
 //   4. the still stripes again, dimmed to 40 % in the last frame: FSR's shading-change pass has to drop the brighter
 //      history at once (with its pyramid forced to zero the error is 0.24 instead of 0.03).
 //   5. the still smooth image with sharpening on, which runs the RCAS pass and accumulate's variant for it.
-// Exit status 0 when every output is finite, the smooth ones close to the scene and the motion check holds.
+// The contexts and dispatches carry the flags the game's runtime/vk_ffx.c (context_create, ffx_evaluate) passes, plus
+// the library's own argument checks (FX_ENABLE_DEBUG_CHECKING), without which it reports nothing about a dispatch.
+// Exit status 0 when every output is finite, the smooth ones close to the scene, the motion check holds and the library
+// reported no error (its warnings are only printed); 1 when one of these fails; 2 when the check could not run, also
+// for a device that lacks something the library needs.
 //
 //   clang -std=c2x -O1 tests/fsr3_lib_check.c -o build/fsr3_lib_check -lvulkan -ldl -lm
 //   build/fsr3_lib_check /path/to/libffx_fsr3_vk.so [out.ppm]
@@ -50,11 +54,11 @@
 static VkPhysicalDevice g_phys;
 static VkDevice g_dev;
 static VkPhysicalDeviceMemoryProperties g_mem;
-static int g_messages;
+static int g_errors, g_warnings;
 
 static void on_message(uint32_t type, const wchar_t *message) {
     fprintf(stderr, "ffx %s: %ls\n", type ? "warning" : "error", message);
-    g_messages++;
+    if (type) g_warnings++; else g_errors++;
 }
 
 static uint32_t memory_type(uint32_t bits, VkMemoryPropertyFlags want) {
@@ -115,6 +119,7 @@ typedef struct {
     float dim;       // factor on the picture's brightness in the last frame
     float sharpness; // of the sharpening pass, 0: off
     float bound;     // the mean absolute error allowed against the scene; 0: compared only by the motion check
+    bool finite;     // a camera with a far plane, as the game has until it knows its scene camera; else an infinite one
 } Sequence;
 
 int main(int argc, char **argv) {
@@ -160,6 +165,17 @@ int main(int argc, char **argv) {
     // (what the library's storage images need: tools/fsr3lib/build.py, "Storage image formats")
     if (!core->shaderStorageImageWriteWithoutFormat || !core->shaderStorageImageExtendedFormats) {
         fprintf(stderr, "this device cannot run the library: it lacks a storage image feature above\n");
+        return 2;
+    }
+
+    // (the two pyramid passes use quad operations in compute shaders)
+    VkPhysicalDeviceSubgroupProperties sg = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_PROPERTIES};
+    VkPhysicalDeviceProperties2 props2 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &sg};
+    vkGetPhysicalDeviceProperties2(g_phys, &props2);
+    const bool quad = (sg.supportedStages & VK_SHADER_STAGE_COMPUTE_BIT) && (sg.supportedOperations & VK_SUBGROUP_FEATURE_QUAD_BIT);
+    printf("subgroups: size %u, quad operations in compute %d\n", sg.subgroupSize, quad);
+    if (!quad) {
+        fprintf(stderr, "this device cannot run the library: it lacks subgroup quad operations in compute shaders\n");
         return 2;
     }
 
@@ -272,8 +288,8 @@ int main(int argc, char **argv) {
     });
 
     const float PAN = 0.37f / DW;
-    const Sequence seqs[] = {{"still", 0, false, 1, 1, 0, 0.01f}, {"still, stripes", 0, true, 1, 1, 0, 0.025f},
-                             {"pan", PAN, false, 1, 1, 0, 0.01f}, {"pan, stripes", PAN, true, 1, 1, 0, 0},
+    const Sequence seqs[] = {{"still", 0, false, 1, 1, 0, 0.01f, .finite = true}, {"still, stripes", 0, true, 1, 1, 0, 0.025f},
+                             {"pan", PAN, false, 1, 1, 0, 0.01f}, {"pan, stripes", PAN, true, 1, 1, 0, 0.05f},
                              {"pan, stripes, zero motion vectors", PAN, true, 0, 1, 0, 0},
                              {"still, stripes, dimmed", 0, true, 1, 0.4f, 0, 0.05f},
                              {"still, sharpened", 0, false, 1, 1, 0.5f, 0.01f}};
@@ -285,7 +301,9 @@ int main(int argc, char **argv) {
         FxOverrideVersion ov = {{FX_OVERRIDE_VERSION}, fsr3};
         FxCreateUpscaleVersion uv = {{FX_CREATE_UPSCALE_VERSION, &ov.header}, FX_UPSCALER_VERSION};
         backend.header.next = &uv.header;
-        FxCreateUpscale cu = {{FX_CREATE_UPSCALE, &backend.header}, 0, {RW, RH}, {DW, DH}, on_message};
+        const uint32_t flags = FX_ENABLE_NON_LINEAR_COLORSPACE | FX_ENABLE_DEBUG_CHECKING |
+                               (q->finite ? 0 : FX_ENABLE_DEPTH_INFINITE);
+        FxCreateUpscale cu = {{FX_CREATE_UPSCALE, &backend.header}, flags, {RW, RH}, {DW, DH}, on_message};
         void *ctx = NULL;
         CHECK_FX(fxCreate(&ctx, &cu.header, NULL));
         backend.header.next = NULL;
@@ -320,7 +338,8 @@ int main(int argc, char **argv) {
                 fx_image(&reactive, FX_FORMAT_R8_UNORM, FX_STATE_COMPUTE_READ), {0},
                 fx_image(&output, FX_FORMAT_RGBA16F, FX_STATE_UNORDERED_ACCESS),
                 {jx, jy}, {(float)RW, (float)RH}, {RW, RH}, {DW, DH},
-                q->sharpness > 0, q->sharpness, 16.6f, 1.0f, f == 0, 0.1f, 1000.0f, 1.0f, 1.0f, 0};
+                q->sharpness > 0, q->sharpness, 16.6f, 1.0f, f == 0, 0.1f, q->finite ? 1000.0f : 1e7f, 1.0f, 1.0f,
+                FX_DISPATCH_NON_LINEAR_COLOR_SRGB};
             RUN({
                 barrier(cb, &color, RO, DST);
                 barrier(cb, &motion, RO, DST);
@@ -403,7 +422,8 @@ int main(int argc, char **argv) {
     printf("motion vectors: error with right ones %.5f, with zero ones %.5f (ratio %.2f, want < 0.85): %s\n", err[3], err[4],
            err[3] / err[4], motion_ok ? "ok" : "BAD");
     ok &= motion_ok;
-    if (g_messages) printf("library messages: %d (see stderr)\n", g_messages);
+    printf("library messages: %d errors, %d warnings: %s\n", g_errors, g_warnings, g_errors ? "BAD" : "ok");
+    ok &= !g_errors;
     printf("%s\n", ok ? "PASS" : "FAIL");
     return ok ? 0 : 1;
 }
