@@ -625,6 +625,22 @@ static void check_field(void) {
     record(58, 100), loop(&player), record(58, 232), loop(&player);
     CHECK(unchanged(gen_hair, elem(gtbl, 1)), "an answer kept before a clear was served in the new generation");
 
+    // a model whose holder record is written later is a copy first, and the answer reaches it from another controller's loop
+    uint8_t *late_tbl, *late_hair = place_skin(big + 0x28000, 1, &late_tbl);
+    Ctl late = make_ctl(0xc);
+    answer(A(late.ctl), PLAYER_MODEL_UNKNOWN);
+    ticks += 30;
+    loop(&late);
+    hold(&late, 3, late_hair);
+    ticks += 30;
+    loop(&player);
+    CHECK(unchanged(late_hair, elem(late_tbl, 1)), "a copy whose holder record is not written was fitted");
+    answer(A(late.ctl), PLAYER_MODEL_YES);
+    ticks += 30;
+    loop(&player);   // not the late controller's own loop
+    CHECK(!unchanged(late_hair, elem(late_tbl, 1)), "a copy known as the player's model by another controller's loop was not fitted");
+    free_ctl(&late);
+
     // a female face wearing a male hairstyle: the female avatars are asked, the male ones not
     q = questions;
     record(65, 100);
@@ -640,7 +656,7 @@ static void check_field(void) {
 
     Ctl ctls[] = {player, hired, copy, npc};
     for (size_t i = 0; i < sizeof ctls / sizeof *ctls; i++) free_ctl(&ctls[i]);
-    void *bufs[] = {big, gtbl, rig[0], rig[1], block, far_block, ftbl, ftbl2, mtbl, otbl, ctbl, ctbl2, ltbl, ntbl, ntbl2, slow_block, stbl, stbl2, stbl3};
+    void *bufs[] = {big, gtbl, late_tbl, rig[0], rig[1], block, far_block, ftbl, ftbl2, mtbl, otbl, ctbl, ctbl2, ltbl, ntbl, ntbl2, slow_block, stbl, stbl2, stbl3};
     for (size_t i = 0; i < sizeof bufs / sizeof *bufs; i++) free(bufs[i]);
 }
 

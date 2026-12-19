@@ -617,7 +617,8 @@ static int fit_one_bone(Cpu *c, uint64_t skin, uint64_t elem, uint64_t w, int fe
 // runtime/player_model.c about an avatar controller of the record's gender, and the answer is kept in a short list of
 // controllers. A cutscene builds a copy of the avatar that has no holder record (not known to player_model.c); it is
 // kept as a copy, and its hair keeps the game's bind: fitting the copy crashes the game's own update of that model. A
-// controller is kept as the player's model once its loop asks again and player_model.c knows it. The palette builder
+// copy is kept as the player's model once player_model.c knows it: every kept copy is asked again at each read of the
+// record, whichever controller's loop made it. The palette builder
 // (another thread) then decides once per skin whether one of the player's models
 // holds it, so a bone costs a lookup, and only the first bone of a new skin reads the controllers.
 #define GD_PLAYER_RECORD 0xf8   // the player's avatar record in the game data object (the creator's 0x94-byte layout)
@@ -707,14 +708,16 @@ static void field_clear(void) {
 }
 
 // The gender of the hairstyle the player's record wears while it is the other gender's than the record's face, else -1.
-// The record is read at most once every FIELD_READ_GAP ticks; the game's thread only.
-static int field_cross_gender(void) {
+// The record is read at most once every FIELD_READ_GAP ticks; the game's thread only. *fresh is 1 when this call read it.
+static int field_cross_gender(int *fresh) {
     static uint64_t read_at;   // frame_step_ticks() + 1 of the last read, 0 before any
     static int cross = -1;
     static uint32_t res_was;
     uint64_t now = frame_step_ticks();
+    *fresh = 0;
     if (read_at && now + 1 - read_at < FIELD_READ_GAP) return cross;
     read_at = now + 1;
+    *fresh = 1;
     uint64_t gd = LD64(MAIN_BASE + GAME_DATA);
     uint32_t face = gd ? LD16(gd + GD_PLAYER_RECORD + RECORD_FACE) : 0, res = gd ? LD16(gd + GD_PLAYER_RECORD + RECORD_HAIR) : 0;
     int hg = hair_res_gender(res), fg = face_res_gender(face), was = cross;
@@ -735,10 +738,36 @@ static int ctl_gender(uint64_t ctl) {
     return f == AVATAR_MALE ? 0 : f == AVATAR_FEMALE ? 1 : -1;
 }
 
+// Asks again about every kept copy: a model whose holder record is not written yet is a copy for a while, and its own loop
+// may not run again soon (it runs a few times per model load). A yes makes it the player's model. The game's thread only;
+// player_model_is_players keeps a not-known answer for 100 ms, so the question costs little.
+static void field_reask(void) {
+    uint64_t copies[FIELD_CTLS];
+    int n = 0;
+    plat_mutex_lock(&field_lock);
+    for (int i = 0; i < FIELD_CTLS; i++)
+        if (field_ctls[i].ctl && field_ctls[i].copy) copies[n++] = field_ctls[i].ctl;
+    plat_mutex_unlock(&field_lock);
+    for (int k = 0; k < n; k++) {
+        if (trace_on()) tr_count(&tr.questions, 1);
+        if (player_model_is_players(copies[k]) != PLAYER_MODEL_YES) continue;
+        plat_mutex_lock(&field_lock);
+        for (int i = 0; i < FIELD_CTLS; i++)
+            if (field_ctls[i].ctl == copies[k] && field_ctls[i].copy) {
+                field_ctls[i].copy = 0;
+                field_ctls[i].seq = ++field_seq;
+                field_bump();
+                if (trace_on()) rt_log("avatar hair: controller %#llx is the player's model after all", (unsigned long long)copies[k]);
+            }
+        plat_mutex_unlock(&field_lock);
+    }
+}
+
 void avatar_hair_field_ctl(uint64_t ctl) {
     if (!ctl || !fit_on() || creator_ui()) return;   // in the creator its own fit runs
-    int hg = field_cross_gender();
+    int fresh, hg = field_cross_gender(&fresh);
     if (hg < 0) return;
+    if (fresh) field_reask();
     if (trace_on()) tr_count(&tr.ctls, 1);
     int g = ctl_gender(ctl), answer = g >= 0 && g != hg ? player_model_is_players(ctl) : PLAYER_MODEL_NO;
     if (trace_on() && g >= 0 && g != hg) tr_count(&tr.questions, 1);
