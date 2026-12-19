@@ -112,11 +112,11 @@ class GameEvents(unittest.TestCase):
         self.assertIn('row 1 seq 1',out); self.assertIn('row 3 seq 3',out)
     def test_has_and_limits(self):
         self.package('asks',"return {init=function() host.log('has '..tostring(host.has('game.enemy.defeated'))..' '..tostring(host.has('host.action.give'))"
-                            "..' '..tostring(host.has('game.dragon.tamed'))..' '..tostring(host.has('host.teleport'))"
+                            "..' '..tostring(host.has('game.dragon.tamed'))..' '..tostring(host.has('host.teleport'))..' '..tostring(host.has('host.value'))"
                             "..' steps '..host.limits.steps_per_call..' mods '..host.limits.mods..' toast '..host.limits.toast_bytes) end,"
                             " shutdown=function() end, events={['host.started']=function() end}}")
         self.enable('asks'); out=self.run_host()
-        self.assertIn('has true true false false steps 20000 mods 16 toast 95',out)
+        self.assertIn('has true true false false true steps 20000 mods 16 toast 95',out)
     def test_an_event_from_a_newer_build_is_a_note(self):
         # an api=2 mod listening for an event this build lacks still runs; the Mods tab and the log say what it needs
         self.package('ahead',"return {init=function() end, shutdown=function() end, events={['host.started']=function() end,\n"
@@ -179,10 +179,10 @@ class GameEvents(unittest.TestCase):
 
     def test_reads_its_own_state(self):
         self.package('reader',"return {init=function() host.log('flag '..tostring(host.flag('badge'))..' '..tostring(host.flag('none'))"
-                              "..' value '..type(host.value)) end,"
+                              "..' value '..tostring(host.value('kills'))..' '..tostring(host.value('none'))) end,"
                               " shutdown=function() end, events={['host.started']=function() end}}")
         self.enable('reader'); out=self.run_host()
-        self.assertIn('flag 7 nil value nil',out)
+        self.assertIn('flag 7 nil value 3 nil',out)
 
     def test_mod_json_names_the_script(self):
         d=self.root/'reef'; d.mkdir()

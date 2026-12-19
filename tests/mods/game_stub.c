@@ -66,4 +66,5 @@ int mod_game_toast(const char *owner,const char *text) { if (bench_left < 0) pri
 int mod_game_let_in(const char *owner) { return strcmp(owner,"refused") != 0; }
 // One declared flag ("badge", 7) for every package.
 int mod_game_flag_get(const char *owner,const char *name,uint32_t *value) { (void)owner; if (strcmp(name,"badge")) return 0; *value=7; return 1; }
+int mod_game_value_get(const char *owner,const char *name,uint32_t *value) { (void)owner; if (strcmp(name,"kills")) return 0; *value=3; return 1; }
 int mod_game_saved_version(const char *owner,char *out,int cap) { if (!strcmp(owner,"fresh")) return 0; snprintf(out,(size_t)cap,"0.0.9"); return 1; }

@@ -40,6 +40,9 @@ int mod_game_toast(const char *owner, const char *text);
 // A package's own flag, read back (host.flag). 1 with *value set; 0 when it declares no such flag (or the mod is off).
 // A flag set by host.action.flag reads its new value from the frame it is applied.
 int mod_game_flag_get(const char *owner, const char *name, uint32_t *value);
+// A value of the package's own rules (its mod.json "logic", runtime/mod_rules.h), read back (host.value). 1 with
+// *value set; 0 when its rules have no such value (or none loaded).
+int mod_game_value_get(const char *owner, const char *name, uint32_t *value);
 
 // The version of the package that wrote its part of the save that loaded last (save.loaded's saved_version). 1 with it
 // in out; 0 when that save has no part of this package's (a New Game, or saved without it).

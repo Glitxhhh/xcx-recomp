@@ -4,6 +4,7 @@
 #include "host.h"
 #include "mod_events.h"
 #include "mod_internal.h"
+#include "mod_rules.h"
 #include "mod_state.h"
 #include "romfs_mods.h"
 #include "platform/platform.h"
@@ -29,16 +30,11 @@ int mod_game_kind(const char *name) {
 }
 
 static void fill(const ModEvent *e, ModGameEvent *g) {
-    static const char *const defeated[] = {"row", "family", "kind"}, *const zone[] = {"zone", "from"};
-    const char *const *names = NULL;
-    int n = 0;
-    if (e->kind == MOD_EV_ENEMY_DEFEATED) names = defeated, n = 3;
-    else if (e->kind == MOD_EV_ZONE_ENTERED || e->kind == MOD_EV_ZONE_MOVED || e->kind == MOD_EV_CITY_ENTERED) names = zone, n = 2;
     memset(g, 0, sizeof *g);
     g->kind = (int)e->kind;
     snprintf(g->name, sizeof g->name, "%s", mod_event_name(e->kind));
-    g->n = n;
-    for (int i = 0; i < n; i++) snprintf(g->field[i], sizeof g->field[i], "%s", names[i]), g->value[i] = e->a[i];
+    for (const char *f; g->n < MOD_GAME_FIELDS && (f = mod_event_field(e->kind, g->n)); g->n++)
+        snprintf(g->field[g->n], sizeof g->field[g->n], "%s", f), g->value[g->n] = e->a[g->n];
 }
 
 // On the thread that fired the event: a copy into the queue, then a wake that never waits.
@@ -80,6 +76,11 @@ int mod_game_give(const char *owner, uint32_t type, uint32_t id, uint32_t count)
 int mod_game_toast(const char *owner, const char *text) { return mod_action_toast(owner, text); }
 
 int mod_game_flag_get(const char *owner, const char *name, uint32_t *value) { return mod_state_flag_value(owner, name, value); }
+int mod_game_value_get(const char *owner, const char *name, uint32_t *value) {
+    int found;
+    *value = mod_rules_value(owner, name, &found);
+    return found;
+}
 int mod_game_saved_version(const char *owner, char *out, int cap) { return mod_state_saved_version(owner, out, cap); }
 
 _Static_assert(MOD_GAME_OWNERS >= MOD_LIMIT, "a let-in answer for every Lua package");

@@ -115,6 +115,9 @@ return {
   `steps_per_event` (with one listener), `steps_floor` (added and kept back per listener), `event_queue`,
   `action_queue`, `actions_per_frame`, `toast_bytes`. They may change in any build; read them instead of copying the
   numbers in these docs.
+- `host.value(name)` reads a value of the rules in the package's `mod.json` (`"logic"`, [mod-logic.md](mod-logic.md),
+  "Rules"); `nil` when its rules have no such value or none loaded. It reads the value as it is when the handler runs,
+  which may already count later events: the rules run on the game's thread as each event fires.
 - Numbers are whole, 0 to 4294967295; anything else is an error.
 
 ### What a mod may rely on
