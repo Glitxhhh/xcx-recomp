@@ -814,8 +814,9 @@ static int table_is_hair(uint64_t tbl) {
 // The model's clothes list the skeleton's hair bones too, so a skin counts as such a hair only when its bones sit where
 // the other gender's do (skin_facts without a hairstyle word). A hair is several skins (one per mesh), and only some of
 // them are reached from the controller's slots; the game allocates a model's skins together, so a hair skin within
-// ANCHOR_REACH of a hair skin found in the player's slots (an anchor) belongs to the same model. A copy's hair (a
-// cutscene's) is not looked for. gen: the generation of the kept controllers the answer is for.
+// ANCHOR_REACH of a hair skin found in the player's slots (an anchor) belongs to the same model, unless a kept copy of the
+// avatar (a cutscene's) holds it: the copies are looked at first, so the copy's hair stays unfitted by construction, also
+// next to an anchor. gen: the generation of the kept controllers the answer is for.
 static int skin_decide(uint64_t skin, uint64_t tbl, uint32_t gen) {
     if (!table_is_hair(tbl)) return SKIN_NO_HAIR;
     FieldCtl ctls[FIELD_CTLS];
@@ -828,6 +829,12 @@ static int skin_decide(uint64_t skin, uint64_t tbl, uint32_t gen) {
     const Rig *wr = g >= 0 ? __atomic_load_n(&kept[g], __ATOMIC_ACQUIRE) : NULL;
     if (!wr || !skin_facts(tbl, wr, 0).cross) return SKIN_NO_HAIR;
     if (trace_on()) tr_count(&tr.decisions, 1);
+    // A cutscene's copy of the avatar is never fitted, whatever it is next to: while one is kept, a skin it holds is no one's.
+    for (int i = 0; i < FIELD_CTLS; i++)
+        if (ctls[i].ctl && ctls[i].copy && ctl_holds(ctls[i].ctl, g, skin)) {
+            if (trace_on()) rt_log("avatar hair: skin %#llx is the hair of a copy", (unsigned long long)skin);
+            return SKIN_OTHERS;
+        }
     int near_anchor = 0;
     plat_mutex_lock(&fit_lock);
     for (unsigned k = 0; k < anchors && k < ANCHORS; k++)

@@ -570,6 +570,11 @@ static void check_field(void) {
     hold(&copy, 0, copy_other);
     CHECK(unchanged(copy_other, elem(ctbl2, 1)), "the copy's hair of another file was fitted");
     CHECK(questions == q, "the copy was asked about by the palette builder (%d questions)", questions - q);
+    // the copy's hair next to the player's hair (an anchor): a copy is never fitted, so it keeps the game's bind
+    uint8_t *ntbl2, *copy_near = place_skin(block + 0x1200, 1, &ntbl2);
+    hold(&copy, 1, copy_near);
+    CHECK(!unchanged(fhair, elem(ftbl, 1)), "the player's hair is not an anchor of the generation the copy was kept in");
+    CHECK(unchanged(copy_near, elem(ntbl2, 1)), "the copy's hair next to the player's hair was fitted");
     // the copy's loop asks again and the answer is now yes (its holder record is written): its hair is fitted
     answer(A(copy.ctl), PLAYER_MODEL_YES);
     ticks += 30;
@@ -635,7 +640,7 @@ static void check_field(void) {
 
     Ctl ctls[] = {player, hired, copy, npc};
     for (size_t i = 0; i < sizeof ctls / sizeof *ctls; i++) free_ctl(&ctls[i]);
-    void *bufs[] = {big, gtbl, rig[0], rig[1], block, far_block, ftbl, ftbl2, mtbl, otbl, ctbl, ctbl2, ltbl, ntbl, slow_block, stbl, stbl2, stbl3};
+    void *bufs[] = {big, gtbl, rig[0], rig[1], block, far_block, ftbl, ftbl2, mtbl, otbl, ctbl, ctbl2, ltbl, ntbl, ntbl2, slow_block, stbl, stbl2, stbl3};
     for (size_t i = 0; i < sizeof bufs / sizeof *bufs; i++) free(bufs[i]);
 }
 
