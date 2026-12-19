@@ -3,6 +3,8 @@
 //
 //   mods/<id>/romfs/...      a game-file mod (runtime/romfs_mods.c), on when listed in romfs-enabled.txt
 //   mods/<id>/mod.ini ...    a Lua mod (runtime/mod_package.c), listed in catalog.txt, on when in enabled.txt
+//   mods/<id>/mod.json       ... naming a "script" (and no mod.ini): a Lua mod too, whose data and rules are a game-file
+//                            mod's, so turning it on or off writes enabled.txt and romfs-enabled.txt (script_mod)
 //   mods/<id>/library.ini    name, author, version and kind of a mod either manager installed
 //   mods/<id>/mod.json       cheats/, minimap/, mapscreen/, collectopedia/: what the game reads from a mod's own folder
 //                            (MOD_ROOT, mod_zip.h), from beside the romfs folder of a zip, or of a mod unpacked by hand
@@ -26,6 +28,7 @@
 #include "mod_fetch.h"
 #include "mod_zip.h"
 #include "builtin_mods.h"
+#include "mod_json.h"
 #include "platform/platform.h"
 #include "romfs_mods.h"
 #include "sha256.h"
@@ -549,6 +552,23 @@ static int has_cheats(const char *top) {
     return 0;
 }
 
+// Whether a folder is a Lua mod described by its mod.json (mod_package.c, json_manifest): no mod.ini, and a mod.json
+// whose top-level "script" names a .lua file (mod_json.h, the Lua host's own reader). Only that member is looked for; the
+// Lua host checks the rest when it starts. installer/mods.py, script_mod, is the same.
+static int script_mod(const char *top) {
+    char path[4400];
+    snprintf(path, sizeof path, "%s/mod.ini", top);
+    if (plat_fs_kind(path) == PLAT_FS_FILE) return 0;
+    snprintf(path, sizeof path, "%s/mod.json", top);
+    const int64_t on_disk = plat_file_size(path);
+    if (on_disk < 0 || on_disk > 65536) return 0;   // looked at before it is read: a huge file costs nothing
+    uint64_t size = 0;
+    char *text = (char *)plat_file_read(path, &size);
+    const int yes = text && size <= 65536 && memchr(text, 0, size) == NULL && json_names_script(text, (size_t)size);
+    free(text);
+    return yes;
+}
+
 // The name in a folder of one MOD_ROOT entry: the exact spelling if it is there, else the first (sorted) in any case.
 typedef struct { const char *want; size_t len; int exact; char name[260]; } RootFind;
 
@@ -616,6 +636,12 @@ static void normalise_one(const char *name, int kind) {
         find_in(&f);
         if (!f.count) {
             if (has_cheats(top)) return;   // a folder of cheats only is the Cheats tab's (cheats.c), not a mod
+            if (script_mod(top)) {         // a Lua mod described by its mod.json: left where it is
+                if (!valid_id(name))
+                    note(1, "\"%s\" in the mods folder is not read: a Lua mod's folder name may have only lowercase "
+                            "letters, digits, '.', '_' and '-'.%s", name, NULL);
+                return;
+            }
             note(1,"\"%s\" in the mods folder is not read: it has no romfs folder or mod.ini.%s", name, NULL);
             return;
         }
@@ -719,6 +745,7 @@ static int scan_entry(const char *name, int kind, uint64_t size, void *ctx) {
     if (plat_fs_kind(path) == PLAT_FS_DIR) strcpy(r.kind, "romfs");
     snprintf(path, sizeof path, "%s/mod.ini", dir);
     if (!r.kind[0] && plat_fs_kind(path) == PLAT_FS_FILE) strcpy(r.kind, "lua");
+    if (!r.kind[0] && script_mod(dir)) strcpy(r.kind, "lua");
     if (!r.kind[0]) return 1;
     if (s->n >= s->cap) {   // counted, so the tab can say some are not listed
         s->over++;
@@ -1286,6 +1313,11 @@ static void set_enabled_now(const char *id, int on) {
     plat_mutex_unlock(&lock);
     if (!kind[0]) return;
     int ok = !strcmp(kind, "romfs") ? romfs_mods_set(id, on) : write_list("enabled.txt", id, on);
+    if (ok) {   // a mod.json that names a script: the script (enabled.txt) and the data and rules (romfs) switch together
+        char dir[4200];
+        join(dir, sizeof dir, root(), id);
+        if (script_mod(dir)) ok = !strcmp(kind, "romfs") ? write_list("enabled.txt", id, on) : romfs_mods_set(id, on);
+    }
     if (!ok)
         set_message(1, "%s could not be turned %s: its list of mods could not be written (the log says why).", id,
                     on ? "on" : "off");

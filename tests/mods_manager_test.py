@@ -447,6 +447,44 @@ class ModsTest(unittest.TestCase):
         self.assertEqual(lookup[1], '1')
         self.assertTrue(lookup[2].replace(chr(92), '/').endswith('/unburger-patch/romfs/bdat/a.bdat'))
 
+    def test_a_mod_json_that_names_a_script_is_a_lua_mod(self):
+        # runtime/mod_package.c reads a folder with no mod.ini whose mod.json names a script as a Lua mod; both mods
+        # managers list it as one, leave its folder where it is, and switch its script and its data together
+        mods_dir = self.dest / 'mods'
+        for folder in ('scripted', 'Bad Script'):
+            (mods_dir / folder).mkdir(parents=True)
+            (mods_dir / folder / 'mod.json').write_text('{"script": "main.lua", "flags": []}', encoding='utf-8')
+            (mods_dir / folder / 'main.lua').write_text('return {}', encoding='utf-8')
+        (mods_dir / 'data-only').mkdir()
+        (mods_dir / 'data-only' / 'mod.json').write_text('{"flags": []}', encoding='utf-8')   # no script: not a mod
+        (mods_dir / 'nested').mkdir()   # a "script" inside a member is not the package's script
+        (mods_dir / 'nested' / 'mod.json').write_text('{"pages": [{"script": "main.lua"}]}', encoding='utf-8')
+        game = Path(self.tmp.name) / 'game'
+        shutil.copytree(mods_dir, game)
+        notes = []
+        rows = {m['id']: m['kind'] for m in mods.installed(self.dest, notes)}
+        self.assertEqual(rows, {'scripted': 'lua'})
+        self.assertEqual(sorted((i, p['folder']) for i, p in notes),
+                         [('mods.skip_lua_name', 'Bad Script'), ('mods.skip_no_romfs', 'data-only'),
+                          ('mods.skip_no_romfs', 'nested')])
+        self.assertTrue((mods_dir / 'scripted' / 'main.lua').is_file())   # not moved
+        mods.set_enabled(self.dest, 'scripted', True)
+        self.assertEqual((mods_dir / 'enabled.txt').read_text(), 'scripted\n')
+        self.assertEqual((mods_dir / 'romfs-enabled.txt').read_text(), 'scripted\n')
+        mods.set_enabled(self.dest, 'scripted', False)
+        self.assertEqual((mods_dir / 'enabled.txt').read_text(), '')
+        self.assertEqual((mods_dir / 'romfs-enabled.txt').read_text(), '')
+        # the game's library (runtime/mod_library.c) reads the same folders the same way
+        exe = self.scan_exe()
+        out = subprocess.run([str(exe)], env=dict(os.environ, XCX_MOD_DIR=str(game)), capture_output=True, text=True,
+                             encoding='utf-8', check=True).stdout.splitlines()
+        self.assertEqual([line.split(' ', 3)[1:3] for line in out if line.startswith('row ')], [['scripted', 'lua']])
+        game_notes = [line for line in out if line.startswith('note ')]
+        self.assertEqual(len(game_notes), 3)
+        self.assertTrue(any('Bad Script' in n and 'Lua mod' in n for n in game_notes), game_notes)
+        self.assertTrue(any('data-only' in n for n in game_notes), game_notes)
+        self.assertTrue(any('nested' in n and 'Lua mod' not in n for n in game_notes), game_notes)
+
     def test_mods_past_the_game_list_are_counted(self):
         # the game's list holds MODLIB_ROWS (64) rows; the rest are not dropped without a word: the tab says how many
         exe = self.scan_exe()

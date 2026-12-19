@@ -47,7 +47,7 @@ class Production(unittest.TestCase):
         self.assertIn('beta initialized',self.run_host())
     def test_manifest_rejections_keep_unrelated(self):
         path=self.root/'alpha/mod.ini'; original=path.read_text()
-        for bad in [original.replace('api=1','api=2'),original.replace('version=0.1.0','version=bad'),original+'api=1\n',original.replace('id=alpha','id=wrong')]:
+        for bad in [original.replace('api=1','api=3'),original.replace('version=0.1.0','version=bad'),original+'api=1\n',original.replace('id=alpha','id=wrong')]:
             path.write_text(bad,encoding='utf-8'); out=self.run_host()
             self.assertIn('alpha:',out); self.assertIn('beta initialized',out)
     def test_missing_disabled_and_cyclic_dependencies(self):
@@ -84,9 +84,13 @@ class Production(unittest.TestCase):
         self.assertIn('not enough memory',out)
         self.assertIn('beta received host.started',out)
     def test_aggregate_and_log_bounds(self):
-        costly=script(event='local n=0; for i=1,6000 do n=n+i end')
+        costly=script(event="local n=0; for i=1,6000 do n=n+i end; host.log('started')")
         for id in ['alpha','costb','costc']: self.add(id,costly)
-        self.enable('alpha','costb','costc','beta'); out=self.run_host(); self.assertIn('aggregate dispatch budget exceeded',out)
+        self.enable('alpha','costb','costc','beta'); out=self.run_host()
+        # host.started: a mod starts only with a whole call's steps left in the batch's pool, so the costly ones each
+        # wait for a batch of their own; none is cut short or faulted
+        self.assertNotIn('missed',out); self.assertNotIn(' error',out)
+        for id in ['alpha','costb','costc']: self.assertIn(f'mods: {id} log event: started',out)
         self.assertIn('beta received host.started',out)
         self.enable('alpha','beta'); self.write('alpha',script(event="for i=1,1000 do host.log('bounded') end"))
         self.assertLessEqual(self.run_host().count('bounded'),16)

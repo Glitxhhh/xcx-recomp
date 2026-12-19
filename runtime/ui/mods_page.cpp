@@ -842,7 +842,11 @@ void mods_page(float scale,float bottom,bool focus_first) {
 #ifdef XCX_MOD_UI_TESTING
                 mods_row_low[i]=ImGui::GetItemRectMin();mods_row_high[i]=ImGui::GetItemRectMax();
 #endif
-                ImGui::TextDisabled("%s",status_name(mod.status));ImGui::Spacing();ImGui::PopID();
+                // a running mod with a note (it missed events for the shared step budget, or crowded others out:
+                // mod_runtime.c, budget_cut) stands out in the list; the note itself shows when it is selected
+                if(mod.status==MOD_LOADED&&mod.diagnostic[0])ImGui::TextColored(ImVec4(1.0f,0.82f,0.1f,1),"%s",status_name(mod.status));
+                else ImGui::TextDisabled("%s",status_name(mod.status));
+                ImGui::Spacing();ImGui::PopID();
             }
             ImGui::TableNextColumn();const ModView &mod=snapshot.mods[index];ImGui::PushID(mod.id);
             ImGui::TextUnformatted(mod.name[0]?mod.name:mod.id);ImGui::TextDisabled("%s  %s",mod.id,mod.version);
