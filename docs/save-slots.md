@@ -63,7 +63,7 @@ The pane has the layout's smaller sub-title style, so `title_label` gives it the
 
 ## Checks
 
-- `tests/save_pages_check.py` runs the page range, the name mapping, the label, the page names (cleaning, limit, file format), the last page, the newest save's page, the pad hook's results and the reading of `save-pages.txt`. `tests/save_pages_hook_test.py` checks the C that `recomp/save_pages.py` emits at the pad site. Neither needs game files, and CI runs both.
+- `tests/save_pages_check.py` runs the page range, the name mapping, the label, the page names (cleaning, limit, file format), the last page, the newest save's page, the pad hook's results, what a page change resets on the screen and the reading of `save-pages.txt`. `tests/save_pages_hook_test.py` checks the C that `recomp/save_pages.py` emits at the pad site. Neither needs game files, and CI runs both.
 - `python3 recomp/gen.py` stops with a message when an instruction word at a site differs.
 - By hand, with a profile that has saves:
   1. Open Load Game on the title screen.

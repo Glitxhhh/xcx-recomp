@@ -189,7 +189,7 @@ void save_pages_reload(uint64_t scene) {
     // A row is "loaded" once its save file is read; its thumbnail is read after that. The screen waits for the batch bit,
     // which the loader clears after the last thumbnail. Without it the bottom row is drawn with the picture it had
     // before. This is the game's own update where it reads a row again after a save (main+0x666190); on opening the screen
-    // it raises bit 1 too (main+0x667388), which nothing reads.
+    // it raises bit 1 too (main+0x667394), which nothing reads.
     W32(scene + SCENE_BATCH, (R32(scene + SCENE_BATCH) & ~7u) | 1);
     W8(scene + SCENE_SHOWN, 0);
     W8(scene + SCENE_LOADING, 1);
