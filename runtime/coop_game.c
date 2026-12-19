@@ -294,7 +294,7 @@ static void begin(Cpu *c, uint64_t controller, uint64_t now) {
     g.players_gone = 0;
     memset(g.seen, 0, sizeof g.seen);
     memset(g.leaving, 0, sizeof g.leaving);
-    coop_players_begin(controller, g.room.self);
+    coop_players_begin(controller, g.room.self, HOST);
     memset(g.value_had, 0, sizeof g.value_had);
     rt_log("coop: starting the game's play session as station %u (%s)", g.room.self, host ? "host" : "joining");
     if (!coop_start_begin(c, controller, host, g.provider)) {
