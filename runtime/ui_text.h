@@ -250,7 +250,8 @@ typedef enum {
     UI_MODS_LIBRARY, UI_MODS_LOADING, UI_MODS_DOWNLOADING, UI_MODS_WORKING, UI_MODS_REFRESH, UI_MODS_INSTALL,
     UI_MODS_UPDATE, UI_MODS_REMOVE, UI_MODS_REMOVE_CONFIRM, UI_MODS_BUILTIN, UI_MODS_ON, UI_MODS_STATE_AVAILABLE, UI_MODS_STATE_ON,
     UI_MODS_STATE_OFF, UI_MODS_STATE_UPDATE, UI_MODS_NEEDS, UI_MODS_NEEDS_BAD, UI_MODS_NUMBERED,
-    UI_MODS_NOT_APPLIED, UI_MODS_WRONG_VERSION, UI_MODS_VERSIONS_BAD, UI_MODS_VARIANTS_BAD, UI_MODS_NOTICE_ONE, UI_MODS_NOTICE_MANY, UI_MODS_BY,
+    UI_MODS_NOT_APPLIED, UI_MODS_WRONG_VERSION, UI_MODS_VERSIONS_BAD, UI_MODS_VARIANTS_BAD, UI_MODS_NOTICE_ONE, UI_MODS_NOTICE_MANY,
+    UI_MODS_NOTICE_MOVED, UI_MODS_BY,
     UI_MODS_SOURCE, UI_MODS_KIND_ROMFS, UI_MODS_KIND_LUA,
     UI_MODS_EMPTY, UI_MODS_LUA, UI_MODS_NO_LUA, UI_MODS_STATE_PARTS, UI_MODS_HIDDEN,
     // A mod's settings page (docs/mod-settings.md)
@@ -293,6 +294,26 @@ typedef enum {
     // The in-squad details screen's timer label when the add-on sends none (it must fit the label's 13 bytes)
     UI_NATIVE_IN_SQUAD_LABEL,
     UI_MENU_UI_FIT, UI_MENU_UI_FIT_DESC,
+    // In-game updates (runtime/ui/update_ui.cpp). Menu text: the title strip's version plate, the update window, the
+    // Game tab's row.
+    UI_UPD_PLATE_AVAILABLE,   // "%s available": the newer version, after the installed one in the title strip
+    UI_UPD_PLATE_IMPORTANT,   // the same for a release marked critical
+    UI_UPD_LAUNCHER,          // "RecompLauncher" after the version when the launcher started the game
+    UI_UPD_HINT_SEE,          // "See %s": the footer hint that opens the update window
+    UI_UPD_TITLE,             // "Update to %s": the window's title tab
+    UI_UPD_YOU_HAVE, UI_UPD_NEW, UI_UPD_SIZE_MB,   // the window's version rows; "%s · %.0f MB"
+    UI_UPD_SKIP, UI_UPD_RELEASE_PAGE,
+    UI_UPD_NOTES_FOR,         // "What's new in %s": the newest release's notes
+    UI_UPD_ALSO_SINCE,        // heading over the notes of the releases between the installed one and the newest
+    UI_UPD_NO_NOTES,
+    UI_UPD_IMPORTANT_NOTE,    // "%s fixes an important problem": %s the newest release since yours marked critical
+    UI_UPD_HINT_SELECT, UI_UPD_HINT_CLOSE, UI_UPD_HINT_SCROLL,
+    UI_UPD_GROUP, UI_UPD_CHECK, UI_UPD_CHECK_DESC, UI_UPD_DAILY, UI_UPD_LAUNCHER_NOTE,
+    // The title screen's card: drawn in the game, so in the game's language (ui_text), every game language.
+    UI_UPD_CARD_KIND,         // the kind label at the card's top right
+    UI_UPD_CARD_TITLE,        // "XCX Recomp %s is out"
+    UI_UPD_CARD_PRESS,        // "Press %s to see what's new": %s is where the F1 cap (a pad: Minus and Plus) is drawn
+    UI_UPD_CARD_IMPORTANT,    // the second line for a release marked critical
     UI_TEXT_COUNT
 } UiTextId;
 

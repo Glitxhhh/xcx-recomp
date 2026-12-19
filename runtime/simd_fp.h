@@ -246,20 +246,66 @@ SN T FN(slow)(Cpu *c, int op, T a, T b, T d) {
 // The complement of FREDO for every op but RSQRTS, as one compare: |r| ordered and not the smallest normal (LLVM folds
 // it to fcmp one, a single ucomiss + jne for scalars and one vcmpps for vectors).
 #define FOK(r) ((__builtin_elementwise_abs(r) < FN(fv)(MINN)) | (__builtin_elementwise_abs(r) > FN(fv)(MINN)))
+// FOK against the thread's threshold (cpu.h rt_fpcr_threshold), the check of the fast paths: the same as FOK in
+// round-to-nearest, where the threshold is the smallest normal, and false for every result under a directed RMode,
+// where the threshold is NaN, so that RMode needs no test of its own. The threshold is a memory operand of the compare.
+// (Based on TotK Recomp.)
+#define FOKT(r, th) ((__builtin_elementwise_abs(r) < (th)) | (__builtin_elementwise_abs(r) > (th)))
+// A result FOKT rejected. A NaN result in round-to-nearest goes straight to fix: the host already ran the operation
+// on the operands FPCR.FZ flushes (MXCSR.DAZ), so slow would compute the same NaN and return fix of the flushed
+// operands, and fix's result for these ops is never tiny, so slow's FZ result flush would leave it alone. RSQRTS
+// keeps the slow path because its fix result can be tiny.
 SN T FN(redo)(Cpu *c, int op, T a, T b, T d, T r) {
-    if (c->fpcr & FPCR_FZ) return FN(slow)(c, op, a, b, d);
+    uint64_t fpcr = c->fpcr;
+    if (op != FOP_RSQRTS && !(fpcr & FPCR_RM) && r != r) {
+        if (fpcr & FPCR_FZ) a = FN(flush)(a), b = FN(flush)(b), d = FN(flush)(d);
+        return FN(fix)(c, op, a, b, d);
+    }
+    if (fpcr & (FPCR_FZ | FPCR_RM)) return FN(slow)(c, op, a, b, d);
     return FBAD(op, r) ? FN(fix)(c, op, a, b, d) : r;
 }
 
-// Scalar FP op (constant op folds the selection). RMode = nearest runs on the host, with or without FZ.
+// Slow-path entries of FN(op), one per op. A call site passes c and the operands the op reads, nothing else: the op is
+// in the entry's name, the host result is recomputed here from the same operands under the same MXCSR, and only MADD
+// has a third operand (d is unused by the other ops). redo returns the host result only when it is not NaN, and a
+// result that is not NaN has one value, so recomputing it gives redo the bits the call site computed. SNA
+// (preserve_all) keeps every register of the caller, so the cold block at the site is the argument moves, the call and
+// the jump back. FN(rd2) holds the register saves of the two-operand entries once per file; its op is the last
+// argument so the entries pass a and b on in the registers they arrived in.
+SNA T FN(rd2)(Cpu *c, T a, T b, int op) { return FN(redo)(c, op, a, b, K(0), FCALC(op, a, b, K(0), K)); }
+#define FRD2(nm, OP) SNA T FN(rd_##nm)(Cpu *c, T a, T b) { return FN(rd2)(c, a, b, OP); }
+FRD2(add, FOP_ADD) FRD2(sub, FOP_SUB) FRD2(mul, FOP_MUL) FRD2(mulx, FOP_MULX) FRD2(nmul, FOP_NMUL) FRD2(div, FOP_DIV)
+FRD2(abd, FOP_ABD) FRD2(sqrt, FOP_SQRT) FRD2(recps, FOP_RECPS) FRD2(rsqrts, FOP_RSQRTS)
+#undef FRD2
+SNA T FN(rd_madd)(Cpu *c, T a, T b, T d) { return FN(redo)(c, FOP_MADD, a, b, d, FCALC(FOP_MADD, a, b, d, K)); }
+SI T FN(rd)(Cpu *c, int op, T a, T b, T d) {
+    switch (op) {
+    case FOP_ADD: return FN(rd_add)(c, a, b);
+    case FOP_SUB: return FN(rd_sub)(c, a, b);
+    case FOP_MUL: return FN(rd_mul)(c, a, b);
+    case FOP_MULX: return FN(rd_mulx)(c, a, b);
+    case FOP_NMUL: return FN(rd_nmul)(c, a, b);
+    case FOP_DIV: return FN(rd_div)(c, a, b);
+    case FOP_ABD: return FN(rd_abd)(c, a, b);
+    case FOP_SQRT: return FN(rd_sqrt)(c, a, b);
+    case FOP_RECPS: return FN(rd_recps)(c, a, b);
+    case FOP_RSQRTS: return FN(rd_rsqrts)(c, a, b);
+    default: return FN(rd_madd)(c, a, b, d);   // the one op left (the static assert below)
+    }
+}
+
+// Scalar FP op (constant op folds the selection). RMode = nearest runs on the host, with or without FZ. A directed
+// RMode is rare, so it shares the result check (the FOKT threshold): the host result, computed in round-to-nearest,
+// is then thrown away and redo recomputes in the FPCR mode. Min and max do not round, so RMode does not matter to them.
+// (Based on TotK Recomp.)
 SI T FN(op)(Cpu *c, int op, T a, T b, T d) {
-    if (simd_directed(c)) return FN(slow)(c, op, a, b, d);
     if (FMINMAX(op)) {
         if (c->fpcr & FPCR_FZ) a = FN(flush)(a), b = FN(flush)(b);
         return FN(minmax)(c, op, a, b);
     }
     T r = FCALC(op, a, b, d, K);
-    if (__builtin_expect(op == FOP_RSQRTS ? FREDO(op, r) : !FOK(r), 0)) r = FN(redo)(c, op, a, b, d, r);
+    if (__builtin_expect(op == FOP_RSQRTS ? FREDO(op, r) | simd_directed(c) : !FOKT(r, SIMD_CAT(simd_th, F)(c)), 0))
+        r = FN(rd)(c, op, a, b, d);
     return r;
 }
 
@@ -268,6 +314,49 @@ SN VT FN(vslow)(Cpu *c, int op, VT a, VT b, VT d) {
     for (int i = 0; i < NL; i++) r[i] = FN(op)(c, op, a[i], b[i], d[i]);
     return r;
 }
+// Slow path of FN(vop) for a vector with flagged lanes, entered through FN(vrd). The operands come in c->fp_arg, stored
+// by the caller just before the call: passing vectors by value costs every call site a stack copy of each (Win64 passes
+// them by reference), and the frames of the large lifted functions grow past a page (a ___chkstk_ms call at every
+// entry). The scratch is per thread and nothing runs between the store and the loads here. Only MADD stores its third
+// operand; the other ops do not read d. In round-to-nearest a lane that passed the check equals what the scalar op
+// returns for it (same host operation, same MXCSR), so only the flagged lanes go through FN(op); the vector result is
+// recomputed here rather than passed in, which keeps the call sites small. A directed RMode reruns every lane. (Based
+// on TotK Recomp.)
+SNA VT FN(vredo)(Cpu *c, int op) {
+    VT a, b, d = {};
+    memcpy(&a, &c->fp_arg[0], sizeof a);
+    memcpy(&b, &c->fp_arg[1], sizeof b);
+    if (op == FOP_MADD) memcpy(&d, &c->fp_arg[2], sizeof d);
+    if (c->fpcr & FPCR_RM) return FN(vslow)(c, op, a, b, d);
+    VT r = FCALC(op, a, b, d, VK);
+    for (int i = 0; i < NL; i++)
+        if (op == FOP_RSQRTS ? FREDO(op, r[i]) : !FOK(r[i])) r[i] = FN(op)(c, op, a[i], b[i], d[i]);
+    return r;
+}
+// One entry per op, as FN(rd): the call site passes only c, and vredo's register saves are emitted once per file.
+#define FVRD(nm, OP) SNA VT FN(vrd_##nm)(Cpu *c) { return FN(vredo)(c, OP); }
+FVRD(add, FOP_ADD) FVRD(sub, FOP_SUB) FVRD(mul, FOP_MUL) FVRD(mulx, FOP_MULX) FVRD(nmul, FOP_NMUL) FVRD(div, FOP_DIV)
+FVRD(abd, FOP_ABD) FVRD(sqrt, FOP_SQRT) FVRD(recps, FOP_RECPS) FVRD(rsqrts, FOP_RSQRTS) FVRD(madd, FOP_MADD)
+#undef FVRD
+SI VT FN(vrd)(Cpu *c, int op) {
+    switch (op) {
+    case FOP_ADD: return FN(vrd_add)(c);
+    case FOP_SUB: return FN(vrd_sub)(c);
+    case FOP_MUL: return FN(vrd_mul)(c);
+    case FOP_MULX: return FN(vrd_mulx)(c);
+    case FOP_NMUL: return FN(vrd_nmul)(c);
+    case FOP_DIV: return FN(vrd_div)(c);
+    case FOP_ABD: return FN(vrd_abd)(c);
+    case FOP_SQRT: return FN(vrd_sqrt)(c);
+    case FOP_RECPS: return FN(vrd_recps)(c);
+    case FOP_RSQRTS: return FN(vrd_rsqrts)(c);
+    default: return FN(vrd_madd)(c);
+    }
+}
+// FN(rd) and FN(vrd) name every op FCALC computes but MADD, which takes the default; the min/max ops never come here.
+// A new op added to the enum (runtime/simd.h) needs its entry there.
+_Static_assert(FOP_MADD == 8 && FOP_RSQRTS == 10 && FOP_MAX == 11 && FOP_MINNM == 14,
+               "FN(rd)/FN(vrd): name the new FP op");
 
 SI VTU FN(vsel)(VTS m, VTU x, VTU y) { return (x & (VTU)m) | (y & ~(VTU)m); }
 
@@ -279,9 +368,9 @@ SI VT FN(vflush)(VT a) {
     return (VT)FN(vsel)(den, u & SGN, u);
 }
 
-// Vector FP op: native lanes; any lane FREDO flags (or FPCR.RMode) reruns all lanes through the scalar path.
+// Vector FP op: native lanes; a lane FREDO flags, or a directed FPCR.RMode (the FOKT threshold, or the RSQRTS test),
+// takes FN(vredo). Min and max ignore RMode, as in FN(op).
 SI VT FN(vop)(Cpu *c, int op, VT a, VT b, VT d) {
-    if (simd_directed(c)) return FN(vslow)(c, op, a, b, d);
     VT r;
     if (FMINMAX(op)) {
         if (c->fpcr & FPCR_FZ) a = FN(vflush)(a), b = FN(vflush)(b);
@@ -294,21 +383,30 @@ SI VT FN(vop)(Cpu *c, int op, VT a, VT b, VT d) {
         return r;
     }
     r = FCALC(op, a, b, d, VK);
-    if (__builtin_expect(op == FOP_RSQRTS ? __builtin_reduce_or(FREDO(op, r)) != 0 : __builtin_reduce_and(FOK(r)) == 0, 0))
-        return FN(vslow)(c, op, a, b, d);
+    if (__builtin_expect(op == FOP_RSQRTS ? (__builtin_reduce_or(FREDO(op, r)) != 0) | simd_directed(c)
+                                          : __builtin_reduce_and(FOKT(r, SIMD_CAT(simd_thv, F)(c))) == 0, 0)) {
+        memcpy(&c->fp_arg[0], &a, sizeof a);
+        memcpy(&c->fp_arg[1], &b, sizeof b);
+        if (op == FOP_MADD) memcpy(&c->fp_arg[2], &d, sizeof d);
+        return FN(vrd)(c, op);
+    }
     return r;
 }
 
 SI VT FN(vfz)(Cpu *c, VT a) { return c->fpcr & FPCR_FZ ? FN(vflush)(a) : a; }
 
 // ---- compares
+// FPCR.FZ needs no flush here: rt_fpcr_sync (runtime/cpu.h) keeps MXCSR.DAZ equal to FPCR.FZ, and x86 compares
+// under DAZ read a denormal operand as a zero of its sign, as ARM compares do under FZ. Like the arithmetic fast path,
+// this relies on clang leaving the compare to the hardware: a compare of two denormal constants folded at build time
+// would ignore FZ (it takes a denormal the compiler can see reaching an FCMP inside one function while FZ is on).
 SI uint64_t FN(cmp)(Cpu *c, T a, T b) { // FCMP NZCV
-    a = FN(fz)(c, a), b = FN(fz)(c, b);
+    (void)c;
     return a == b ? 0x60000000ull : a < b ? 0x80000000ull : a > b ? 0x20000000ull : 0x30000000ull;
 }
 // FCMEQ/FCMGE/FCMGT/FACGE/FACGT (op 0..4)
 SI VTU FN(vcmp)(Cpu *c, int op, VT a, VT b) {
-    a = FN(vfz)(c, a), b = FN(vfz)(c, b);
+    (void)c;
     if (op >= 3) a = __builtin_elementwise_abs(a), b = __builtin_elementwise_abs(b);
     switch (op) {
     case 0: return (VTU)(a == b);
