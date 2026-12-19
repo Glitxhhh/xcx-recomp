@@ -315,7 +315,7 @@ typedef struct { int n, head; M4 world[RIG_MAX_BONES]; uint32_t name[RIG_MAX_BON
 // The fit's lock: the kept skeletons and the decisions per bone (the pose feed and the palette builder may run on more
 // than one thread).
 static PlatMutex fit_lock = PLAT_MUTEX_INIT;
-static Rig *kept[2];        // the male and the female wearer's skeleton; replaced under fit_lock, read atomically outside it
+static Rig *kept[2];        // the male and the female wearer's skeleton; replaced and read under fit_lock (only a null test is made outside it)
 static uint32_t kept_gen;   // bumped with every change of kept
 static int creator_was_up;  // avatar_hair_tick ran since the skeletons were kept
 static int fit_closed;      // fit_word was cleared at the creator's close; avatar_hair_tick starts over
@@ -826,8 +826,12 @@ static int skin_decide(uint64_t skin, uint64_t tbl, uint32_t gen) {
     int g = -1;
     for (int i = 0; i < FIELD_CTLS && g < 0; i++)
         if (ctls[i].ctl) g = ctls[i].female;   // every kept controller has the record's gender
-    const Rig *wr = g >= 0 ? __atomic_load_n(&kept[g], __ATOMIC_ACQUIRE) : NULL;
-    if (!wr || !skin_facts(tbl, wr, 0).cross) return SKIN_NO_HAIR;
+    // the skeleton is read under fit_lock: avatar_hair_pose frees the one it replaces under the same lock
+    plat_mutex_lock(&fit_lock);
+    const Rig *wr = g >= 0 ? kept[g] : NULL;
+    int cross = wr && skin_facts(tbl, wr, 0).cross;
+    plat_mutex_unlock(&fit_lock);
+    if (!cross) return SKIN_NO_HAIR;
     if (trace_on()) tr_count(&tr.decisions, 1);
     // A cutscene's copy of the avatar is never fitted, whatever it is next to: while one is kept, a skin it holds is no one's.
     for (int i = 0; i < FIELD_CTLS; i++)
