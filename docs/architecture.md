@@ -156,6 +156,16 @@ Every guest thread is a host thread. XCX assumes Horizon's scheduler: three appl
   standard depth, the scene camera's near, far and field of view. The library views the images it is handed itself
   (level 0, layer 0, no depth-stencil view), so the depth goes in as an R32F copy and the light target as a copy when it
   is not level 0 and layer 0 of its image. The bias mask is not used as FSR's reactive mask (`XCX_FFX_MASK=1`, a test).
+- FSR 3 (`upscaler = fsr3`, read at start; `vk_ffx.c`, the code of FSR 4). AMD FSR 3.1: it runs on most graphics
+  cards and is lighter than FSR 4, the choice for a handheld that runs FSR 4 too slowly. The backend asks the
+  library for a 3.1 version and adds no device extension, so the device is the one `upscaler = fsr` makes. On Windows
+  it comes from FSR 4's DLLs; on Linux from a library of its own, `libffx_fsr3_vk.so`, built from the FidelityFX SDK's
+  open source. Without it the game keeps its FXAA; `upscaler = fsr4` never runs FSR 3.1 in its place. The game also
+  keeps its FXAA where the library cannot create a context: by the SDK's source, AMD's Windows DLL may be unable to on a
+  GPU whose device-local memory is all host-visible (some integrated ones); the Linux library is built with that lifted.
+  FSR 3.1 requires an exposure input: both get a 1x1 image of 1. Known limit: characters that walk slowly have ragged,
+  smeared edges with FSR 3.1. Most of their draws get the camera's motion only (`vk_exec_draw.c`, `mvobj_draw_`: instanced
+  palette draws are left out), which FSR 4 hides better.
 - Depth of field (`bokeh`, `vk_bokeh.c`, live, off by default). As the game's scaling pass begins (before DLSS and
   FXAA read the light target), three compute passes blur what is far away: a half-size copy in linear light with a
   blur radius from each pixel's distance (the scene depth through the scene camera block's projection), a disc gather

@@ -45,7 +45,7 @@ typedef enum {
     UI_MENU_ANISO, UI_MENU_ANISO_DESC, UI_MENU_ANISO_GAME, UI_MENU_ANISO_2X, UI_MENU_ANISO_4X, UI_MENU_ANISO_8X,
     UI_MENU_ANISO_16X,
     UI_MENU_UPSCALER, UI_MENU_UPSCALER_DESC, UI_MENU_UPSCALER_FSR, UI_MENU_UPSCALER_BILINEAR, UI_MENU_UPSCALER_DLSS,
-    UI_MENU_UPSCALER_FSR4, UI_MENU_UPSCALER_RCAS,
+    UI_MENU_UPSCALER_FSR4, UI_MENU_UPSCALER_FSR3, UI_MENU_UPSCALER_RCAS,
     UI_MENU_PICTURE_FIT, UI_MENU_PICTURE_FIT_DESC, UI_MENU_PICTURE_FIT_KEEP, UI_MENU_PICTURE_FIT_STRETCH,
     UI_MENU_WORLD_GROUP,      // group heading over the world detail rows of the Graphics tab
     UI_MENU_EFFECTS_GROUP,    // group heading over the effect rows of the Graphics tab
@@ -239,7 +239,7 @@ typedef enum {
     UI_MENU_OV_FMT_FSR,       // "AMD FSR 1, sharpness %d%%"
     UI_MENU_OV_FMT_RCAS,      // "Bilinear + sharpen, sharpness %d%%"
     UI_MENU_OV_SCALE_NONE, UI_MENU_OV_SCALE_BILINEAR,
-    // the Upscaler line: DLAA (DLSS at the game resolution), no temporal upscaler, and DLSS or FSR 4 waiting for a restart
+    // the Upscaler line: DLAA (DLSS at the game resolution), no temporal upscaler, and DLSS or FSR 3/4 waiting for a restart
     UI_MENU_OV_UPSCALER, UI_MENU_OV_TUP_DLAA, UI_MENU_OV_TUP_OFF,
     UI_MENU_OV_FMT_TUP_PENDING,   // "%s (%s after restart)": the one running, then the one chosen
     UI_MENU_LAST_ID = UI_MENU_OV_FMT_TUP_PENDING,

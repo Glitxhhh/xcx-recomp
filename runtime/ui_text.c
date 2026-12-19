@@ -262,12 +262,13 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_MENU_UPSCALER_DESC] = "How the picture is scaled when the window is larger than the game resolution. FSR keeps "
                               "edges and detail sharper than bilinear. Bilinear + sharpen scales bilinearly and then "
                               "sharpens like FSR, for less GPU time than FSR, and also sharpens at the game "
-                              "resolution. NVIDIA DLSS (RTX cards) and AMD FSR 4 (Radeon "
-                              "RX 9000, 7000 and 6000 cards) also replace the game's anti-aliasing: native "
-                              "anti-aliasing (DLAA, FSR 4 Native AA) at a render scale of Game or 100, upscaling at "
-                              "75, 67 or 50. Switching to or from DLSS or FSR 4 takes effect after a restart.",
+                              "resolution. NVIDIA DLSS (RTX cards), AMD FSR 4 (Radeon RX 9000, 7000 and 6000 cards) "
+                              "and AMD FSR 3 (most graphics cards, lighter than FSR 4) also replace the game's "
+                              "anti-aliasing: native anti-aliasing (DLAA, FSR Native AA) at a render scale of Game or "
+                              "100, upscaling at 75, 67 or 50. "
+                              "Switching to or from DLSS, FSR 4 or FSR 3 takes effect after a restart.",
     [UI_MENU_UPSCALER_FSR] = "AMD FSR 1", [UI_MENU_UPSCALER_BILINEAR] = "Bilinear",
-    [UI_MENU_UPSCALER_DLSS] = "NVIDIA DLSS", [UI_MENU_UPSCALER_FSR4] = "AMD FSR 4",
+    [UI_MENU_UPSCALER_DLSS] = "NVIDIA DLSS", [UI_MENU_UPSCALER_FSR4] = "AMD FSR 4", [UI_MENU_UPSCALER_FSR3] = "AMD FSR 3",
     [UI_MENU_UPSCALER_RCAS] = "Bilinear + sharpen",
     [UI_MENU_PICTURE_FIT] = "Picture shape",
     [UI_MENU_PICTURE_FIT_DESC] = "When the window's shape differs from the game resolution's (a 16:9 game on the Steam "
@@ -996,12 +997,12 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MENU_UPSCALER_DESC] = "Как растягивается картинка, когда окно больше разрешения игры. FSR чётче билинейного. "
                               "«Билинейное + резкость» растягивает билинейно и добавляет резкость как в FSR, "
                               "за меньшее время GPU, чем FSR, и повышает резкость и при разрешении игры. "
-                              "NVIDIA DLSS (карты RTX) и AMD FSR 4 (карты Radeon RX 9000, 7000 и 6000) также "
-                              "заменяют сглаживание игры: собственное сглаживание (DLAA, FSR 4 Native AA) при масштабе "
-                              "«Как в игре» или 100, апскейл при 75, 67 или 50. Переход на DLSS или FSR 4 и обратно — "
-                              "после перезапуска.",
+                              "NVIDIA DLSS (карты RTX), AMD FSR 4 (карты Radeon RX 9000, 7000 и 6000) и AMD FSR 3 "
+                              "(большинство карт, легче FSR 4) также заменяют сглаживание игры: собственное (DLAA, FSR "
+                              "Native AA) при масштабе «Как в игре» или 100, апскейл при 75, 67 или 50. "
+                              "Смена DLSS, FSR 4 или FSR 3 — после перезапуска.",
     [UI_MENU_UPSCALER_FSR] = "AMD FSR 1", [UI_MENU_UPSCALER_BILINEAR] = "Билинейное",
-    [UI_MENU_UPSCALER_DLSS] = "NVIDIA DLSS", [UI_MENU_UPSCALER_FSR4] = "AMD FSR 4",
+    [UI_MENU_UPSCALER_DLSS] = "NVIDIA DLSS", [UI_MENU_UPSCALER_FSR4] = "AMD FSR 4", [UI_MENU_UPSCALER_FSR3] = "AMD FSR 3",
     [UI_MENU_UPSCALER_RCAS] = "Билинейное + резкость",
     [UI_MENU_PICTURE_FIT] = "Пропорции картинки",
     [UI_MENU_PICTURE_FIT_DESC] = "Когда форма окна отличается от формы разрешения игры (игра 16:9 на экране Steam Deck "
@@ -1560,11 +1561,12 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_ANISO_8X] = "8x",
     [UI_MENU_ANISO_16X] = "16x",
     [UI_MENU_UPSCALER] = "超分辨率",
-    [UI_MENU_UPSCALER_DESC] = "窗口大于游戏分辨率时画面的放大方式。FSR 比双线性更好地保留边缘和细节。NVIDIA DLSS（RTX 显卡）和 AMD FSR 4（Radeon RX 9000、7000、6000 显卡）还会替代游戏抗锯齿：渲染比例为游戏或 100 时用原生抗锯齿（DLAA、FSR 4 Native AA），为 75、67 或 50 时放大。切换到或离开 DLSS、FSR 4 需重启后生效。",
+    [UI_MENU_UPSCALER_DESC] = "窗口大于游戏分辨率时画面的放大方式。FSR 比双线性更好地保留边缘和细节。NVIDIA DLSS（RTX 显卡）、AMD FSR 4（Radeon RX 9000、7000、6000 显卡）和 AMD FSR 3（大多数显卡，比 FSR 4 更轻量）还会替代游戏抗锯齿：渲染比例为游戏或 100 时用原生抗锯齿（DLAA、FSR Native AA），为 75、67 或 50 时放大。切换到或离开 DLSS、FSR 4、FSR 3 需重启后生效。",
     [UI_MENU_UPSCALER_FSR] = "AMD FSR 1",
     [UI_MENU_UPSCALER_BILINEAR] = "双线性",
     [UI_MENU_UPSCALER_DLSS] = "NVIDIA DLSS",
     [UI_MENU_UPSCALER_FSR4] = "AMD FSR 4",
+    [UI_MENU_UPSCALER_FSR3] = "AMD FSR 3",
     [UI_MENU_PICTURE_FIT] = "画面适配",
     [UI_MENU_PICTURE_FIT_DESC] = "当窗口比例与游戏分辨率不一致时（例如 16:9 的游戏运行在 Steam Deck 的 16:10 屏幕上），用黑边保持画面比例，或拉伸铺满整个窗口。",
     [UI_MENU_PICTURE_FIT_KEEP] = "保持（黑边）",
