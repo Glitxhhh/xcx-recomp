@@ -55,16 +55,16 @@ int mem_alias_read(uint64_t a, void *out, size_t n) {
     return 1;
 }
 // runtime/player_model.c: the answer for each controller, by address; every other one is not the player's.
-static struct { uint64_t ctl; int answer; } answers[8];
+static struct { uint64_t ctl; int answer; } answers[32];
 static int questions;
 int player_model_is_players(uint64_t ctl) {
     questions++;
-    for (int i = 0; i < 8; i++)
+    for (int i = 0; i < 32; i++)
         if (answers[i].ctl == ctl) return answers[i].answer;
     return PLAYER_MODEL_NO;
 }
 static void answer(uint64_t ctl, int a) {
-    for (int i = 0; i < 8; i++)
+    for (int i = 0; i < 32; i++)
         if (answers[i].ctl == ctl || !answers[i].ctl) {
             answers[i].ctl = ctl, answers[i].answer = a;
             return;
@@ -661,6 +661,21 @@ static void check_field(void) {
     put64(player.part + 0xb0 + 0x180 * 21, 0);
     g_test_hooks = 0;
 
+    // a ninth controller: the oldest copy is dropped, not the player's long-lived model, and the drop is logged
+    record(58, 100), loop(&player), record(58, 232), loop(&player);
+    Ctl nine[8];
+    for (int k = 0; k < 8; k++) {
+        nine[k] = make_ctl(0xc);
+        answer(A(nine[k].ctl), k < 6 ? PLAYER_MODEL_UNKNOWN : PLAYER_MODEL_YES);
+    }
+    for (int k = 0; k < 7; k++) loop(&nine[k]);   // the player and seven more: every place is taken
+    CHECK(!unchanged(fhair, elem(ftbl, 1)), "the player's hair is not fitted with eight controllers kept");
+    int dropped = logs;
+    loop(&nine[7]);
+    CHECK(logs > dropped, "the ninth controller's drop was not logged");
+    ticks += 30;
+    CHECK(!unchanged(fhair, elem(ftbl, 1)), "the player's model was dropped for a ninth controller");
+
     // a female face wearing a male hairstyle: the female avatars are asked, the male ones not
     q = questions;
     record(65, 100);
@@ -674,7 +689,7 @@ static void check_field(void) {
     CHECK(questions == q, "no game data: a question");
     put64((uint8_t *)(uintptr_t)(MAIN_BASE + GAME_DATA), A(gd));
 
-    Ctl ctls[] = {player, hired, copy, npc, late};
+    Ctl ctls[] = {player, hired, copy, npc, late, nine[0], nine[1], nine[2], nine[3], nine[4], nine[5], nine[6], nine[7]};
     for (size_t i = 0; i < sizeof ctls / sizeof *ctls; i++) free_ctl(&ctls[i]);
     void *bufs[] = {big, gtbl, late_tbl, vtbl, ctbl_[0], ctbl_[1], ctbl_[2], ctbl_[3], ctbl_[4], rig[0], rig[1], block, far_block, ftbl, ftbl2, mtbl, otbl, ctbl, ctbl2, ltbl, ntbl, ntbl2, slow_block, stbl, stbl2, stbl3};
     for (size_t i = 0; i < sizeof bufs / sizeof *bufs; i++) free(bufs[i]);

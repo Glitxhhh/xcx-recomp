@@ -775,10 +775,13 @@ void avatar_hair_field_ctl(uint64_t ctl) {
     if (trace_on() && g >= 0 && g != hg) tr_count(&tr.questions, 1);
     // A kept controller that is no longer the player's avatar (the game built another model at its address) is dropped.
     plat_mutex_lock(&field_lock);
-    int at = -1, oldest = 0;
+    // A new controller takes a free place, else the oldest copy's, else the oldest controller's (the player's own model is
+    // long-lived, so it is the oldest, and it is the one that must stay).
+    int at = -1, oldest = 0, oldest_copy = -1;
     for (int i = 0; i < FIELD_CTLS; i++) {
         if (field_ctls[i].ctl == ctl) at = i;
         if (field_ctls[i].seq < field_ctls[oldest].seq) oldest = i;
+        if (field_ctls[i].ctl && field_ctls[i].copy && (oldest_copy < 0 || field_ctls[i].seq < field_ctls[oldest_copy].seq)) oldest_copy = i;
     }
     int copy = answer == PLAYER_MODEL_UNKNOWN;
     if (answer == PLAYER_MODEL_NO) {
@@ -787,7 +790,14 @@ void avatar_hair_field_ctl(uint64_t ctl) {
             field_bump();
         }
     } else if (at < 0 || field_ctls[at].female != g || field_ctls[at].copy != copy) {
-        if (at < 0) at = oldest;
+        if (at < 0) {
+            at = oldest;
+            if (field_ctls[at].ctl) {   // every place is taken
+                if (oldest_copy >= 0) at = oldest_copy;
+                rt_log("avatar hair: %d controllers are kept, the %s %#llx is dropped for %#llx", FIELD_CTLS, field_ctls[at].copy ? "copy" : "model",
+                       (unsigned long long)field_ctls[at].ctl, (unsigned long long)ctl);
+            }
+        }
         field_ctls[at] = (FieldCtl){ctl, ++field_seq, g, copy};
         field_bump();
         if (trace_on())
