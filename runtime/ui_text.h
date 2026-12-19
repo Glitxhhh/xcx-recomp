@@ -20,6 +20,7 @@ typedef enum {
     UI_MENU_STYLE, UI_MENU_STYLE_DESC, UI_MENU_STYLE_GAME, UI_MENU_STYLE_CLASSIC,   // Menu style (Game tab)
     UI_MENU_HINT_CHANGE, UI_MENU_HINT_BACK, UI_MENU_HINT_TABS,   // the F1 menu's button hints, after the game's
     UI_QUIT_CONFIRM, UI_QUIT_YES, UI_QUIT_NO,   // the Quit Game prompt (L+R+ZL+ZR held)
+    UI_DECK_DESKTOP_KEYS,   // the Steam Deck Desktop Layout tip (runtime/deck_keys.h)
     UI_MENU_ON, UI_MENU_OFF, UI_MENU_AUTO, UI_MENU_DEFAULT_MARK,      // "default" beside the default value
     UI_MENU_AFTER_RESTART,    // note on a setting that is read at start
     UI_MENU_SET_BY_ENV,       // note on a setting an environment variable fixes

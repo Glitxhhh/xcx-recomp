@@ -4155,6 +4155,47 @@ static void notice_draw(float scale, float width, bool below) {   // below: unde
                 wrap);
 }
 
+// The Steam Deck Desktop Layout tip (runtime/deck_keys.h, #571). Steam sends Esc for B to a game it did not start, so
+// B opens this menu instead of going back in the game's screens. The game has no screen for a message of ours, and the
+// tip must be read while this menu is open (that same B opened it), so it is an overlay: a notice card (dark panel,
+// amber strip, slanted right end), flush left at the bottom of the screen, in front of the game and the menu. It stays
+// for DECK_TIP_SECONDS or until the menu it talks about closes.
+#define DECK_TIP_SECONDS 20
+static std::atomic<uint64_t> g_deck_tip_until{0};   // set by the SDL event thread, read and cleared by the render thread
+static bool g_deck_tip_seen_open;
+
+extern "C" void menu_deck_keys_tip(void) {
+    rt_log("menu: Steam Deck without SteamGameId: B arrives as Esc (Steam's Desktop Layout); tip due");
+    g_deck_tip_until.store(plat_now_ns() + DECK_TIP_SECONDS * 1000000000ull, std::memory_order_relaxed);
+}
+
+static bool deck_tip_active(bool open) {
+    uint64_t until = g_deck_tip_until.load(std::memory_order_relaxed);
+    if (!until) return false;
+    if (plat_now_ns() >= until || (!open && g_deck_tip_seen_open)) {   // its time is up, or the menu closed again
+        g_deck_tip_until.store(0, std::memory_order_relaxed);   // set once a run (deck_keys_tip_take): no race to lose
+        return false;
+    }
+    if (open) g_deck_tip_seen_open = true;
+    return true;
+}
+
+static void deck_tip_draw(float scale, float w, float h, bool open) {
+    if (!deck_tip_active(open)) return;
+    ImDrawList *dl = ImGui::GetForegroundDrawList();
+    const char *msg = menu_text(UI_DECK_DESKTOP_KEYS);
+    float fs = ImGui::GetFontSize() * 0.85f, pad = 8 * scale, strip = 6 * scale, slant = 28 * h / 720;
+    float left = w > h * 16 / 9 ? (w - h * 16 / 9) / 2 : 0;   // the 16:9 picture's left edge
+    float wrap = fminf(w * 0.7f, 900 * scale);
+    ImVec2 sz = ImGui::GetFont()->CalcTextSizeA(fs, FLT_MAX, wrap, msg);
+    float x1 = left + strip + pad * 2 + sz.x, y1 = h - 10 * scale, y0 = y1 - sz.y - pad * 2;
+    ImVec2 card[4] = {ImVec2(left, y0), ImVec2(x1 + slant, y0), ImVec2(x1, y1), ImVec2(left, y1)};
+    dl->AddConvexPolyFilled(card, 4, IM_COL32(6, 12, 26, 232));
+    dl->AddRectFilled(ImVec2(left, y0), ImVec2(left + strip, y1), IM_COL32(246, 178, 60, 255));
+    dl->AddText(ImGui::GetFont(), fs, ImVec2(left + strip + pad, y0 + pad), IM_COL32(235, 240, 245, 255), msg, nullptr,
+                wrap);
+}
+
 extern "C" int menu_overlay_frame(uint64_t frame, const MenuTarget *t, const char **shot) {
     *shot = NULL;
     if (!g_test.parsed) test_parse();
@@ -4186,7 +4227,7 @@ extern "C" int menu_overlay_frame(uint64_t frame, const MenuTarget *t, const cha
             g_tab_request = 0;
             set_open(1);
             open = true;
-        } else if (!g_perf_mode && prep_pct < 0 && !notice && !spoils_panel_live() && !mod_toast_live() && !upd_ui_live() &&
+        } else if (!g_perf_mode && prep_pct < 0 && !notice && !deck_tip_active(open) && !spoils_panel_live() && !mod_toast_live() && !upd_ui_live() &&
                    !spoils_panel_font_old() &&   // the names' font is made as the world loads, not at the first fight
                    !(TEST_HOOKS_ON() && (plan_in_step() || rt_perf_step_status(NULL, 0)))) {
             // nothing to show (no overlay, no preparation progress, no test plan or perf stepper box): the overlay
@@ -4304,6 +4345,7 @@ extern "C" int menu_overlay_frame(uint64_t frame, const MenuTarget *t, const cha
     perf_draw(t, scale);
     prep_draw(scale, prep_pct);
     notice_draw(scale, (float)t->width, prep_pct >= 0);
+    deck_tip_draw(scale, (float)t->width, (float)t->height, open);
     ImGui::Render();
     if (open) g_save_pending = opt_save_tick(0);
     g_cost_ns += plat_now_ns() - t0;
