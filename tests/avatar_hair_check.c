@@ -71,6 +71,8 @@ static void answer(uint64_t ctl, int a) {
         }
 }
 
+static void answers_reset(void) { memset(answers, 0, sizeof answers); }
+
 static void put16(uint8_t *at, uint16_t v) { memcpy(at, &v, 2); }
 static void put32(uint8_t *at, uint32_t v) { memcpy(at, &v, 4); }
 static void put64(uint8_t *at, uint64_t v) { memcpy(at, &v, 8); }
@@ -728,6 +730,76 @@ static void check_field(void) {
     CHECK(!unchanged(rq2_hair, elem(rq2_tbl, 1)), "the skeleton back: a hair kept as no hair is not fitted");
     put64(player.part + 0xb0 + 0x180 * 22, 0), put64(player.part + 0xb0 + 0x180 * 23, 0);
     free(rig_near), free(rig_back);
+
+    // The places after map jumps: the game frees the player's model at every jump and builds it again, so the eight places fill
+    // with controllers of earlier maps that no longer read as avatars. Each kept place must be given back, and a model that
+    // arrives as a copy (its holder record not written yet) must keep its place and be fitted once the record is there.
+    answers_reset();
+    uint8_t *eb = calloc(1, 0x20000), *real_tbl, *cut_tbl, *live_tbl, *real2_tbl;
+    uint8_t *real_hair = place_skin(eb, 1, &real_tbl), *cut_hair = place_skin(eb + 0x4000, 1, &cut_tbl);
+    uint8_t *live_hair = place_skin(eb + 0x8000, 1, &live_tbl), *real2_hair = place_skin(eb + 0xc000, 1, &real2_tbl);
+    Ctl stale[8], real = make_ctl(0xc), later = make_ctl(0xc), dead_copy = make_ctl(0xc), cut = make_ctl(0xc), mod = make_ctl(0xc),
+        empty[6], real2 = make_ctl(0xc);
+    // 1. eight models kept, then freed by a map jump
+    record(58, 100), loop(&player), record(58, 232);
+    for (int k = 0; k < 8; k++) {
+        stale[k] = make_ctl(0xc);
+        answer(A(stale[k].ctl), PLAYER_MODEL_YES);   // a freed model's holder record still says so
+        loop(&stale[k]);
+    }
+    for (int k = 0; k < 8; k++) put32(stale[k].ctl + 0x2bc, 0x4);
+    // the new model arrives as a copy, then another controller: the table is full of gone controllers, and the new model keeps its place
+    answer(A(real.ctl), PLAYER_MODEL_UNKNOWN);
+    loop(&real);
+    hold(&real, 2, real_hair);
+    answer(A(later.ctl), PLAYER_MODEL_YES);
+    loop(&later);
+    CHECK(unchanged(real_hair, elem(real_tbl, 1)), "a model whose holder record is not written was fitted");
+    answer(A(real.ctl), PLAYER_MODEL_YES);   // its holder record is written
+    ticks += 30;
+    avatar_hair_present();
+    CHECK(!unchanged(real_hair, elem(real_tbl, 1)), "the player's model, kept as a copy among eight gone controllers, was dropped: its hair is not fitted");
+    // 2. a kept copy the game frees is given up: the present asks no more about it
+    answer(A(dead_copy.ctl), PLAYER_MODEL_UNKNOWN);
+    loop(&dead_copy);
+    put32(dead_copy.ctl + 0x2bc, 0x4);
+    ticks += 30;
+    q = questions;
+    avatar_hair_present();
+    ticks += 30;
+    avatar_hair_present();
+    CHECK(questions == q, "the present asked about a copy the game freed (%d questions)", questions - q);
+    // 3. every place alive: the player's model with hair and a cutscene's copy stay, an empty controller goes, the new model is kept
+    record(58, 100), loop(&player), record(58, 232);
+    answer(A(mod.ctl), PLAYER_MODEL_YES);
+    loop(&mod);
+    hold(&mod, 3, live_hair);
+    answer(A(real2.ctl), PLAYER_MODEL_UNKNOWN);   // the new model, a copy until its holder record is written
+    loop(&real2);
+    hold(&real2, 3, real2_hair);
+    answer(A(cut.ctl), PLAYER_MODEL_UNKNOWN);
+    loop(&cut);
+    hold(&cut, 3, cut_hair);
+    for (int k = 0; k < 5; k++) {
+        empty[k] = make_ctl(0xc);
+        answer(A(empty[k].ctl), PLAYER_MODEL_UNKNOWN);
+        loop(&empty[k]);
+    }
+    empty[5] = make_ctl(0xc);
+    answer(A(empty[5].ctl), PLAYER_MODEL_UNKNOWN);
+    loop(&empty[5]);   // the ninth controller: eight are taken, all alive. The oldest copy is the new model, but empty ones go first
+    CHECK(!unchanged(live_hair, elem(live_tbl, 1)), "the model that holds hair was dropped for a new controller with every place alive");
+    CHECK(unchanged(real2_hair, elem(real2_tbl, 1)), "a model whose holder record is not written was fitted");
+    answer(A(real2.ctl), PLAYER_MODEL_YES);
+    ticks += 30;
+    avatar_hair_present();
+    CHECK(!unchanged(real2_hair, elem(real2_tbl, 1)), "the new model, older than the empty controllers, was dropped for one of them: its hair is not fitted");
+    CHECK(unchanged(cut_hair, elem(cut_tbl, 1)), "a live cutscene copy's hair was fitted under the table's pressure");
+    for (int k = 0; k < 8; k++) free_ctl(&stale[k]);
+    for (int k = 0; k < 6; k++) free_ctl(&empty[k]);
+    Ctl more[] = {real, later, dead_copy, cut, mod, real2};
+    for (size_t i = 0; i < sizeof more / sizeof *more; i++) free_ctl(&more[i]);
+    free(eb), free(real_tbl), free(cut_tbl), free(live_tbl), free(real2_tbl);
 
     // a female face wearing a male hairstyle: the female avatars are asked, the male ones not
     q = questions;
