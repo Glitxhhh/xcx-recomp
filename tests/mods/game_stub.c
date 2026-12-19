@@ -64,6 +64,7 @@ int mod_game_give(const char *owner,uint32_t type,uint32_t id,uint32_t count) { 
 int mod_game_toast(const char *owner,const char *text) { if (bench_left < 0) printf("game: %s toast %s\n",owner,text); return 1; }   // quiet in the bench
 // A mod.json package named "refused" is left out as a data mod.
 int mod_game_let_in(const char *owner) { return strcmp(owner,"refused") != 0; }
+uint32_t mod_game_let_in_generation(void) { return 1; }
 // One declared flag ("badge", 7) for every package.
 int mod_game_flag_get(const char *owner,const char *name,uint32_t *value) { (void)owner; if (strcmp(name,"badge")) return 0; *value=7; return 1; }
 int mod_game_value_get(const char *owner,const char *name,uint32_t *value) { (void)owner; if (strcmp(name,"kills")) return 0; *value=3; return 1; }
