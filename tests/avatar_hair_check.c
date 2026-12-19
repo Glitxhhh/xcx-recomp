@@ -25,11 +25,11 @@
 
 static uint64_t ticks;
 uint64_t frame_step_ticks(void) { return ticks; }
-static int logs, kept_logs;   // every line, and the "skeleton kept" ones (one per skeleton the pose hook keeps)
-void rt_log(const char *fmt, ...) { logs++, kept_logs += strstr(fmt, "skeleton kept") != NULL; }
+static int logs, kept_logs, skin_logs;   // every line, the "skeleton kept" ones (one per skeleton the pose hook keeps), the "skin ... is" ones
+void rt_log(const char *fmt, ...) { logs++, kept_logs += strstr(fmt, "skeleton kept") != NULL, skin_logs += strstr(fmt, "skin %#llx is ") != NULL; }
 const char *cfg_get(const char *name) { return getenv(name); }
 int g_test_hooks;
-int test_key_set(const char *name) { (void)name; return 0; }
+int test_key_set(const char *name) { return !strcmp(name, "XCX_HAIR_TRACE"); }   // the field's trace is on: its skin lines count decisions
 static int ui_page_gone;   // the page of the UI object's state word is given back (the creator closed)
 // runtime/creator_ui.c hands each update to runtime/avatar_beard.c too (tests/avatar_beard_check.c covers it).
 void avatar_beard_tick(uint64_t ui) { (void)ui; }
@@ -639,7 +639,27 @@ static void check_field(void) {
     ticks += 30;
     loop(&player);   // not the late controller's own loop
     CHECK(!unchanged(late_hair, elem(late_tbl, 1)), "a copy known as the player's model by another controller's loop was not fitted");
-    free_ctl(&late);
+
+    // the table evicts by when a skin was last served, not when it was decided: a hair drawn all the time stays while other
+    // skins of its set pass through (its decision is logged once; evicted, it would be decided and logged again)
+    uint8_t *vtbl, *victim = place_skin(big + 0x30000, 1, &vtbl), *col[5], *ctbl_[5];
+    g_test_hooks = 1;   // the trace's skin lines are the count of decisions
+    hold(&player, 21, victim);
+    CHECK(!unchanged(victim, elem(vtbl, 1)), "the long-drawn hair of the player's model not fitted");
+    int decided = skin_logs, found = 0;
+    uint32_t vset = (uint32_t)((A(victim) >> 4) * 0x9e3779b1u) >> 24;   // skin_players' set of the address
+    for (uint64_t off = 0x32000, last = 0; off + 0x200 <= 0x40000 && found < 5; off += 0x10)
+        if ((uint32_t)(((A(big) + off) >> 4) * 0x9e3779b1u) >> 24 == vset && (!found || off >= last + 0x200))
+            col[found] = place_skin(big + off, 1, &ctbl_[found]), last = off, found++;
+    CHECK(found == 5, "found %d skins in the long-drawn hair's set", found);
+    for (int k = 0; k < found; k++) {
+        ticks += 10;
+        CHECK(!unchanged(victim, elem(vtbl, 1)), "the long-drawn hair lost its fit");
+        CHECK(unchanged(col[k], elem(ctbl_[k], 1)), "a far hair in the long-drawn hair's set was fitted");
+    }
+    CHECK(skin_logs == decided, "the long-drawn hair was decided again (%d lines)", skin_logs - decided);
+    put64(player.part + 0xb0 + 0x180 * 21, 0);
+    g_test_hooks = 0;
 
     // a female face wearing a male hairstyle: the female avatars are asked, the male ones not
     q = questions;
@@ -654,9 +674,9 @@ static void check_field(void) {
     CHECK(questions == q, "no game data: a question");
     put64((uint8_t *)(uintptr_t)(MAIN_BASE + GAME_DATA), A(gd));
 
-    Ctl ctls[] = {player, hired, copy, npc};
+    Ctl ctls[] = {player, hired, copy, npc, late};
     for (size_t i = 0; i < sizeof ctls / sizeof *ctls; i++) free_ctl(&ctls[i]);
-    void *bufs[] = {big, gtbl, late_tbl, rig[0], rig[1], block, far_block, ftbl, ftbl2, mtbl, otbl, ctbl, ctbl2, ltbl, ntbl, ntbl2, slow_block, stbl, stbl2, stbl3};
+    void *bufs[] = {big, gtbl, late_tbl, vtbl, ctbl_[0], ctbl_[1], ctbl_[2], ctbl_[3], ctbl_[4], rig[0], rig[1], block, far_block, ftbl, ftbl2, mtbl, otbl, ctbl, ctbl2, ltbl, ntbl, ntbl2, slow_block, stbl, stbl2, stbl3};
     for (size_t i = 0; i < sizeof bufs / sizeof *bufs; i++) free(bufs[i]);
 }
 

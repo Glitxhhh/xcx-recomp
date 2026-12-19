@@ -639,7 +639,7 @@ static int fit_one_bone(Cpu *c, uint64_t skin, uint64_t elem, uint64_t w, int fe
 #define SLOT_BYTES 0x180
 #define UNIT_SKIN 0x3e0
 #define FIELD_CTLS 8            // controllers kept, the oldest replaced first
-#define SKIN_SETS 256           // skins whose answer is kept: SKIN_WAYS per set of the address's hash, the oldest replaced
+#define SKIN_SETS 256           // skins whose answer is kept: SKIN_WAYS per set of the address's hash, the least recently served replaced
 #define SKIN_WAYS 4
 #define ANCHORS 8               // hair skins found in the player's slots, for the generation of the kept controllers
 #define ANCHOR_REACH 0x1800     // a hair skin this close to an anchor is the same model's (skin objects are 0x300 apart)
@@ -671,16 +671,18 @@ static uint64_t field_seq;                // under field_lock
 static uint32_t field_gen, field_res;
 static uint32_t field_ticket;   // under field_lock: the last generation handed out; it only goes up, so no generation comes twice
 
-typedef struct { uint64_t skin, tbl, first, at; uint32_t gen; int8_t answer; } SkinOwner;   // answer: SKIN_*; first, at: ticks
+// answer: SKIN_*; first, at, used: ticks (first met, last decided, last served). used is stamped on a hit under the shared
+// lock (atomically) and is what the table evicts by.
+typedef struct { uint64_t skin, tbl, first, at, used; uint32_t gen; int8_t answer; } SkinOwner;
 enum { SKIN_NO_HAIR = -2, SKIN_OTHERS = -1, SKIN_MALE = 0, SKIN_FEMALE = 1 };
-static SkinOwner skin_owner[SKIN_SETS][SKIN_WAYS];   // under fit_lock
+static SkinOwner skin_owner[SKIN_SETS][SKIN_WAYS];   // under fit_lock (shared to read; used is atomic)
 // under fit_lock; an anchor counts only for the generation it was found in, so a model the game builds where a dropped
 // controller's hair was is not taken for the player's
 static struct { uint64_t skin; uint32_t gen; } anchor[ANCHORS];
 static unsigned anchors;
 
 // XCX_HAIR_TRACE: what the field's hooks did, logged every 600 ticks (one thread at a time logs: the counts are a guide).
-static struct { uint32_t binds, field_binds, ctls, questions, decisions, reads, players, fitted; } tr;
+static struct { uint32_t binds, field_binds, ctls, questions, misses, decisions, reads, players, fitted; } tr;
 static int trace_on(void) {
     static int v = -1;
     if (!TEST_HOOKS_ON()) return 0;
@@ -893,17 +895,19 @@ static int skin_players(uint64_t skin, uint64_t tbl, uint32_t gen) {
     SkinOwner *set = skin_owner[(uint32_t)((skin >> 4) * 0x9e3779b1u) >> 24];   // 8 bits of the hash: SKIN_SETS sets
     uint64_t now = frame_step_ticks();
     int answer = SKIN_OTHERS, hit = 0;
-    plat_mutex_lock(&fit_lock);
+    plat_mutex_lock_shared(&fit_lock);   // every bone of every skinned model comes here: the threads read side by side
     for (int i = 0; i < SKIN_WAYS && !hit; i++) {
-        const SkinOwner *o = &set[i];
+        SkinOwner *o = &set[i];
         uint64_t age = o->at - o->first, gap = age > SKIN_RECHECK ? age : SKIN_RECHECK;
         if (age < SKIN_GIVE_UP && gap > SKIN_GIVE_UP - age) gap = SKIN_GIVE_UP - age;   // the last ask falls on the give-up tick
         hit = o->skin == skin && o->tbl == tbl && o->gen == gen &&
               (o->answer != SKIN_OTHERS || age >= SKIN_GIVE_UP || now - o->at < gap);
         answer = o->answer;
+        if (hit && __atomic_load_n(&o->used, __ATOMIC_RELAXED) != now) __atomic_store_n(&o->used, now, __ATOMIC_RELAXED);
     }
-    plat_mutex_unlock(&fit_lock);
+    plat_mutex_unlock_shared(&fit_lock);
     if (hit) return answer;
+    if (trace_on()) tr_count(&tr.misses, 1);
     answer = skin_decide(skin, tbl, gen);   // outside the lock: it reads the controllers
     plat_mutex_lock(&fit_lock);
     int at = 0;
@@ -912,10 +916,10 @@ static int skin_players(uint64_t skin, uint64_t tbl, uint32_t gen) {
             at = i;
             break;
         }
-        if (set[i].at < set[at].at) at = i;
+        if (set[i].used < set[at].used) at = i;
     }
     uint64_t first = set[at].skin == skin && set[at].tbl == tbl && set[at].gen == gen ? set[at].first : now;
-    set[at] = (SkinOwner){skin, tbl, first, now, gen, (int8_t)answer};
+    set[at] = (SkinOwner){skin, tbl, first, now, now, gen, (int8_t)answer};
     plat_mutex_unlock(&fit_lock);
     return answer;
 }
@@ -925,10 +929,11 @@ static void field_trace(void) {
     uint64_t now = frame_step_ticks(), s = __atomic_load_n(&since, __ATOMIC_RELAXED);
     if (now - s < 600 || !__atomic_compare_exchange_n(&since, &s, now, 0, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) return;
     rt_log("avatar hair: in the last %llu ticks: %u bind calls, %u in the field fit, %u facial-hair loops asked about, %u player-model "
-           "questions, %u skin decisions (%u controller reads), %u hair skins of the player's, %u bones fitted",
+           "questions, %u skin lookups that missed, %u skin decisions (%u controller reads), %u hair skins of the player's, %u bones fitted",
            (unsigned long long)(now - s), __atomic_exchange_n(&tr.binds, 0, __ATOMIC_RELAXED),
            __atomic_exchange_n(&tr.field_binds, 0, __ATOMIC_RELAXED), __atomic_exchange_n(&tr.ctls, 0, __ATOMIC_RELAXED),
-           __atomic_exchange_n(&tr.questions, 0, __ATOMIC_RELAXED), __atomic_exchange_n(&tr.decisions, 0, __ATOMIC_RELAXED),
+           __atomic_exchange_n(&tr.questions, 0, __ATOMIC_RELAXED), __atomic_exchange_n(&tr.misses, 0, __ATOMIC_RELAXED),
+           __atomic_exchange_n(&tr.decisions, 0, __ATOMIC_RELAXED),
            __atomic_exchange_n(&tr.reads, 0, __ATOMIC_RELAXED), __atomic_exchange_n(&tr.players, 0, __ATOMIC_RELAXED),
            __atomic_exchange_n(&tr.fitted, 0, __ATOMIC_RELAXED));
 }
