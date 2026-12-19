@@ -72,11 +72,15 @@ TESTS = [
     (['tests/flags_check.py'], BOTH, [], "runtime/cpu.h's flag helpers"),
     (['tests/save_pages_check.py'], BOTH, [], 'the save slot pages: path mapping, names, pad hook'),
     (['tests/save_pages_hook_test.py', '-v'], BOTH, [], "recomp/save_pages.py's hook text"),
+    (['tests/tbl_check.py'], BOTH, [], "runtime/simd.h's TBL/TBX against the byte loop"),
+    (['tests/fcmp_cond_check.py'], BOTH, [], 'the direct FCMP conditions of recomp/flags.py against the packed flags'),
+    (['tests/vlocals_test.py'], BOTH, [], "recomp/vlocals.py's rewrite on made-up functions"),
     (['tests/avatar_hair_check.py'], BOTH, [], "the creator's hairstyle hooks and the other gender's fit on a made-up UI object"),
     (['tests/avatar_beard_check.py'], BOTH, [], "the creator's Mustache and Beard styles on a made-up UI object, head and picks file"),
     (['tests/player_model_check.py'], BOTH, [], "which field models are the player's, on a made-up region of holder records"),
     (['tests/diff/atomic.py'], BOTH, [], 'exclusive load/store and atomics against Unicorn'),
     (['tests/diff/simd.py'], BOTH, [], 'the FP/SIMD encoding space against Unicorn'),
+    (['tests/diff/simd.py', '--v-locals', '8'], BOTH, [], 'the FP/SIMD encoding space through the V-locals accessors'),
     (['tools/prepare_lua.py'], BOTH, [], 'deps/lua against its pins, and the patched copy'),
     (['tests/mods/check.py'], LINUX, [], 'the Lua mod runtime, packages and settings'),
     (['tests/providers/check.py'], LINUX, [r'native release gate'], 'native mod providers and their loader'),
@@ -140,6 +144,7 @@ LEFT_OUT = [
     ('tests/controller_keyboard_check.py', BOTH, 'links against a native build of the game'),
     ('tests/achievements_fake_launcher.py', BOTH, 'starts xcx.exe'),
     ('tests/cfg_rows_identity.py', BOTH, 'a check run by hand against a revision given on its command line'),
+    ('tests/fpslim_check.py', BOTH, "compares runtime/simd_fp.h with an upstream commit's headers read from git history"),
     ('tests/bdat_merge_test.py, region_paint_test.py, mods_priority_test.py, romfs_mods_test.py, mod_ids_test.py, '
      'row_keys_test.py, row_of_test.py, mod_strict_test.py, region_guide_test.py, gimk_merge_test.py, '
      'file_patch_test.py', BOTH,

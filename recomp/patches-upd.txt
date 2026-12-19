@@ -348,6 +348,22 @@ site xcx60 main 728434 9101a261 @page:x9 bd404d20 529999aa 72a7b98a 1e270141 1e2
 # page's +0x4c (30 / frame rate) instead, so the hold lasts as long as on the console at every frame rate. x9 is free:
 # it is not read again in this function.
 site xcx60 main 2acce0 1e3e1001 @page:x9 bd404d21 1e214021
+# Screen shake in cutscenes (#598: the shake ran faster the higher the frame rate). The event shake (the script command
+# shake_play, main+0x3e8c90) is one object in the shake manager; the manager's update (main+0x2ef6f8) passes its shake
+# (main+0x3f77a0) two steps: the update's own step, which counts down the shake's time left, and a frame step, which
+# moves the shake's pattern and its fade-in on. Outside events the frame step is the update's step; while an event
+# runs (the global flag byte's low 3 bits, as at main+0x2b2b84) it is a constant 1.0, one 30 fps frame per update.
+# That constant is the patch page's +0x4c (30 / frame rate) instead, so the shake moves at the console's pace at every
+# frame rate; the time left and the fade-out, already counted in time, are unchanged. x9 is free: it is written before
+# its next read.
+site xcx60 main 2ef744 1e2e1000 @page:x9 bd404d20
+# The shake tracks' sampler (main+0x3f4d90) reads a channel at a frame t; on a looping shake t wraps once it reaches
+# the track's frame count (main+0x3f77a0). With the step above, t can land between the last frame and the count above
+# 30 fps. The plain path returns the last key there, but the packed path's decode loop only stops past ceil(t) and
+# reads beyond the end of the channel. So t is clamped to [0, count - 1] before it is rounded down; whole frames, all
+# that 30 fps gives, are unchanged. s11 is 0.0 here; x9, s0, s1 and the flags are written before their next read.
+# Found and written by HK47196.
+site xcx60 main 3f4de4 1e254128 b9407409 1e230120 1e2e1001 1e213800 1e2b6800 1e207929 1e254128
 # The event scripts' frame wait (#106): the script builtin frame(n) (main+0x3f4a40) keeps n 30 fps frames as n * 4096
 # in its slot and takes 4096 off per update (main+0x3f4a8c), resuming the script when the count runs out. Scripts time
 # overlays and steps of a scene with it (openChapterTitle, frame(n), closeChapterTitle), so above 30 fps the Chapter

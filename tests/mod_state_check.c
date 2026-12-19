@@ -16,6 +16,13 @@
 //   nogame                   the game data pointer is null (before the first load)
 //   region <r>               the current region
 //   leader <x> <y> <z>       the party leader's position
+//   skell <0-3> <x> <y> <z>  a party Skell's place in the game data; "skells": all four (0,0,0: none)
+//   walk <x> <y> <z>         the leader alone moves (the game data keeps the position it was loaded with)
+//   interior <n>             the world the party is in (0: Mira)
+//   land <0|1>               whether the map has land past the game's own (map_overlay_can_load); "asked": how often it
+//                            was asked
+//   mapasked <0|1>           whether the game has asked for the map yet (map_overlay_asked; 1 from the start)
+//   moved                    "moved <mod_state_take_moved()>"
 //   busy <0|1>               a save file is open for writing
 //   present <n>              n presents, each 1/fps seconds on the clock mod_state.c reads
 //   fps <n>                  the presents' rate (60 at the start)
@@ -100,6 +107,10 @@ void *mem_kernel_alloc(uint64_t size, uint64_t align) {   // the runtime's guest
 }
 static int busy;
 static char committed[1100], working[1100];
+// runtime/map_overlay.c's answer for a spot past the game's own land: "land <0|1>" (1: the map has it)
+static int map_land, map_asked, game_asked = 1;
+int map_overlay_asked(void) { return game_asked; }
+int map_overlay_can_load(float x, float z) { (void)x, (void)z, map_asked++; return map_land; }
 
 void rt_log(const char *fmt, ...) {
     va_list ap;
@@ -202,6 +213,8 @@ void romfs_mods_load_started(void) { at_title = 1; }
 #define LOW (GAMEDATA_PTR & ~0xffffull)
 #define HIGH ((LEADER_POS + 0x10000) & ~0xffffull)
 static uint8_t gamedata[0x9B000], region_obj[0x100];
+static uint8_t world_obj[0x180];
+static uint64_t world_ptr;
 // The inventory collect_box.c reads (its pointer at main+0x1d55b58), mapped apart: the collectible list's record is
 // the inventory's tenth 40-byte record (begin, end, a flag, a counter pointer, then the capacity and the entry size).
 #define INVENTORY_SLOT (MAIN_BASE + 0x1d55b58ull)
@@ -253,6 +266,8 @@ static void map_guest(void) {
     }
     *(uint64_t *)(uintptr_t)GAMEDATA_PTR = (uint64_t)(uintptr_t)gamedata;
     *(uint64_t *)(uintptr_t)REGION_PTR = (uint64_t)(uintptr_t)region_obj;
+    world_ptr = (uint64_t)(uintptr_t)world_obj;
+    *(uint64_t *)(uintptr_t)WORLD_GOT = (uint64_t)(uintptr_t)&world_ptr;
     *(uint64_t *)(uintptr_t)INVENTORY_SLOT = (uint64_t)(uintptr_t)inventory;
     box_reset();
 }
@@ -403,12 +418,36 @@ int main(int argc, char **argv) {
             at_title = 0;
         } else if (!strcmp(cmd, "nogame")) {
             *(uint64_t *)(uintptr_t)GAMEDATA_PTR = 0;
+        } else if (!strcmp(cmd, "interior") && sscanf(line, "%*s %lu", &u1) == 1) {
+            memcpy(world_obj + 0x140, &(uint32_t){(uint32_t)u1}, 4);
         } else if (!strcmp(cmd, "region") && sscanf(line, "%*s %lu", &u1) == 1) {
             memcpy(region_obj + 0xb0, &(uint32_t){(uint32_t)u1}, 4);
         } else if (!strcmp(cmd, "leader") && sscanf(line, "%*s %f %f %f", &f1, &f2, &f3) == 3) {
             float v[3] = {f1, f2, f3};
             memcpy((void *)(uintptr_t)LEADER_POS, v, sizeof v);
             for (int p = 0; p < 4; p++) memcpy(gamedata + GD_POSITION + 16 * p, v, sizeof v);
+        } else if (!strcmp(cmd, "skell") && sscanf(line, "%*s %lu %f %f %f", &u1, &f1, &f2, &f3) == 4) {
+            float v[3] = {f1, f2, f3};
+            memcpy(gamedata + GD_POSITION + 16 * (4 + u1), v, sizeof v);
+        } else if (!strcmp(cmd, "skells")) {
+            printf("skells");
+            for (int p = 4; p < 8; p++) {
+                float v[3];
+                memcpy(v, gamedata + GD_POSITION + 16 * p, sizeof v);
+                printf(" %.0f,%.0f,%.0f", v[0], v[1], v[2]);
+            }
+            printf("\n");
+        } else if (!strcmp(cmd, "walk") && sscanf(line, "%*s %f %f %f", &f1, &f2, &f3) == 3) {
+            float v[3] = {f1, f2, f3};
+            memcpy((void *)(uintptr_t)LEADER_POS, v, sizeof v);
+        } else if (!strcmp(cmd, "land") && sscanf(line, "%*s %lu", &u1) == 1) {
+            map_land = (int)u1;
+        } else if (!strcmp(cmd, "mapasked") && sscanf(line, "%*s %lu", &u1) == 1) {
+            game_asked = (int)u1;
+        } else if (!strcmp(cmd, "asked")) {
+            printf("asked %d\n", map_asked);
+        } else if (!strcmp(cmd, "moved")) {
+            printf("moved %d\n", mod_state_take_moved());
         } else if (!strcmp(cmd, "busy") && sscanf(line, "%*s %lu", &u1) == 1) {
             busy = (int)u1;
         } else if (!strcmp(cmd, "present") && sscanf(line, "%*s %lu", &u1) == 1) {

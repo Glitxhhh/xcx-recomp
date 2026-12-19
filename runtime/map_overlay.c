@@ -494,6 +494,7 @@ static int ncreqs, creqs_cap;
 
 static PlatMutex lock = PLAT_MUTEX_INIT;
 static volatile int state;            // 0 not built, 1 on, -1 off
+static volatile int game_asked;       // the game asked for a map file, and the build is done (map_overlay_asked)
 static int map_on;                    // the map files are served (some used mod changes the map)
 static int map_changed[NFILE];        // which pairs (header and data) a used mod changes: only those are served
 static Served served[NFILE];
@@ -3477,6 +3478,7 @@ static int claimed(const char *key) {
     int w = key && !strncmp(key, "map/", 4) ? which_of(key) : -1;
     if (w == -1) return -1;
     build_once();
+    __atomic_store_n(&game_asked, 1, __ATOMIC_RELEASE);
     if (w == -2) w = which_of(key);   // a collision file: known once the build has run
     return state == 1 && w >= 0 && (w >= 2 * NFILE || map_changed[w % NFILE]) ? w : -1;
 }
@@ -3501,6 +3503,56 @@ static int served_path(const char *path) {
 }
 
 int map_overlay_serves(const char *path) { return served_path(path) >= 0; }
+
+// Whether header h (file f, n bytes) lets a load end at (x, z): the first area's box (t10 entry 0: max x, y, z, then
+// min), or grid 0's cell there naming a tile. A load ends a little past the box too: with the game's, 10000 m each way,
+// at 10400 and not at 10600, so only what lies farther out than that counts as outside.
+#define BOX_MARGIN 600.0f
+static int loads_at(int f, const uint8_t *h, uint64_t n, float x, float z) {
+    float v[6];
+    if (f == F_MAP) {
+        uint64_t at = n >= 48 && rd32(h + 40) ? rd32(h + 44) : 0;
+        if (!at || at + sizeof v > n) return 0;
+        memcpy(v, h + at, sizeof v);
+        return x <= v[0] + BOX_MARGIN && z <= v[2] + BOX_MARGIN && x >= v[3] - BOX_MARGIN && z >= v[5] - BOX_MARGIN;
+    }
+    uint32_t count, at;
+    float tile, x0, z0;
+    if (!table_at(h, n, GRID_TABLE, &count, &at) || !count) return 0;
+    uint32_t c = rd32(h + at), r = rd32(h + at + 4);
+    uint64_t cells = rd32(h + at + 36), ncells = rd32(h + at + 40);
+    memcpy(&tile, h + at + 8, 4);
+    memcpy(&x0, h + at + 24, 4);
+    memcpy(&z0, h + at + 32, 4);
+    if (!(tile > 0) || ncells != (uint64_t)c * r || cells + 2 * ncells > n) return 0;
+    double col = floor(((double)x - x0) / tile), row = floor(((double)z - z0) / tile);
+    if (!(col >= 0 && col < c && row >= 0 && row < r)) return 0;
+    uint16_t cell;
+    memcpy(&cell, h + cells + 2 * ((uint64_t)row * c + (uint64_t)col), 2);
+    return cell != 0;
+}
+
+int map_overlay_asked(void) { return __atomic_load_n(&game_asked, __ATOMIC_ACQUIRE); }
+
+int map_overlay_can_load(float x, float z) {
+    build_once();
+    for (int f = 0; f < NFILE; f++) {
+        if (state == 1 && map_changed[f]) {   // (nothing frees a served header after the build)
+            if (!loads_at(f, served[f].hd, served[f].hd_n, x, z)) return 0;
+            continue;
+        }
+        char path[1100];
+        uint64_t n = 0;
+        if (!romfs_mod_file(hd_key[f], path, sizeof path)) return 0;   // the game's own
+        uint8_t *h = plat_file_read(path, &n);
+        // a whole copy that can't be read, or as the archive stores it (packed), isn't looked into: taken as having the
+        // land. (Whether the game opens the header again for a Data > Load with another mod's copy on is not traced.)
+        int ok = !h || (n >= 48 && (!memcmp(h, "xbc1", 4) || loads_at(f, h, n, x, z)));
+        free(h);
+        if (!ok) return 0;
+    }
+    return 1;
+}
 
 int map_overlay_open(const char *path, uint64_t *out) {
     int w = out ? served_path(path) : -1;
