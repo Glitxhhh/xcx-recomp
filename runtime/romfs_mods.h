@@ -35,6 +35,9 @@ int rt_world_loaded(void);   // 1 in the world after the title screen; 0 at the 
 uint32_t romfs_mods_scene(void);   // both in one read: romfs_mods_world_loads() * 2 + romfs_mods_at_title()
 // A save loaded from the in-game menu: the next world files are a new load of the world, as after the title.
 void romfs_mods_load_started(void);
+// 1 from the menu's Load until the world's files are read again: romfs_mods_at_title is set then too, though the title
+// screen does not show.
+int romfs_mods_menu_loading(void);
 // The enabled mods' ids as this file reads romfs-enabled.txt (valid ids, in order, without repeats; each 65 bytes),
 // without those whose mod.json requires a capability that is unknown or off, or whose requires is not a list of names
 // (mod_requires_unmet), and without those that number what they add (mod_strict_refused); how many.

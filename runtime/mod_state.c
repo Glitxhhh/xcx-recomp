@@ -33,7 +33,9 @@
 //   after the change began are kept.
 // - Leaving a mod's land: the file records the player's region and the last position outside every mod region
 //   ("regions" in mod.json). A save made on a mod's land and loaded with that mod off would put the player in the
-//   sea or a void; the party is moved to that last position instead.
+//   sea or a void; the party is moved to that last position instead, with its Skells. Past the game's own land the map
+//   itself is asked, with or without a state file (leave_lost_land), as the loading screen would never end where it has
+//   no land. A save with no such position starts at a landing in Primordia.
 // - FrontierNav sites of mods ("sites" in mod.json): the game saves a site's state (found, its probe) in its own save
 //   data by site number, and a mod's site may have another number in another start (mod-ids.txt lost, another
 //   computer's records). So the file records every mod site by mod id and name, with its number and its bytes in that
@@ -55,8 +57,10 @@
 #include "dispatch.h"
 #include "fs.h"
 #include "host.h"
+#include "map_overlay.h"
 #include "platform/platform.h"
 #include "romfs_mods.h"
+#include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -71,10 +75,18 @@
 #define SITE_BYTES 3u
 #define SITES_SIZE (SITE_BYTES * (MOD_SITE_LAST + 1))
 #define REGION_PTR (MAIN_BASE + 0x1df5968ull)     // the current region: *(this) + 0xb0
+#define WORLD_GOT (MAIN_BASE + 0x1d55148ull)      // the current world: [[this]] + 0x140 (the map jump, main+0x12f960)
 #define LEADER_POS (MAIN_BASE + 0x1f97ea0ull)     // a copy of the party leader's position, rewritten every frame
 #define STATE_FORMAT 1
 #define LOAD_WAIT_MS 60000    // how long a slot the game read may wait for the loaded game data to hold its save time
 #define NEW_GAME_MS 2000      // how long a save time must differ, with no save behind it, to count as another save
+// Meters from the middle of the map, each way. With the game's own map a save loads at 10400 and never ends loading at
+// 10600 (measured on all four sides): a spot to go back to lies within the first, and only a save past the second is
+// moved because the map has no land there.
+#define OWN_LAND 10400.0f
+#define FAR_LAND 10600.0f
+#define JUMP_M 200.0f         // a leader that moved farther than this between two samples jumped (a map jump, a warp)
+#define SETTLE_MS 10000       // how long after a jump or a load the current region may still be the old place's
 #define SAMPLE_MS 500         // between samples of the spot outside mod land, and checks of the enabled mods
 #define MAX_REGIONS MOD_MANIFEST_REGIONS   // regions per mod in mod.json
 #define MAX_FEATURES 8      // features per mod in mod.json
@@ -158,6 +170,23 @@ static uint32_t read_stamp;
 static int force_apply;         // apply the pending slot even when it is the save held (the menu loads it again)
 static int sample_outside;      // the last sample was outside mod land, at sample_pos
 static float sample_pos[3];
+static float seen_pos[3];       // the leader at the last sample, and the world load it was in
+static uint32_t seen_world;     // (romfs_mods_world_loads)
+static int seen;
+static float left_pos[3];       // the leader at a world load's first sample: the old world's, until it changes
+static int arriving;
+static uint64_t settle_until;   // plat_now_ms until which the current region may not be the leader's (a jump, a load)
+static int loading;             // a save's state is applied, its world yet to load: the leader is still the old one
+static uint32_t loading_world;  // the world load that was the current one then
+static uint64_t loading_until;  // plat_now_ms when that ends without a world load seen, off the title
+static uint32_t outside_time;   // the save time last_outside belongs to: of the state file read or written last
+static float moved_to[3];       // where a load moved the party
+static int moved;               // 1 a load moved the party, 2 it stands there (for the notice)
+static int moved_waits;         // samples in the world since, with the party elsewhere
+static uint32_t moved_time;     // the save time of the save it was
+// Where the party goes when no spot outside mod land is known: FrontierNav site 106's landing in Primordia, reachable
+// from the story's start.
+static const float landmark[3] = {-3866.49f, 127.62f, 5675.54f};
 static char save_dir[1100];
 static char runtime_owners[MAX_OWNERS][64];   // mod_state_owner: sections always read, whatever mods are on
 static int nruntime_owners;
@@ -1217,7 +1246,13 @@ static void drop_raw(int i) {
 }
 
 // Drops the stored values older than generation g, and the kept sections.
+// The version each mod's section of the save that loaded last was written by (mod_state_saved_version), under lock.
+enum { SAVED_VERSIONS = 64 };
+static struct { char owner[64], version[32]; } saved_versions[SAVED_VERSIONS];
+static int nsaved_versions;
+
 static void clear_state(uint32_t g) {
+    nsaved_versions = 0;
     int n = 0;
     for (int i = 0; i < nvals; i++)
         if (vals[i].gen >= g) vals[n++] = vals[i];
@@ -1853,6 +1888,129 @@ static uint32_t current_region(void) {
     uint64_t p = LD64(REGION_PTR);
     return p ? LD32(p + 0xb0) : 0;
 }
+// 1 in the world of Mira's map; an interior that is a world of its own (the Barracks) has its own coordinates.
+static int on_mira(void) {
+    uint64_t p = LD64(WORLD_GOT);
+    p = p ? LD64(p) : 0;
+    return !p || !LD32(p + 0x140);
+}
+
+static void leader_pos(float p[3]) {
+    for (int i = 0; i < 3; i++) {
+        uint32_t bits = LD32(LEADER_POS + 4 * (uint64_t)i);
+        memcpy(&p[i], &bits, 4);
+    }
+}
+
+static int own_land(const float p[3]) { return fabsf(p[0]) <= OWN_LAND && fabsf(p[2]) <= OWN_LAND; }
+static int far_land(const float p[3]) { return fabsf(p[0]) > FAR_LAND || fabsf(p[2]) > FAR_LAND; }
+
+// The eight places of a save, vec4s from GD_POSITION: the party of four on foot (the player first), then their Skells,
+// 0 0 0 for one that isn't there. Piloting, the player is where their Skell is, and the place on foot stays where they
+// got in.
+#define PLACES 8
+#define SKELLS 4   // the first of the Skells' places
+static void get_place(uint64_t gd, int n, float p[3]) {
+    for (int i = 0; i < 3; i++) {
+        uint32_t bits = LD32(gd + GD_POSITION + 16 * (uint32_t)n + 4 * (uint32_t)i);
+        memcpy(&p[i], &bits, 4);
+    }
+}
+static void set_place(uint64_t gd, int n, const float p[3]) {
+    for (int i = 0; i < 3; i++) {
+        uint32_t bits;
+        memcpy(&bits, &p[i], 4);
+        ST32(gd + GD_POSITION + 16 * (uint32_t)n + 4 * (uint32_t)i, bits);
+    }
+}
+static void party_pos(uint64_t gd, float p[3]) { get_place(gd, 0, p); }   // the player's position in the game data
+
+static void note_moved(uint64_t gd) {   // the party goes to moved_to: for the notice
+    moved_waits = 0;
+    moved_time = LD32(gd + GD_SAVE_TIME);
+    __atomic_store_n(&moved, 1, __ATOMIC_RELEASE);
+}
+
+// The party of the save the game data holds goes to the save's last spot outside mod land, or to the landmark when it
+// has none on the game's own land. Its Skells come along, as in a fast travel; with lost (one per place) only those it
+// says. The lock held, before the world loads. why starts the log line.
+static void move_party(uint64_t gd, const int *lost, const char *why) {
+    int known = have_outside && outside_time == LD32(gd + GD_SAVE_TIME) && own_land(last_outside);
+    memcpy(moved_to, known ? last_outside : landmark, sizeof moved_to);
+    for (int n = 0; n < PLACES; n++) {
+        float p[3];
+        get_place(gd, n, p);
+        if (n < SKELLS || (lost ? lost[n] : p[0] != 0 || p[1] != 0 || p[2] != 0)) set_place(gd, n, moved_to);
+    }
+    note_moved(gd);
+    rt_log("mods: %s: the party goes to %s, %.1f %.1f %.1f", why,
+           known ? "the last spot outside mod land" : "Primordia (no spot outside mod land is known)", moved_to[0],
+           moved_to[1], moved_to[2]);
+}
+
+// 1 when a save's place p is on land past the game's own that the map doesn't have now.
+static int place_lost(const float p[3]) {
+    return isfinite(p[0]) && isfinite(p[1]) && isfinite(p[2]) && far_land(p) && !map_overlay_can_load(p[0], p[2]);
+}
+
+// A save made past the game's own land loads only where the map, as it is now, has its first area and a navmesh tile;
+// anywhere else the loading screen never ends, or a Skell falls out of the world. Such land is a mod's, and it goes
+// with the mod, with its map pieces left out, or with navmesh grid 0 lost to another mod, so the map is asked, not the
+// region's owner. With the player's own place lost the party moves; a member's or a Skell's alone (the player flew out
+// there: their place on foot is where they got in) comes to the player's.
+// Looked at while a load is under way (every present, as the game may put the save's own bytes back before the world
+// loads) and needs no state file. Not before the game itself has asked for the map (the title screen does): the map is
+// put together once per run, with the mods on at that time, and this must not make it earlier. Without the lock: it may
+// read a mod's files.
+static void leave_lost_land(void) {
+    static float good[PLACES][3];   // the places last found to load, and the mods then: not asked again
+    static uint32_t good_gen;
+    static int have_good;
+    uint64_t gd = LD64(GAMEDATA_PTR);
+    if (!gd || !romfs_mods_at_title() || !map_overlay_asked()) return;
+    float at[PLACES][3], now[PLACES][3];
+    int far = 0, lost[PLACES], nlost = 0;
+    for (int n = 0; n < PLACES; n++) {
+        get_place(gd, n, at[n]);
+        far |= far_land(at[n]);
+    }
+    if (!far) return;
+    uint32_t g = romfs_mods_generation();
+    plat_mutex_lock(&lock);
+    int known = have_good && good_gen == g && !memcmp(good, at, sizeof at);
+    plat_mutex_unlock(&lock);
+    if (known) return;
+    for (int n = 0; n < PLACES; n++) nlost += lost[n] = place_lost(at[n]);
+    plat_mutex_lock(&lock);
+    for (int n = 0; n < PLACES; n++) get_place(gd, n, now[n]);
+    if (!memcmp(now, at, sizeof at)) {   // (else another save came in meanwhile: next time)
+        if (!nlost) {
+            memcpy(good, at, sizeof at);
+            good_gen = g;
+            have_good = 1;
+        } else if (lost[0]) {
+            char why[160];
+            snprintf(why, sizeof why, "the save has the player at %.1f %.1f %.1f, where the map has no land now",
+                     at[0][0], at[0][1], at[0][2]);
+            move_party(gd, lost, why);
+        } else {
+            for (int n = 1; n < PLACES; n++)
+                if (lost[n]) set_place(gd, n, at[0]);
+            if (lost[SKELLS]) {   // the player's own Skell: they may be in it
+                memcpy(moved_to, at[0], sizeof moved_to);
+                note_moved(gd);
+            }
+            rt_log("mods: %d place(s) of the save's party are where the map has no land now: moved to the player's on "
+                   "foot, %.1f %.1f %.1f", nlost, at[0][0], at[0][1], at[0][2]);
+        }
+    }
+    plat_mutex_unlock(&lock);
+}
+
+int mod_state_take_moved(void) {
+    int two = 2;
+    return __atomic_compare_exchange_n(&moved, &two, 0, 0, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED);
+}
 
 int mod_state_slot_file(const char *name) {
     return !strncmp(name, "gamedata", 8) && strlen(name) < sizeof written[0] && !strchr(name, '.') &&
@@ -1881,18 +2039,19 @@ void mod_state_before_commit(const char *work_root) {
         return;
     }
     uint32_t t = LD32(gd + GD_SAVE_TIME);
-    float pos[3];
-    for (int i = 0; i < 3; i++) {
-        uint32_t bits = LD32(gd + GD_POSITION + 4 * (uint32_t)i);
-        memcpy(&pos[i], &bits, 4);
-    }
+    float pos[3], at[3];
+    party_pos(gd, pos);
+    leader_pos(at);
     player_region = current_region();
     player_owner[0] = 0;
-    int pos_ok = pos[0] == pos[0] && pos[1] == pos[1] && pos[2] == pos[2];
-    if (!is_mod_region(player_region, player_owner) && pos_ok) {   // (else: the last spot sampled outside)
-        memcpy(last_outside, pos, sizeof pos);
+    // (in a Skell the place on foot is where they got in, and the region is of where they are now; NaN: not ok)
+    int pos_ok = isfinite(pos[1]) && hypotf(pos[0] - at[0], pos[2] - at[2]) <= JUMP_M;
+    if (!is_mod_region(player_region, player_owner) && pos_ok && on_mira() && own_land(pos) &&
+        plat_now_ms() >= settle_until) {
+        memcpy(last_outside, pos, sizeof pos);   // (else: the last spot sampled outside)
         have_outside = 1;
     }
+    outside_time = t;
     have_player = 1;
     stamp = t;
     stamp_world = stamp_world_now();
@@ -1943,7 +2102,14 @@ static void read_section(J *j, const char *owner) {
     while (!j->bad && jmember(j, &first, &fk, &fkn)) {
         if (jeq(fk, fkn, "flags") || jeq(fk, fkn, "rewards")) read_values(j, owner, 0);
         else if (jeq(fk, fkn, "values")) read_values(j, owner, 1);
-        else jskip(j);   // version, and parts a newer runtime added: rebuilt per mod
+        else if (jeq(fk, fkn, "version")) {   // the mod's version when it was saved: save.loaded's saved_version
+            const char *s; int n;
+            if (!jstr(j, &s, &n)) { j->bad = 1; return; }
+            int had = 0;   // a section read again (a mod switched back on) is the same save's
+            for (int i = 0; i < nsaved_versions && !had; i++) had = !strcmp(saved_versions[i].owner, owner);
+            if (!had && n && nsaved_versions < SAVED_VERSIONS && jcopy(saved_versions[nsaved_versions].version, sizeof saved_versions[0].version, s, n))
+                snprintf(saved_versions[nsaved_versions].owner, sizeof saved_versions[0].owner, "%s", owner), nsaved_versions++;
+        } else jskip(j);   // parts a newer runtime added: rebuilt per mod
     }
 }
 
@@ -2063,6 +2229,12 @@ static void know_pending(void) {   // the pending slot's file save time, read on
     pending_known = 1;
 }
 
+static void start_loading(void) {   // a world loads for a save: until then the leader is the old world's
+    loading = 1;
+    loading_world = romfs_mods_world_loads();
+    loading_until = plat_now_ms() + LOAD_WAIT_MS;
+}
+
 // The save the game holds is one the title listed: that slot is the one to apply (apply_pending leaves the state alone
 // when it was already applied for this load of the world).
 static void take_listed(uint32_t now) {
@@ -2105,8 +2277,13 @@ static void apply_pending(uint64_t gd) {
     read_outcome = READ_APPLIED;
     force_apply = 0;
     applied_world = stamp_world_now();
+    if (romfs_mods_at_title() || !pending_title) start_loading();   // (else applied in its own world, after the title)
     arm_sites();
+    int had_outside = have_outside;
+    have_outside = 0;
     int ok = read_state(path, load_gen);
+    outside_time = ok && have_outside ? now : 0;   // (none in the file: the session's spot stays, for the next save)
+    have_outside |= had_outside;
     if (ok) apply_sites(gd);
     else clear_state(load_gen);
     loads++;
@@ -2117,22 +2294,17 @@ static void apply_pending(uint64_t gd) {
     for (int i = 0; i < nvals; i++) nmod += strcmp(vals[i].owner, "_undeclared") != 0;
     rt_log("mods: %s (save of %u) loaded: %s (%d value(s), %d kept part(s))", pending, now,
            ok ? "its mod state read" : "its mod state file is unreadable; none used", nmod, nraws);
-    // On the land of a mod that is off now: to the last position outside every mod region.
-    if (ok && have_player && player_owner[0] && !mod_on(player_owner)) {
-        if (have_outside) {
-            for (int p = 0; p < 4; p++)
-                for (int i = 0; i < 3; i++) {
-                    uint32_t bits;
-                    memcpy(&bits, &last_outside[i], 4);
-                    ST32(gd + GD_POSITION + 16 * (uint32_t)p + 4 * (uint32_t)i, bits);
-                }
-            rt_log("mods: the save was made on %s's land (region %u) and that mod is off: the party goes to the last "
-                   "spot outside mod land, %.1f %.1f %.1f", player_owner, player_region, last_outside[0],
-                   last_outside[1], last_outside[2]);
-        } else {
-            rt_log("mods: the save was made on %s's land (region %u), that mod is off, and no spot outside mod land "
-                   "is known", player_owner, player_region);
-        }
+    // On the land of a mod that is off now: to the last position outside every mod region. Past the game's own land the
+    // map decides instead (leave_lost_land): the ground may be another mod's, still there. A player who flew out there
+    // has only their Skell past it.
+    float pos[3], skell[3];
+    party_pos(gd, pos);
+    get_place(gd, SKELLS, skell);
+    if (ok && have_player && player_owner[0] && !mod_on(player_owner) && !far_land(pos) && !far_land(skell)) {
+        char why[160];
+        snprintf(why, sizeof why, "the save was made on %s's land (region %u) and that mod is off", player_owner,
+                 player_region);
+        move_party(gd, NULL, why);
     }
     pending[0] = 0;
 }
@@ -2260,9 +2432,15 @@ void mod_state_menu_load(void) {
         stamp = read_stamp;
         differ_since = 0;
     }
+    start_loading();
+    // its file now when the game data already holds it, not at the next present: leave_lost_land wants the save's own
+    // spot
+    uint64_t gd = LD64(GAMEDATA_PTR);
+    if (gd && pending[0]) apply_pending(gd);
     char slot[MOD_STATE_SLOT_MAX];
     snprintf(slot, sizeof slot, "%s", last_read);
     plat_mutex_unlock(&lock);
+    leave_lost_land();   // before the script that starts the load reads the position
     if (cleared) rt_log("mods: %s loaded from the in-game menu without a mod state file: the mod state starts empty", slot);
 }
 
@@ -2286,19 +2464,32 @@ void mod_state_update(void) {
     init_once();
     uint64_t gd = LD64(GAMEDATA_PTR);
     if (list) follow_enabled_list(list);
-    if (sample && active()) {
+    if (loading && (loading_world != romfs_mods_world_loads() || (!romfs_mods_at_title() && now_ms > loading_until)))
+        loading = 0;
+    if (sample && active() && !loading && !romfs_mods_at_title()) {
         // Twice a second in the world: the leader's position while outside every mod region, the spot to go back to.
-        // A sample counts once the next one is outside too: right after a warp or a fast travel the position is the
-        // new one while the current region is still the old one.
+        // A sample counts once the next one is outside too, and none within SETTLE_MS of a jump or a load: the
+        // position is the new one while the current region is still the old one, for seconds after a fast travel. Past
+        // the game's own land is never a spot to go back to: that land is some mod's, with or without a region.
         int outside = 0;
         float pos[3];
-        if (gd && nmods && !is_mod_region(current_region(), NULL)) {
-            for (int i = 0; i < 3; i++) {
-                uint32_t bits = LD32(LEADER_POS + 4 * (uint64_t)i);
-                memcpy(&pos[i], &bits, 4);
+        leader_pos(pos);
+        int there = gd && isfinite(pos[0]) && isfinite(pos[1]) && isfinite(pos[2]) && (pos[0] != 0 || pos[2] != 0);
+        if (there) {
+            uint32_t world = romfs_mods_world_loads();
+            int jumped = seen && hypotf(pos[0] - seen_pos[0], pos[2] - seen_pos[2]) > JUMP_M;
+            if (seen && seen_world != world) {
+                arriving = !jumped;   // (a fast travel moves them before the world's files load)
+                memcpy(left_pos, pos, sizeof pos);
             }
-            outside = pos[0] == pos[0] && pos[1] == pos[1] && pos[2] == pos[2] && (pos[0] != 0 || pos[2] != 0);
+            if (!seen || arriving || jumped || seen_world != world) settle_until = now_ms + SETTLE_MS;
+            if (memcmp(left_pos, pos, sizeof pos)) arriving = 0;   // there: the 10 s run from here, however long it took
+            memcpy(seen_pos, pos, sizeof pos);
+            seen_world = world;
+            seen = 1;
         }
+        if (there && nmods && now_ms >= settle_until)
+            outside = !is_mod_region(current_region(), NULL) && on_mira() && own_land(pos);
         if (outside && sample_outside) {
             memcpy(last_outside, sample_pos, sizeof sample_pos);
             have_outside = 1;
@@ -2373,7 +2564,18 @@ void mod_state_update(void) {
         }
     }
     was_title = title;
+    if (__atomic_load_n(&moved, __ATOMIC_ACQUIRE) == 1 && gd && !title && sample) {
+        float at[3];
+        leader_pos(at);
+        // another save than the one moved at the title was picked there: nothing to say. Else once the party stands
+        // there, or never, when they are in a Skell elsewhere (a minute from the world's first file)
+        if (LD32(gd + GD_SAVE_TIME) != moved_time) __atomic_store_n(&moved, 0, __ATOMIC_RELEASE);
+        else if (hypotf(at[0] - moved_to[0], at[2] - moved_to[2]) < 50.0f)
+            __atomic_store_n(&moved, 2, __ATOMIC_RELEASE);
+        else if (!loading && ++moved_waits > 60000 / SAMPLE_MS) __atomic_store_n(&moved, 0, __ATOMIC_RELEASE);
+    }
     plat_mutex_unlock(&lock);
+    leave_lost_land();
 }
 
 // ---- runtime values and features (mod_state.h)
@@ -2812,6 +3014,77 @@ void mod_state_set_value(const char *owner, const char *name, uint32_t v) {
     plat_mutex_unlock(&lock);
 }
 
+// The answer of a declared flag by owner and name ("" none), the lock held (mod_state_flag_value, ..._set_flag).
+static void answer_of(const char *owner, const char *name, char answer[MOD_ID_ANSWER], int *say) {
+    answer[0] = 0;
+    *say = 0;
+    for (int i = 0; i < ndecls; i++)
+        if (decls[i].kind == K_FLAG && !strcmp(decls[i].owner, owner) && !strcmp(decls[i].name, name)) {
+            answer_of_decl(&decls[i], answer, say);
+            return;
+        }
+}
+
+// A flag a mod's mod.json declares, by its owner and name there (runtime/mod_events.c, a mod's flag action): its type
+// (the game's flag type, its bits) or 0 when the owner is off or declares no such flag.
+int mod_state_owner_on(const char *owner) {
+    if (!owner || !enabled()) return 0;
+    plat_mutex_lock(&lock);
+    init_once();
+    const int on = owner_on(owner);
+    plat_mutex_unlock(&lock);
+    return on;
+}
+
+uint32_t mod_state_flag_type(const char *owner, const char *name) {
+    if (!owner || !name || !enabled()) return 0;
+    uint32_t type = 0;
+    plat_mutex_lock(&lock);
+    init_once();
+    for (int i = 0; i < ndecls && !type; i++)
+        if (decls[i].kind == K_FLAG && !strcmp(decls[i].owner, owner) && !strcmp(decls[i].name, name) && owner_on(owner))
+            type = decls[i].type;
+    plat_mutex_unlock(&lock);
+    return type;
+}
+
+// Such a flag's value now (0 until set); 1 when it is declared and on.
+int mod_state_flag_value(const char *owner, const char *name, uint32_t *v) {
+    if (!mod_state_flag_type(owner, name)) return 0;
+    char answer[MOD_ID_ANSWER];
+    uint32_t got = 0;
+    int say, nobody;
+    plat_mutex_lock(&lock);
+    answer_of(owner, name, answer, &say);
+    plat_mutex_unlock(&lock);
+    if (flag_answer(owner, name, answer, &got, &nobody)) {
+        if (nobody && say) answer_said(owner, name, answer);
+    } else {
+        plat_mutex_lock(&lock);
+        const Value *e = val_of(owner, name, 0);
+        got = e ? e->value : 0;
+        plat_mutex_unlock(&lock);
+    }
+    if (v) *v = got;
+    return 1;
+}
+
+// Sets such a flag as the game's flag set would (mod_flag_set): kept in the mod state under its owner and name. 1 when
+// it is declared and on.
+int mod_state_set_flag(const char *owner, const char *name, uint32_t v) {
+    if (!mod_state_flag_type(owner, name)) return 0;
+    char answer[MOD_ID_ANSWER];
+    int say;
+    plat_mutex_lock(&lock);
+    answer_of(owner, name, answer, &say);
+    plat_mutex_unlock(&lock);
+    if (flag_hear(owner, name, answer, v)) return 1;
+    plat_mutex_lock(&lock);
+    val_set(owner, name, 0, v);
+    plat_mutex_unlock(&lock);
+    return 1;
+}
+
 uint32_t mod_state_loads(void) {
     plat_mutex_lock(&lock);
     uint32_t n = loads;
@@ -2822,6 +3095,22 @@ uint32_t mod_state_loads(void) {
 uint32_t mod_state_switches(void) {
     plat_mutex_lock(&lock);
     uint32_t n = switches;
+    plat_mutex_unlock(&lock);
+    return n;
+}
+
+int mod_state_saved_version(const char *owner, char *out, int cap) {
+    int found = 0;
+    plat_mutex_lock(&lock);
+    for (int i = 0; i < nsaved_versions && !found; i++)
+        if (!strcmp(saved_versions[i].owner, owner)) found = 1, snprintf(out, (size_t)cap, "%s", saved_versions[i].version);
+    plat_mutex_unlock(&lock);
+    return found;
+}
+
+uint32_t mod_state_save_loads(void) {
+    plat_mutex_lock(&lock);
+    uint32_t n = loads - switches;
     plat_mutex_unlock(&lock);
     return n;
 }

@@ -72,11 +72,15 @@ TESTS = [
     (['tests/flags_check.py'], BOTH, [], "runtime/cpu.h's flag helpers"),
     (['tests/save_pages_check.py'], BOTH, [], 'the save slot pages: path mapping, names, pad hook'),
     (['tests/save_pages_hook_test.py', '-v'], BOTH, [], "recomp/save_pages.py's hook text"),
+    (['tests/tbl_check.py'], BOTH, [], "runtime/simd.h's TBL/TBX against the byte loop"),
+    (['tests/fcmp_cond_check.py'], BOTH, [], 'the direct FCMP conditions of recomp/flags.py against the packed flags'),
+    (['tests/vlocals_test.py'], BOTH, [], "recomp/vlocals.py's rewrite on made-up functions"),
     (['tests/avatar_hair_check.py'], BOTH, [], "the creator's hairstyle hooks and the other gender's fit on a made-up UI object"),
     (['tests/avatar_beard_check.py'], BOTH, [], "the creator's Mustache and Beard styles on a made-up UI object, head and picks file"),
     (['tests/player_model_check.py'], BOTH, [], "which field models are the player's, on a made-up region of holder records"),
     (['tests/diff/atomic.py'], BOTH, [], 'exclusive load/store and atomics against Unicorn'),
     (['tests/diff/simd.py'], BOTH, [], 'the FP/SIMD encoding space against Unicorn'),
+    (['tests/diff/simd.py', '--v-locals', '8'], BOTH, [], 'the FP/SIMD encoding space through the V-locals accessors'),
     (['tools/prepare_lua.py'], BOTH, [], 'deps/lua against its pins, and the patched copy'),
     (['tests/mods/check.py'], LINUX, [], 'the Lua mod runtime, packages and settings'),
     (['tests/providers/check.py'], LINUX, [r'native release gate'], 'native mod providers and their loader'),
@@ -98,13 +102,17 @@ TESTS = [
     (['tests/coop_wire_test.py', '-v'], BOTH, [], "the co-op datagram's header, and splitting and joining messages"),
     (['tests/coop_hub_test.py', '-v'], BOTH, [], "the co-op hub: a room's members and the forwarding between them"),
     (['tests/coop_transport_test.py', '-v'], BOTH, [],
-     'the co-op transport on loopback: four games join, send, split, leave; the budget; the hub on its own thread'),
+     'the co-op transport, plain and encrypted: four games join, send, split, leave; the budget; forged traffic'),
     (['tests/coop_link_test.py', '-v'], BOTH, [],
      'the encrypted link between two co-op members: secrets, altered and repeated datagrams, bad networks'),
     (['tests/coop_session_test.py', '-v'], BOTH, [],
-     'the co-op session and roster on a fake transport, then on loopback: join late, drop, a second generation'),
+     'the co-op session and roster on a fake transport, then on the real ones: join late, drop, a second generation'),
+    (['tests/coop_invite_test.py', '-v'], BOTH, [],
+     'the invite to a co-op room: there and back, as typed by a player, every single mistake refused'),
+    (['tests/cfg_shown_test.py', '-v'], BOTH, [],
+     "Copy system info's settings: the co-op room's secret, addresses and start setting are only '(set)'"),
     (['tests/coop_addon_test.py', '-v'], BOTH, [],
-     'the built-in co-op add-on: a room from the Create and Join cards and from the settings, on loopback'),
+     'the built-in co-op add-on: a room from the Create and Join cards and from the settings, by port and by invite'),
     (['tests/coop_game_test.py', '-v'], BOTH, [],
      "the co-op provider and players: the session's start, stations, packets and end, party entries, with a stand-in game"),
     (['tests/sim_online_hooks_test.py'], BOTH, [], "simulated online's patch sites and text rows clear of the "
@@ -122,6 +130,16 @@ TESTS = [
      "tools/collectopedia_pictures.py's BC7 encoder, DDS files and banner grading, on pictures made in the test"),
     (['tests/grass_bend_test.py', '-v'], BOTH, [],
      "the trail bent grass keeps, on paths made in the test, and that the grass shaders read it where it is written"),
+    (['tests/mod_events_test.py', '-v'], BOTH, [], "runtime/mod_events.c: mods' events, actions at the safe point, toasts"),
+    (['tests/mod_rules_test.py', '-v'], BOTH, [], "runtime/mod_rules.c: a mod.json's rules, their errors, three mods at once, "
+     "the Mods tab line, a chain as rules against a C model"),
+    (['tests/game_watch_test.py', '-v'], BOTH, [], "runtime/game_watch.c: fast travel, wipe, zone move and New LA on a made-up "
+     'game memory'),
+    (['tests/game_field_test.py', '-v'], BOTH, [], "runtime/game_field.c: the field's HUD, the game's notice, enemy.defeated"),
+    (['tests/deck_keys_test.py', '-v'], BOTH, [],
+     "when the Steam Deck Desktop Layout tip is due: a Deck the game was not started on by Steam, once a run"),
+    (['tests/update_check_test.py', '-v'], BOTH, [],
+     'the in-game update check: release list, version order, skip, launcher refusal, state file'),
 ]
 
 # (test, the OSes it is left out on, why)
@@ -134,6 +152,7 @@ LEFT_OUT = [
     ('tests/controller_keyboard_check.py', BOTH, 'links against a native build of the game'),
     ('tests/achievements_fake_launcher.py', BOTH, 'starts xcx.exe'),
     ('tests/cfg_rows_identity.py', BOTH, 'a check run by hand against a revision given on its command line'),
+    ('tests/fpslim_check.py', BOTH, "compares runtime/simd_fp.h with an upstream commit's headers read from git history"),
     ('tests/bdat_merge_test.py, region_paint_test.py, mods_priority_test.py, romfs_mods_test.py, mod_ids_test.py, '
      'row_keys_test.py, row_of_test.py, mod_strict_test.py, region_guide_test.py, gimk_merge_test.py, '
      'file_patch_test.py', BOTH,

@@ -365,6 +365,17 @@ class ModState(unittest.TestCase):
         out = self.run_script(*self.load('gamedataa', 2000), f'get 1 {FLAG}')
         self.assertEqual(self.answers(out, 'get'), [['1', '8']])
 
+    def test_a_load_says_which_version_of_each_mod_wrote_the_save(self):
+        # save.loaded's saved_version: the mod's version in the save's section; nothing for a mod the save lacks or a
+        # New Game
+        self.run_script(f'set 1 {FLAG} 7', *self.save())
+        self.assertEqual(self.state()['mods']['isle']['version'], '2')
+        out = self.run_script(*self.load(), 'saved isle', 'saved reef', 'saved nobody')
+        self.assertEqual(self.answers(out, 'saved'), [['1', '2'], ['1' if 'reef' in self.state()['mods'] else '0',
+                                                                    self.state()['mods'].get('reef', {}).get('version', '-')], ['0', '-']])
+        out = self.run_script(*self.load(), 'title', 'time 0', 'present 10', 'world', 'present 200', 'saved isle')
+        self.assertEqual(self.answers(out, 'saved'), [['0', '-']])
+
     def test_a_big_file_reads_back(self):
         # big enough that growing the read buffer by one byte moves it (a pointer taken before that went stale once)
         sets = [f'set 1 {FLAG + 100 + i} {i + 1}' for i in range(3000)]
@@ -830,7 +841,7 @@ class ModState(unittest.TestCase):
 
     def test_a_save_on_land_of_a_mod_that_is_off_moves_the_party_out(self):
         # outside: sampled while walking; then on the island (region 24) the game saves
-        self.run_script('time 1', 'region 2', 'leader 100 5 200', 'present 60', 'region 24', 'leader 900 1 900',
+        self.run_script(*self.PLAYED, 'region 24', 'leader 900 1 900',
                         'present 60', *self.save())
         s = self.state()
         self.assertEqual((s['player']['region'], s['player']['owner']), (24, 'isle'))
@@ -842,12 +853,207 @@ class ModState(unittest.TestCase):
         out = self.run_script('leader 900 1 900', *self.load(), 'pos')
         self.assertEqual(self.answers(out, 'pos'), [['900.0', '1.0', '900.0']])
 
-    def test_a_warp_onto_mod_land_is_not_taken_for_outside(self):
-        # after a warp the position is the new one while the region is still the old one for a moment; at 2 fps each
-        # present is one sample: one sample sees the island's position with the old region
-        self.run_script('fps 2', 'time 1', 'region 2', 'leader 100 5 200', 'present 3', 'leader 900 1 900', 'present 1',
-                        'region 24', 'present 3', *self.save())
+    HOME = ['-3866.5', '127.6', '5675.5']   # the landmark, when no spot outside mod land is known
+    FAR = 'leader 40940 98 -3605'
+    # play at one spot of the game's own land, past the 10 s after a load
+    PLAYED = ['title', 'present 5', 'world', 'time 1', 'region 2', 'leader 100 5 200', 'present 720']
+
+    def test_the_step_onto_mod_land_is_not_taken_for_outside(self):
+        # walking in, the region may change a moment after the position: at 2 fps each present is one sample, and one
+        # sees the island's position with the old region
+        self.run_script(*self.PLAYED, 'fps 2', 'leader 200 1 200', 'present 1', 'region 24', 'present 3', *self.save())
         self.assertEqual(self.state()['player']['last_outside'], [100.0, 5.0, 200.0])
+
+    def test_a_fast_travel_onto_mod_land_is_not_taken_for_outside(self):
+        # the region follows seconds after the position: none of those samples is a spot to go back to
+        self.run_script(*self.PLAYED, 'leader 900 1 900', 'present 300',
+                        'region 24', 'present 120', *self.save())
+        self.assertEqual(self.state()['player']['last_outside'], [100.0, 5.0, 200.0])
+
+    def test_samples_count_again_after_a_jump_settles(self):
+        self.run_script(*self.PLAYED, 'leader 900 1 900', 'present 720',
+                        'region 24', 'present 60', *self.save())
+        self.assertEqual(self.state()['player']['last_outside'], [900.0, 1.0, 900.0])
+
+    def test_far_land_is_never_a_spot_to_go_back_to(self):
+        # land with no region of a mod: sampled and saved there, long after the jump
+        self.run_script(*self.PLAYED, self.FAR, 'present 1200', *self.save())
+        s = self.state()['player']
+        self.assertEqual((s['owner'], s['last_outside']), ('', [100.0, 5.0, 200.0]))
+
+    def far_load(self, *places):
+        # the places come into the game data with the save's time
+        return ['title', 'present 5', 'read gamedata01', 'present 10', 'time 1000', *(places or [self.FAR]), 'present 5',
+                'world', 'present 5']
+
+    def test_a_save_on_far_land_that_is_gone_moves_the_party(self):
+        self.run_script(*self.PLAYED, self.FAR, 'present 1200', *self.save())
+        for on in (('isle', 'reef'), ()):   # its ground gone with the mods on, and with every mod off
+            self.enable(*on)
+            out = self.run_script('land 0', *self.far_load(), 'pos')
+            self.assertEqual(self.answers(out, 'pos'), [['100.0', '5.0', '200.0']], on)
+            self.assertEqual(sum('the map has no land now' in line for line in out), 1)
+            out = self.run_script('land 1', *self.far_load(), 'pos', 'asked')   # the map has it: left alone
+            self.assertEqual(self.answers(out, 'pos'), [['40940.0', '98.0', '-3605.0']], on)
+            self.assertEqual(self.answers(out, 'asked'), [['4']])   # once for each of the four on foot
+
+    def test_far_ground_still_there_keeps_the_party_with_its_region_s_mod_off(self):
+        self.run_script(*self.PLAYED, self.FAR, 'region 24', 'present 120', *self.save())
+        self.assertEqual(self.state()['player']['owner'], 'isle')
+        self.enable('reef')
+        for land, want in ((1, ['40940.0', '98.0', '-3605.0']), (0, ['100.0', '5.0', '200.0'])):
+            out = self.run_script('land %d' % land, *self.far_load(), 'pos')
+            self.assertEqual(self.answers(out, 'pos'), [want])
+
+    def test_far_save_without_a_state_file_goes_to_the_landmark(self):
+        # no file, and a spot of this session's that belongs to another save: neither is used
+        out = self.run_script('title', 'present 5', 'world', 'time 5', 'region 2', 'leader 100 5 200',
+                              'present 720', self.FAR, 'land 0', 'title', 'present 5', 'read gamedata01', 'time 1000', 'present 5', 'pos')
+        self.assertEqual([['%.1f' % float(v) for v in p] for p in self.answers(out, 'pos')], [self.HOME])
+
+    def test_a_menu_load_moves_the_party_before_the_load_starts(self):
+        self.run_script(*self.PLAYED, self.FAR, 'present 60', *self.save())
+        out = self.run_script('title', 'present 5', 'world', 'leader 50 5 50', 'time 7', 'present 60', 'land 0',
+                              'read gamedata01', 'time 1000', self.FAR, 'menuload', 'pos', 'present 5', 'pos')
+        self.assertEqual(self.answers(out, 'pos')[-1], ['100.0', '5.0', '200.0'])
+        self.assertNotEqual(self.answers(out, 'pos')[0], ['40940.0', '98.0', '-3605.0'])
+
+    def test_the_old_world_s_leader_is_not_taken_for_the_loaded_save_s(self):
+        # Data > Load: the state is applied while the Load screen is up, then seconds pass in the old world
+        self.run_script(*self.PLAYED, self.FAR,
+                        'present 60', *self.save())
+        out = self.run_script('title', 'present 5', 'world', 'leader 50 5 50', 'time 7', 'present 720', 'land 0',
+                              'read gamedata01', 'time 1000', 'present 300', self.FAR, 'walk 50 5 50', 'menuload',
+                              'present 300', 'pos')
+        self.assertEqual(self.answers(out, 'pos'), [['100.0', '5.0', '200.0']])
+
+    def test_the_map_is_not_asked_before_the_game_asks_for_it(self):
+        # it is put together once per run, with the mods on at that time: this must not make it earlier
+        out = self.run_script('time 5', self.FAR, 'mapasked 0', 'land 0', 'title', 'present 300', 'pos', 'asked',
+                              'mapasked 1', 'present 5', 'pos')
+        self.assertEqual(self.answers(out, 'pos')[0], ['40940.0', '98.0', '-3605.0'])
+        self.assertEqual(['%.1f' % float(v) for v in self.answers(out, 'pos')[1]], self.HOME)
+        self.assertEqual(self.answers(out, 'asked'), [['0']])
+
+    def test_the_first_load_of_a_run_settles_too(self):
+        # the region comes seconds after the position there as well; with no spot known there is none
+        self.run_script('title', 'present 5', 'world', 'time 1', 'region 2', 'leader 900 1 900', 'present 300',
+                        'region 24', 'present 120', *self.save())
+        self.assertNotIn('last_outside', self.state()['player'])
+
+    def test_a_slow_load_does_not_keep_the_old_world_s_spot(self):
+        # the world's first files come long before the leader is there: the old one stands still in memory meanwhile
+        self.run_script(*self.PLAYED, *self.save())
+        self.run_script('title', 'present 5', 'world', 'time 5', 'region 2', 'leader 3000 5 3000', 'present 720', 'title',
+                        'present 5', 'read gamedata01', 'time 1000', 'present 5', 'world', 'present 1500',
+                        'leader 900 1 900', 'region 24', 'present 120', *self.save())
+        self.assertEqual(self.state()['player']['last_outside'], [100.0, 5.0, 200.0])
+
+    def test_a_fast_travel_home_has_a_spot_without_a_step(self):
+        # the position moves before the world's files load, and the player then stands still past the 10 s
+        self.run_script(*self.PLAYED, 'leader 3000 5 3000', 'title', 'world', 'present 720', self.FAR, 'present 60',
+                        *self.save())
+        self.assertEqual(self.state()['player']['last_outside'], [3000.0, 5.0, 3000.0])
+
+    def test_the_place_a_skell_was_boarded_is_not_taken_with_another_region(self):
+        # got in on the island, flew home and saved at once: the place on foot is the island, the region is home's
+        self.run_script(*self.PLAYED, 'region 24', 'leader 900 1 900', 'present 120', 'walk 100 5 200', 'region 2',
+                        'present 720', 'walk 110 5 200', 'present 60', *self.save())
+        self.assertNotEqual(self.state()['player']['last_outside'], [900.0, 1.0, 900.0])
+
+    def test_an_interior_world_has_no_spot_to_go_back_to(self):
+        self.run_script(*self.PLAYED, 'interior 4', 'leader 10 0 -49', 'present 1200', *self.save())
+        self.assertEqual(self.state()['player']['last_outside'], [100.0, 5.0, 200.0])
+
+    def test_a_save_in_a_skell_flown_out_is_the_map_s_to_judge(self):
+        # the place on foot is at home, the region is the far mod's, which is off: with the ground there nothing moves
+        self.run_script(*self.PLAYED, 'region 24', 'skell 0 40942 98 -3598', 'present 120', *self.save())
+        self.assertEqual(self.state()['player']['owner'], 'isle')
+        self.enable('reef')
+        for land, want in ((1, '40942,98,-3598'), (0, '120,5,220')):
+            out = self.run_script('land %d' % land, *self.far_load('leader 120 5 220', 'skell 0 40942 98 -3598'), 'pos',
+                                  'skells')
+            self.assertEqual(self.answers(out, 'pos'), [['120.0', '5.0', '220.0']])
+            self.assertEqual(self.answers(out, 'skells')[0][0], want)
+
+    def test_the_save_s_bytes_put_back_are_moved_again(self):
+        out = self.run_script('time 5', self.FAR, 'land 0', 'title', 'present 5', self.FAR, 'present 1', 'pos')
+        self.assertEqual([['%.1f' % float(v) for v in p] for p in self.answers(out, 'pos')], [self.HOME])
+
+    def test_no_notice_for_another_save_beside_the_spot(self):
+        # the newest save was moved at the title; the slot picked there stands where that one would have
+        out = self.run_script('time 5', self.FAR, 'land 0', 'title', 'present 5', 'leader -3860 127 5670', 'time 7',
+                              'present 5', 'world', 'present 120', 'moved')
+        self.assertEqual(self.answers(out, 'moved'), [['0']])
+
+    def test_mod_state_off_never_moves_the_party(self):
+        out = self.run_script('time 5', self.FAR, 'land 0', 'title', 'present 60', 'world', 'present 60', self.FAR,
+                              'menuload', 'present 60', 'pos', 'asked', env={'XCX_MOD_STATE': '0'})
+        self.assertEqual((self.answers(out, 'pos'), self.answers(out, 'asked')),
+                         ([['40940.0', '98.0', '-3605.0']], [['0']]))
+
+    def test_saves_on_the_game_s_land_never_ask_the_map(self):
+        for on in (('isle', 'reef'), ()):
+            self.enable(*on)
+            self.run_script('title', 'present 5', 'world', 'time 1', 'region 2', 'leader 9900 5 -9900', 'present 120',
+                            *self.save())
+            out = self.run_script('leader 9900 5 -9900', 'land 0', *self.load(), 'present 120', 'pos', 'asked', 'moved')
+            self.assertEqual(self.answers(out, 'pos'), [['9900.0', '5.0', '-9900.0']])
+            self.assertEqual((self.answers(out, 'asked'), self.answers(out, 'moved')), ([['0']], [['0']]))
+
+    def test_the_skells_go_with_the_party(self):
+        out = self.run_script(self.FAR, 'skell 0 40942 98 -3598', 'skell 1 40950 98 -3590', 'land 0', 'title',
+                              'present 5', 'pos', 'skells')
+        self.assertEqual(self.answers(out, 'skells'), [['-3866,128,5676', '-3866,128,5676', '0,0,0', '0,0,0']])
+        # one whose place is fine stays: the player may be in it, and the place on foot where they got in
+        out = self.run_script(self.FAR, 'skell 0 500 98 600', 'land 0', 'title', 'present 5', 'skells')
+        self.assertEqual(self.answers(out, 'skells'), [['500,98,600', '0,0,0', '0,0,0', '0,0,0']])
+
+    def test_a_skell_flown_to_lost_land_comes_to_where_the_player_got_in(self):
+        for land, want in ((0, '100,5,200'), (1, '40942,98,-3598')):
+            out = self.run_script('leader 100 5 200', 'skell 0 40942 98 -3598', 'skell 1 120 5 220', 'land %d' % land,
+                                  'title', 'present 5', 'pos', 'skells')
+            self.assertEqual(self.answers(out, 'pos'), [['100.0', '5.0', '200.0']])
+            self.assertEqual(self.answers(out, 'skells'), [[want, '120,5,220', '0,0,0', '0,0,0']])
+
+    def test_the_skells_leave_a_mod_s_island_on_the_game_s_map_too(self):
+        self.run_script(*self.PLAYED, 'region 24', 'leader 900 1 900',
+                        'present 120', *self.save())
+        self.enable('reef')
+        out = self.run_script('leader 900 1 900', 'skell 0 905 1 905', *self.load(), 'pos', 'skells')
+        self.assertEqual(self.answers(out, 'pos'), [['100.0', '5.0', '200.0']])
+        self.assertEqual(self.answers(out, 'skells')[0][0], '100,5,200')
+
+    def test_the_notice_gives_up_when_the_party_stands_elsewhere(self):
+        out = self.run_script(self.FAR, 'skell 0 500 98 600', 'land 0', 'title', 'present 5', 'world',
+                              'walk 500 98 600', 'present 4200', 'walk -3866.49 127.62 5675.54', 'present 60', 'moved')
+        self.assertEqual(self.answers(out, 'moved'), [['0']])
+
+    def test_between_the_measured_edges_nothing_moves(self):
+        # 10.4 km loads and 10.6 km does not: a save between them is left alone, and is no spot to go back to
+        for x, asked in ((10500, '0'), (-10500, '0'), (10700, '4')):
+            out = self.run_script('time 1', 'region 2', 'leader %d 5 0' % x, 'land 1', 'title', 'present 5', 'asked',
+                                  'pos')
+            self.assertEqual(self.answers(out, 'asked'), [[asked]], x)
+            self.assertEqual(self.answers(out, 'pos'), [['%.1f' % x, '5.0', '0.0']])
+        self.run_script('title', 'present 5', 'world', 'time 1', 'region 2', 'leader 100 5 200', 'present 720',
+                        'leader 10500 5 0', 'present 1200', *self.save())
+        self.assertEqual(self.state()['player']['last_outside'], [100.0, 5.0, 200.0])
+
+    def test_the_far_spot_is_only_judged_while_a_load_is_under_way(self):
+        out = self.run_script('title', 'present 5', 'world', 'land 0', self.FAR, 'present 120', 'pos', 'asked')
+        self.assertEqual((self.answers(out, 'pos'), self.answers(out, 'asked')),
+                         ([['40940.0', '98.0', '-3605.0']], [['0']]))
+
+    def test_the_notice_comes_once_the_party_stands_there(self):
+        out = self.run_script('time 5', self.FAR, 'land 0', 'title', 'present 5', 'moved', 'world', 'present 60',
+                              'moved', 'walk -3866.49 127.62 5675.54', 'present 60', 'moved', 'moved')
+        self.assertEqual(self.answers(out, 'moved'), [['0'], ['0'], ['1'], ['0']])
+
+    def test_no_notice_when_another_slot_is_picked_after_the_newest_was_moved(self):
+        out = self.run_script('time 5', self.FAR, 'land 0', 'title', 'present 5', 'leader 100 5 200', 'time 7',
+                              'present 5', 'world', 'present 60', 'walk -3866.49 127.62 5675.54', 'present 60', 'moved')
+        self.assertEqual(self.answers(out, 'moved'), [['0']])
 
     def test_a_load_that_reads_its_slot_twice_applies_it_once(self):
         self.enable('isle')

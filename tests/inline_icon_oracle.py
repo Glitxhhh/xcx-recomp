@@ -23,7 +23,7 @@ def extract(gen, name):
     for chunk in sorted((gen/'main').glob('main_0*.c')):
         out = None
         for line in chunk.read_text(errors='replace').splitlines(keepends=True):
-            if line.startswith(f'void {name}(Cpu *c) {{'):
+            if line.startswith(f'void {name}(Cpu *c_) {{'):
                 out = [line]
             elif out is not None:
                 if line.startswith('void f_'):
@@ -51,7 +51,7 @@ def main():
     # The functions must be the ones the generator emits for the pinned game, with the entry hook only where intended.
     assert 'appendage_glyph_icon_layout(c);' in texts[1], 'layout hook missing from f_7000a21afc'
     assert 'appendage_glyph_icon_layout' not in texts[0], 'hook leaked into the layouter initialiser'
-    assert not re.search(r'\bf_7[0-9a-f]+\(c\)', ''.join(texts).replace('void f_7000a204cc(Cpu *c)', '').replace('void f_7000a21afc(Cpu *c)', '')), \
+    assert not re.search(r'\bf_7[0-9a-f]+\(c\)', ''.join(texts)), \
         'extracted functions call other guest functions; the oracle would be incomplete'
     (out/'oracle_fn.inc').write_text(f'// {GENERATED_MARKER}: extracted at test time; do not commit.\n' + '\n'.join(texts))
     exe = out/'oracle'

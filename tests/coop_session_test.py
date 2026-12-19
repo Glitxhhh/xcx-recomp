@@ -11,10 +11,13 @@ backend, two generations on one port. No game files.
 import os
 import shutil
 import subprocess
+import sys
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / 'tools'))
+import mbedtls_units  # noqa: E402
 
 
 def clang():
@@ -49,9 +52,12 @@ class CoopSession(unittest.TestCase):
         # the check includes coop_session.c itself
         sources = [ROOT / 'tests' / 'coop_session_check.c', rt / 'coop_transport.c', rt / 'coop_hub.c',
                    rt / 'coop_wire.c', rt / 'platform' / 'udp.c', rt / 'platform' / plat, rt / 'platform' / 'common.c']
+        sources.append(rt / 'coop_link.c')
+        library = mbedtls_units.build(cc, work, env)
+        include = [f'-I{d}' for d in mbedtls_units.INCLUDES]
         for opt in ('-O0', '-O2'):
             subprocess.run([cc, opt, '-std=gnu11', '-Wall', '-Wno-unused-function', '-I', str(rt),
-                            '-I', str(work / 'sdl'), *map(str, sources), '-o', str(exe), *libs],
+                            '-I', str(work / 'sdl'), *include, *map(str, sources), *library, '-o', str(exe), *libs],
                            check=True, env=env, cwd=ROOT)
             r = subprocess.run([str(exe)], capture_output=True, text=True, env=env, timeout=600)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)

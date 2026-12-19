@@ -85,6 +85,11 @@ static void put8(uint64_t a, uint8_t v) { *(uint8_t *)(uintptr_t)a = v; }
 static uint8_t get8(uint64_t a) { return *(uint8_t *)(uintptr_t)a; }
 static uint16_t get16(uint64_t a) { return *(uint16_t *)(uintptr_t)a; }
 static void put16(uint64_t a, uint16_t v) { *(uint16_t *)(uintptr_t)a = v; }
+static uint32_t get32(uint64_t a) {
+    uint32_t v;
+    memcpy(&v, (void *)(uintptr_t)a, sizeof v);
+    return v;
+}
 static uint64_t get64(uint64_t a) {
     uint64_t v;
     memcpy(&v, (void *)(uintptr_t)a, sizeof v);
@@ -145,8 +150,36 @@ void coop_addon_give_up(const char *why) {
 }
 static int sent_state(unsigned station, unsigned type) {    // the index of the last one and 1; 0: none
     for (unsigned i = sent_count; i-- > 0;)
-        if (sent[i].station == station && sent[i].kind == COOP_WIRE_STATE && sent[i].bytes[1] == type) return (int)i + 1;
+        if (sent[i].station == station && sent[i].kind == COOP_WIRE_STATE && sent[i].bytes[0] == DOMAIN_SESSION &&
+            sent[i].bytes[1] == type)
+            return (int)i + 1;
     return 0;
+}
+static int sent_world_type(unsigned station, unsigned type) {   // the index of the last one and 1; 0: none
+    for (unsigned i = sent_count; i-- > 0;)
+        if (sent[i].station == station && sent[i].kind == COOP_WIRE_STATE && sent[i].bytes[0] == DOMAIN_WORLD &&
+            sent[i].bytes[1] == type)
+            return (int)i + 1;
+    return 0;
+}
+static unsigned sent_count_of(unsigned station, unsigned type) {
+    unsigned n = 0;
+    for (unsigned i = 0; i < sent_count; i++)
+        n += sent[i].station == station && sent[i].kind == COOP_WIRE_STATE && sent[i].bytes[0] == DOMAIN_WORLD &&
+             sent[i].bytes[1] == type;
+    return n;
+}
+static uint32_t sent_sequence(int at) {
+    uint32_t q;
+    memcpy(&q, sent[at - 1].bytes + 4, 4);
+    return q;
+}
+static unsigned sent_world(unsigned station) {    // how many of the owner's clock and weather left for that station
+    unsigned n = 0;
+    for (unsigned i = 0; i < sent_count; i++)
+        n += sent[i].station == station && sent[i].kind == COOP_WIRE_STATE && sent[i].bytes[0] == DOMAIN_WORLD &&
+             sent[i].bytes[1] == TYPE_WORLD && sent[i].size == HEADER + 4;
+    return n;
 }
 
 // ---- the held party entries
@@ -457,11 +490,14 @@ static int party_call(Cpu *c, uint64_t fn, const uint64_t *a, uint64_t x8, uint6
     }
 }
 
+static int world_call(Cpu *c, uint64_t fn, const uint64_t *a, uint64_t *result);
+static int lift_call(uint64_t fn, const uint64_t *a, uint64_t *result);
+static int foe_call(Cpu *c, uint64_t fn, const uint64_t *a, uint64_t x8, uint64_t *result);
 uint64_t rt_call(Cpu *c, uint64_t fn, int n, ...) {
-    uint64_t a[4] = {0}, x8 = c->x[8], controller = GAME(CTRL);
+    uint64_t a[8] = {0}, x8 = c->x[8], controller = GAME(CTRL);
     va_list ap;
     va_start(ap, n);
-    for (int i = 0; i < n && i < 4; i++) a[i] = va_arg(ap, uint64_t);
+    for (int i = 0; i < n && i < 8; i++) a[i] = va_arg(ap, uint64_t);
     va_end(ap);
     CHECK(!locked, "a call into the game with the adapter's lock held");
     if (fn >= FN_BASE) {
@@ -474,7 +510,10 @@ uint64_t rt_call(Cpu *c, uint64_t fn, int n, ...) {
         return 0;
     }
     uint64_t result;
+    if (foe_call(c, fn - MOD_MAIN_BASE, a, x8, &result)) return result;
     if (party_call(c, fn - MOD_MAIN_BASE, a, x8, &result)) return result;
+    if (world_call(c, fn - MOD_MAIN_BASE, a, &result)) return result;
+    if (lift_call(fn - MOD_MAIN_BASE, a, &result)) return result;
     switch (fn - MOD_MAIN_BASE) {
     case 0x89d2bc:          // Active Members' press handler: reads the chosen entry's kind
         party.presses++, party.press_kind = get8(a[0] + 0x60 + 8 * (uint64_t)(int16_t)get16(a[0] + 0x9c));
@@ -547,6 +586,266 @@ uint64_t rt_call(Cpu *c, uint64_t fn, int n, ...) {
     }
 }
 
+// ---- the clock and the weather (coop_world.c): the clock's guard and object, the weather manager and its state
+enum { WORLD_AT = 0x5f00000 };
+static struct {
+    int clock_sets, weather_sets, refuse;
+} sky;
+static void sky_is(unsigned minute, unsigned type) {
+    put64(GAME(0x1d56040), GAME(WORLD_AT)), put8(GAME(WORLD_AT), 1);
+    put64(GAME(0x1d56048), GAME(WORLD_AT + 0x100));
+    float clock = minute * 30.0f;
+    memcpy((void *)(uintptr_t)GAME(WORLD_AT + 0x130), &clock, 4);
+    put64(GAME(0x1df5970), GAME(WORLD_AT + 0x200)), put64(GAME(WORLD_AT + 0x218), GAME(WORLD_AT + 0x300));
+    put32(GAME(WORLD_AT + 0x30c), type);
+}
+static unsigned sky_minute(void) {
+    float clock;
+    memcpy(&clock, (void *)(uintptr_t)GAME(WORLD_AT + 0x130), 4);
+    return (unsigned)(clock / 30.0f);
+}
+static unsigned sky_weather(void) {
+    uint32_t type;
+    memcpy(&type, (void *)(uintptr_t)GAME(WORLD_AT + 0x30c), 4);
+    return type;
+}
+static int world_call(Cpu *c, uint64_t fn, const uint64_t *a, uint64_t *result) {
+    *result = 0;
+    if (fn == 0xed8b0) {        // the set-time routine (hour, minute, send on)
+        CHECK(a[0] < 24 && a[1] < 60 && !a[2], "set-time with %llu:%llu flag %llu", (unsigned long long)a[0],
+              (unsigned long long)a[1], (unsigned long long)a[2]);
+        sky.clock_sets++;
+        if (!sky.refuse) {
+            float clock = (a[0] * 60 + a[1]) * 30.0f;
+            memcpy((void *)(uintptr_t)GAME(WORLD_AT + 0x130), &clock, 4);
+        }
+        return 1;
+    }
+    if (fn == 0xe4110) {        // the weather's own apply (manager, area, row, type, duration)
+        CHECK(a[0] == GAME(WORLD_AT + 0x200) && !a[1] && !a[2] && !c->x[4], "the weather applied with %llx %llu %llu, "
+              "duration %llu", (unsigned long long)a[0], (unsigned long long)a[1], (unsigned long long)a[2],
+              (unsigned long long)c->x[4]);
+        sky.weather_sets++;
+        if (!sky.refuse) put32(GAME(WORLD_AT + 0x30c), (uint32_t)a[3]);
+        return 1;
+    }
+    return 0;
+}
+
+// ---- enemies (coop_enemies.c): their bodies and battle blocks, their objects, the list of remote enemies
+enum { FOES_AT = 0x5f10000, FOE_OBJECTS = 16, FOE_OBJECT_BYTES = 0x2000, FOE_BATTLE_BYTES = 0x4000, FOE_BATTLES = 8 };
+static struct {
+    int on;                         // the test's calls are answered here
+    unsigned objects, battles, made, updates, built, retired, demoted, unregistered, parts_gone;
+    uint64_t made_args[8], made_stack[2];
+} foe;
+static uint64_t foe_object_at(unsigned i) { return GAME(FOES_AT) + FOE_OBJECT_BYTES * (uint64_t)i + 0x20; }
+static uint64_t foe_list(void) { return GAME(FOES_AT + 0x40000); }
+static void foes_reset(void) {
+    memset(&foe, 0, sizeof foe);
+    foe.on = 1;
+    memset((void *)(uintptr_t)GAME(FOES_AT), 0, 0x60000);
+    put64(GAME(0x1dfc490), GAME(FOES_AT + 0x50000)), put64(GAME(FOES_AT + 0x50000 + 0x88), foe_list());
+    put32(foe_list() + 0x108c, 64), put8(foe_list() + 0xe46, 0xff);
+    put64(GAME(0x1d55f48), GAME(FOES_AT + 0x50100)), put64(GAME(FOES_AT + 0x50100), GAME(FOES_AT + 0x50200));
+}
+// A body of an enemy where x and z are, with its enemy, level and HP.
+static uint64_t foe_body(uint16_t data, uint16_t level, int32_t hp, float x, float z) {
+    uint64_t a, battle = GAME(FOES_AT + 0x20000) + FOE_BATTLE_BYTES * (uint64_t)(foe.battles++ % FOE_BATTLES);
+    actor_new(&a);
+    float at[3] = {x, 0, z}, cosine = 1;
+    put8(a + 0xb4, 5), memcpy((void *)(uintptr_t)(a + 0x28c), &data, 2), memcpy((void *)(uintptr_t)(a + 0x50), at, 12);
+    memcpy((void *)(uintptr_t)(a + 0x38), &cosine, 4);
+    put64(a + 0x200, battle), put32(battle + 0x250, (uint32_t)hp);
+    memcpy((void *)(uintptr_t)(battle + 0x3e3e), &level, 2);
+    return a;
+}
+// A placement spawns that body here, as the game's local spawn does: the body factory, then the set-up.
+static void foe_spawned(uint64_t actor, uint32_t bank, uint32_t ordinal, uint32_t scale) {
+    uint16_t data;
+    memcpy(&data, (void *)(uintptr_t)(actor + 0x28c), 2);
+    Cpu at = {0};
+    at.x[0] = data, at.x[1] = scale, at.x[30] = GAME(0x384ea8);
+    rt_coop_enemy_body(&at);
+    memset(&at, 0, sizeof at);
+    at.x[0] = actor, at.x[1] = bank, at.x[2] = ordinal, at.x[3] = data, at.x[30] = GAME(0x384bcc);
+    rt_coop_enemy_placed(&at);
+}
+// The spawn's entry with the network argument 0, from a placement: what the hook answers, and the argument after it.
+static int foe_spawn(unsigned *network, uint64_t from) {
+    Cpu at = {0};
+    at.x[0] = 0x1234, at.x[6] = 0, at.x[30] = GAME(from);
+    int answered = rt_coop_enemy_spawn(&at);
+    *network = (unsigned)at.x[6];
+    return answered ? (at.x[0] == 0 ? 1 : 2) : 0;
+}
+// A placement's spawning update from its caller (or another): 1 when the hook keeps it from running.
+static int foe_placement(uint64_t from) {
+    Cpu at = {0};
+    at.x[0] = 0x1234, at.x[30] = GAME(from);
+    return rt_coop_enemy_placement(&at);
+}
+// An object of the owner's enemy as the session made it on this game: id, station, state of its arrival.
+static uint64_t foe_object(unsigned i, uint64_t id, unsigned station, int mine, uint16_t data, uint8_t level) {
+    uint64_t o = foe_object_at(i);
+    memset((void *)(uintptr_t)(o - 0x20), 0, FOE_OBJECT_BYTES);
+    put64(o, GAME(0x1c557f8)), put64(o + 0x10, o - 0x20), put64(o + 0x20, id), put64(o + 0x28, station);
+    put8(o + 0x30, (uint8_t)mine), put32(o + 0x180, 100);
+    memcpy((void *)(uintptr_t)(o + 0x21a), &data, 2), put8(o + 0x21e, level);
+    put64(o + 0x58, (uint64_t)-1);
+    return o;
+}
+static void foe_arrived(uint64_t o) {           // its keys and HP have come, and its record
+    put64(o + 0x58, 1), put8(o + 0x260, 1), put32(o + 0x264, 500), put64(o + 0x38, o + 0x1900);
+}
+static void foe_read(uint64_t o, uint64_t from) {
+    Cpu at = {0};
+    at.x[0] = o, at.x[30] = GAME(from);
+    rt_coop_enemy_read(&at);
+}
+static int foe_call(Cpu *c, uint64_t fn, const uint64_t *a, uint64_t x8, uint64_t *result) {
+    *result = 0;
+    if (!foe.on) return 0;
+    switch (fn) {
+    case 0x443de8: {        // the interface makes the object of a body that stands: a weak reference in x8's pair
+        memcpy(foe.made_args, a, sizeof foe.made_args);
+        foe.made_stack[0] = get64(c->sp), foe.made_stack[1] = get64(c->sp + 8);
+        CHECK(in_guest(x8, 16) && a[0] == GAME(INTERFACE_AT), "the object's call: x8 %llx", (unsigned long long)x8);
+        uint64_t o = foe_object(foe.objects++, 0x1000000000000ull + foe.made, 1, 1, (uint16_t)a[4],
+                                (uint8_t)foe.made_stack[0]);
+        put32(o + 0x60, (uint32_t)foe.made_stack[1]);
+        foe.made++;
+        put64(x8, o), put64(x8 + 8, o - 0x20);
+        return 1;
+    }
+    case 0x13e17f0: *result = GAME(FOES_AT + 0x58000) + 0x80 * (uint64_t)foe.made; return 1;   // a network part
+    case 0x1ed56c: put64(a[0] + 0x1d8, a[2]); return 1;
+    case 0x1ed5c4: put64(a[0] + 0x1d8, 0), foe.parts_gone++; return 1;
+    case 0x43af2c:
+        CHECK(get64(a[0] + 0x1788) == (get64(a[0] + 0x64) & 0xffff), "the object's state was not posted first");
+        foe.updates++;
+        return 1;
+    case 0x43b0f0: foe.demoted++; return 1;
+    case 0xbae8b0: foe.unregistered++; return 1;
+    case 0x45a3e0:          // the typed lookup by id: the object with a weak reference, or nothing
+        put64(x8, 0), put64(x8 + 8, 0);
+        CHECK(a[0] == GAME(FOES_AT + 0x50200), "the lookup's table");
+        for (unsigned i = 0; i < foe.objects + 8 && i < FOE_OBJECTS; i++) {
+            uint64_t o = foe_object_at(i);
+            if (get64(o) != GAME(0x1c557f8) || get64(o + 0x20) != a[1]) continue;
+            put64(o - 0x10, get64(o - 0x10) + 1);
+            put64(x8, o), put64(x8 + 8, o - 0x20);
+            break;
+        }
+        return 1;
+    case 0x124360: {        // the builder of a copy: a body tied to the object, the tail of the remote list
+        uint64_t id = get64(a[0]), list = foe_list(), body = 0;
+        for (unsigned i = 0; i < FOE_OBJECTS; i++)
+            if (!body && get64(foe_object_at(i)) == GAME(0x1c557f8) && get64(foe_object_at(i) + 0x20) == id)
+                body = foe_body((uint16_t)get32(a[0] + 0x1a), get8(a[0] + 0x22), 500, 0, 0),
+                put64(body + 0x1c8, foe_object_at(i));
+        if (!body) return *result = 3, 1;
+        put32(list + 0x108c, get32(list + 0x108c) - 1);
+        uint8_t tail = (uint8_t)(get8(list + 0xe46) + 1);
+        put8(list + 0xe46, tail), put32(list + 0xe40 + 8ull * tail, get64(body + 0x130));
+        CHECK(!get8(a[0] + 0x10) && !get8(a[0] + 0x11) && (get32(a[0] + 0x20) & 0xffff) == 100,
+              "the copy's description");
+        foe.built++;
+        return 1;
+    }
+    case 0x1ef7e0: foe.retired++, actor_gone((uint32_t)get64(a[0] + 0x130)); return 1;
+    default: return 0;
+    }
+}
+
+// ---- a lift platform (coop_lift.c): the image's state addresses, the platform, its data and its model
+enum { LIFT_AT = 0x5f02000 };
+static struct {
+    unsigned model;                 // where the model answers: COOP_LIFT_A (0xcf), COOP_LIFT_B (0xd0), else neither
+    int flags, arrivals;
+    uint64_t flag_index, flag_value, arrived;
+} lift;
+static uint64_t platform(void) { return GAME(LIFT_AT); }
+static void lift_rests(unsigned place) {
+    put64(platform() + 0x138, GAME(place == COOP_LIFT_A ? 0x38fecc : place == COOP_LIFT_B ? 0x38ff54 : 0x39081c));
+    put64(platform() + 0x140, 0);
+}
+static void lift_is(uint16_t key, unsigned place) {
+    memset(&lift, 0, sizeof lift);
+    memset((void *)(uintptr_t)GAME(LIFT_AT), 0, 0x1000);
+    put64(GAME(0x1d59cd8), GAME(0x38fecc)), put64(GAME(0x1d59ce0), GAME(0x38ff54));
+    put64(GAME(0x1d59cc0), GAME(0x390664));
+    put64(platform() + 0x70, GAME(LIFT_AT + 0x400)), put32(GAME(LIFT_AT + 0x400), key);
+    put64(GAME(LIFT_AT + 0x800 + 0x20), 1);
+    lift_rests(place);
+    lift.model = place;
+}
+static void lift_update(void) {
+    Cpu u = {0};
+    u.x[0] = platform();
+    rt_coop_lift(&u);
+}
+static int lift_call(uint64_t fn, const uint64_t *a, uint64_t *result) {
+    *result = 0;
+    switch (fn) {
+    case 0x38b980: *result = GAME(LIFT_AT + 0x800); return 1;     // the platform's model
+    case 0x1f81c8:
+        CHECK(a[0] == GAME(LIFT_AT + 0x800), "a model question about %llx", (unsigned long long)a[0]);
+        *result = (a[1] == 0xcf && lift.model == COOP_LIFT_A) || (a[1] == 0xd0 && lift.model == COOP_LIFT_B);
+        return 1;
+    case 0xc94a0:
+        CHECK(a[0] == 1 && !a[3], "a flag set with type %llu, notify %llu", (unsigned long long)a[0],
+              (unsigned long long)a[3]);
+        lift.flags++, lift.flag_index = a[1], lift.flag_value = a[2];
+        return 1;
+    case 0x18cb94:
+        CHECK(a[0] == GAME(LIFT_AT + 0x800) && a[1] == 0x1ca, "the arrival's animation");
+        lift.arrivals++, lift.arrived = a[2];
+        return 1;
+    case 0x18cb88: return 1;
+    default: return 0;
+    }
+}
+static void world_message(unsigned station, unsigned type, uint32_t sequence, const void *fields, size_t size);
+static void lifts_say(unsigned station, uint32_t sequence, uint16_t key, unsigned place, unsigned starts,
+                      unsigned rides) {
+    uint8_t r[4];
+    coop_lift_encode(&(CoopLift){key, (uint8_t)place, (uint8_t)starts, (uint8_t)rides}, r);
+    world_message(station, TYPE_LIFTS, sequence, r, 4);
+}
+static int lift_told(unsigned station, CoopLift *p) {       // what this game told that station last
+    int at = sent_world_type(station, TYPE_LIFTS);
+    return at && sent[at - 1].size == HEADER + 4 && coop_lift_decode(sent[at - 1].bytes + HEADER, p);
+}
+
+// ---- the dev warp's moves (dev_warp.c), which travelling with the owner asks for
+static struct {
+    uint32_t zone, skip;
+    float p[3], facing, asked_p[3], asked_facing;
+    int there, refuse, requests, skips;
+    uint32_t asked_zone;
+} warp;
+uint32_t dev_warp_zone(void) { return warp.zone; }
+int dev_warp_player_pos(float p[3]) {
+    if (warp.there) memcpy(p, warp.p, sizeof warp.p);
+    return warp.there;
+}
+int dev_warp_player_facing(float *deg) {
+    *deg = warp.facing;
+    return warp.there;
+}
+int dev_warp_request(uint32_t zone, const float p[3], float rot) {
+    if (warp.refuse) return 0;
+    warp.requests++, warp.asked_zone = zone, warp.asked_facing = rot;
+    memcpy(warp.asked_p, p, sizeof warp.asked_p);
+    return 1;
+}
+int dev_warp_request_skip(uint32_t id) {
+    if (warp.refuse) return 0;
+    warp.skips++, warp.skip = id;
+    return 1;
+}
+
 static Cpu cpu;
 static void step(unsigned ms) {
     clock_ms += ms;
@@ -597,6 +896,18 @@ static void member(unsigned station, int there) {
 }
 static void says(unsigned station, unsigned type, uint32_t sequence, const void *fields, size_t size) {
     uint8_t m[16] = {0, (uint8_t)type};
+    memcpy(m + 4, &sequence, 4);
+    if (size) memcpy(m + HEADER, fields, size);
+    coop_game_message(&members[station], COOP_WIRE_STATE, m, HEADER + size);
+}
+static void world_says(unsigned station, uint32_t sequence, unsigned minute, unsigned type) {
+    uint8_t m[HEADER + 4] = {DOMAIN_WORLD, TYPE_WORLD, 0, 0, 0, 0, 0, 0, (uint8_t)minute, (uint8_t)(minute >> 8),
+                             (uint8_t)type, (uint8_t)(type >> 8)};
+    memcpy(m + 4, &sequence, 4);
+    coop_game_message(&members[station], COOP_WIRE_STATE, m, sizeof m);
+}
+static void world_message(unsigned station, unsigned type, uint32_t sequence, const void *fields, size_t size) {
+    uint8_t m[HEADER + 24] = {DOMAIN_WORLD, (uint8_t)type};
     memcpy(m + 4, &sequence, 4);
     if (size) memcpy(m + HEADER, fields, size);
     coop_game_message(&members[station], COOP_WIRE_STATE, m, HEADER + size);
@@ -1311,6 +1622,450 @@ static void owner_companions(void) {
     CHECK(log_has("has ended after") && !held, "the end: %s", logged);
 }
 
+// The owner's clock and weather: the owner sends them to every other game in the session, again when they change and
+// once a second; the others take them only from the owner, only once their player stands in the world, with the game's
+// own routines, and only what differs.
+static void world_state(void) {
+    party_reset(0);
+    memset(&sky, 0, sizeof sky);
+    sky_is(8 * 60 + 30, 5);
+    players_room(2);
+    unsigned two = sent_world(2), three = sent_world(3);
+    CHECK(two && three, "the owner sent no clock and weather: %u, %u", two, three);
+    int w = 0;
+    for (unsigned i = sent_count; i-- > 0 && !w;)
+        if (sent[i].station == 3 && sent[i].bytes[0] == DOMAIN_WORLD) w = (int)i + 1;
+    CHECK(w && sent[w - 1].bytes[HEADER] == (510 & 0xff) && sent[w - 1].bytes[HEADER + 1] == 510 >> 8 &&
+          sent[w - 1].bytes[HEADER + 2] == 5 && !sent[w - 1].bytes[HEADER + 3], "what the owner sent");
+    steps(5);
+    CHECK(sent_world(2) == two, "sent again before a second");
+    steps(6);
+    CHECK(sent_world(2) == two + 1 && sent_world(3) == three + 1, "not sent again after a second");
+    sky_is(8 * 60 + 31, 5), steps(1);
+    CHECK(sent_world(2) == two + 1, "a clock that runs on was sent at once");
+    sky_is(8 * 60 + 31, 9), steps(1);
+    CHECK(sent_world(2) == two + 2 && sent_world(3) == three + 2, "a new weather was not sent at once");
+    sky_is(20 * 60, 9), steps(1);
+    CHECK(sent_world(2) == two + 3, "a jump of the clock was not sent at once");
+    world_says(2, 99, 100, 1), steps(2);
+    CHECK(!sky.clock_sets && !sky.weather_sets && sky_minute() == 20 * 60, "the owner took another game's clock");
+    CHECK(!sky.clock_sets && !sky.weather_sets, "the owner set its own clock or weather");
+    coop_game_room(0, 0);
+    steps(30);
+    unsigned after = sent_world(2);
+    steps(20);
+    CHECK(sent_world(2) == after, "sent after the room ended");
+
+    // a joiner, beside another joiner at station 3
+    party_reset(0);
+    memset(&sky, 0, sizeof sky);
+    sky_is(20 * 60, 3);
+    joined_room(2, 2);
+    CHECK(!sent_world(1) && !sent_world(3), "a joiner sent a clock and weather");
+    world_says(3, 5, 6 * 60, 7), steps(2);
+    CHECK(!sky.clock_sets && !sky.weather_sets, "a joiner took the clock and weather of another joiner");
+    world(0);
+    world_says(1, 5, 8 * 60 + 30, 5), steps(3);
+    CHECK(!sky.clock_sets && !sky.weather_sets, "set while the player was not in the world");
+    world(1), steps(25);
+    CHECK(sky_minute() == 8 * 60 + 30 && sky_weather() == 5 && sky.clock_sets == 1 && sky.weather_sets == 1,
+          "the owner's clock and weather: %02u:%02u weather %u, %d and %d sets: %s", sky_minute() / 60,
+          sky_minute() % 60, sky_weather(), sky.clock_sets, sky.weather_sets, logged);
+    CHECK(log_has("takes the owner's clock weather (08:30, weather 5)"), "%s", logged);
+    world_says(1, 6, 8 * 60 + 31, 5), steps(12);
+    CHECK(sky.clock_sets == 1, "a clock a minute apart was set");
+    world_says(1, 4, 23 * 60, 2), steps(12);
+    CHECK(sky.clock_sets == 1 && sky.weather_sets == 1 && sky_weather() == 5, "an older message was taken");
+    world_says(1, 7, 23 * 60 + 59, 0), steps(12);
+    CHECK(sky.clock_sets == 2 && sky.weather_sets == 1 && sky_minute() == 23 * 60 + 59, "the clock round midnight, or "
+          "a weather of none: %d, %d", sky.clock_sets, sky.weather_sets);
+    world_says(1, 8, 0, 2), steps(12);
+    CHECK(sky.clock_sets == 2, "a minute past midnight was set");
+    // the game does not take it (as during a load): tried again once a second, not every update
+    sky.refuse = 1;
+    world_says(1, 9, 12 * 60, 4), steps(1);
+    int sets = sky.weather_sets;
+    steps(5);
+    CHECK(sky.weather_sets == sets, "tried again within a second: %d", sky.weather_sets - sets);
+    steps(6);
+    CHECK(sky.weather_sets == sets + 1, "not tried again after a second");
+    sky.refuse = 0, steps(11);
+    CHECK(sky_minute() == 12 * 60 && sky_weather() == 4, "taken at last");
+    coop_game_room(0, 0);
+    steps(30);
+    int at_end = sky.clock_sets + sky.weather_sets;
+    world_says(1, 10, 3 * 60, 6), steps(20);
+    CHECK(sky.clock_sets + sky.weather_sets == at_end && log_has("has ended after"), "taken after the end");
+    // the helper: two minutes apart, the shorter way round midnight
+    CHECK(!coop_world_clock_differs(10, 11) && coop_world_clock_differs(10, 12) && !coop_world_clock_differs(0, 1439) &&
+          coop_world_clock_differs(1, 1439) && !coop_world_clock_differs(1440, 3), "the clock's distance");
+}
+
+// Travelling with the owner: a game that joins travels to where the owner is, once; the owner's fast travels from the
+// map are made by the others too; each repeated by the owner until it is answered.
+static void map_travel(uint32_t id, uint32_t from) {
+    Cpu map = {0};
+    map.x[0] = id, map.x[30] = GAME(from);
+    rt_coop_map_travel(&map);
+}
+static void travel_with_owner(void) {
+    party_reset(0);
+    memset(&warp, 0, sizeof warp);
+    warp.there = 1, warp.zone = 1101, warp.p[0] = 100, warp.p[1] = 5, warp.p[2] = -200, warp.facing = 90;
+    map_travel(7, 0x562bd0);            // before the session: not the others' to make
+    players_room(2);
+    int at2 = sent_world_type(2, TYPE_PLACE), at3 = sent_world_type(3, TYPE_PLACE);
+    CHECK(at2 && at3 && sent[at2 - 1].size == HEADER + 20, "the owner's place did not go to the joined games");
+    uint32_t zone;
+    float p[3], facing;
+    memcpy(&zone, sent[at3 - 1].bytes + HEADER, 4), memcpy(p, sent[at3 - 1].bytes + HEADER + 4, 12);
+    memcpy(&facing, sent[at3 - 1].bytes + HEADER + 16, 4);
+    CHECK(zone == 1101 && p[0] == 100 && p[1] == 5 && p[2] == -200 && facing == 90, "the place sent");
+    CHECK(!sent_world_type(2, TYPE_TRAVEL), "a fast travel from before the session was sent");
+    world_message(2, TYPE_PLACE_HAVE, sent_sequence(at2) + 1, NULL, 0);     // not the one asked for
+    world_message(2, TYPE_PLACE_HAVE, sent_sequence(at2), NULL, 0);
+    steps(1);
+    unsigned two = sent_count_of(2, TYPE_PLACE), three = sent_count_of(3, TYPE_PLACE);
+    warp.p[0] = 150, steps(3);
+    CHECK(sent_count_of(2, TYPE_PLACE) == two && sent_count_of(3, TYPE_PLACE) > three, "the place after one answer");
+    at3 = sent_world_type(3, TYPE_PLACE);
+    memcpy(p, sent[at3 - 1].bytes + HEADER + 4, 12);
+    CHECK(p[0] == 150, "the place repeated is not the owner's of the moment");
+    world_message(3, TYPE_PLACE_HAVE, sent_sequence(at3), NULL, 0);
+    steps(3);
+    unsigned now3 = sent_count_of(3, TYPE_PLACE);
+    steps(5);
+    CHECK(sent_count_of(3, TYPE_PLACE) == now3, "the place after both answered");
+    // the owner's fast travel from its map, and one the map did not ask for
+    map_travel(9, 0x123456), steps(2);
+    CHECK(!sent_world_type(2, TYPE_TRAVEL), "a fast travel not made from the map was sent");
+    map_travel(42, 0x562bd0), steps(1);
+    int t2 = sent_world_type(2, TYPE_TRAVEL), t3 = sent_world_type(3, TYPE_TRAVEL);
+    CHECK(t2 && t3 && sent[t2 - 1].bytes[HEADER] == 42 && !sent[t2 - 1].bytes[HEADER + 1], "the fast travel sent");
+    CHECK(log_has("fast travel to skip travel 42 goes to the others"), "%s", logged);
+    world_message(2, TYPE_TRAVEL_HAVE, sent_sequence(t2), NULL, 0);
+    steps(1);
+    unsigned tr2 = sent_count_of(2, TYPE_TRAVEL), tr3 = sent_count_of(3, TYPE_TRAVEL);
+    steps(5);
+    CHECK(sent_count_of(2, TYPE_TRAVEL) == tr2 && sent_count_of(3, TYPE_TRAVEL) > tr3, "the travel after one answer");
+    // a station that leaves is not waited for
+    member(3, 0), steps(30);
+    unsigned left3 = sent_count_of(3, TYPE_TRAVEL);
+    steps(5);
+    CHECK(sent_count_of(3, TYPE_TRAVEL) == left3, "sent to a station that left");
+    // the owner's game over: once its party is back in the world, the others travel to it again
+    uint64_t over = GAME(WORLD_AT + 0x400);
+    put64(GAME(0x1f91e30), over), put32(over + 8, 3), steps(2);
+    unsigned places = sent_count_of(2, TYPE_PLACE);
+    put32(over + 8, 4), steps(2);
+    world(0), put32(over + 8, 0), steps(5);
+    CHECK(sent_count_of(2, TYPE_PLACE) == places, "the place was sent before the party was back");
+    warp.p[0] = 300, world(1), steps(25);
+    int again = sent_world_type(2, TYPE_PLACE);
+    memcpy(p, sent[again ? again - 1 : 0].bytes + HEADER + 4, 12);
+    CHECK(sent_count_of(2, TYPE_PLACE) > places && sent_sequence(again) != sent_sequence(at2) && p[0] == 300 &&
+          log_has("back after its game over"), "after the owner's game over: %s", logged);
+    world_message(2, TYPE_PLACE_HAVE, sent_sequence(again), NULL, 0), steps(1);
+    places = sent_count_of(2, TYPE_PLACE), steps(5);
+    CHECK(sent_count_of(2, TYPE_PLACE) == places, "the place after its answer");
+    put32(over + 8, 3), steps(2), world(0), steps(3), world(1), steps(25);
+    CHECK(sent_count_of(2, TYPE_PLACE) == places, "sent after the party was only down");
+    put64(GAME(0x1f91e30), 0);
+    coop_game_room(0, 0);
+    steps(30);
+
+    // a joiner beside another joiner at station 3
+    party_reset(0);
+    memset(&warp, 0, sizeof warp);
+    warp.there = 1;
+    joined_room(2, 2);
+    uint8_t place[20];
+    uint32_t z = 1101;
+    float at[4] = {100, 5, -200, 90};
+    memcpy(place, &z, 4), memcpy(place + 4, at, 16);
+    world_message(3, TYPE_PLACE, 10, place, sizeof place), steps(3);
+    CHECK(!warp.requests, "a joiner travelled to another joiner");
+    world(0);
+    world_message(1, TYPE_PLACE, 10, place, sizeof place), steps(3);
+    CHECK(!warp.requests && !sent_world_type(1, TYPE_PLACE_HAVE), "travelled while out of the world");
+    warp.refuse = 1, world(1), steps(25);
+    CHECK(!warp.requests && !sent_world_type(1, TYPE_PLACE_HAVE), "answered a travel that was refused");
+    warp.refuse = 0, steps(1);
+    int have = sent_world_type(1, TYPE_PLACE_HAVE);
+    CHECK(warp.requests == 1 && warp.asked_zone == 1101 && warp.asked_p[0] == 100 && warp.asked_p[2] == -200 &&
+          warp.asked_facing == 90 && have && sent_sequence(have) == 10, "the travel to the owner: %d requests: %s",
+          warp.requests, logged);
+    CHECK(log_has("travels to the owner, zone 1101 at 100.0 5.0 -200.0"), "%s", logged);
+    world_message(1, TYPE_PLACE, 10, place, sizeof place), steps(3);
+    CHECK(warp.requests == 1 && sent_count_of(1, TYPE_PLACE_HAVE) == 2, "a repeated place: travelled again or not "
+          "answered");
+    // the owner's fast travels
+    uint8_t id[4] = {42, 0, 0, 0};
+    world_message(3, TYPE_TRAVEL, 20, id, 4), steps(2);
+    CHECK(!warp.skips, "a joiner followed another joiner's fast travel");
+    world_message(1, TYPE_TRAVEL, 20, id, 4), steps(2);
+    have = sent_world_type(1, TYPE_TRAVEL_HAVE);
+    CHECK(warp.skips == 1 && warp.skip == 42 && have && sent_sequence(have) == 20, "the owner's fast travel");
+    world_message(1, TYPE_TRAVEL, 20, id, 4), steps(2);
+    CHECK(warp.skips == 1 && sent_count_of(1, TYPE_TRAVEL_HAVE) == 2, "a repeated fast travel");
+    id[0] = 43;
+    world_message(1, TYPE_TRAVEL, 19, id, 4), steps(2);
+    CHECK(warp.skips == 1, "an older fast travel was made");
+    uint8_t none[4] = {0, 0, 1, 0};     // a skip travel id no game has
+    world_message(1, TYPE_TRAVEL, 21, none, 4), steps(2);
+    have = sent_world_type(1, TYPE_TRAVEL_HAVE);
+    CHECK(warp.skips == 1 && sent_sequence(have) == 21, "a fast travel this game cannot make was not answered");
+    world_message(1, TYPE_TRAVEL, 22, id, 4), steps(2);
+    CHECK(warp.skips == 2 && warp.skip == 43, "the next fast travel");
+    // a newer place, as after the owner's game over: travelled to again, once
+    at[0] = 300, memcpy(place + 4, at, 16);
+    world_message(1, TYPE_PLACE, 30, place, sizeof place), steps(2);
+    have = sent_world_type(1, TYPE_PLACE_HAVE);
+    CHECK(warp.requests == 2 && warp.asked_p[0] == 300 && sent_sequence(have) == 30, "a newer place: %d requests",
+          warp.requests);
+    world_message(1, TYPE_PLACE, 30, place, sizeof place), steps(2);
+    CHECK(warp.requests == 2, "the newer place again");
+    // a place that waits, and then a fast travel of the owner's, which takes this game past it
+    warp.refuse = 1;
+    world_message(1, TYPE_PLACE, 40, place, sizeof place), steps(2);
+    warp.refuse = 0, id[0] = 44;
+    world_message(1, TYPE_TRAVEL, 41, id, 4), steps(2);
+    world_message(1, TYPE_PLACE, 40, place, sizeof place), steps(2);
+    have = sent_world_type(1, TYPE_PLACE_HAVE);
+    CHECK(warp.skips == 3 && warp.requests == 2 && sent_sequence(have) == 40, "a place after a fast travel: %d, %d",
+          warp.skips, warp.requests);
+    coop_game_room(0, 0);
+    steps(30);
+    world_message(1, TYPE_TRAVEL, 23, id, 4), steps(5);
+    CHECK(warp.skips == 3 && log_has("has ended after"), "a fast travel after the end");
+}
+
+// Lifts: each game tells the others where its platforms rest and how many rides of its own began and ended; a resting
+// platform takes another game's place when that ride reached its model, rides too when it did not, and a joiner takes
+// the owner's place once, when it first sees it.
+static void lift_updates(unsigned n) {
+    while (n--) lift_update(), step(100);
+}
+static void lifts(void) {
+    // the owner, with joiners at stations 2 and 3
+    party_reset(0);
+    lift_is(1, COOP_LIFT_B);
+    players_room(2);
+    lift_updates(2);
+    CoopLift p;
+    CHECK(lift_told(2, &p) && lift_told(3, &p) && p.key == 1 && p.place == COOP_LIFT_B && !p.starts && !p.rides,
+          "what the owner told of its lift");
+    unsigned told = sent_count_of(2, TYPE_LIFTS);
+    lift_updates(5);
+    CHECK(sent_count_of(2, TYPE_LIFTS) == told, "told again within a second");
+    lift_updates(6);
+    CHECK(sent_count_of(2, TYPE_LIFTS) == told + 1, "not told again after a second");
+    // first sight of a joiner's lift elsewhere: the owner's does not change
+    lifts_say(2, 10, 1, COOP_LIFT_A, 0, 0), lift_updates(3);
+    CHECK(!lift.flags && get64(platform() + 0x138) == GAME(0x38ff54), "the owner took a joiner's place");
+    // station 2 rides from A to B, and the game carries it to this model: nothing, the two rest in one place
+    lifts_say(2, 11, 1, COOP_LIFT_BUSY, 1, 0), lift.model = 0, lift_updates(10);
+    lift.model = COOP_LIFT_B, lifts_say(2, 12, 1, COOP_LIFT_B, 1, 1), lift_updates(3);
+    CHECK(!lift.flags && get8(platform() + 0x150) == 0 && get8(platform() + 0x151) == 0, "a ride to this place");
+    // and back to A, carried to this model: this platform takes the place, with the model's arrival
+    lifts_say(2, 13, 1, COOP_LIFT_BUSY, 2, 1), lift.model = 0, lift_updates(10);
+    lift.model = COOP_LIFT_A, lifts_say(2, 14, 1, COOP_LIFT_A, 2, 2), lift_updates(2);
+    CHECK(lift.flags == 1 && lift.flag_index == 1 + 0x9c19 && lift.flag_value == 0 &&
+          get64(platform() + 0x138) == GAME(0x390664) && lift.arrivals == 1 && lift.arrived == 1 &&
+          log_has("this platform takes the place"), "a carried ride: %d flags, %d arrivals: %s", lift.flags,
+          lift.arrivals, logged);
+    lift_rests(COOP_LIFT_A), lift_updates(12);
+    CHECK(lift.flags == 1 && lift_told(2, &p) && p.place == COOP_LIFT_A && !p.starts && !p.rides,
+          "a place taken is no ride of this game's: %u %u %u", p.place, p.starts, p.rides);
+    // station 2 rides to B and the game does not carry it: this platform rides too, by its request byte
+    lifts_say(2, 15, 1, COOP_LIFT_BUSY, 3, 2), lift_updates(3);
+    CHECK(!get8(platform() + 0x151), "rode before the grace");
+    lift_updates(6);
+    CHECK(get8(platform() + 0x151) == 1 && log_has("this platform rides too"), "not carried: no ride of its own");
+    put8(platform() + 0x151, 0), put64(platform() + 0x138, GAME(0x390a4c)), lift.model = 0, lift_updates(3);
+    lifts_say(2, 16, 1, COOP_LIFT_B, 3, 3), lift.model = COOP_LIFT_B, lift_rests(COOP_LIFT_B), lift_updates(12);
+    CHECK(lift_told(2, &p) && p.place == COOP_LIFT_B && !p.starts && !p.rides && lift.flags == 1,
+          "a ride for another game's ride was counted: %u %u", p.starts, p.rides);
+    // this game's own ride is counted
+    put64(platform() + 0x138, GAME(0x39081c)), lift.model = 0, lift_updates(1);
+    put64(platform() + 0x138, GAME(0x390da0)), lift_updates(2);
+    CHECK(lift_told(2, &p) && p.place == COOP_LIFT_BUSY && p.starts == 1 && !p.rides, "its own ride began: %u %u",
+          p.place, p.starts);
+    lift.model = COOP_LIFT_A, lift_rests(COOP_LIFT_A), lift_updates(2);
+    CHECK(lift_told(3, &p) && p.place == COOP_LIFT_A && p.starts == 1 && p.rides == 1, "its own ride ended: %u %u",
+          p.starts, p.rides);
+    // a request while this model rides another game's ride (both pressed): cleared
+    put8(platform() + 0x151, 1), lift.model = 0, lift_update();
+    CHECK(!get8(platform() + 0x151) && log_has("is cleared"), "a request while the model rides");
+    put8(platform() + 0x151, 1), lift.model = COOP_LIFT_A, lift_update();
+    CHECK(get8(platform() + 0x151) == 1, "the game's own request was cleared");
+    put8(platform() + 0x151, 0);
+    // a station that left is forgotten
+    int flags = lift.flags;
+    member(2, 0), lift_updates(30);
+    lifts_say(2, 20, 1, COOP_LIFT_B, 9, 9), lift_updates(5);
+    CHECK(lift.flags == flags && !get8(platform() + 0x151), "a station that left");
+    coop_game_room(0, 0);
+    steps(30);
+    told = sent_count_of(3, TYPE_LIFTS);
+    lifts_say(3, 30, 1, COOP_LIFT_B, 9, 9), lift_updates(20);
+    CHECK(sent_count_of(3, TYPE_LIFTS) == told && lift.flags == flags, "lifts after the end");
+
+    // a joiner at 2, beside a joiner at 3: the owner's place at first sight, the other joiner's not
+    party_reset(0);
+    lift_is(1, COOP_LIFT_B);
+    joined_room(2, 2);
+    lifts_say(3, 5, 1, COOP_LIFT_A, 4, 4), lift_updates(3);
+    CHECK(!lift.flags, "a joiner took another joiner's place at first sight");
+    lifts_say(1, 5, 1, COOP_LIFT_A, 7, 7), lift_updates(2);
+    CHECK(lift.flags == 1 && lift.flag_value == 0 && !lift.arrivals && get64(platform() + 0x138) == GAME(0x390664),
+          "the joiner did not take the owner's place: %d", lift.flags);
+    lift_rests(COOP_LIFT_A), lift.model = COOP_LIFT_A, lift_updates(5);
+    lifts_say(1, 4, 1, COOP_LIFT_B, 6, 8), lift_updates(5);
+    CHECK(lift.flags == 1, "an older message was taken");
+    CHECK(lift_told(1, &p) && lift_told(3, &p) && p.place == COOP_LIFT_A, "the joiner told its lift");
+    // its area unloads: the lift is told as gone once
+    told = sent_count_of(1, TYPE_LIFTS);
+    steps(50);
+    unsigned gone = sent_count_of(1, TYPE_LIFTS);
+    int at = sent_world_type(1, TYPE_LIFTS);
+    CHECK(gone > told && gone <= told + 6 && sent[at - 1].size == HEADER, "a lift that is gone: %u after %u", gone,
+          told);
+    steps(30);
+    CHECK(sent_count_of(1, TYPE_LIFTS) == gone, "nothing told again without lifts");
+    coop_game_room(0, 0);
+    steps(30);
+
+    // the pure rules
+    CHECK(coop_lift_take(1, 0, 0, 0, 1, 1, 1) == COOP_LIFT_TAKE_TAKE && coop_lift_take(0, 0, 0, 0, 1, 1, 1) ==
+          COOP_LIFT_TAKE_NOTE && coop_lift_take(1, 0, 0, 0, 0, 1, 1) == COOP_LIFT_TAKE_WAIT &&
+          coop_lift_take(0, 1, 3, 3, 1, 1, 1) == COOP_LIFT_TAKE_NOTE && coop_lift_take(0, 1, 3, 4, 1, 1, 0) ==
+          COOP_LIFT_TAKE_NOTE, "coop_lift_take");
+    CHECK(coop_lift_ended(1, 1, 1) == COOP_LIFT_NOTHING && coop_lift_ended(1, 2, 2) == COOP_LIFT_SETUP &&
+          coop_lift_ended(1, 2, 1) == COOP_LIFT_RIDE && coop_lift_ended(1, 2, 3) == COOP_LIFT_WAIT &&
+          coop_lift_begun(3, 1, 1) == COOP_LIFT_NOTHING && coop_lift_begun(1, 1, 0) == COOP_LIFT_NOTHING,
+          "coop_lift_ended, coop_lift_begun");
+}
+
+static unsigned foe_shared(uint64_t actor) { return get64(actor + 0x1c8) && get64(actor + 0x1d8); }
+static void enemies(void) {
+    // the owner: two enemies stood before the session, the nearer one is shared first
+    party_reset(0);
+    foes_reset();
+    cpu.sp = GAME(FOES_AT + 0x5f000);         // the game's stack, for the arguments a call takes there
+    unsigned network;
+    CHECK(!foe_spawn(&network, 0x384bac) && !network, "a spawn without a session");
+    CHECK(!foe_placement(0x382aac), "a placement held without a session");
+    uint64_t farther = foe_body(4027, 45, 900, 300, 0), nearer = foe_body(4025, 39, 700, 10, 0);
+    foe_spawned(farther, 7, 3, 100), foe_spawned(nearer, 7, 4, 120);
+    uint64_t lost = foe_body(4032, 43, 600, 5, 0);
+    Cpu at = {0};
+    at.x[0] = 4032, at.x[1] = 100, at.x[30] = GAME(0x384000);         // made by another caller: not noted
+    rt_coop_enemy_body(&at);
+    at.x[0] = lost, at.x[1] = 1, at.x[2] = 1, at.x[3] = 4032, at.x[30] = GAME(0x384bcc);
+    rt_coop_enemy_placed(&at);
+    players_room(2);
+    put8(GAME(CTRL + 0x10e8), 1);
+    steps(1);
+    CHECK(foe.made == 1 && foe_shared(nearer) && !foe_shared(farther) && !foe_shared(lost), "the nearer enemy first");
+    CHECK(!foe_placement(0x382aac), "the owner's placement was held");
+    uint32_t handle = (uint32_t)get64(nearer + 0x130);
+    CHECK(foe.made_args[1] == get64(GAME(0x1f97dbc)) % 0x100000000ull && foe.made_args[2] == 7 &&
+          foe.made_args[3] == 4 && foe.made_args[4] == 4025 && foe.made_args[7] == 120 && foe.made_stack[0] == 39 &&
+          foe.made_stack[1] == (handle & 0x7ffff), "the object's call: placement %llu %llu enemy %llu scale %llu "
+          "level %llu token %llx", (unsigned long long)foe.made_args[2], (unsigned long long)foe.made_args[3],
+          (unsigned long long)foe.made_args[4], (unsigned long long)foe.made_args[7],
+          (unsigned long long)foe.made_stack[0], (unsigned long long)foe.made_stack[1]);
+    float place[3];
+    memcpy(place, (void *)(uintptr_t)foe.made_args[5], 12);
+    CHECK(place[0] == 10 && place[2] == 0, "the place given");
+    steps(1);
+    CHECK(foe.made == 2 && foe_shared(farther) && !foe_shared(lost),
+          "the farther one next, not one that was not noted");
+    unsigned updates = foe.updates;
+    steps(3);
+    CHECK(foe.updates == updates + 6, "each shared object is updated each step: %u", foe.updates - updates);
+    steps(2);
+    CHECK(foe.made == 2, "an object asked for again");
+    // a spawn while the session is up: the network argument, unless the game's byte says it would make nothing
+    CHECK(!foe_spawn(&network, 0x384bac) && network == 1, "the owner's spawn without the network argument");
+    CHECK(!foe_spawn(&network, 0x385358) && !network, "another caller's spawn was changed");
+    put8(GAME(CTRL + 0x10e8), 0);
+    CHECK(!foe_spawn(&network, 0x384bac) && !network, "a network spawn the game would refuse");
+    put8(GAME(CTRL + 0x10e8), 1);
+    uint64_t made = foe_body(4032, 43, 600, 50, 0), object = foe_object(foe.objects++, 0x1000000000099ull, 1, 1, 4032,
+                                                                        43);
+    put64(made + 0x1c8, object), put64(made + 0x1d0, object - 0x20), put64(made + 0x1d8, 1);
+    foe_spawned(made, 2, 2, 100);
+    updates = foe.updates, steps(1);
+    CHECK(foe.updates == updates + 3, "a network spawn's object is not updated: %u", foe.updates - updates);
+    // the game removed an object: it is updated no more
+    put64(nearer + 0x1c8, 0), put64(nearer + 0x1d0, 0);
+    steps(1), updates = foe.updates, steps(1);
+    CHECK(foe.updates == updates + 2, "a removed object was updated");
+    // the end: each enemy keeps its body and loses its object (the players' end takes its own player's part)
+    unsigned parts = foe.parts_gone;
+    coop_game_room(0, 0);
+    steps(30);
+    CHECK(!get64(farther + 0x1c8) && !get64(farther + 0x1d8) && !get64(made + 0x1c8) && foe.demoted == 2 &&
+          foe.parts_gone == parts + 3 && !foe.retired && log_has("2 enemies of this game's keep their bodies"),
+          "the owner's end: %u demoted, %u parts gone: %s", foe.demoted, foe.parts_gone, logged);
+    CHECK(!foe_spawn(&network, 0x384bac) && !network, "a spawn after the end");
+
+    // a joining game: its own enemies give way, its placements make none, the owner's are built from their objects
+    party_reset(0);
+    foes_reset();
+    uint64_t own = foe_body(4025, 40, 700, 0, 0);
+    foe_spawned(own, 7, 4, 100);
+    joined_room(2, 1);
+    put8(GAME(CTRL + 0x10e8), 0);
+    steps(1);
+    CHECK(!coop_actor((uint32_t)get64(own + 0x130)) && foe.retired >= 1 && log_has("give way to the owner's"),
+          "the joining game's own enemy stayed");
+    unsigned retired = foe.retired;
+    CHECK(foe_placement(0x382aac), "a joining game's placement spawned during the session");
+    CHECK(!foe_placement(0x382000), "another caller's placement update was held");
+    CHECK(!foe_spawn(&network, 0x384bac) && !network, "a joining game's spawn was changed");
+    uint64_t o1 = foe_object(0, 0x1000000000001ull, 1, 0, 4027, 45), o2 = foe_object(1, 0x1000000000002ull, 1, 0, 4032,
+                                                                                     43);
+    uint64_t mine = foe_object(2, 0x2000000000001ull, 2, 1, 4032, 43);
+    foe.objects = 3;
+    foe_read(o1, 0x3b00d8), foe_read(o2, 0x3b00d8), foe_read(mine, 0x3b00d8), foe_read(o1, 0x3b00d8);
+    foe_read(foe_object(3, 0x1000000000003ull, 1, 0, 4032, 43), 0x3b0000);         // another caller: not noted
+    foe.objects = 4;
+    steps(1);
+    CHECK(!foe.built, "a copy built before its object arrived");
+    foe_arrived(o1), foe_arrived(o2), foe_arrived(foe_object_at(3));
+    steps(1);
+    CHECK(foe.built == 2 && log_has("the owner's enemy 4027 (level 45) is shown here"), "the copies: %u", foe.built);
+    uint32_t copy = get32(foe_list() + 0xe40 + 8ull * get8(foe_list() + 0xe46));
+    CHECK(get64(coop_actor(copy) + 0x1c8) == o2, "the last copy is not tied to its object");
+    steps(3);
+    CHECK(foe.built == 2, "a copy built twice");
+    // a copy that goes while this game's world stays is not built again; after a change of scene it is
+    actor_gone(copy), steps(2);
+    CHECK(foe.built == 2, "a copy the game removed was built again");
+    own_player(), steps(40);
+    CHECK(foe.built == 3, "a copy was not built again in a new world");
+    // no room in the game's list: none is built
+    put32(foe_list() + 0x108c, 0);
+    uint64_t o3 = foe_object(4, 0x1000000000004ull, 1, 0, 4032, 43);
+    foe.objects = 5, foe_arrived(o3), foe_read(o3, 0x3b00d8), steps(2);
+    CHECK(foe.built == 3, "a copy built with a full list");
+    put32(foe_list() + 0x108c, 10), steps(1);
+    CHECK(foe.built == 4, "a copy not built when the list had room again");
+    // the owner removed an object: its copy's entry goes, and it is not built
+    memset((void *)(uintptr_t)(o1 - 0x20), 0, FOE_OBJECT_BYTES), steps(2);
+    CHECK(foe.built == 4, "a removed enemy was built");
+    // the end: the copies are retired
+    coop_game_room(0, 0);
+    steps(30);
+    CHECK(foe.retired >= retired + 2 && log_has("copies of the owner's enemies retired"), "the joining game's end");
+    CHECK(!foe_spawn(&network, 0x384bac), "a spawn refused after the end");
+    CHECK(!foe_placement(0x382aac), "a joining game's placement held after the end");
+    foe.on = 0;
+}
+
 int main(void) {
 #ifdef _WIN32
     void *at = VirtualAlloc((void *)(uintptr_t)MOD_MAIN_BASE, GUEST_BYTES, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
@@ -1324,7 +2079,7 @@ int main(void) {
     }
     game_setup();
     if (!coop_game_register("test")) return 2;
-    CHECK(answer_rows == 22, "%d answer rows", answer_rows);
+    CHECK(answer_rows == 16, "%d answer rows", answer_rows);
     no_room();
     story_members();
     travel_answers();
@@ -1339,6 +2094,10 @@ int main(void) {
     interrupted();
     companions();
     owner_companions();
+    world_state();
+    travel_with_owner();
+    lifts();
+    enemies();
     printf("coop_game_check: %d checks, %d failed\n", checks, failures);
     return failures != 0;
 }

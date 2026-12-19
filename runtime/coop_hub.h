@@ -97,6 +97,7 @@ enum {
     COOP_HUB_CLOSED = 4,        // the room ended: its creator left, or coop_hub_close
     COOP_HUB_NOT_MEMBER = 5,    // the answer to ALIVE from an address that holds no seat
     COOP_HUB_NOT_SEATED = 6,    // a provisional seat was not confirmed within seat_ms
+    COOP_HUB_REFUSED = 7,       // the joiner holds another secret than the room's creator
 };
 
 // Why a datagram was dropped; the index of CoopHub.dropped.
@@ -114,6 +115,7 @@ enum {
     COOP_HUB_DROP_NOT_CREATOR,  // KICK from another member than the creator
     COOP_HUB_DROP_HELLO,        // HELLO with a new nonce from an address that holds a seat; it is answered FULL
     COOP_HUB_DROP_ENDED,        // the room has ended
+    COOP_HUB_DROP_HOST_WAITS,   // HELLO from a host (host_mask) that already has a provisional seat
     COOP_HUB_DROP_COUNT
 };
 
@@ -133,6 +135,9 @@ typedef struct {
                              // the creator's game and can tell that the pair link is up)
     uint8_t challenge;       // 1: a HELLO takes a seat only with the cookie its address was sent, so a HELLO with a
                              // made-up source address takes none (every backend that reads from a network)
+    uint64_t host_mask;      // with confirm_seats, not 0: addresses equal under this mask are one host, which may
+                             // have one provisional seat at a time: a HELLO from another address of a host whose
+                             // seat still waits is not answered, so one host cannot hold every seat that waits
     uint16_t generation;     // the room's session generation
     uint32_t datagram_max;   // a longer datagram is dropped; at least COOP_HUB_CONTROL_MAX
     uint32_t loss_ms;        // a member silent this long has left; not 0
@@ -185,6 +190,10 @@ void coop_hub_tick(CoopHub *hub, uint64_t now_ms);
 // Confirms a provisional seat: every member, the joiner included, is told PEER_JOINED. 0 when that peer id holds no
 // provisional seat.
 int coop_hub_seat(CoopHub *hub, unsigned peer, uint64_t now_ms);
+
+// Takes a provisional seat back before seat_ms is over, when the pair link showed that the joiner holds another secret:
+// its game is told END (REFUSED) and the seat is free at once. 0 as above.
+int coop_hub_refuse(CoopHub *hub, unsigned peer, uint64_t now_ms);
 
 // Ends the room: every member is told END with this reason, and every later datagram is dropped.
 void coop_hub_close(CoopHub *hub, unsigned reason);
