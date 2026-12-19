@@ -43,6 +43,8 @@ static struct {
     int show_invite;        // the settings made this room: no details screen shows its invite
     int told_on;            // online_ext_session(1) was called for the session that is up
     int leaving;            // the end being told is this game's own leave
+    int count_due;          // the details screen was answered and has not taken a count since: the poll sends it
+    unsigned count_shown;   // the count in the screen's last text, while count_due
     unsigned port;          // the room's port, kept for the log line of the end
     Room room;              // the room this game is in or asked for
     // 1 from a create or join until the session's end was told: what the poll reads before it takes the lock, so a
@@ -109,11 +111,13 @@ static int room_of(const char *passcode, Room *room) {
 }
 
 // The details screen's player count ("2 / 4"), in place of its countdown. Refused, and not needed, while that
-// screen is closed.
+// screen is closed. The screen opens some frames after the card's answer: a member who arrives in between (on a
+// joiner, the members already in the room arrive just after its seat) changes the count before the screen can take
+// it, so until the screen has taken a count the poll sends one that differs from the answer's (count_due).
 static void show_count(void) {
     char status[ONLINE_ADDON_STATUS_MAX + 1];
     snprintf(status, sizeof status, "%u / %u", coop_roster_count(g.session), (unsigned)COOP_MAX_PEERS);
-    online_addon_details_status(status);
+    if (online_addon_details_status(status)) g.count_due = 0;
 }
 
 static void on_session(void *context, int started, unsigned reason) {
@@ -130,7 +134,9 @@ static void on_session(void *context, int started, unsigned reason) {
             snprintf(status, sizeof status, "%u / %u", coop_roster_count(g.session), (unsigned)COOP_MAX_PEERS);
             OnlineAddonDetails details = {.passcode = passcode, .mode = ONLINE_ADDON_MODE_DEFAULT, .label = "Players:",
                                           .status = status, .field = g.room.invite.count ? "Copied" : NULL};
-            if (!online_addon_report_details(g.wait, &details))
+            if (online_addon_report_details(g.wait, &details))
+                g.count_due = 1, g.count_shown = coop_roster_count(g.session);
+            else
                 rt_log("coop: the card's wait %u did not take the answer (it timed out or the screen closed)", g.wait);
             g.wait = 0;
         } else if (g.show_invite) {
@@ -156,6 +162,7 @@ static void on_session(void *context, int started, unsigned reason) {
         online_ext_session(0);
     }
     g.told_on = 0;
+    g.count_due = 0;
     g.port = 0;
     atomic_store(&g.live, 0);
 }
@@ -401,6 +408,7 @@ void coop_addon_poll(void) {
     plat_mutex_lock(&g.lock);
     if (!atomic_load(&g.start_read)) atomic_store(&g.start_read, 1), start_from_settings();
     if (g.session) coop_session_poll(g.session);
+    if (g.count_due && g.session && coop_roster_count(g.session) != g.count_shown) show_count();
     plat_mutex_unlock(&g.lock);
 }
 
