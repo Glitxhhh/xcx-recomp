@@ -36,23 +36,25 @@ static uint64_t splitmix(uint64_t z) {
 static uint64_t mix(uint64_t h, uint64_t w) { return (h ^ w) * 0x100000001B3ull; }
 
 // The callee of every call in a function under tests/diff/func.py; Runner.stub there is the same function on the
-// Unicorn side. Folds the target, X0-X30, SP and V0-V7 into a digest, so a register the caller left unwritten at the
-// call changes it, then sets X0-X18, NZCV and V0-V7 from the digest, so a caller reading a register it held across
-// the call sees a value the callee could have left. X0-X7 mostly get pointers into the scratch buffer. The digest
+// Unicorn side. Folds the target, X0-X30, SP and V0-V31 into a digest, so a register the caller left unwritten at the
+// call changes it, then sets X0-X18, NZCV, V0-V7, V16-V31 and the upper halves of V8-V15 (AAPCS64: a callee keeps only
+// their low 64 bits) from the digest, so a caller reading a register it held across the call sees a value the callee
+// could have left. X0-X7 mostly get pointers into the scratch buffer. The digest
 // and the call count go to the top of the scratch buffer, which the memory check covers.
 static void rt_stub(Cpu *c, uint64_t target) {
     uint64_t h = mix(g_stub_h, target);
     for (int i = 0; i < 31; i++) h = mix(h, c->x[i]);
     h = mix(h, c->sp);
-    for (int i = 0; i < 8; i++) h = mix(mix(h, (uint64_t)c->v[i]), (uint64_t)(c->v[i] >> 64));
+    for (int i = 0; i < 32; i++) h = mix(mix(h, (uint64_t)c->v[i]), (uint64_t)(c->v[i] >> 64));
     g_stub_h = h;
     for (int i = 0; i < 19; i++) {
         uint64_t s = splitmix(h + i);
         c->x[i] = i < 8 && (s & 3) ? PTR_LO + ((s >> 4) % (PTR_SPAN / 16)) * 16 : s;
     }
     c->nzcv = splitmix(h + 19) >> 60 << 28;
-    for (int i = 0; i < 8; i++)
-        c->v[i] = (__uint128_t)splitmix(h + 33 + 2 * i) << 64 | splitmix(h + 32 + 2 * i);
+    for (int i = 0; i < 32; i++)
+        c->v[i] = (__uint128_t)splitmix(h + 33 + 2 * i) << 64
+                  | (i >= 8 && i < 16 ? (uint64_t)c->v[i] : splitmix(h + 32 + 2 * i));
     uint64_t *slot = (uint64_t *)(uintptr_t)(BUF + BUF_SIZE - 16);
     slot[0]++;
     slot[1] = h;

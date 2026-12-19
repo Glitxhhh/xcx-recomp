@@ -110,7 +110,8 @@ static const char *fetch_curl(const char *url, const char *path, uint64_t max, F
     char maxs[32];
     snprintf(maxs, sizeof maxs, "%llu", (unsigned long long)max);
     char *argv[] = {"curl", "-fsSL", "--proto", "=https", "--proto-redir", "=https", "--max-filesize", maxs,
-                    "--connect-timeout", "15", "-A", "XCX-Recomp-mods", "-o", (char *)path, (char *)url, NULL};
+                    "--connect-timeout", "15", "--speed-limit", "1", "--speed-time", "30",   // a stalled transfer ends
+                    "-A", "XCX-Recomp-mods", "-o", (char *)path, (char *)url, NULL};
     pid_t pid;
     if (posix_spawnp(&pid, "curl", NULL, NULL, argv, environ)) return "curl, which downloads mods on Linux, is missing";
     int status = 0;

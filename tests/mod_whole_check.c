@@ -109,6 +109,8 @@ void rt_mods_shutdown(void) {}
 const char *cfg_get(const char *name) { (void)name; return NULL; }
 int fs_save_busy(void) { return 0; }
 const RtConfig *rt_config(void) { return NULL; }
+int map_overlay_asked(void) { return 0; }   // (mod_state.c: no game, no map)
+int map_overlay_can_load(float x, float z) { (void)x, (void)z; return 1; }
 int romfs_mods_enabled(char (*ids)[65], int cap) { (void)ids; (void)cap; return 0; }
 int romfs_mods_numbered(char (*ids)[65], int cap) { return romfs_mods_enabled(ids, cap); }
 void romfs_mods_reload(void) {}

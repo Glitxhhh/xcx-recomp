@@ -80,9 +80,12 @@ void mod_state_save_read(const char *name);
 void mod_state_set_save_dir(const char *save_dir);
 // load_menu.c: a save was loaded from the in-game menu (the world loads again for it, as after the title screen).
 void mod_state_menu_load(void);
-// Every present: loads the mod state of a slot the game loaded, follows mods switched on or off, and samples the spot
-// to return to when a save made on a mod's land loads with that mod off.
+// Every present: loads the mod state of a slot the game loaded, follows mods switched on or off, samples the spot to
+// return to, and moves the party of a save made on a mod's land that isn't there (that mod off, or the map without it).
 void mod_state_update(void);
+// 1 once after a load moved the party (the land its save was made on isn't there now) and the party stands at the new
+// spot: the menu's notice line says so.
+int mod_state_take_moved(void);
 
 // ---- Runtime values and features
 // For the runtime's own features (not game-file mods): numbers kept per save in the same file, and features a mod
