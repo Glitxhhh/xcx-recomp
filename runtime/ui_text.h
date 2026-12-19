@@ -318,11 +318,23 @@ typedef enum {
     UI_UPD_ERR_DISK,          // "%.1f GB" the room needed
     UI_UPD_ERR_WRITE, UI_UPD_ERR_DAMAGED,
     UI_UPD_LAST_FAILED, UI_UPD_LAST_NEEDS_FILES,   // "%s" the version the last update was for
+    // the background build and going back (runtime/update_get.c upg_stage_*, upg_rollback_*)
+    UI_UPD_BUILDING,          // "Building %s: %.0f%%": the bar while it builds
+    UI_UPD_BUILD_PAUSES, UI_UPD_BUILD_WAITING,   // at the title; "%s ... (%.0f%% done)" paused in the world
+    UI_UPD_BUILD_KEEP, UI_UPD_BUILD_KEEP_NOTE, UI_UPD_BUILD_PAUSE,
+    UI_UPD_STAGED,            // "%s is built: ..."
+    UI_UPD_BUILD_FAILED, UI_UPD_SWAP_NOTE,
+    UI_UPD_ROLLBACK,          // "Go back to %s"
+    UI_UPD_ROLLBACK_NOTE, UI_UPD_KEPT,
+    UI_UPD_PLATE_KEPT,        // "%s kept": the plate after an update that kept the old version
+    UI_UPD_TITLE_KEPT,        // the window's title when only going back is offered
+    UI_UPD_KEPT_ABOUT,        // its text: "%s" the installed version, "%s" the kept one
     // The title screen's card: drawn in the game, so in the game's language (ui_text), every game language.
     UI_UPD_CARD_KIND,         // the kind label at the card's top right
     UI_UPD_CARD_TITLE,        // "XCX Recomp %s is out"
     UI_UPD_CARD_PRESS,        // "Press %s to see what's new": %s is where the F1 cap (a pad: Minus and Plus) is drawn
     UI_UPD_CARD_IMPORTANT,    // the second line for a release marked critical
+    UI_UPD_CARD_READY, UI_UPD_CARD_READY_LINE, UI_UPD_CARD_READY_PRESS,   // the card when the background build is done
     UI_TEXT_COUNT
 } UiTextId;
 

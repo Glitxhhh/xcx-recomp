@@ -1281,6 +1281,7 @@ PlatFile *plat_file_open(const char *path) {
 }
 
 PlatFile *plat_file_open_shared(const char *path) { return plat_file_open(path); }   // renames never block here
+PlatFile *plat_file_open_live(const char *path) { return plat_file_open(path); }     // nor writers, and fstat is live
 
 PlatFile *plat_file_open_unbuffered(const char *path) {
     int fd = open(path, O_RDONLY | O_CLOEXEC | O_DIRECT);
@@ -2096,7 +2097,10 @@ void plat_ipc_close(PlatIpc *c) {
     free(c);
 }
 
-int plat_start_detached(const char *exe, const char *const *args, const char *cwd) {
+// plat_start_detached and plat_proc_start: the child's pid into *out when out is given. Its own session either way (so
+// the helper's own priority, Setup's lower_priority, also lowers its session's autogroup and never the game's); low is
+// Setup's to apply on Linux (nice is per process, and the helper lowers itself and what it starts).
+static int start_detached(const char *exe, const char *const *args, const char *cwd, pid_t *out) {
     char *argv[64];
     int argc = 0;
     argv[argc++] = (char *)exe;
@@ -2132,7 +2136,42 @@ int plat_start_detached(const char *exe, const char *const *args, const char *cw
     int ok = posix_spawn(&pid, exe, &fa, &at, argv, environ) == 0;
     posix_spawnattr_destroy(&at);
     posix_spawn_file_actions_destroy(&fa);
-    return ok;   // not waited for: the helper outlives the game, and init reaps it
+    if (ok && out) *out = pid;
+    return ok;
+}
+
+int plat_start_detached(const char *exe, const char *const *args, const char *cwd) {
+    return start_detached(exe, args, cwd, NULL);   // not waited for: the helper outlives the game, and init reaps it
+}
+
+struct PlatProc {
+    pid_t pid;
+    int done, code;
+};
+
+PlatProc *plat_proc_start(const char *exe, const char *const *args, const char *cwd, int low) {
+    (void)low;
+    PlatProc *p = calloc(1, sizeof *p);
+    if (!p) return NULL;
+    if (!start_detached(exe, args, cwd, &p->pid)) return free(p), NULL;
+    return p;
+}
+
+int plat_proc_done(PlatProc *p, int *code) {
+    if (!p->done) {
+        int st = 0;
+        pid_t r = waitpid(p->pid, &st, WNOHANG);
+        if (r == 0) return 0;
+        p->done = 1;
+        p->code = r < 0 ? -1 : WIFEXITED(st) ? WEXITSTATUS(st) : 128 + (WIFSIGNALED(st) ? WTERMSIG(st) : 0);
+    }
+    if (code) *code = p->code;
+    return 1;
+}
+
+void plat_proc_free(PlatProc *p) {
+    // a child still running is left to run (it watches the game and stops itself); init reaps it once the game ends
+    free(p);
 }
 
 int64_t plat_disk_free(const char *path) {

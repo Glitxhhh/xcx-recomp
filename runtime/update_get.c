@@ -28,6 +28,21 @@
 #define UPG_BUILD_ROOM ((uint64_t)2 << 30)
 #define UPG_MAX_ASSET ((uint64_t)2 << 30)   // a package the release lists bigger than this is refused (no size: the cap)
 #define UPG_BUF (1 << 16)                    // bytes per read when copying a test file and computing the checksum
+// The background build: Setup's --stage into update/staged, its mark, and the file that asks it to stop
+// (installer/update.py StageWatch). The game removes the stop file before each start.
+#define UPG_STAGE_DIR "staged"
+#define UPG_STAGE_MARK "xcx-stage.json"
+#define UPG_STAGE_STOP "stage.stop"
+#define UPG_STAGE_LOOK_MS 500     // upg_stage_tick looks this often
+#define UPG_STAGE_BUSY_MS 10000   // after "busy" (another helper still ends), the next try waits this long,
+                                  // doubled for each busy end in a row up to 32 times (about 5 minutes)
+#define UPG_STAGE_NO_START (-1000)   // upg_stage_ended_locked's code for a helper that could not be started
+#define UPG_STAGE_BUSY_MAX 8      // tries again after a busy end, in a row; the next one counts as failed (~20 min)
+// Jobs for a build the player keeps going in the world: a quarter of the logical processors, at least one (a Steam
+// Deck: 2 of 8). The helper also runs at the lowest priority, so the game's threads come first; fewer jobs keep the
+// memory, the caches and the heat it adds small too. At the title screen Setup picks (cores and memory).
+static unsigned upg_stage_game_jobs(void) { unsigned n = plat_cpu_count() / 4; return n > 1 ? n : 1; }
+#define UPG_STAGE_GAME_JOBS() upg_stage_game_jobs()
 
 static PlatMutex g_upg_mu;
 static UpgStatus g_upg_st;          // under g_upg_mu
@@ -43,6 +58,24 @@ static bool g_upg_scanned;          // the update folder was looked at for a rea
 static UpdAsset g_upg_asset;        // the package the worker fetches
 static char g_upg_dir[UPG_PATH];    // <game>/update; tests set it first
 static const char *g_upg_installed_test;   // tests: the installed version instead of rt_port_version
+// The background build (all under g_upg_mu; the stage fields of g_upg_st are its public side)
+static PlatProc *g_stage_proc;      // the --stage helper this run started, while it runs
+static bool g_stage_starting;       // a thread is starting that helper (upg_stage_spawn_thread): it counts as running
+static char g_stage_run_ver[32];    // the version that helper builds
+static char g_stage_ver[32];        // the version g_upg_st.stage is about ("" = look again)
+static bool g_stage_stop_sent;      // the helper that runs was asked to stop
+static bool g_stage_stop_ok;        // and the stop file was written (else each look tries again)
+static bool g_stage_run_jobs;       // that helper got --jobs (started in the world)
+static int64_t g_stage_result_was;  // result.json's last write as the helper started (-1: none): unchanged = not its own
+static char g_stage_drop_ver[32];   // dropped while its helper ran from that package: removed once it ended
+static uint64_t g_stage_next_ms;    // upg_stage_tick's next look
+static uint64_t g_stage_retry_ms;   // no start before this (after a busy refusal)
+static unsigned g_stage_busy;       // busy ends in a row (UPG_STAGE_BUSY_MS)
+static bool g_stage_done_new;       // a build finished in this run and the UI has not been told
+static bool g_rollback_kept;        // the scan found update/previous/ and the Setup that made the switch (setup-<installed>)
+static bool g_rollback_asked;       // Go back was pressed: the quit runs --rollback
+static int g_rollback_known = -1;   // upg_rollback_offered's answer, worked out once per run (-1: not yet)
+static char g_rollback_ver[32];     // and the kept version
 
 // ---- small helpers
 
@@ -364,6 +397,9 @@ typedef struct {
     char have[32];
     bool result;                     // the helper has written result.json
     int64_t result_ns;               // when (plat_file_stat's time: compared with other such times only)
+    bool rolled_back;                // result.json is a rollback that went through: the newer packages are no failures
+    bool previous;                   // update/previous/ holds the build the last switch replaced (Setup's rollback)
+    bool kept_setup;                 // and setup-<installed>, the Setup that made the switch, stays for going back
 } UpgScan;
 
 static void upg_scan_old(UpgScan *s, const char *name) {
@@ -393,6 +429,11 @@ static int upg_scan_entry(const char *name, int kind, uint64_t size, void *ctx) 
     bool part = upg_ends_with(v, ".part");
     if (part) v[strlen(v) - 5] = 0;
     if (!upg_plain_version(v)) return 1;
+    if (!part && s->previous && !upd_version_cmp(v, s->have)) {
+        // the Setup whose switch brought this version: kept while the build it replaced is (it runs --rollback)
+        s->kept_setup = true;
+        return 1;
+    }
     if (part || upd_version_cmp(v, s->have) <= 0) {   // an unfinished download or drop, or a version this game has
         upg_scan_old(s, name);
         return 1;
@@ -416,6 +457,8 @@ static int upg_scan_entry(const char *name, int kind, uint64_t size, void *ctx) 
         uint64_t now_s = plat_unix_time_ns() / 1000000000u;
         if ((s->result && s->result_ns > started_ns) || now_s > started_s + UPG_HELPER_SECONDS) {
             upg_scan_old(s, name);
+            // the player went back from this version after it was installed: no failure of the install
+            if (s->rolled_back && s->result_ns > started_ns) return 1;
             if (!s->tried[0] || upd_version_cmp(v, s->tried) > 0) snprintf(s->tried, sizeof s->tried, "%s", v);
         }
         return 1;
@@ -471,7 +514,16 @@ static void upg_scan_locked(bool spawn) {
     snprintf(f, sizeof f, "%s/result.json", g_upg_dir);
     int64_t fsize = 0;
     s->result = plat_file_stat(f, &fsize, &s->result_ns) != 0;
+    UpdHelperResult hr;
+    bool known = s->result && upd_helper_result(f, &hr);
+    // a background build's own answer is no answer about an install: one stopped as the game quit writes it after the
+    // start mark, while the helper that quit started may still run from the package
+    if (known && !strcmp(hr.action, "stage")) s->result = false;
+    s->rolled_back = known && hr.ok && !strcmp(hr.action, "rollback");
+    snprintf(f, sizeof f, "%s/previous/manifest.json", g_upg_dir);
+    s->previous = plat_fs_kind(f) == PLAT_FS_FILE;
     plat_fs_list(g_upg_dir, upg_scan_entry, s);
+    g_rollback_kept = s->kept_setup;
     snprintf(g_upg_tried, sizeof g_upg_tried, "%s", s->tried);
     if (s->tried[0]) rt_log("update: the install of %s did not finish (update/result.json)", s->tried);
     if (s->ready[0] && g_upg_st.state == UPG_IDLE) {
@@ -501,10 +553,25 @@ static void upg_drop_thread(void *arg) {
 // Takes the package of ver out of use at once: renamed to setup-<ver>.part, which every start removes, so a quit
 // before the removal ends can't bring it back as ready (where the rename fails, its ready mark goes first). Then
 // removed on a thread. Called with g_upg_mu held.
+static void upg_stage_stop_locked(void);
+
 static void upg_drop_locked(const char *ver) {
     upg_dir_once();
     char from[UPG_PATH];
     snprintf(from, sizeof from, "%s/setup-%s", g_upg_dir, ver);
+    if ((g_stage_proc || g_stage_starting) && !strcmp(g_stage_run_ver, ver)) {
+        // its background build runs from that folder (its Python, its working folder): asked to stop, the package
+        // no longer offered (its ready mark goes), and the folder removed once the helper ended
+        // (upg_stage_ended_locked); a game that quits first leaves it to the next start's cleanup
+        char mark[UPG_PATH];
+        snprintf(mark, sizeof mark, "%s/" UPG_READY_FILE, from);
+        plat_fs_unlink(mark);
+        snprintf(g_stage_drop_ver, sizeof g_stage_drop_ver, "%s", ver);
+        g_upg_cleaners++;   // a download of the same version (Update again) waits until the folder went
+        upg_stage_stop_locked();
+        rt_log("update: the ready package of %s was dropped (its folder once its background build stopped)", ver);
+        return;
+    }
     char *gone = malloc(UPG_PATH);
     if (gone) snprintf(gone, UPG_PATH, "%s.part", from);
     if (!gone || plat_fs_kind(gone) != PLAT_FS_MISSING || plat_fs_rename(from, gone, 0)) {
@@ -517,6 +584,252 @@ static void upg_drop_locked(const char *ver) {
     if (!gone) return;
     g_upg_cleaners++;
     if (!plat_thread_spawn(upg_drop_thread, gone, "update-drop", 0)) { g_upg_cleaners--; free(gone); }
+}
+
+// ---- the background build: small readers of Setup's files
+
+static bool upg_game_dir(char *game, size_t n);
+static void upg_helper_exe(const char *setup, char *exe, size_t n);
+static const char **upg_helper_args(const char **args, const char *const *action);
+
+// A file's text, NUL-terminated (heap); NULL when it can't be read or is over max bytes.
+static char *upg_read_text(const char *path, uint64_t max) {
+    uint64_t n = 0;
+    char *t = (char *)plat_file_read(path, &n);
+    if (!t || n > max) { free(t); return NULL; }
+    char *z = realloc(t, n + 1);
+    if (!z) { free(t); return NULL; }
+    z[n] = 0;
+    return z;
+}
+
+// The string value of "key" in a small JSON file Setup writes (json.dumps: `"key": "value"`), into out; "" when it is
+// missing or not a string. Our own files only: escapes are copied as their character, which is all a version needs.
+static void upg_json_str(const char *text, const char *key, char *out, size_t n) {
+    out[0] = 0;
+    char pat[48];
+    snprintf(pat, sizeof pat, "\"%s\"", key);
+    const char *p = text ? strstr(text, pat) : NULL;
+    if (!p) return;
+    p += strlen(pat);
+    while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') p++;
+    if (*p++ != ':') return;
+    while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') p++;
+    if (*p++ != '"') return;
+    size_t k = 0;
+    for (; *p && *p != '"' && k + 1 < n; p++) {
+        if (*p == '\\' && p[1]) p++;
+        out[k++] = *p;
+    }
+    out[k] = 0;
+}
+
+// update/staged holds a finished build of ver for this install: its mark names ver as staged (Setup writes that last,
+// after the build) and the exe is there. Setup checks the rest (the install, its game files) at --apply-staged.
+static bool upg_stage_marked(const char *ver) {
+    char f[UPG_PATH], staged[48];
+    snprintf(f, sizeof f, "%s/" UPG_STAGE_DIR "/" UPG_STAGE_MARK, g_upg_dir);
+    char *t = upg_read_text(f, 1 << 16);
+    upg_json_str(t, "staged", staged, sizeof staged);
+    free(t);
+    if (!staged[0] || upd_version_cmp(staged, ver)) return false;
+#ifdef _WIN32
+    snprintf(f, sizeof f, "%s/" UPG_STAGE_DIR "/xcx.exe", g_upg_dir);
+#else
+    snprintf(f, sizeof f, "%s/" UPG_STAGE_DIR "/xcx", g_upg_dir);
+#endif
+    return plat_fs_kind(f) == PLAT_FS_FILE;
+}
+
+// How far the build is, from the last `progress <0 to 1> <text>` line Setup wrote to update/progress.txt (its
+// launcher lines: steps done plus the share of the step that runs). Only the file's end is read. -1 when none.
+// Setup still writes the file: plat_file_open_live, and the size from the handle (a stat lags on Windows).
+static float upg_stage_progress(void) {
+    char f[UPG_PATH];
+    snprintf(f, sizeof f, "%s/progress.txt", g_upg_dir);
+    PlatFile *pf = plat_file_open_live(f);
+    if (!pf) return -1;
+    PlatFileId id;
+    if (!plat_file_id(pf, &id) || !id.size) {
+        plat_file_close(pf);
+        return -1;
+    }
+    char buf[1025];
+    uint64_t off = id.size > 1024 ? id.size - 1024 : 0;
+    int64_t got = plat_file_pread(pf, buf, 1024, off);
+    plat_file_close(pf);
+    if (got <= 0) return -1;
+    buf[got] = 0;
+    float frac = -1;
+    char *from = buf;
+    if (off > 0) {   // the read began inside a line: from the next whole one
+        char *nl = strchr(buf, '\n');
+        from = nl ? nl + 1 : buf + got;
+    }
+    for (char *p = from; (p = strstr(p, "progress ")); p += 9)
+        if (p == from || p[-1] == '\n') frac = strtof(p + 9, NULL);
+    return frac < 0 ? -1 : frac > 1 ? 1 : frac;
+}
+
+// Asks the helper that runs to stop (installer/update.py StageWatch): it ends its tools and exits as cancelled.
+// Called with g_upg_mu held.
+// A stop file that could not be written is tried again at each look (the helper also stops when the game ends).
+static void upg_stage_stop_locked(void) {
+    // a helper still starting reads the file as it begins: the start removed the last one before it, under the lock
+    if ((!g_stage_proc && !g_stage_starting) || (g_stage_stop_sent && g_stage_stop_ok)) return;
+    upg_dir_once();
+    char f[UPG_PATH];
+    snprintf(f, sizeof f, "%s/" UPG_STAGE_STOP, g_upg_dir);
+    g_stage_stop_ok = plat_file_write_atomic(f, "stop\n", 5);
+    if (!g_stage_stop_sent)
+        rt_log("update: the background build of %s steps aside%s", g_stage_run_ver,
+               g_stage_stop_ok ? "" : " (the stop file could not be written yet; it is tried again)");
+    g_stage_stop_sent = true;
+}
+
+// What upg_stage_spawn_thread needs to start the helper, copied while g_upg_mu is held.
+typedef struct {
+    char setup[UPG_PATH], game[UPG_PATH], exe[UPG_PATH], staged[UPG_PATH], pid[16], jobs[16], ver[32];
+    bool in_world;
+} UpgStageStart;
+
+static void upg_stage_ended_locked(int code, uint64_t now);
+
+// Starts the helper outside g_upg_mu: creating a process can take long (an antivirus scan of a new exe, a slow disk),
+// and the overlay's frame takes that lock for its status. A start that fails ends the build as failed.
+static void upg_stage_spawn_thread(void *arg) {
+    UpgStageStart *a = arg;
+    const char *action[] = {"--stage", a->staged, "--dest", a->game, "--watch-pid", a->pid,
+                            a->in_world ? "--jobs" : NULL, a->jobs, NULL};
+    const char *args[16];
+    PlatProc *proc = plat_proc_start(a->exe, upg_helper_args(args, action), a->setup, 1);
+    plat_mutex_lock(&g_upg_mu);
+    g_stage_starting = false;
+    if (proc) {
+        g_stage_proc = proc;
+    } else {
+        rt_log("update: the background build of %s could not be started; it installs at quit by a rebuild", a->ver);
+        upg_stage_ended_locked(UPG_STAGE_NO_START, plat_now_ms());
+    }
+    plat_mutex_unlock(&g_upg_mu);
+    free(a);
+}
+
+// Starts Setup's --stage from the ready package (in_world: with fewer jobs) on a thread of its own. Called with
+// g_upg_mu held.
+static void upg_stage_start_locked(bool in_world) {
+    UpgStageStart *a = calloc(1, sizeof *a);
+    char stop[UPG_PATH];
+    const char *ver = g_upg_st.version;
+    if (!a) {
+        g_upg_st.stage = UPG_STAGE_FAILED;
+        g_upg_st.stage_exit = -1;
+        rt_log("update: the background build of %s can't start: out of memory", ver);
+        return;
+    }
+    snprintf(a->setup, sizeof a->setup, "%s/setup-%s", g_upg_dir, ver);
+    upg_helper_exe(a->setup, a->exe, sizeof a->exe);
+    if (!upg_game_dir(a->game, sizeof a->game) || plat_fs_kind(a->exe) != PLAT_FS_FILE) {
+        free(a);
+        g_upg_st.stage = UPG_STAGE_FAILED;   // the quit's rebuild drops a package without its program, as before
+        g_upg_st.stage_exit = -1;
+        rt_log("update: the background build of %s can't start: the package has no program to run it", ver);
+        return;
+    }
+    snprintf(stop, sizeof stop, "%s/" UPG_STAGE_STOP, g_upg_dir);
+    plat_fs_unlink(stop);   // an earlier stop's, read already
+    if (plat_fs_kind(stop) != PLAT_FS_MISSING) {   // the helper would stop at once, again and again
+        g_upg_st.stage = UPG_STAGE_FAILED;
+        g_upg_st.stage_exit = -1;
+        rt_log("update: the background build of %s can't start: %s can't be removed", ver, stop);
+        free(a);
+        return;
+    }
+    char prog[UPG_PATH];   // the last run's progress, until the new one writes its own
+    snprintf(prog, sizeof prog, "%s/progress.txt", g_upg_dir);
+    plat_fs_unlink(prog);
+    snprintf(a->staged, sizeof a->staged, "%s/" UPG_STAGE_DIR, g_upg_dir);
+    snprintf(a->pid, sizeof a->pid, "%u", plat_process_id());
+    snprintf(a->jobs, sizeof a->jobs, "%u", (unsigned)UPG_STAGE_GAME_JOBS());
+    snprintf(a->ver, sizeof a->ver, "%s", ver);
+    a->in_world = in_world;
+    {   // compared as plat_file_stat gives it, whose clock differs by system (Windows counts from 1601)
+        char rf[UPG_PATH];
+        int64_t rsize = 0, rtime = 0;
+        snprintf(rf, sizeof rf, "%s/result.json", g_upg_dir);
+        g_stage_result_was = plat_file_stat(rf, &rsize, &rtime) ? rtime : -1;
+    }
+    g_stage_stop_sent = g_stage_stop_ok = false;
+    g_stage_run_jobs = in_world;
+    g_stage_starting = true;
+    if (!plat_thread_spawn(upg_stage_spawn_thread, a, "update-stage", 0)) {
+        g_stage_starting = false;
+        free(a);
+        g_upg_st.stage = UPG_STAGE_FAILED;
+        g_upg_st.stage_exit = -1;
+        rt_log("update: the background build of %s could not be started; it installs at quit by a rebuild", ver);
+        return;
+    }
+    snprintf(g_stage_run_ver, sizeof g_stage_run_ver, "%s", ver);
+    g_upg_st.stage = UPG_STAGE_BUILDING;
+    if (g_upg_st.stage_frac < 0) g_upg_st.stage_frac = 0;
+    if (in_world) rt_log("update: building %s in the background while the game runs (%u jobs, lowest priority)", ver,
+                         (unsigned)UPG_STAGE_GAME_JOBS());
+    else rt_log("update: building %s in the background at the title screen (lowest priority)", ver);
+}
+
+// The helper ended with code (-1: unknown). Its result.json counts only when written after it started: busy and a
+// refused command line write none, and the file may still hold an earlier run's answer. Called with g_upg_mu held.
+static void upg_stage_ended_locked(int code, uint64_t now) {
+    char f[UPG_PATH];
+    snprintf(f, sizeof f, "%s/result.json", g_upg_dir);
+    UpdHelperResult r;
+    int64_t size = 0, mtime = 0;
+    // this helper's own answer: written since it started, by a --stage, with the exit code it ended with (a build
+    // from an earlier game that still ended after this start writes one too, with its own code)
+    bool fresh = code != UPG_STAGE_NO_START && plat_file_stat(f, &size, &mtime) && mtime != g_stage_result_was &&
+                 upd_helper_result(f, &r) && !strcmp(r.action, "stage") && (code < 0 || r.exit == code);
+    if (code < 0 && fresh) code = r.exit;   // no exit code (a Linux whose game ignores SIGCHLD): its own record
+    bool same = g_upg_st.state == UPG_READY && !strcmp(g_stage_run_ver, g_upg_st.version);
+    g_stage_run_ver[0] = 0;
+    if (g_stage_drop_ver[0]) {   // dropped while it ran from that package: its folder goes now
+        char v[32];
+        snprintf(v, sizeof v, "%s", g_stage_drop_ver);
+        g_stage_drop_ver[0] = 0;
+        g_upg_cleaners--;   // counted from the drop on (upg_drop_locked), so a download of it meanwhile waited
+        upg_drop_locked(v);
+    }
+    if (!same) {   // built for a package dropped or replaced since: the new one is looked at afresh
+        g_stage_ver[0] = 0;
+        return;
+    }
+    if (upg_stage_marked(g_upg_st.version)) {   // also a build that ended right as it was asked to stop
+        g_stage_busy = 0;
+        g_upg_st.stage = UPG_STAGE_STAGED;
+        g_upg_st.stage_frac = 1;
+        g_stage_done_new = true;
+        rt_log("update: %s is built; it switches in seconds when the game quits", g_upg_st.version);
+    } else if (code == UPG_STAGE_NO_START) {   // the helper's program could not be started at all
+        g_upg_st.stage = UPG_STAGE_FAILED;
+        g_upg_st.stage_exit = -1;
+    } else if (code == 5 && g_stage_stop_sent) {   // stopped, as asked
+        g_stage_busy = 0;
+        g_upg_st.stage = UPG_STAGE_WAITING;
+        rt_log("update: the background build of %s stopped; it resumes where it stopped", g_upg_st.version);
+    } else if ((code == 5 || code == 2 || code < 0) && !(code == 2 && fresh) && g_stage_busy < UPG_STAGE_BUSY_MAX) {
+        // another helper still held the lock (2 with no result of its own), a stop nobody asked for (5), or no
+        // answer: tried again later, each time twice as late
+        g_upg_st.stage = UPG_STAGE_WAITING;
+        g_stage_retry_ms = now + ((uint64_t)UPG_STAGE_BUSY_MS << (g_stage_busy < 5 ? g_stage_busy : 5));
+        g_stage_busy++;
+        rt_log("update: the background build of %s did not run (Setup exit %d); it tries again later",
+               g_upg_st.version, code);
+    } else {   // failed, refused for good (2 with its reason in result.json), or busy too often
+        g_upg_st.stage = UPG_STAGE_FAILED;
+        g_upg_st.stage_exit = code;
+        rt_log("update: the background build of %s failed (Setup exit %d, update/result.json); it installs at quit by "
+               "a rebuild instead", g_upg_st.version, code);
+    }
 }
 
 // ---- the calls
@@ -532,6 +845,7 @@ UpgStatus upg_status(void) {
     upg_scan_locked(true);
     UpgStatus st = g_upg_st;
     plat_mutex_unlock(&g_upg_mu);
+    if (st.state != UPG_READY) st.stage = UPG_STAGE_NONE, st.stage_frac = 0, st.stage_kept = false;
     return st;
 }
 
@@ -574,8 +888,10 @@ void upg_cancel(void) {
         rt_log("update: stop asked");
         return;
     }
-    // the player does not want it: the package goes, and nothing runs at quit
+    // the player does not want it: the package goes, and nothing runs at quit; a background build of it stops (its
+    // staging stays for Setup: the next --stage reuses it, an --apply-update removes it)
     if (g_upg_st.state == UPG_READY) upg_drop_locked(g_upg_st.version);
+    upg_stage_stop_locked();
     g_upg_st.state = UPG_IDLE;
     g_upg_st.error = UPG_ERR_CANCELLED;
     plat_mutex_unlock(&g_upg_mu);
@@ -642,12 +958,71 @@ static void upg_restart_instead(void) {
     rt_restart_game();
 }
 
+// The game folder: the folder above update/, keeping the separator of a root. False when g_upg_dir has no parent.
+static bool upg_game_dir(char *game, size_t n) {
+    upg_dir_once();
+    snprintf(game, n, "%s", g_upg_dir);
+    char *sep = plat_last_sep(game);
+    if (!sep) return false;
+    sep[sep == game || sep[-1] == ':' ? 1 : 0] = 0;
+    return true;
+}
+
+// The helper's arguments into args (room for 16): Linux's FUSE fallback, then -m installer, then the action's own
+// (NULL-terminated). Returns args.
+static const char **upg_helper_args(const char **args, const char *const *action) {
+    int k = 0;
+#ifndef _WIN32
+    if (!upg_fuse_usable()) args[k++] = "--appimage-extract-and-run";   // the runtime takes it; AppRun sees the rest
+#endif
+    args[k++] = "-m";
+    args[k++] = "installer";
+    for (int i = 0; action[i]; i++) {   // the callers' longest action is 9 entries: a longer one is a bug
+        if (k >= 15) {
+            rt_log("update: internal: too many helper arguments; the last ones are left out");
+            break;
+        }
+        args[k++] = action[i];
+    }
+    args[k] = NULL;
+    return args;
+}
+
+// Going back (upg_rollback_now): the kept Setup's --rollback as the game closes. No start mark (that marks a package's
+// install): a rollback that fails says so in result.json and the log, and the game it relaunches is the one that was there.
+static void upg_rollback_at_quit(void) {
+    if (!rt_restart_claim()) {
+        rt_log("update: a restart is under way; going back waits for the next quit");
+        return;
+    }
+    char have[32], setup[UPG_PATH], game[UPG_PATH], exe[UPG_PATH], pid[16];
+    upg_have(have, sizeof have);
+    snprintf(setup, sizeof setup, "%s/setup-%s", g_upg_dir, have);
+    if (!upg_game_dir(game, sizeof game)) { upg_restart_instead(); return; }
+    snprintf(pid, sizeof pid, "%u", plat_process_id());
+    upg_helper_exe(setup, exe, sizeof exe);
+    const char *action[] = {"--rollback", "--dest", game, "--wait-pid", pid, "--relaunch", NULL};
+    const char *args[16];
+    int ok = plat_start_detached(exe, upg_helper_args(args, action), setup);
+    rt_log("update: %s", ok ? "going back: Setup swaps the kept version in as the game closes"
+                            : "Setup could not be started to go back");
+    if (!ok) upg_restart_instead();
+}
+
 void upg_at_quit(void) {
     if (upd_launcher()) return;
     plat_mutex_lock(&g_upg_mu);
     upg_scan_locked(false);   // a quit before the first title screen: no cleanup thread that the exit would cut off
     UpgStatus st = g_upg_st;
+    bool rollback = g_rollback_asked;
+    // a background build that runs ends with the game (it watches this process too); asked now, it lets go of
+    // helper.lock sooner for the helper started below (which also waits a while for it)
+    upg_stage_stop_locked();
     plat_mutex_unlock(&g_upg_mu);
+    if (rollback) {
+        upg_rollback_at_quit();
+        return;
+    }
     if (st.state != UPG_READY) return;
     char have[32];
     upg_have(have, sizeof have);
@@ -660,23 +1035,21 @@ void upg_at_quit(void) {
         rt_log("update: a restart is under way; %s installs at the next quit", st.version);
         return;
     }
-    upg_dir_once();
-    char setup[UPG_PATH], game[UPG_PATH], exe[UPG_PATH], pid[16], ready[UPG_PATH], started[UPG_PATH];
+    char setup[UPG_PATH], game[UPG_PATH], exe[UPG_PATH], pid[16], ready[UPG_PATH], started[UPG_PATH],
+        staged[UPG_PATH];
     snprintf(setup, sizeof setup, "%s/setup-%s", g_upg_dir, st.version);
-    snprintf(game, sizeof game, "%s", g_upg_dir);
-    char *sep = plat_last_sep(game);
-    if (!sep) { upg_restart_instead(); return; }
-    sep[sep == game || sep[-1] == ':' ? 1 : 0] = 0;   // the folder above update/, keeping the separator of a root
+    if (!upg_game_dir(game, sizeof game)) { upg_restart_instead(); return; }
     snprintf(pid, sizeof pid, "%u", plat_process_id());
     upg_helper_exe(setup, exe, sizeof exe);
-    const char *args[12];
-    int k = 0;
-#ifndef _WIN32
-    if (!upg_fuse_usable()) args[k++] = "--appimage-extract-and-run";   // the runtime takes it; AppRun sees the rest
-#endif
-    const char *rest[] = {"-m", "installer", "--apply-update", "--dest", game, "--wait-pid", pid, "--relaunch", NULL};
-    for (int i = 0; rest[i]; i++) args[k++] = rest[i];
-    args[k] = NULL;
+    // Built in the background: a swap of seconds. Otherwise (still building, never started, or the build failed)
+    // Setup's update mode rebuilds in place; it also removes the unfinished staging.
+    snprintf(staged, sizeof staged, "%s/" UPG_STAGE_DIR, g_upg_dir);
+    const char *swap[] = {"--apply-staged", staged, "--dest", game, "--wait-pid", pid, "--relaunch", NULL};
+    const char *update[] = {"--apply-update", "--dest", game, "--wait-pid", pid, "--relaunch", NULL};
+    // a build that finished in the last half second is swapped in too (the tick has not looked yet)
+    const bool fast = st.stage == UPG_STAGE_STAGED || (st.stage == UPG_STAGE_BUILDING && upg_stage_marked(st.version));
+    const char *args[16];
+    upg_helper_args(args, fast ? swap : update);
     // Marked as started, with the time, before it starts: the next start then knows this package was tried, and never
     // offers it as ready again (a failed install would otherwise run again at every quit). Its result.json says how it
     // ended. The ready mark goes once the helper runs; the start mark counts first where both are left.
@@ -692,8 +1065,9 @@ void upg_at_quit(void) {
     }
     int ok = plat_start_detached(exe, args, setup);
     plat_fs_unlink(ok ? ready : started);
-    rt_log("update: %s", ok ? "Setup's update mode starts as the game closes; the game comes back when it is done"
-                            : "Setup's update mode could not be started; the update stays ready");
+    if (!ok) rt_log("update: Setup's update mode could not be started; the update stays ready");
+    else if (fast) rt_log("update: the background build of %s is swapped in as the game closes (seconds)", st.version);
+    else rt_log("update: Setup's update mode starts as the game closes; the game comes back when it is done");
     if (!ok) upg_restart_instead();
 }
 
@@ -708,7 +1082,8 @@ bool upg_last_failure(char *version, size_t vn, char *err, size_t en, int *exit_
     plat_mutex_unlock(&g_upg_mu);
     upg_have(have, sizeof have);
     UpdHelperResult r;
-    bool answered = upd_helper_result(path, &r) && !strcmp(r.action, "apply-update");
+    // the actions that take the install to a release: a background build's own result (stage) or a rollback is not one
+    bool answered = upd_helper_result(path, &r) && (!strcmp(r.action, "apply-update") || !strcmp(r.action, "apply-staged"));
     if (answered && r.ok) return false;   // the last update went through
     if (answered) {
         // the helper names the release it was taking the install to; one that stopped before it knew leaves "" (the
@@ -729,5 +1104,136 @@ bool upg_last_failure(char *version, size_t vn, char *err, size_t en, int *exit_
     snprintf(version, vn, "%s", tried);
     if (en) err[0] = 0;
     *exit_code = -1;
+    return true;
+}
+
+// ---- the background build and going back: the calls
+
+void upg_stage_tick(bool at_title) {
+    uint64_t now = plat_now_ms();
+    plat_mutex_lock(&g_upg_mu);
+    if (now < g_stage_next_ms) {
+        plat_mutex_unlock(&g_upg_mu);
+        return;
+    }
+    g_stage_next_ms = now + UPG_STAGE_LOOK_MS;
+    upg_scan_locked(true);
+    char have[32];
+    upg_have(have, sizeof have);
+    // a ready package for a newer release, which the quit will install (so not with the check off, nor after Restart
+    // and update or Go back were pressed: the game closes then)
+    const bool want = g_upg_st.state == UPG_READY && !upd_launcher() && !upd_check_off() && !g_upg_restart_asked &&
+                      !g_rollback_asked && upd_version_cmp(g_upg_st.version, have) > 0;
+    if (g_stage_proc || g_stage_starting) {
+        int code = -1;
+        if (g_stage_proc && plat_proc_done(g_stage_proc, &code)) {
+            plat_proc_free(g_stage_proc);
+            g_stage_proc = NULL;
+            upg_stage_ended_locked(code, now);
+        } else if (!want || strcmp(g_stage_run_ver, g_upg_st.version) || (!at_title && !g_upg_st.stage_kept) ||
+                   (!at_title && !g_stage_run_jobs)) {
+            // dropped, replaced, or into the world without the player's press; or kept going but started at the
+            // title with every job: it stops, and the next look starts it again with --jobs
+            upg_stage_stop_locked();
+        } else {
+            float f = upg_stage_progress();
+            // never back: a build resumed after a stop counts its own steps from the start again
+            if (f > g_upg_st.stage_frac) g_upg_st.stage_frac = f;
+        }
+    }
+    if (!want) {
+        // the game closes after Restart and update or Go back: the state stays for upg_at_quit, which swaps a finished
+        // build in (cleared, the quit would rebuild a finished build the long way)
+        if (!g_stage_proc && !g_stage_starting && !g_upg_restart_asked && !g_rollback_asked)
+            g_upg_st.stage = UPG_STAGE_NONE, g_stage_ver[0] = 0;
+        plat_mutex_unlock(&g_upg_mu);
+        return;
+    }
+    if (strcmp(g_stage_ver, g_upg_st.version)) {   // a package newly ready (this run or an earlier one): built already?
+        snprintf(g_stage_ver, sizeof g_stage_ver, "%s", g_upg_st.version);
+        g_upg_st.stage_kept = false;
+        g_upg_st.stage_exit = 0;
+        g_upg_st.stage_frac = 0;
+        g_upg_st.stage = upg_stage_marked(g_upg_st.version) ? UPG_STAGE_STAGED : UPG_STAGE_WAITING;
+        if (g_upg_st.stage == UPG_STAGE_STAGED) rt_log("update: %s was built in the background earlier", g_upg_st.version);
+    }
+    if (!g_stage_proc && !g_stage_starting && g_upg_st.stage == UPG_STAGE_WAITING && now >= g_stage_retry_ms &&
+        (at_title || g_upg_st.stage_kept))
+        upg_stage_start_locked(!at_title);
+    plat_mutex_unlock(&g_upg_mu);
+}
+
+void upg_stage_keep(bool on) {
+    plat_mutex_lock(&g_upg_mu);
+    bool was = g_upg_st.stage_kept;
+    g_upg_st.stage_kept = on && g_upg_st.state == UPG_READY;
+    g_stage_next_ms = 0;   // the next tick acts on it
+    g_stage_retry_ms = 0;
+    g_stage_busy = 0;
+    plat_mutex_unlock(&g_upg_mu);
+    if (was != on) rt_log("update: keep building while playing: %s", on ? "yes" : "no");
+}
+
+bool upg_stage_take_done(char *version, size_t n) {
+    plat_mutex_lock(&g_upg_mu);
+    bool done = g_stage_done_new && g_upg_st.state == UPG_READY && g_upg_st.stage == UPG_STAGE_STAGED;
+    if (done) snprintf(version, n, "%s", g_upg_st.version);
+    g_stage_done_new = false;
+    plat_mutex_unlock(&g_upg_mu);
+    return done;
+}
+
+// Worked out from the files: the kept build's manifest and the Setup that made the switch (a few small reads).
+static bool upg_rollback_look(char *version, size_t n) {
+    // the kept build's release, and that the switch kept it from this build (Setup refuses a stale one anyway)
+    char f[UPG_PATH], rel[48], by[48], have[32], setup[UPG_PATH], exe[UPG_PATH];
+    snprintf(f, sizeof f, "%s/previous/manifest.json", g_upg_dir);
+    char *t = upg_read_text(f, 1 << 16);
+    upg_json_str(t, "release", rel, sizeof rel);
+    upg_json_str(t, "replaced_by", by, sizeof by);
+    free(t);
+    upg_have(have, sizeof have);
+    char *plus = strpbrk(rel, "+-");   // "0.2.0+973c626" shows as 0.2.0
+    if (plus) *plus = 0;
+    if (!upg_plain_version(rel) || !by[0] || upd_version_cmp(by, have) || upd_version_cmp(rel, have) >= 0) return false;
+    snprintf(setup, sizeof setup, "%s/setup-%s", g_upg_dir, have);
+    upg_helper_exe(setup, exe, sizeof exe);
+    if (plat_fs_kind(exe) != PLAT_FS_FILE) return false;
+    // a going back Setup refused because the kept build can't be used (made for other game files, or gone) is not
+    // offered again: each press would only close and start the game. Other failures (stopped, the game still
+    // running, the save backup) may pass next time: still offered.
+    snprintf(f, sizeof f, "%s/result.json", g_upg_dir);
+    UpdHelperResult r;
+    if (upd_helper_result(f, &r) && !strcmp(r.action, "rollback") && !r.ok &&
+        (!strcmp(r.error, "update.previous_stale") || !strcmp(r.error, "update.no_previous")))
+        return false;
+    snprintf(version, n, "%s", rel);
+    return true;
+}
+
+bool upg_rollback_offered(char *version, size_t n) {
+    if (upd_launcher()) return false;
+    plat_mutex_lock(&g_upg_mu);
+    upg_scan_locked(true);
+    // once per run: only a helper changes these files, and it runs after the game closes (the menu asks every frame)
+    if (g_rollback_known < 0) {
+        g_rollback_known = g_rollback_kept && upg_rollback_look(g_rollback_ver, sizeof g_rollback_ver);
+        if (g_rollback_known) rt_log("update: %s is kept; the update window offers going back to it", g_rollback_ver);
+    }
+    bool ok = g_rollback_known > 0;
+    if (ok) snprintf(version, n, "%s", g_rollback_ver);
+    plat_mutex_unlock(&g_upg_mu);
+    return ok;
+}
+
+bool upg_rollback_now(void) {
+    char v[32];
+    if (!upg_rollback_offered(v, sizeof v)) return false;
+    plat_mutex_lock(&g_upg_mu);
+    g_rollback_asked = true;
+    g_upg_restart_asked = true;   // a quit that can't start the helper starts the game again
+    upg_stage_stop_locked();
+    plat_mutex_unlock(&g_upg_mu);
+    rt_log("update: restart to go back to %s", v);
     return true;
 }

@@ -37,6 +37,16 @@ typedef enum {
     UPG_ERR_DAMAGED,     // the package could not be unpacked
 } UpgError;
 
+// The background build: Setup's --stage builds a ready package's release into <game>/update/staged beside
+// the game, so the switch at quit is a swap of seconds (--apply-staged) instead of a rebuild of minutes (--apply-update).
+typedef enum {
+    UPG_STAGE_NONE,       // no package ready (or nothing of ours updates: RecompLauncher, the check off)
+    UPG_STAGE_WAITING,    // ready, not building: in the world (the build steps aside there), or between tries
+    UPG_STAGE_BUILDING,   // Setup's --stage runs; stage_frac says how far
+    UPG_STAGE_STAGED,     // built: the quit swaps it in
+    UPG_STAGE_FAILED,     // the build failed (stage_exit: Setup's exit code); the quit rebuilds in place instead
+} UpgStage;
+
 typedef struct {
     UpgState state;
     UpgError error;
@@ -44,6 +54,10 @@ typedef struct {
     char sha256[65];     // its package's digest (lower-case hex); "" for a ready package whose mark has none
     uint64_t done, total;   // bytes (DOWNLOADING, VERIFYING) or entries (UNPACKING); total 0 when unknown
     uint64_t need;       // UPG_ERR_DISK: the bytes it needs free
+    UpgStage stage;      // the background build of the ready package (UPG_READY only; else UPG_STAGE_NONE)
+    float stage_frac;    // UPG_STAGE_BUILDING: 0 to 1, from Setup's progress lines (update/progress.txt)
+    bool stage_kept;     // the player asked it to keep building in the world (upg_stage_keep)
+    int stage_exit;      // UPG_STAGE_FAILED: Setup's exit code (3: it needs the game files), -1 when it never started
 } UpgStatus;
 
 // The release's Setup package for this system with a digest to check it by: Windows *windows*.zip, Linux *.AppImage.
@@ -75,3 +89,21 @@ void upg_at_quit(void);
 // was for, the helper's message id (installer/text/en.json, "update.*"; may be "") and its exit code (3: it needs the
 // game files, so Setup must be run by hand). False when there is none, or the installed version is that one or newer.
 bool upg_last_failure(char *version, size_t vn, char *err, size_t en, int *exit_code);
+
+// The background build, from the UI's tick (cheap: it looks at most twice a second). at_title: the title screen shows
+// (not a menu Load). At the title a ready package builds by itself; in the world the build stops (Setup ends its tools
+// at once, so their memory and cores go back to the game) unless the player kept it going, and resumes where it
+// stopped at the next title screen. Nothing under RecompLauncher or with the check off.
+void upg_stage_tick(bool at_title);
+// The update window's press in the world: keep building while I play (on), or step aside again (off). Kept going, the
+// build runs with fewer jobs (UPG_STAGE_GAME_JOBS).
+void upg_stage_keep(bool on);
+// A build finished in this run since the last call: true once, with its version (the UI's "ready" card).
+bool upg_stage_take_done(char *version, size_t n);
+
+// Going back one version (Setup's --rollback): the build the last switch replaced is kept in update/previous/, and
+// the Setup that made the switch in update/setup-<installed>/. True with the kept version when both are there.
+bool upg_rollback_offered(char *version, size_t n);
+// The player asked to go back: true, and the caller closes the game (the helper starts as it quits). False when it
+// is not offered.
+bool upg_rollback_now(void);
