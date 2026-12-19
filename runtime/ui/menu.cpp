@@ -61,12 +61,14 @@ extern "C" {
 #include "ui/menu.h"
 #include "ui_text.h"
 #include "shader_prepare.h"
+#include "mod_events.h"
 // host.h and vk.h pull in cpu.h, which is C only: the functions the menu needs from them, as declared there.
 void rt_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 void vk_queue_lock(void);
 void vk_queue_unlock(void);
 void res_sizes(unsigned out[2], unsigned scene[2]);
 double frame_step_limit_hz(void);
+void gfx_fit_rect(int cw, int ch, int dw, int dh, int out[4]);
 const char *vk_upscale_mode(void);   // vk_upscale.c: the mode the upscaler last ran in ("DLAA", "Native AA", "Quality", ...); NULL while off
 const char *vk_upscale_started(void);   // vk_upscale.c: the temporal upscaler chosen at start ("dlss", "fsr4"), NULL none
 int rt_day_length_state(void);
@@ -952,9 +954,13 @@ static void tab_graphics(float scale) {
     static const UiTextId mode[] = {UI_MENU_MODE_DOCKED, UI_MENU_MODE_HANDHELD};
     opt_choice("XCX_OPERATION_MODE", UI_MENU_OPERATION_MODE, mode, 2, UI_MENU_OPERATION_MODE_DESC);
     row_render_scale();
-    static const UiTextId up[] = {UI_MENU_UPSCALER_FSR, UI_MENU_UPSCALER_BILINEAR, UI_MENU_UPSCALER_DLSS,
-                                  UI_MENU_UPSCALER_FSR4};   // in the order of cfg_rows/graphics.inc's values
-    opt_choice("XCX_UPSCALER", UI_MENU_UPSCALER, up, 4, UI_MENU_UPSCALER_DESC);
+    // in the order of cfg_rows/graphics.inc's values
+    static const UiTextId up[] = {UI_MENU_UPSCALER_FSR, UI_MENU_UPSCALER_BILINEAR, UI_MENU_UPSCALER_RCAS,
+                                  UI_MENU_UPSCALER_DLSS, UI_MENU_UPSCALER_FSR4};
+    opt_choice("XCX_UPSCALER", UI_MENU_UPSCALER, up, 5, UI_MENU_UPSCALER_DESC);
+    // Sharpness is RCAS (vk_fsr.c): after FSR 1, after Bilinear + sharpen, and after FSR 1 when DLSS or FSR 4 leaves
+    // the window larger than the game resolution; only Bilinear never runs it
+    if (!strcmp(cfg_value("XCX_UPSCALER"), "bilinear")) opt_disable_next(UI_MENU_SHARPNESS_BILINEAR);
     opt_slider("XCX_SHARPNESS", UI_MENU_SHARPNESS, 0, 100, UI_MENU_SHARPNESS_DESC, 5, "%.0f %%");
     static const UiTextId aniso[] = {UI_MENU_ANISO_GAME, UI_MENU_ANISO_2X, UI_MENU_ANISO_4X, UI_MENU_ANISO_8X,
                                      UI_MENU_ANISO_16X};
@@ -2966,7 +2972,8 @@ static void perf_label(UiTextId label, const ImVec4 &c) {
 
 static float perf_gb(float mb) { return mb < 0 ? -1 : mb / 1024; }
 
-// The menu's name of a temporal upscaler setting value ("dlss", "fsr4"), NULL for the others (FSR 1, bilinear).
+// The menu's name of a temporal upscaler setting value ("dlss", "fsr4"), NULL for the others (FSR 1, bilinear,
+// Bilinear + sharpen).
 static const char *temporal_name(const char *v) {
     return !v ? NULL : !strcmp(v, "dlss") ? menu_text(UI_MENU_UPSCALER_DLSS)
                      : !strcmp(v, "fsr4") ? menu_text(UI_MENU_UPSCALER_FSR4) : NULL;
@@ -3000,9 +3007,10 @@ static void perf_picture(const MenuTarget *t, const ImVec4 &c) {
     snprintf(v[0], sizeof v[0], menu_text(UI_MENU_OV_FMT_SIZE), t->width, t->height);
     snprintf(v[1], sizeof v[1], menu_text(UI_MENU_OV_FMT_SIZE), (unsigned)t->image_w, (unsigned)t->image_h);
     snprintf(v[2], sizeof v[2], menu_text(UI_MENU_OV_FMT_SCENE), scene[0], scene[1], scene[0] * 100.0 / out[0]);
-    if (t->scaler == 2) {
+    if (t->scaler >= 2) {   // FSR 1 or bilinear + RCAS: both sharpen with RCAS
         int s = cfg_int("XCX_SHARPNESS");
-        snprintf(v[3], sizeof v[3], menu_text(UI_MENU_OV_FMT_FSR), s < 0 ? 0 : s > 100 ? 100 : s);
+        snprintf(v[3], sizeof v[3], menu_text(t->scaler == 3 ? UI_MENU_OV_FMT_RCAS : UI_MENU_OV_FMT_FSR),
+                 s < 0 ? 0 : s > 100 ? 100 : s);
     } else {
         snprintf(v[3], sizeof v[3], "%s", menu_text(t->scaler ? UI_MENU_OV_SCALE_BILINEAR : UI_MENU_OV_SCALE_NONE));
     }
@@ -4026,7 +4034,35 @@ static void plan_after_frame(bool open, const char **shot) {
     }
 }
 
-extern "C" void gfx_fit_rect(int cw, int ch, int dw, int dh, int out[4]);   // gfx_present.c: where the picture sits
+// A mod's toast (mod_events.c, a mod's toast action): one line of the mod's own text on a notice card at the top left,
+// flush with the 16:9 picture's left edge, slanted right end, a teal strip, sliding in and fading out over MOD_TOAST_MS.
+// The panel and its place are the reference notice look (panel (6, 12, 26) at 232, top 33 px per 720 lines). A toast
+// waits while the game's own notice is up, so cards never meet.
+static void mod_toast_draw(const MenuTarget *t) {
+    char text[MOD_ACT_TEXT];
+    uint64_t at;
+    if (!mod_toast_now(text, sizeof text, &at)) return;
+    const float total = MOD_TOAST_MS / 1000.0f, s = (float)(plat_now_ns() / 1000000 - at) / 1000.0f;
+    if (s < 0 || s > total) return;
+    int r[4];
+    gfx_fit_rect(16, 9, (int)t->width, (int)t->height, r);
+    const float X = (float)r[0], Y = (float)r[1], H = (float)r[3], u = H / 720.0f;
+    ImDrawList *dl = g_open.load(std::memory_order_relaxed) ? ImGui::GetBackgroundDrawList() : ImGui::GetForegroundDrawList();
+    ImFont *f = ImGui::GetFont();
+    const ImVec2 ts = f->CalcTextSizeA(16 * u, FLT_MAX, 0, text);
+    const float w = fmaxf(240 * u, 18 * u + ts.x + 16 * u);
+    const float slide = s < 0.25f ? 1 - s / 0.25f : 0, al = s > total - 0.5f ? (total - s) / 0.5f : 1.0f;
+    const float h = 36 * u, sl = 14 * u, x0 = X - slide * (w + sl), y0 = Y + 33 * u;
+    const ImVec2 q[4] = {{x0, y0}, {x0 + w + sl, y0}, {x0 + w, y0 + h}, {x0, y0 + h}};
+    dl->AddConvexPolyFilled(q, 4, IM_COL32(6, 12, 26, (int)(232 * al)));
+    dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x0 + 6 * u, y0 + h), IM_COL32(126, 219, 229, (int)(255 * al)));   // teal strip
+    dl->AddText(f, 16 * u, ImVec2(x0 + 18 * u, y0 + (h - ts.y) * 0.5f), IM_COL32(232, 246, 255, (int)(255 * al)), text);
+}
+static bool mod_toast_live(void) {
+    uint64_t at;
+    const uint64_t now_ms = plat_now_ns() / 1000000;
+    return mod_toast_now(NULL, 0, &at) && now_ms >= at && now_ms - at <= MOD_TOAST_MS;
+}
 
 static void perf_draw(const MenuTarget *t, float scale) {
     if (upd_ui_live()) {   // the title screen's update card, flush with the 16:9 picture's left edge
@@ -4125,6 +4161,47 @@ static void notice_draw(float scale, float width, bool below) {   // below: unde
                 wrap);
 }
 
+// The Steam Deck Desktop Layout tip (runtime/deck_keys.h, #571). Steam sends Esc for B to a game it did not start, so
+// B opens this menu instead of going back in the game's screens. The game has no screen for a message of ours, and the
+// tip must be read while this menu is open (that same B opened it), so it is an overlay: a notice card (dark panel,
+// amber strip, slanted right end), flush left at the bottom of the screen, in front of the game and the menu. It stays
+// for DECK_TIP_SECONDS or until the menu it talks about closes.
+#define DECK_TIP_SECONDS 20
+static std::atomic<uint64_t> g_deck_tip_until{0};   // set by the SDL event thread, read and cleared by the render thread
+static bool g_deck_tip_seen_open;
+
+extern "C" void menu_deck_keys_tip(void) {
+    rt_log("menu: Steam Deck without SteamGameId: B arrives as Esc (Steam's Desktop Layout); tip due");
+    g_deck_tip_until.store(plat_now_ns() + DECK_TIP_SECONDS * 1000000000ull, std::memory_order_relaxed);
+}
+
+static bool deck_tip_active(bool open) {
+    uint64_t until = g_deck_tip_until.load(std::memory_order_relaxed);
+    if (!until) return false;
+    if (plat_now_ns() >= until || (!open && g_deck_tip_seen_open)) {   // its time is up, or the menu closed again
+        g_deck_tip_until.store(0, std::memory_order_relaxed);   // set once a run (deck_keys_tip_take): no race to lose
+        return false;
+    }
+    if (open) g_deck_tip_seen_open = true;
+    return true;
+}
+
+static void deck_tip_draw(float scale, float w, float h, bool open) {
+    if (!deck_tip_active(open)) return;
+    ImDrawList *dl = ImGui::GetForegroundDrawList();
+    const char *msg = menu_text(UI_DECK_DESKTOP_KEYS);
+    float fs = ImGui::GetFontSize() * 0.85f, pad = 8 * scale, strip = 6 * scale, slant = 28 * h / 720;
+    float left = w > h * 16 / 9 ? (w - h * 16 / 9) / 2 : 0;   // the 16:9 picture's left edge
+    float wrap = fminf(w * 0.7f, 900 * scale);
+    ImVec2 sz = ImGui::GetFont()->CalcTextSizeA(fs, FLT_MAX, wrap, msg);
+    float x1 = left + strip + pad * 2 + sz.x, y1 = h - 10 * scale, y0 = y1 - sz.y - pad * 2;
+    ImVec2 card[4] = {ImVec2(left, y0), ImVec2(x1 + slant, y0), ImVec2(x1, y1), ImVec2(left, y1)};
+    dl->AddConvexPolyFilled(card, 4, IM_COL32(6, 12, 26, 232));
+    dl->AddRectFilled(ImVec2(left, y0), ImVec2(left + strip, y1), IM_COL32(246, 178, 60, 255));
+    dl->AddText(ImGui::GetFont(), fs, ImVec2(left + strip + pad, y0 + pad), IM_COL32(235, 240, 245, 255), msg, nullptr,
+                wrap);
+}
+
 extern "C" int menu_overlay_frame(uint64_t frame, const MenuTarget *t, const char **shot) {
     *shot = NULL;
     if (!g_test.parsed) test_parse();
@@ -4156,7 +4233,7 @@ extern "C" int menu_overlay_frame(uint64_t frame, const MenuTarget *t, const cha
             g_tab_request = 0;
             set_open(1);
             open = true;
-        } else if (!g_perf_mode && prep_pct < 0 && !notice && !spoils_panel_live() && !upd_ui_live() &&
+        } else if (!g_perf_mode && prep_pct < 0 && !notice && !deck_tip_active(open) && !spoils_panel_live() && !mod_toast_live() && !upd_ui_live() &&
                    !spoils_panel_font_old() &&   // the names' font is made as the world loads, not at the first fight
                    !(TEST_HOOKS_ON() && (plan_in_step() || rt_perf_step_status(NULL, 0)))) {
             // nothing to show (no overlay, no preparation progress, no test plan or perf stepper box): the overlay
@@ -4270,9 +4347,11 @@ extern "C" int menu_overlay_frame(uint64_t frame, const MenuTarget *t, const cha
         ImGui::GetStyle() = g_base_scaled;
     }
     spoils_panel_draw((int)t->width, (int)t->height, open);
+    mod_toast_draw(t);
     perf_draw(t, scale);
     prep_draw(scale, prep_pct);
     notice_draw(scale, (float)t->width, prep_pct >= 0);
+    deck_tip_draw(scale, (float)t->width, (float)t->height, open);
     ImGui::Render();
     if (open) g_save_pending = opt_save_tick(0);
     g_cost_ns += plat_now_ns() - t0;

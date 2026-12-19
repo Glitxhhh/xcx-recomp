@@ -114,7 +114,7 @@ TESTS = [
     (['tests/coop_addon_test.py', '-v'], BOTH, [],
      'the built-in co-op add-on: a room from the Create and Join cards and from the settings, by port and by invite'),
     (['tests/coop_game_test.py', '-v'], BOTH, [],
-     "the co-op provider under the game's play session: start, stations, packets, messages and end, with a stand-in game"),
+     "the co-op provider and players: the session's start, stations, packets and end, party entries, with a stand-in game"),
     (['tests/sim_online_hooks_test.py'], BOTH, [], "simulated online's patch sites and text rows clear of the "
      "native screen hooks (#419-#422)"),
     (['tests/sim_online_session_test.py', '-v'], BOTH, [], "the squad session, simulated and an add-on's at once"),
@@ -130,6 +130,14 @@ TESTS = [
      "tools/collectopedia_pictures.py's BC7 encoder, DDS files and banner grading, on pictures made in the test"),
     (['tests/grass_bend_test.py', '-v'], BOTH, [],
      "the trail bent grass keeps, on paths made in the test, and that the grass shaders read it where it is written"),
+    (['tests/mod_events_test.py', '-v'], BOTH, [], "runtime/mod_events.c: mods' events, actions at the safe point, toasts"),
+    (['tests/mod_rules_test.py', '-v'], BOTH, [], "runtime/mod_rules.c: a mod.json's rules, their errors, three mods at once, "
+     "the Mods tab line, a chain as rules against a C model"),
+    (['tests/game_watch_test.py', '-v'], BOTH, [], "runtime/game_watch.c: fast travel, wipe, zone move and New LA on a made-up "
+     'game memory'),
+    (['tests/game_field_test.py', '-v'], BOTH, [], "runtime/game_field.c: the field's HUD, the game's notice, enemy.defeated"),
+    (['tests/deck_keys_test.py', '-v'], BOTH, [],
+     "when the Steam Deck Desktop Layout tip is due: a Deck the game was not started on by Steam, once a run"),
     (['tests/update_check_test.py', '-v'], BOTH, [],
      'the in-game update check: release list, version order, skip, launcher refusal, state file'),
 ]

@@ -34,6 +34,8 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_MODS_WORKING] = "Working on %s...",
     [UI_MODS_REFRESH] = "Refresh",
     [UI_MODS_STATUS_NO_SAVE] = "No save loaded",
+    [UI_MODS_STATUS_RULES_LEFT_OUT] = "Its rules are off: its mod.json has an error (the log says where)",
+    [UI_MODS_STATUS_RULES_LEFT_OUT_RULE] = "Its rules are off: rule %d in its mod.json has an error (the log says what)",
     [UI_MODS_INSTALL] = "Install",
     [UI_MODS_UPDATE] = "Update",
     [UI_MODS_REMOVE] = "Remove",
@@ -42,6 +44,7 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_MODS_ON] = "On",
     [UI_MODS_STATE_AVAILABLE] = "Not installed",
     [UI_MODS_STATE_ON] = "On",
+    [UI_MODS_STATE_LUA_LIMIT] = "On, but not running: only 64 Lua mods run at once",
     [UI_MODS_STATE_OFF] = "Off",
     [UI_MODS_STATE_UPDATE] = "Update available",
     [UI_MODS_NEEDS] = "On, not loaded: needs %s",
@@ -209,6 +212,7 @@ static const char *const text_en[UI_TEXT_COUNT] = {
                            "menu's earlier look, with rounded corners. Takes effect at once.",
     [UI_MENU_STYLE_GAME] = "Game", [UI_MENU_STYLE_CLASSIC] = "Classic",
     [UI_QUIT_CONFIRM] = "Quit the game? Progress since the last save is lost.", [UI_QUIT_YES] = "Yes", [UI_QUIT_NO] = "No",
+    [UI_DECK_DESKTOP_KEYS] = "The Deck's buttons are arriving as keyboard keys (Steam's Desktop Layout), so B opens this menu. Start the game from Steam (xcx added as a non-Steam game) with a gamepad controller layout.",
     [UI_MENU_ON] = "On", [UI_MENU_OFF] = "Off", [UI_MENU_AUTO] = "Automatic", [UI_MENU_DEFAULT_MARK] = "default",
     [UI_MENU_AFTER_RESTART] = "after restart", [UI_MENU_SET_BY_ENV] = "set by environment variable",
     [UI_MENU_SAVE_FAILED] = "could not save settings",
@@ -256,12 +260,15 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_MENU_ANISO_16X] = "16x",
     [UI_MENU_UPSCALER] = "Upscaler",
     [UI_MENU_UPSCALER_DESC] = "How the picture is scaled when the window is larger than the game resolution. FSR keeps "
-                              "edges and detail sharper than bilinear. NVIDIA DLSS (RTX cards) and AMD FSR 4 (Radeon "
+                              "edges and detail sharper than bilinear. Bilinear + sharpen scales bilinearly and then "
+                              "sharpens like FSR, for less GPU time than FSR, and also sharpens at the game "
+                              "resolution. NVIDIA DLSS (RTX cards) and AMD FSR 4 (Radeon "
                               "RX 9000, 7000 and 6000 cards) also replace the game's anti-aliasing: native "
                               "anti-aliasing (DLAA, FSR 4 Native AA) at a render scale of Game or 100, upscaling at "
                               "75, 67 or 50. Switching to or from DLSS or FSR 4 takes effect after a restart.",
     [UI_MENU_UPSCALER_FSR] = "AMD FSR 1", [UI_MENU_UPSCALER_BILINEAR] = "Bilinear",
     [UI_MENU_UPSCALER_DLSS] = "NVIDIA DLSS", [UI_MENU_UPSCALER_FSR4] = "AMD FSR 4",
+    [UI_MENU_UPSCALER_RCAS] = "Bilinear + sharpen",
     [UI_MENU_PICTURE_FIT] = "Picture shape",
     [UI_MENU_PICTURE_FIT_DESC] = "When the window's shape differs from the game resolution's (a 16:9 game on the Steam "
                                  "Deck's 16:10 screen), keep the picture's proportions with black bars, or stretch it "
@@ -355,8 +362,10 @@ static const char *const text_en[UI_TEXT_COUNT] = {
                            "people slow busy places a lot (in the Commercial District at 4x, about 66 instead of "
                            "90 fps). Applies at once.",
     [UI_MENU_CROWD_ORIGINAL] = "Original", [UI_MENU_CROWD_STEP] = "%sx",
-    [UI_MENU_SHARPNESS] = "FSR sharpness",
-    [UI_MENU_SHARPNESS_DESC] = "Sharpening after FSR scaling; 0 turns it off.",
+    [UI_MENU_SHARPNESS] = "Sharpness",
+    [UI_MENU_SHARPNESS_DESC] = "Strength of the sharpening (AMD RCAS) after AMD FSR 1 and Bilinear + sharpen; 0 turns "
+                               "it off.",
+    [UI_MENU_SHARPNESS_BILINEAR] = "Bilinear does not sharpen.",
     [UI_MENU_BRIGHTNESS] = "Brightness",
     [UI_MENU_BRIGHTNESS_DESC] = "Lower it if daylight, water or white armour burn out to white. 100% is the game's own level.",
     [UI_MENU_HDR_GROUP] = "HDR",
@@ -714,7 +723,8 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_MENU_OV_WINDOW] = "Window", [UI_MENU_OV_OUTPUT] = "Game image", [UI_MENU_OV_SCENE] = "3D scene",
     [UI_MENU_OV_SCALING] = "Scaling", [UI_MENU_OV_LIMIT] = "Frame limit", [UI_MENU_OV_PRESENT] = "Presentation",
     [UI_MENU_OV_FMT_SIZE] = "%ux%u", [UI_MENU_OV_FMT_SCENE] = "%ux%u, %.0f%%",
-    [UI_MENU_OV_FMT_FSR] = "AMD FSR 1, sharpness %d%%", [UI_MENU_OV_SCALE_NONE] = "none (1:1)",
+    [UI_MENU_OV_FMT_FSR] = "AMD FSR 1, sharpness %d%%", [UI_MENU_OV_FMT_RCAS] = "Bilinear + sharpen, sharpness %d%%",
+    [UI_MENU_OV_SCALE_NONE] = "none (1:1)",
     [UI_MENU_OV_SCALE_BILINEAR] = "bilinear",
     [UI_MODS_MAP_PIECES] = "Map pieces (the world map as the game's own plus the mods' changes, put together when the map first loaded)",
     [UI_MODS_MAP_STALE] = "The mods' map pieces have changed since the game started. The map is put together once per start, so the change applies after a restart.",
@@ -757,6 +767,8 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MODS_WORKING] = "%s: выполняется...",
     [UI_MODS_REFRESH] = "Обновить список",
     [UI_MODS_STATUS_NO_SAVE] = "Сохранение не загружено",
+    [UI_MODS_STATUS_RULES_LEFT_OUT] = "Его правила выключены: в его mod.json ошибка (подробности в журнале)",
+    [UI_MODS_STATUS_RULES_LEFT_OUT_RULE] = "Его правила выключены: в правиле %d его mod.json ошибка (подробности в журнале)",
     [UI_MODS_INSTALL] = "Установить",
     [UI_MODS_UPDATE] = "Обновить",
     [UI_MODS_REMOVE] = "Удалить",
@@ -765,6 +777,7 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MODS_ON] = "Включён",
     [UI_MODS_STATE_AVAILABLE] = "Не установлен",
     [UI_MODS_STATE_ON] = "Включён",
+    [UI_MODS_STATE_LUA_LIMIT] = "Включён, но не работает: одновременно работают не больше 64 модов на Lua",
     [UI_MODS_STATE_OFF] = "Выключен",
     [UI_MODS_STATE_UPDATE] = "Есть обновление",
     [UI_MODS_NEEDS] = "Включён, не загружен: нужно %s",
@@ -932,6 +945,7 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MENU_STYLE_GAME] = "Игровой", [UI_MENU_STYLE_CLASSIC] = "Классический",
     [UI_QUIT_CONFIRM] = "Выйти из игры? Прогресс после последнего сохранения будет потерян.", [UI_QUIT_YES] = "Да",
     [UI_QUIT_NO] = "Нет",
+    [UI_DECK_DESKTOP_KEYS] = "Кнопки Deck приходят в игру как клавиши клавиатуры (раскладка Steam для рабочего стола), поэтому B открывает это меню. Запускайте игру из Steam (xcx, добавленный как сторонняя игра) с раскладкой геймпада.",
     [UI_MENU_ON] = "Вкл.", [UI_MENU_OFF] = "Выкл.", [UI_MENU_AUTO] = "Автоматически",
     [UI_MENU_DEFAULT_MARK] = "по умолчанию",
     [UI_MENU_AFTER_RESTART] = "после перезапуска", [UI_MENU_SET_BY_ENV] = "задано переменной окружения",
@@ -980,12 +994,15 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MENU_ANISO_8X] = "8x", [UI_MENU_ANISO_16X] = "16x",
     [UI_MENU_UPSCALER] = "Масштабирование",
     [UI_MENU_UPSCALER_DESC] = "Как растягивается картинка, когда окно больше разрешения игры. FSR чётче билинейного. "
+                              "«Билинейное + резкость» растягивает билинейно и добавляет резкость как в FSR, "
+                              "за меньшее время GPU, чем FSR, и повышает резкость и при разрешении игры. "
                               "NVIDIA DLSS (карты RTX) и AMD FSR 4 (карты Radeon RX 9000, 7000 и 6000) также "
                               "заменяют сглаживание игры: собственное сглаживание (DLAA, FSR 4 Native AA) при масштабе "
                               "«Как в игре» или 100, апскейл при 75, 67 или 50. Переход на DLSS или FSR 4 и обратно — "
                               "после перезапуска.",
     [UI_MENU_UPSCALER_FSR] = "AMD FSR 1", [UI_MENU_UPSCALER_BILINEAR] = "Билинейное",
     [UI_MENU_UPSCALER_DLSS] = "NVIDIA DLSS", [UI_MENU_UPSCALER_FSR4] = "AMD FSR 4",
+    [UI_MENU_UPSCALER_RCAS] = "Билинейное + резкость",
     [UI_MENU_PICTURE_FIT] = "Пропорции картинки",
     [UI_MENU_PICTURE_FIT_DESC] = "Когда форма окна отличается от формы разрешения игры (игра 16:9 на экране Steam Deck "
                                  "16:10), сохранять пропорции картинки с чёрными полосами или растягивать её на всё окно.",
@@ -1072,8 +1089,10 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
                            "значения умножают это. Сначала включите «Подготовка кадра для GPU в отдельном потоке» "
                            "(«Дополнительно»): без неё людные места тормозят. Действует сразу.",
     [UI_MENU_CROWD_ORIGINAL] = "Как в игре", [UI_MENU_CROWD_STEP] = "%sx",
-    [UI_MENU_SHARPNESS] = "Резкость FSR",
-    [UI_MENU_SHARPNESS_DESC] = "Повышение резкости после масштабирования FSR; 0 выключает его.",
+    [UI_MENU_SHARPNESS] = "Резкость",
+    [UI_MENU_SHARPNESS_DESC] = "Насколько AMD FSR 1 и «Билинейное + резкость» повышают резкость после масштабирования "
+                               "(AMD RCAS); 0 выключает её.",
+    [UI_MENU_SHARPNESS_BILINEAR] = "Билинейное не повышает резкость.",
     [UI_MENU_BRIGHTNESS] = "Яркость",
     [UI_MENU_BRIGHTNESS_DESC] = "Уменьшите, если дневной свет, вода или белая броня выгорают до белого. 100% — уровень самой игры.",
     [UI_MENU_HDR_GROUP] = "HDR",
@@ -1430,7 +1449,8 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MENU_OV_WINDOW] = "Окно", [UI_MENU_OV_OUTPUT] = "Изображение игры", [UI_MENU_OV_SCENE] = "3D-сцена",
     [UI_MENU_OV_SCALING] = "Масштабирование", [UI_MENU_OV_LIMIT] = "Лимит кадров", [UI_MENU_OV_PRESENT] = "Вывод кадров",
     [UI_MENU_OV_FMT_SIZE] = "%ux%u", [UI_MENU_OV_FMT_SCENE] = "%ux%u, %.0f%%",
-    [UI_MENU_OV_FMT_FSR] = "AMD FSR 1, резкость %d%%", [UI_MENU_OV_SCALE_NONE] = "нет (1:1)",
+    [UI_MENU_OV_FMT_FSR] = "AMD FSR 1, резкость %d%%", [UI_MENU_OV_FMT_RCAS] = "Билинейное + резкость, резкость %d%%",
+    [UI_MENU_OV_SCALE_NONE] = "нет (1:1)",
     [UI_MENU_OV_SCALE_BILINEAR] = "билинейное",
     [UI_MODS_MAP_PIECES] = "Части карты (карта мира из собственной карты игры и изменений модов, собранная при первой загрузке карты)",
     [UI_MODS_MAP_STALE] = "Части карты в модах изменились после запуска игры. Карта собирается один раз за запуск, поэтому изменение вступит в силу после перезапуска.",
@@ -1604,8 +1624,7 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_CROWD_DESC] = "NLA 街上行人从多远开始出现并淡出。“原始”沿用游戏原有距离（约 25 米）；数值越高范围越大。提高前请先在“高级”页开启 GPU 帧准备独立线程：否则多出的人群会严重拖慢人口密集区域（商业区设为 4 倍时，帧率约 66 而非 90 FPS）。立即生效。",
     [UI_MENU_CROWD_ORIGINAL] = "原始",
     [UI_MENU_CROWD_STEP] = "%s 倍",
-    [UI_MENU_SHARPNESS] = "FSR 锐化",
-    [UI_MENU_SHARPNESS_DESC] = "FSR 缩放后的锐化量；0 为关闭。",
+    [UI_MENU_SHARPNESS] = "锐化",
     [UI_MENU_BRIGHTNESS] = "亮度",
     [UI_MENU_BRIGHTNESS_DESC] = "若日光、水面或白色装甲亮成一片白，请调低。100% 为游戏原有亮度。",
     [UI_MENU_HDR_GROUP] = "HDR",
@@ -2049,6 +2068,8 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MODS_WORKING] = "正在处理 %s…",
     [UI_MODS_REFRESH] = "刷新",
     [UI_MODS_STATUS_NO_SAVE] = "未载入存档",
+    [UI_MODS_STATUS_RULES_LEFT_OUT] = "其规则已关闭：其 mod.json 有错误（详见日志）",
+    [UI_MODS_STATUS_RULES_LEFT_OUT_RULE] = "其规则已关闭：其 mod.json 的第 %d 条规则有错误（详见日志）",
     [UI_MODS_INSTALL] = "安装",
     [UI_MODS_UPDATE] = "更新",
     [UI_MODS_REMOVE] = "移除",
@@ -2057,6 +2078,7 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MODS_ON] = "开",
     [UI_MODS_STATE_AVAILABLE] = "未安装",
     [UI_MODS_STATE_ON] = "开",
+    [UI_MODS_STATE_LUA_LIMIT] = "已开启，但未运行：同时最多运行 64 个 Lua 模组",
     [UI_MODS_STATE_OFF] = "关",
     [UI_MODS_STATE_UPDATE] = "有可用更新",
     [UI_MODS_NEEDS] = "已开启，未加载：需要 %s",
