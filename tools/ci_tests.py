@@ -136,6 +136,8 @@ TESTS = [
     (['tests/game_watch_test.py', '-v'], BOTH, [], "runtime/game_watch.c: fast travel, wipe, zone move and New LA on a made-up "
      'game memory'),
     (['tests/game_field_test.py', '-v'], BOTH, [], "runtime/game_field.c: the field's HUD, the game's notice, enemy.defeated"),
+    (['tests/deck_keys_test.py', '-v'], BOTH, [],
+     "when the Steam Deck Desktop Layout tip is due: a Deck the game was not started on by Steam, once a run"),
     (['tests/update_check_test.py', '-v'], BOTH, [],
      'the in-game update check: release list, version order, skip, launcher refusal, state file'),
 ]
