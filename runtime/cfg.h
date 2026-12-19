@@ -34,6 +34,8 @@ int cfg_from_env(const char *name);
 int cfg_is_set(const char *name);
 // The device profile in use, "deck" or "desktop" (XCX_DEVICE_PROFILE, else what the machine is).
 const char *cfg_device_profile(void);
+// 1 on a Steam Deck (LCD or OLED), whatever device_profile says: its board, or SteamDeck=1.
+int cfg_on_steam_deck(void);
 // Writes the keys cfg_set changed since the last save into xcx.ini next to xcx.exe (cfg_save_to: the file at path).
 // Only those lines change: the last line of a changed key gets the new value, a missing key goes under its section
 // (after the commented example line of the key when the section has one; the section is added at the end of the file

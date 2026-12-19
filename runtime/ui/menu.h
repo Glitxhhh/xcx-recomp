@@ -29,6 +29,7 @@ void menu_toggle(void);                   // F1 / Esc on the keyboard, Minus+Plu
 int menu_keys_off(void);                  // 1 while the menu's keys (F1, Esc, F10, F2) do nothing: XCX_FAKE_PAD runs
 void menu_perf_cycle(void);               // F10: the performance overlay off, fps, full
 void menu_quit_prompt(void);              // L+R+ZL+ZR held on the pad: "Quit the game?" with No first
+void menu_deck_keys_tip(void);            // the Steam Deck Desktop Layout tip (deck_keys.h), shown for a while
 
 // ---- events from the window adapter, used only while the menu is open. key: an ImGuiKey; coordinates in pixels of the
 // window's client area, which is the swapchain image.

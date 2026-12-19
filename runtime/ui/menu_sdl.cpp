@@ -10,6 +10,7 @@
 #include "imgui.h"
 
 extern "C" {
+#include "deck_keys.h"
 #include "input.h"
 #include "input_sdl.h"
 #include "ui/menu.h"
@@ -67,6 +68,8 @@ extern "C" void menu_sdl_event(const SDL_Event *e) {
         // Esc with the menu open (opened by F1 too) is not a toggle here: it goes to the menu, which closes itself
         if (!e->key.repeat && !menu_keys_off() && (e->key.scancode == SDL_SCANCODE_F1 ||
                                (e->key.scancode == SDL_SCANCODE_ESCAPE && !menu_is_open()))) {
+            // A Deck's B arrives as Esc under Steam's Desktop Layout: the menu still opens, with a tip once (#571)
+            if (e->key.scancode == SDL_SCANCODE_ESCAPE && deck_keys_tip_take()) menu_deck_keys_tip();
             menu_toggle();
             return;
         }
