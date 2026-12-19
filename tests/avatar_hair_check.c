@@ -602,6 +602,15 @@ static void check_field(void) {
     CHECK(unchanged(fhair, elem(ftbl, 1)), "female hairstyle again: fitted before a loop asked");
     loop(&player);
     CHECK(questions == q + 1 && !unchanged(fhair, elem(ftbl, 1)), "female hairstyle again: not asked or not fitted");
+    // a clear followed by a bump is a new generation: an answer kept before the clear is not served again
+    uint8_t *big = calloc(1, 0x40000), *gtbl, *gen_hair = place_skin(big + 0x20000, 1, &gtbl);
+    record(58, 100), loop(&player), record(58, 232), loop(&player);
+    hold(&player, 20, gen_hair);
+    CHECK(!unchanged(gen_hair, elem(gtbl, 1)), "the generation test's hair of the player's model not fitted");
+    put64(player.part + 0xb0 + 0x180 * 20, 0);
+    record(58, 100), loop(&player), record(58, 232), loop(&player);
+    CHECK(unchanged(gen_hair, elem(gtbl, 1)), "an answer kept before a clear was served in the new generation");
+
     // a female face wearing a male hairstyle: the female avatars are asked, the male ones not
     q = questions;
     record(65, 100);
@@ -617,7 +626,7 @@ static void check_field(void) {
 
     Ctl ctls[] = {player, hired, copy, npc};
     for (size_t i = 0; i < sizeof ctls / sizeof *ctls; i++) free_ctl(&ctls[i]);
-    void *bufs[] = {rig[0], rig[1], block, far_block, ftbl, ftbl2, mtbl, otbl, ctbl, ctbl2, ltbl, ntbl, slow_block, stbl, stbl2};
+    void *bufs[] = {big, gtbl, rig[0], rig[1], block, far_block, ftbl, ftbl2, mtbl, otbl, ctbl, ctbl2, ltbl, ntbl, slow_block, stbl, stbl2};
     for (size_t i = 0; i < sizeof bufs / sizeof *bufs; i++) free(bufs[i]);
 }
 

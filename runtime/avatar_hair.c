@@ -668,6 +668,7 @@ static uint64_t field_seq;                // under field_lock
 // What the palette builder reads without the lock: 0 while the player's record wears no hairstyle of the other gender or
 // no controller is kept, else a generation bumped at every change of field_ctls; and the worn hairstyle's row.
 static uint32_t field_gen, field_res;
+static uint32_t field_ticket;   // under field_lock: the last generation handed out; it only goes up, so no generation comes twice
 
 typedef struct { uint64_t skin, tbl, first, at; uint32_t gen; int8_t answer; } SkinOwner;   // answer: SKIN_*; first, at: ticks
 enum { SKIN_NO_HAIR = -2, SKIN_OTHERS = -1, SKIN_MALE = 0, SKIN_FEMALE = 1 };
@@ -687,12 +688,14 @@ static int trace_on(void) {
 }
 static void tr_count(uint32_t *c, uint32_t n) { __atomic_fetch_add(c, n, __ATOMIC_RELAXED); }
 
-static void field_bump(void) {   // under field_lock: a new generation, never 0
-    uint32_t g = __atomic_load_n(&field_gen, __ATOMIC_RELAXED) + 1;
-    __atomic_store_n(&field_gen, g ? g : 1, __ATOMIC_RELEASE);
+static void field_bump(void) {   // under field_lock: a new generation, never 0 and never one handed out before
+    uint32_t g = ++field_ticket;
+    if (!g) g = ++field_ticket;
+    __atomic_store_n(&field_gen, g, __ATOMIC_RELEASE);
 }
 
-// Forgets every controller: the record's hairstyle changed, so the decisions per skin are made again.
+// Forgets every controller and switches the field's fit off (generation 0): the record's hairstyle changed, so the decisions
+// per skin are made again. The next generation is a new one, so an answer kept before the clear cannot match it.
 static void field_clear(void) {
     plat_mutex_lock(&field_lock);
     memset(field_ctls, 0, sizeof field_ctls);
