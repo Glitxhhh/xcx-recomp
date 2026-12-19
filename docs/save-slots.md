@@ -31,7 +31,7 @@ The game keeps asking for `gamedata01` to `gamedata03` and their `.tmb` thumbnai
 
 Loading, saving and creating a slot all go through that function, so the game needs no knowledge of pages. Page 1 uses the game's own file names. Existing saves keep working, and a build without the hooks reads the same files.
 
-The screen reads its rows when it opens. On a page change the screen's loading state is started again (`save_pages_reload`). The rows are marked requested and the loading flag is set. The screen's own code then reloads them from the files of the new page and redraws.
+The screen reads its rows when it opens. On a page change the screen's loading state is started again (`save_pages_reload`). The rows are marked requested, and the loading flag and the row loader's batch bit are set. The screen's own code then reloads them from the files of the new page and redraws. A row counts as loaded before its thumbnail is read, so the batch bit is what makes the screen wait for the last thumbnail.
 
 The generator emits the hooks for the 2.0.0 `main` only. It checks the build ID, the hash and the instruction words at every site (`recomp/save_pages.py`). Another `main` is lifted without them.
 
