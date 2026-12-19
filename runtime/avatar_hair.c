@@ -633,7 +633,7 @@ static int fit_one_bone(Cpu *c, uint64_t skin, uint64_t elem, uint64_t w, int fe
 #define PART_SLOTS 64
 #define SLOT_BYTES 0x180
 #define UNIT_SKIN 0x3e0
-#define FIELD_CTLS 8            // controllers kept, the oldest replaced first
+#define FIELD_CTLS 8            // controllers kept; a place is taken back from a gone controller first (avatar_hair_field_ctl)
 #define SKIN_SETS 256           // skins whose answer is kept: SKIN_WAYS per set of the address's hash, the least recently served replaced
 #define SKIN_WAYS 4
 #define ANCHORS 8               // hair skins found in the player's slots, for the generation of the kept controllers
@@ -666,6 +666,7 @@ static uint64_t field_seq;                // under field_lock
 static uint32_t field_gen, field_res;
 static uint32_t field_ticket;   // under field_lock: the last generation handed out; it only goes up, so no generation comes twice
 static uint32_t copies_kept;    // how many kept controllers are copies (written under field_lock, read without it by avatar_hair_present)
+static uint32_t places_kept;    // how many of the FIELD_CTLS places are taken (same locking)
 
 // answer: SKIN_*; first, at, used: ticks (first met, last decided, last served). used is stamped on a hit under the shared
 // lock (atomically) and is what the table evicts by.
@@ -693,10 +694,11 @@ static void field_bump(void) {   // under field_lock: a new generation, never 0 
     __atomic_store_n(&field_gen, g, __ATOMIC_RELEASE);
 }
 
-static void field_count_copies(void) {   // under field_lock, after any change of field_ctls
-    uint32_t n = 0;
-    for (int i = 0; i < FIELD_CTLS; i++) n += field_ctls[i].ctl && field_ctls[i].copy;
+static void field_count_copies(void) {   // under field_lock, after any change of field_ctls (copies_kept and places_kept)
+    uint32_t n = 0, taken = 0;
+    for (int i = 0; i < FIELD_CTLS; i++) n += field_ctls[i].ctl && field_ctls[i].copy, taken += field_ctls[i].ctl != 0;
     __atomic_store_n(&copies_kept, n, __ATOMIC_RELAXED);
+    __atomic_store_n(&places_kept, taken, __ATOMIC_RELAXED);
 }
 
 // Forgets every controller and switches the field's fit off (generation 0): the record's hairstyle changed, so the decisions
@@ -741,47 +743,17 @@ static int ctl_gender(uint64_t ctl) {
     return f == AVATAR_MALE ? 0 : f == AVATAR_FEMALE ? 1 : -1;
 }
 
-// Asks again about every kept copy, once per present and at most every FIELD_READ_GAP ticks: a model whose holder record
-// is not written yet is a copy for a while, and its own facial-hair loop runs only a few times per model load, so no loop
-// may be left to ask. A yes makes it the player's model. While no copy is kept (the usual case) this is one load. Called
-// from the present (boot.c rt_frame_presented), never from the palette builder's thread; player_model_is_players is safe
-// on any thread, and keeps a not-known answer for 100 ms, so the question costs little.
-void avatar_hair_present(void) {
-    static uint64_t asked_at;   // frame_step_ticks() + 1 of the last round of questions, 0 before any (the present's thread only)
-    if (!__atomic_load_n(&copies_kept, __ATOMIC_RELAXED)) return;
-    uint64_t now = frame_step_ticks();
-    if (asked_at && now + 1 - asked_at < FIELD_READ_GAP) return;
-    asked_at = now + 1;
-    if (!fit_on()) return;
-    uint64_t copies[FIELD_CTLS];
-    int n = 0;
-    plat_mutex_lock(&field_lock);
-    for (int i = 0; i < FIELD_CTLS; i++)
-        if (field_ctls[i].ctl && field_ctls[i].copy) copies[n++] = field_ctls[i].ctl;
-    plat_mutex_unlock(&field_lock);
-    for (int k = 0; k < n; k++) {
-        if (trace_on()) tr_count(&tr.questions, 1);
-        if (player_model_is_players(copies[k]) != PLAYER_MODEL_YES) continue;
-        plat_mutex_lock(&field_lock);
-        for (int i = 0; i < FIELD_CTLS; i++)
-            if (field_ctls[i].ctl == copies[k] && field_ctls[i].copy) {
-                field_ctls[i].copy = 0;
-                field_ctls[i].seq = ++field_seq;
-                field_bump();
-                if (trace_on()) rt_log("avatar hair: controller %#llx is the player's model after all", (unsigned long long)copies[k]);
-            }
-        field_count_copies();
-        plat_mutex_unlock(&field_lock);
-    }
+// Whether the controller ctl still reads as an avatar of gender g: its pages are mapped and its flags say so. The game frees
+// the player's model at every map jump and builds a new one, and a freed controller's pages unmap or its flags change.
+static int ctl_alive(uint64_t ctl, int g) {
+    uint32_t flags;
+    return mem_alias_read(ctl + CTL_FLAGS, &flags, sizeof flags) && (flags & AVATAR_MASK) == (g ? AVATAR_FEMALE : AVATAR_MALE);
 }
 
-// How many skins the controller ctl holds in its parts while it still reads as an avatar of gender g (flags, then every
-// part's slots as ctl_holds walks them): -1 when its pages are not mapped or it is no avatar of that gender any more (the
-// game freed it, or built another model at its address).
+// How many skins the controller ctl holds in its parts (every part's slots, as ctl_holds walks them): -1 when it is not alive.
 static int ctl_skins(uint64_t ctl, int g) {
-    uint32_t flags;
     int skins = 0;
-    if (!mem_alias_read(ctl + CTL_FLAGS, &flags, sizeof flags) || (flags & AVATAR_MASK) != (g ? AVATAR_FEMALE : AVATAR_MALE)) return -1;
+    if (!ctl_alive(ctl, g)) return -1;
     for (int k = 0; k < CTL_PARTS; k++) {
         uint64_t part;
         if (!mem_alias_read(ctl + CTL_PART + 0x10u * (unsigned)k, &part, sizeof part) || !part || (part & 7)) continue;
@@ -795,6 +767,95 @@ static int ctl_skins(uint64_t ctl, int g) {
     return skins;
 }
 
+// Gives the place of the kept controller ctl back (a new generation, so what was decided for its skins is decided again).
+static void field_forget(uint64_t ctl) {
+    plat_mutex_lock(&field_lock);
+    for (int i = 0; i < FIELD_CTLS; i++)
+        if (field_ctls[i].ctl == ctl) {
+            rt_log("avatar hair: the %s %#llx is gone, its place is free", field_ctls[i].copy ? "copy" : "model", (unsigned long long)ctl);
+            memset(&field_ctls[i], 0, sizeof field_ctls[i]);
+            field_bump();
+        }
+    field_count_copies();
+    plat_mutex_unlock(&field_lock);
+}
+
+// Asks again about every kept copy, once per present and at most every FIELD_READ_GAP ticks: a model whose holder record
+// is not written yet is a copy for a while, and its own facial-hair loop runs only a few times per model load, so no loop
+// may be left to ask. A yes makes it the player's model. While no copy is kept (the usual case) this is one load. Called
+// from the present (boot.c rt_frame_presented), never from the palette builder's thread; player_model_is_players is safe
+// on any thread, and keeps a not-known answer for 100 ms, so the question costs little.
+void avatar_hair_present(void) {
+    static uint64_t asked_at;   // frame_step_ticks() + 1 of the last round of questions, 0 before any (the present's thread only)
+    if (!__atomic_load_n(&copies_kept, __ATOMIC_RELAXED)) return;
+    uint64_t now = frame_step_ticks();
+    if (asked_at && now + 1 - asked_at < FIELD_READ_GAP) return;
+    asked_at = now + 1;
+    if (!fit_on()) return;
+    struct { uint64_t ctl; int female; } copies[FIELD_CTLS];
+    int n = 0;
+    plat_mutex_lock(&field_lock);
+    for (int i = 0; i < FIELD_CTLS; i++)
+        if (field_ctls[i].ctl && field_ctls[i].copy) copies[n].ctl = field_ctls[i].ctl, copies[n++].female = field_ctls[i].female;
+    plat_mutex_unlock(&field_lock);
+    for (int k = 0; k < n; k++) {
+        if (!ctl_alive(copies[k].ctl, copies[k].female)) {   // a copy the game freed: no question makes it the player's model
+            field_forget(copies[k].ctl);
+            continue;
+        }
+        if (trace_on()) tr_count(&tr.questions, 1);
+        if (player_model_is_players(copies[k].ctl) != PLAYER_MODEL_YES) continue;
+        plat_mutex_lock(&field_lock);
+        for (int i = 0; i < FIELD_CTLS; i++)
+            if (field_ctls[i].ctl == copies[k].ctl && field_ctls[i].copy) {
+                field_ctls[i].copy = 0;
+                field_ctls[i].seq = ++field_seq;
+                field_bump();
+                if (trace_on()) rt_log("avatar hair: controller %#llx is the player's model after all", (unsigned long long)copies[k].ctl);
+            }
+        field_count_copies();
+        plat_mutex_unlock(&field_lock);
+    }
+}
+
+// What a kept controller held when the places were last looked at: its skin count (ctl_skins), PROBE_NONE for a controller
+// not looked at.
+enum { PROBE_NONE = -2 };
+typedef struct { uint64_t ctl; int skins; } Probe;
+
+// Looks at every kept controller but skip, outside the lock (the reads go to game memory): it is done only when every place is
+// taken and another controller wants one. Returns how many it looked at.
+static int field_probe(Probe pr[FIELD_CTLS], uint64_t skip) {
+    struct { uint64_t ctl; int female; } at[FIELD_CTLS];
+    int n = 0;
+    plat_mutex_lock(&field_lock);
+    for (int i = 0; i < FIELD_CTLS; i++)
+        if (field_ctls[i].ctl && field_ctls[i].ctl != skip) at[n].ctl = field_ctls[i].ctl, at[n++].female = field_ctls[i].female;
+    plat_mutex_unlock(&field_lock);
+    for (int i = 0; i < n; i++) pr[i] = (Probe){at[i].ctl, ctl_skins(at[i].ctl, at[i].female)};
+    return n;
+}
+
+static int probe_skins(const Probe *pr, int n, uint64_t ctl) {
+    for (int i = 0; i < n; i++)
+        if (pr[i].ctl == ctl) return pr[i].skins;
+    return PROBE_NONE;
+}
+
+// The place a new controller takes, under field_lock: a free one, else the one whose loss costs least: a controller seen to
+// hold no skin (nothing to fit now), then the oldest copy, then the oldest controller. The player's own model is not long
+// lived (the game builds it again at every map jump), so no place is kept for it by age, but a copy is a model whose holder
+// record is not written yet and may be the player's, and a controller that holds hair is worth more than one that holds none.
+static int field_victim(const Probe *pr, int n) {
+    int at = -1, at_rank = 0;
+    for (int i = 0; i < FIELD_CTLS; i++) {
+        if (!field_ctls[i].ctl) return i;
+        int rank = probe_skins(pr, n, field_ctls[i].ctl) == 0 ? 0 : field_ctls[i].copy ? 1 : 2;
+        if (at < 0 || rank < at_rank || (rank == at_rank && field_ctls[i].seq < field_ctls[at].seq)) at = i, at_rank = rank;
+    }
+    return at;
+}
+
 void avatar_hair_field_ctl(uint64_t ctl) {
     // Not gated on the creator: the creator's own fit runs while it is up, and field_ibind leaves the field's fit off for as
     // long (creator_ui), so a model the game rebuilds in that window (a creator opened from the field) is kept here and
@@ -805,35 +866,40 @@ void avatar_hair_field_ctl(uint64_t ctl) {
     if (trace_on()) tr_count(&tr.ctls, 1);
     int g = ctl_gender(ctl), answer = g >= 0 && g != hg ? player_model_is_players(ctl) : PLAYER_MODEL_NO;
     if (trace_on() && g >= 0 && g != hg) tr_count(&tr.questions, 1);
-    // A kept controller that is no longer the player's avatar (the game built another model at its address) is dropped.
+    // With every place taken, what the places hold decides which one this controller gets (the game frees the player's model
+    // at every map jump and nothing else clears a place, so most of the eight are gone controllers after a few jumps).
+    Probe pr[FIELD_CTLS];
+    int np = answer != PLAYER_MODEL_NO && __atomic_load_n(&places_kept, __ATOMIC_RELAXED) >= FIELD_CTLS ? field_probe(pr, ctl) : 0;
     plat_mutex_lock(&field_lock);
-    // A new controller takes a free place, else the oldest copy's, else the oldest controller's (the player's own model is
-    // long-lived, so it is the oldest, and it is the one that must stay).
-    int at = -1, oldest = 0, oldest_copy = -1;
-    for (int i = 0; i < FIELD_CTLS; i++) {
+    int at = -1;
+    for (int i = 0; i < FIELD_CTLS; i++)
         if (field_ctls[i].ctl == ctl) at = i;
-        if (field_ctls[i].seq < field_ctls[oldest].seq) oldest = i;
-        if (field_ctls[i].ctl && field_ctls[i].copy && (oldest_copy < 0 || field_ctls[i].seq < field_ctls[oldest_copy].seq)) oldest_copy = i;
-    }
     int copy = answer == PLAYER_MODEL_UNKNOWN;
     if (answer == PLAYER_MODEL_NO) {
+        // A kept controller that is no longer the player's avatar (the game built another model at its address) is dropped.
         if (at >= 0) {
             memset(&field_ctls[at], 0, sizeof field_ctls[at]);
             field_bump();
         }
     } else if (at < 0 || field_ctls[at].female != g || field_ctls[at].copy != copy) {
         if (at < 0) {
-            at = oldest;
-            if (field_ctls[at].ctl) {   // every place is taken
-                if (trace_on())
-                    for (int i = 0; i < FIELD_CTLS; i++)
-                        rt_log("avatar hair: place %d: %#llx seq %llu %s, %d skins held, the game says %d", i, (unsigned long long)field_ctls[i].ctl,
-                               (unsigned long long)field_ctls[i].seq, field_ctls[i].copy ? "copy" : "model", ctl_skins(field_ctls[i].ctl, field_ctls[i].female),
-                               player_model_is_players(field_ctls[i].ctl));
-                if (oldest_copy >= 0) at = oldest_copy;
+            int gone = 0, taken = 0;
+            for (int i = 0; i < FIELD_CTLS; i++) {
+                if (!field_ctls[i].ctl) continue;
+                taken++;
+                if (trace_on() && np)
+                    rt_log("avatar hair: place %d: %#llx seq %llu %s, %d skins held", i, (unsigned long long)field_ctls[i].ctl,
+                           (unsigned long long)field_ctls[i].seq, field_ctls[i].copy ? "copy" : "model", probe_skins(pr, np, field_ctls[i].ctl));
+                if (probe_skins(pr, np, field_ctls[i].ctl) == -1) {   // the game freed it: its place is free again
+                    memset(&field_ctls[i], 0, sizeof field_ctls[i]);
+                    gone++;
+                }
+            }
+            if (gone) rt_log("avatar hair: %d of the %d kept controllers are gone, their places are free", gone, taken);
+            at = field_victim(pr, np);
+            if (field_ctls[at].ctl)   // every place is still taken
                 rt_log("avatar hair: %d controllers are kept, the %s %#llx is dropped for %#llx", FIELD_CTLS, field_ctls[at].copy ? "copy" : "model",
                        (unsigned long long)field_ctls[at].ctl, (unsigned long long)ctl);
-            }
         }
         field_ctls[at] = (FieldCtl){ctl, ++field_seq, g, copy};
         field_bump();
