@@ -388,3 +388,16 @@ int dev_warp_player_pos(float p[3]) { return available() && player_pos(p); }
 int dev_warp_player_facing(float *deg) { return available() && facing(deg); }
 
 uint32_t dev_warp_zone(void) { return available() ? current_zone() : 0; }
+
+// Entry hook of the script command that the barracks network console's event script runs first when the console opens
+// (main+0x3f2cb0, recomp/dev_warp.py CONSOLE). A press that the game refuses with the red toast never runs it (the
+// event script runs the HUD telop command instead), so the one line below tells an open console from a refusal where
+// a picture was the only evidence. The command is a small state machine that the script calls again until it is done:
+// its state is the 16-bit value at +0x66 of the command's object (x0), 0 on the first call, so one open logs once.
+// Behind TEST_HOOKS_ON(), like the other test lines: a player's log never gets it. It reads two bytes and changes
+// nothing; it carries no game text.
+void rt_dev_console_command(Cpu *c) {
+    if (!TEST_HOOKS_ON()) return;
+    if (LD16(c->x[0] + 0x66) != 0) return;
+    rt_log("screen: barracks console opened");
+}
