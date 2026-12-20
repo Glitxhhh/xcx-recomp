@@ -147,7 +147,12 @@ Only lines written after the `until` or `press` line began waiting count, so a l
 That also means a line an earlier plan line causes in the very frame it ends is missed: start the action in the waiting
 line (`press` does) instead of before it. The plan reads the lines as the game writes them, not the log file, so
 nothing depends on where the log goes: a file that does not exist yet, one moved aside at start and one that has
-reached its size limit all work alike. Once a line has matched, the term holds until the wait ends, so a `/<n>` counts
+reached its size limit all work alike. The writing thread only queues each
+complete line (the last 256, each up to its first 4096 bytes); the plan matches them on its own thread at its next
+check, in the order they were written, so a line counts at the first check after it was written: at most one frame late,
+and a regex's cost never falls on a game thread. A plan that did not check for 256 lines in a row (a long stall) loses
+the oldest; the wait's end then logs `plan: log lines dropped <n>`, and a regex that missed its line may have been
+waiting for one of those. Once a line has matched, the term holds until the wait ends, so a `/<n>` counts
 from that match.
 
 The regex is ECMAScript syntax, case sensitive, searched anywhere in the line. The line is matched whole as written,
@@ -515,7 +520,7 @@ function that applies a weather change (a few times per area, not per frame):
 | `input.c`, the gamepad read | every input poll | before the fake pad's update |
 | `ui/menu.cpp`, the overlay frame | every frame | before the test plan and the perf stepper's box |
 | `ui/menu.cpp`, `ui/option_rows.cpp` | while the menu is open | before the plan's and the row log's work |
-| `main.c`, `rt_log_raw` | every log write | before the plan's `log:` watch reads the bytes (nothing is armed unless a plan line waits on a log term) |
+| `main.c`, `rt_log_raw` | every log write | before the plan's `log:` watch queues its complete lines, with no regex work on that thread (nothing is armed unless a plan line waits on a log term) |
 | `romfs_mods.c`, `romfs_mod_declines` | every file the game looks up | before the romfs trace |
 | `ui/mods_page.cpp`, the Mods tab | twice per frame while the tab is open | before the focus trace |
 | `boot.c`, start-up | once | before the time and weather pins, the world probe, the draw tools, the debug traces, the dev grant, the save metadata and the perf stepper start |

@@ -1,7 +1,9 @@
 """runtime/plan_log.cpp through tests/plan_log_check.cpp: what a test plan's `log:<regex>` condition (docs/testing.md,
 "Plan conditions") sees. A line written before the wait began never satisfies it, one written after does (a line that
 arrives in pieces, or with others in one write, counts once whole), the trailing /<n> and the '|' between terms are no
-part of a regex, a regex that does not compile is refused, and lines from several threads are all seen. Made-up log
+part of a regex, a regex that does not compile is refused, and lines from several threads are all seen. A log write only
+queues its line (no regex work, a bounded queue that drops the oldest and says so, no hang on a held lock); the plan's
+check does the matching. Made-up log
 lines only: no game files, no window.
 
     python tests/plan_log_test.py       (needs clang++: MSYS2 UCRT64, or XCX_CLANGXX=<path to clang++>; it skips without
