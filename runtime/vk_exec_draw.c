@@ -2782,7 +2782,11 @@ static int sl_bind(int side, uint32_t off, uint64_t a, VkDescriptorBufferInfo *o
     return 1;
 }
 
-// Last frame's slice of the model the new group g holds.
+// Last frame's slice of the model the new group g holds. A bone block takes turns between two copies every frame (in
+// New Los Angeles, the field and fights, every model was found in the other copy and none in the same block), so a model
+// whose bone block was also bound last frame, while the other copy was too, is ambiguous: that block may be a model alike
+// placed next to it, whose matrices would give wrong vectors. Such a model keeps the camera's motion; the same block
+// alone, and a lone model alike when neither copy was bound, are still taken.
 static int sl_match(MoSlice *g) {
     const MoSlice *l = SL.g[SL.cur ^ 1];
     int n = SL.n[SL.cur ^ 1], alike = 0, only = -1, self = -1, side = -1;
@@ -2795,9 +2799,9 @@ static int sl_match(MoSlice *g) {
         if (l[i].bones == g->bones) self = i;
         else if (l[i].bones == g->bones + g->step || l[i].bones + g->step == g->bones) side = side < 0 ? i : -2;
     }
-    int k = self >= 0 ? self : side >= 0 ? side : side == -1 && alike == 1 ? only : -1;
+    int k = side >= 0 && self < 0 ? side : self >= 0 && side == -1 ? self : self < 0 && side == -1 && alike == 1 ? only : -1;
     if (k >= 0) g->prev = l[k].off;
-    return self >= 0 ? SL_SELF : side >= 0 ? SL_SIDE : k >= 0 ? SL_ONLY : alike ? SL_UNSURE : SL_NEW;
+    return k < 0 ? (alike || self >= 0 || side != -1 ? SL_UNSURE : SL_NEW) : k == self ? SL_SELF : k == side ? SL_SIDE : SL_ONLY;
 }
 
 // Lists the writing draw (its state is B.st) into the slice at off; count matrices from its first one.
