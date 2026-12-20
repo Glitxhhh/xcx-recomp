@@ -35,6 +35,8 @@ TESTS = [
     (['tests/tex_trim_test.py', '-v'], BOTH, [],
      'Texture trim thresholds and headroom'),
     (['tests/spin_waits_test.py', '-v'], BOTH, [], 'tools/spin_waits.py on hand-assembled loops'),
+    (['tests/hide_malware_comments_test.py', '-v'], BOTH, [],
+     'tools/hide_malware_comments.py: which comments it hides, its calls to GitHub, what its workflow may do'),
     (['tests/installer_test.py', '-v'], BOTH, [], "the installer's bookkeeping with fake steps"),
     (['tests/installer_extracted_test.py', '-v'], BOTH, [], 'installer/extracted.py on synthetic files'),
     (['tests/fence_writeback_test.py', '-v'], BOTH, [], 'Fence writeback policy and render streak'),
