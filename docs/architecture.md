@@ -139,8 +139,9 @@ Every guest thread is a host thread. XCX assumes Horizon's scheduler: three appl
   the scene depth through this and last frame's view-projection of the scene camera block (vertex c3, 0x300 bytes), in
   double precision on the CPU. Objects that move on their own get their own motion (`vk_exec_draw.c`, `XCX_DLSS_OBJMV`,
   on by default): the shader translator keeps last frame's position output (patch 0010), and a second pass redraws each
-  moving draw into the motion target with an equal depth test, reading last frame's place and bone palette from a GPU
-  copy taken after the frame's motion pass. A menu's model view (Ground Gear, Fashion Gear) is a G-buffer of its own and
+  moving draw into the motion target with an equal depth test, reading last frame's place. The game refills one matrix
+  palette on the GPU before each animated model, so the pass first runs those writes again, each model's into a slice of
+  its own, and keeps last frame's slices for the previous position. A menu's model view (Ground Gear, Fashion Gear) is a G-buffer of its own and
   gets a DLAA feature at its size; its scaling draw writes colour only, so `dlss_rgb.comp` puts DLSS's picture back under
   the target's own alpha.
 - FSR 4 (`upscaler = fsr4`, read at start; `vk_ffx.c`). AMD FSR Upscaling 4 as a second backend of `vk_upscale.c`,
