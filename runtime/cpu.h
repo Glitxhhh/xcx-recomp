@@ -86,6 +86,7 @@ int rt_coop_topic_subscribe(Cpu *c);
 int rt_coop_topic_publish(Cpu *c);
 int rt_coop_player_read(Cpu *c);        // coop_players.c, the players in the world
 int rt_coop_record_queue(Cpu *c);
+int rt_coop_record_publish(Cpu *c);   // main+0x4579b0: the action pool's batches go to its publisher (coop_players.c)
 void rt_coop_player_dressed(Cpu *c);
 void rt_coop_save(Cpu *c);
 int rt_coop_member_free(Cpu *c);
