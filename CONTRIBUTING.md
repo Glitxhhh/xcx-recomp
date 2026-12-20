@@ -45,11 +45,18 @@ design issue. [docs/ideas-and-designs.md](docs/ideas-and-designs.md) explains ho
 
 ## Hidden comments
 
-A comment with a command that downloads and runs code is hidden automatically, on issues and in a pull request's
-conversation, unless GitHub lists its author as a collaborator or contributor here
-([tools/hide_malware_comments.py](tools/hide_malware_comments.py)). Nothing is deleted and nobody is banned; a note
-tells the author. Editing the comment doesn't bring it back, but anyone with write access can (its `...` menu >
-Unhide). An edit is checked again, so a comment that still has the command is hidden again.
+Fake fixes with malware behind them are posted on bug reports, often within a minute. So some comments are hidden
+automatically, on issues, in discussions and in a pull request's conversation, unless GitHub lists the author as a
+collaborator or contributor here ([tools/hide_malware_comments.py](tools/hide_malware_comments.py)):
+
+- a comment with a command that downloads and runs code
+- a comment by an account under 30 days old in a thread somebody else opened, when it comes within the thread's first
+  hour or has a file or a link in it (links to this project's issues, pull requests, discussions,
+  releases and files on master are fine, and so are uploaded pictures)
+
+Nothing is deleted and nobody is banned; a note tells the author. Editing the comment doesn't bring it back, but anyone
+with write access can (its `...` menu > Unhide). After that it stays, unless it is edited and has such a command. Leave
+the note in place when you do: it is how the check knows that the comment was looked at.
 
 ## Pull requests
 
