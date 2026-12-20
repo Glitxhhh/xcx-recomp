@@ -277,6 +277,23 @@ int main(void) {
     now_ns += 1001 * MS;
     CHECK(ask(remote) == PLAYER_MODEL_UNKNOWN, "a far holder found by another look more than a second ago: answered");
 
+    // The tag word's top two bytes vary in the game (0x3f7f, 0x3f80, 0x0404 were read in holders of "cockpit_myAvatar"
+    // and of the creator's preview models): such a holder is found and still holds when those bytes change. A word whose
+    // low six bytes differ is no holder.
+    now_ns += 10000 * MS;
+    uint64_t marked = BASE + 24 * MIB + 0x10, marked_page = BASE + 26 * MIB + 0x7000, other_tag = BASE + 28 * MIB + 0x10;
+    holder(marked_page, marked, request("cockpit_myAvatar", VTBL));
+    put64(marked_page + 0xb30, 0x3f7f010100000008ull);
+    holder(BASE + 29 * MIB, other_tag, request("myAvatar", VTBL));
+    put64(BASE + 29 * MIB + 0xb30, 0x3f7f010100000002ull);
+    CHECK(ask(marked) == PLAYER_MODEL_YES, "a holder with 0x3f7f in its tag word's top bytes: not the player's");
+    put64(marked_page + 0xb30, 0x0404010100000008ull);
+    player_model_counts();
+    CHECK(ask(marked) == PLAYER_MODEL_YES, "the top bytes changed within its second: not the player's");
+    c = player_model_counts();
+    CHECK(c.looks == 0, "the top bytes changed within its second: %u looks", c.looks);
+    CHECK(ask(other_tag) == PLAYER_MODEL_UNKNOWN, "a word ending in 0x0101_00000002 was taken for a holder");
+
     printf("%s player_model: %d failures\n", failures ? "FAIL" : "ok", failures);
     return failures != 0;
 }
