@@ -115,6 +115,7 @@ unsigned online_addon_wait(void) { return wait_now; }
 // "E1" and "E0" for online_ext_session.
 static char told[4096];
 static int details_open;            // the details screen is open: a status is accepted
+static int details_later;           // the answer leaves the screen closed (it opens some frames later in the game)
 static int session_on, sessions_begun;
 static void tell(const char *fmt, ...) {
     size_t n = strlen(told);
@@ -143,7 +144,7 @@ int online_addon_report_details(unsigned wait, const OnlineAddonDetails *d) {
     MUST(!d->label || strlen(d->label) <= ONLINE_ADDON_LABEL_MAX, "the label fits");
     MUST(!d->status || strlen(d->status) <= ONLINE_ADDON_STATUS_MAX, "the status fits");
     wait_now = 0;
-    details_open = 1;
+    details_open = !details_later;
     return 1;
 }
 int online_addon_details_status(const char *status) {
@@ -182,7 +183,7 @@ static void new_run(const char *addon, const char *port, const char *start) {
     accept_registration = 1;
     mode = ONLINE_COOP;
     wait_now = 0;
-    details_open = session_on = sessions_begun = 0;
+    details_open = details_later = session_on = sessions_begun = 0;
     set_addon = addon, set_port = port, set_start = start, set_network = set_address = set_secret = NULL;
     clipboard[0] = 0;
     // short periods, so a member that is lost and a room that never answers are seen in a second
@@ -403,6 +404,24 @@ static void test_join_card(void) {
     host_clear();
     coop_session_leave(other[0]);
     CHECK(until(addon_idle) && strstr(told, "E0"), "and ended as the first was");
+
+    // the screen opens after the creator arrived (as in the game): the poll gives it the count it missed, once
+    CHECK(coop_session_create(other[0], &c) && until(other0_active), "the room a third time");
+    snprintf(passcode, sizeof passcode, "%u", coop_session_port(other[0]));
+    host_clear();
+    wait_now = 13, details_later = 1;
+    CHECK(kept.join(passcode) == 2 && count_is(2), "a third join");
+    snprintf(want, sizeof want, "D13:%s:%d:Players::1 / 4 E1 ", passcode, ONLINE_ADDON_MODE_DEFAULT);
+    CHECK(!strcmp(told, want), "the creator's arrival found no screen: %s", told);
+    details_open = 1;
+    for (int i = 0; i < 3; i++) coop_addon_poll();
+    CHECK(!strcmp(told + strlen(want), "S:2 / 4 "), "the open screen got the count once: %s", told);
+    CHECK(log_has("coop: the details screen shows 1 / 4") && log_has("coop: the details screen shows 2 / 4"),
+          "the counts the screen took are in the log: %s", logged);
+    details_later = 0;
+    host_clear();
+    coop_session_leave(other[0]);
+    CHECK(until(addon_idle) && strstr(told, "E0"), "and ended");
     others_free();
 }
 
