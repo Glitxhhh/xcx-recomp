@@ -30,7 +30,7 @@ With `coop_addon = 1` and `online_mode = coop` (or `hybrid`), the log at start s
 
 ```text
 online: add-on co-op registered, serving create passcode
-sim online: online mode coop: connect=game quick=game friends=game create=ext passcode=ext ...
+sim online: online mode coop: connect=sim quick=sim friends=game create=ext passcode=ext members=sim ...
 ```
 
 An add-on a mod registered (`host.online.register_addon`) keeps the place: mods load first, one add-on registers at a

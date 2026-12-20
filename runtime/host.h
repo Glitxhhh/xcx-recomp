@@ -367,6 +367,7 @@ int online_mode(void);                                      // the mode in effec
 int online_owner(int opt);                                  // OWN_* of an OPT_* option
 int sim_owns(int opt);                                      // we answer that option this run
 int online_coop_available(void);                            // a co-op add-on registered (online_route.c)
+int online_addon_serves_squad(void);                        // it serves Quick Assignment and squad tasks (online_route.c)
 // A co-op add-on (docs/sim-online/coop.md): one call at start, before the Online mode applies (from its mod's load, or
 // native code before rt_boot); a later call is logged and ignored. The mode then routes to the add-on only the options
 // it registered; the squad screen's card hooks (jmars125/xcx-recomp#420) reach its handlers through online_addon().
