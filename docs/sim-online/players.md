@@ -16,6 +16,11 @@ In a mission the online controller updates the objects. In the open world that p
 object posted an event for. Only a mission posts those events, and while the word differs from the state, the game
 sends the whole object each time.
 
+The other players' characters are stepped on the same condition. In a mission the controller's own pass updates every
+object and the characters tied to them (the controller's byte +0x10e9, the interface's +0x21); stepping them here as
+well would drive each one twice. Outside a mission the two bytes stay 0, so in a co-op session the step runs every
+update.
+
 After a change of scene the player has another character. The same object is tied to the new one, and the others get
 the whole object once more.
 
@@ -70,6 +75,35 @@ stay in its save.
 
 When the owner's station leaves, its player and its companions go together.
 
+**On the owner's game.** A party entry shows its companion while an AI member stands in it (its record's mode says a
+follower, not this game's player or another game's) and no other player holds it. Once this game's player has its
+object, the game's own function makes the companion's object (main+0x446720) with the descriptor a mission gives for a
+member of its party, whose party entry is the companion's. The object is given the member's data with the game's setter
+(main+0x449710), as the owner's refresh (main+0x462c80) gives the player's. That setter raises the data's version, which
+makes the receivers build the character again, unless the object's byte "no data yet" (+0x56a) is set; making the object
+used that byte up for the player's data, which it copies, so it is set again for this first call and the companion is
+built once. The object is then tied to the companion's character as the player's is, and updated with it.
+
+When another member comes into the entry (Active Members), its data differ from the ones the object was given, and the
+setter is called again: the receivers build the new member once. A change of scene leaves the entry empty for a while
+and keeps the object; the new character is tied to it. When the member leaves the party, or a player takes the entry,
+the object goes (main+0x43e380, main+0xbae8b0). On the other games the session then lets go of it; the companion that
+held it leaves, and the game's own member comes back into the entry.
+
+**Active Members.** The main menu greys the row while one of the party's members is not free: before it lets the player
+open the screen, a function (main+0xf17b8) asks it of each entry's character (main+0x1f8254, from four calls, one for
+each entry). A character that another game drives is never free here, because its state is that game's; in a mission,
+where such characters stand, the main menu is not there. So the owner, who decides the party, could not change it while
+anyone was connected. On the owner's game the question about an entry that another game's player holds is answered
+"free" (hook at main+0x1f8254, by the caller's return address); every other entry and caller gets the game's own answer,
+and on the other games the row stays grey, as their party is the owner's.
+On the owner the screen shows the other player in its entry as a player character (in the run "Cross", Drifter, with the
+other player's face), and lets the owner pick it and put a reserve member there. The game then writes that member into
+the save's party list and builds the party again. At the next update the entry is held again: the member who is away
+goes back into the list, and the other player is built again in the entry, so the entry and the body agree, on the owner
+and on the other player's game. The pick does not stay: when the player leaves, the member who was away comes back, not
+the one picked (an in-game run, `am9`, with the party list read at each change).
+
 ## What stays the player's own
 
 - **The save.** A story member that is away stays in the save's party list. When the Active Members screen closes, the
@@ -86,9 +120,9 @@ member's record is put back without its character. The game shows the member whe
 
 ## Not in this piece
 
-The owner's side of the companions (making their objects and sending a member change), fights, Skells, and fast travel or a game over as shared events come with later
-pieces. A player who rides a Skell is not shown riding. A player's weapon files that the receiving game has never
-loaded are not loaded ahead: the game does that when it loads a mission.
+Fights and Skells come with later pieces; travelling with the owner, its fast travels and its game over are in
+[world.md](world.md). A player who rides a Skell is not shown riding. A player's weapon files that the receiving game
+has never loaded are not loaded ahead: the game does that when it loads a mission.
 
 ## What is tested
 
@@ -99,6 +133,10 @@ asked for by itself, other gear on either side, a change of scene, the records t
 and one at the title, and that nothing stays allocated. On a joiner: the owner's two companions in their own entries
 beside the owner's player, a companion seen before its player, another joiner's object that names an entry, the save's
 party list, this game's members back after the end; with three players, the companion beside the other joiner, and the
-owner leaving with its companion.
+owner leaving with its companion, and one companion that the owner stops showing. On the owner: no companion in an
+entry a player holds, Active Members free on the owner only and only for an entry another game holds, a member that
+comes back when a player leaves shown as a companion, the first data without a new
+version, the objects updated each frame, another member in an entry, a change of scene, a member that leaves the party,
+and the end.
 
 It does not show that the game builds and moves the characters. That needs two copies of the game.

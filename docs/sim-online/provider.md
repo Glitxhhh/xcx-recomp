@@ -72,6 +72,12 @@ value as it is then.
 | 0x44663c, 0x446664 | a station left: its character and Skell are looked up by party entry, to be removed | the lookup gets a number without an entry |
 | 0x446e78 | the session is over: a part of the world is told | left out when there is no world, after a return to the title |
 | 0x4568d0 | queues a record for the other games | left out for an online mission's own state |
+| 0x128bc0 | a fast travel to a skip travel id | noted when the map asks for it (the call at 0x562bcc), for the others to make too ([world.md](world.md)) |
+| 0x38fdc8 | a lift platform's update | the platform follows the other games' platforms of its lift ([world.md](world.md), "Lifts") |
+| 0x383e40 | a placement's spawning update | held on a game that joined while the session is up, so its waiting spawns stay queued ([enemies.md](enemies.md)) |
+| 0x384c60 | an enemy's spawn | from a placement: a network enemy on the owner's game ([enemies.md](enemies.md)) |
+| 0xfcc90, 0x384f70 | an enemy body's factory, and a placement's set-up of the body it spawned | noted, so that an enemy from before the session can get its object |
+| 0x43b77c | the step after an enemy's object was read | the owner's enemy is noted, to be built as a copy |
 
 While the session is up, the game's session test (main+0x45e710) says yes everywhere, and some of its callers would
 then treat the open world as a mission. These get the answer "no" through the answer table ([coop.md](coop.md), "The
@@ -84,11 +90,11 @@ answer table for the game's online checks"), by the caller's return address:
 | a story member's character model, Skell model and stand-in for scenes, for a party entry that is a story member | 0xc3b70, 0xc3fd8, 0xc5b20 |
 | fast travel, when the map (0x562cb8) or the map's state (0x4162dc) asks whether it is possible now | 0xf0c14 |
 | the gauge of a field action that is held, such as a probe's | 0xe5358, 0xe5848, 0xe55f0, 0xe6768, 0xe6af4, 0xe56b0, 0xe639c, 0xe64f4 |
-| the weather and the clock | 0xe2198, 0xe3868, 0xe42b0, 0xe45d8, 0xe2a48, 0xeda6c |
 
-In a mission the host runs the gauges and the weather for everybody. Here each game still has a world of its own, so a
-joined game that left them to the host would have a gauge that stays empty and weather that never changes. The rows for
-the weather and the clock go when the room's creator sends its time and weather.
+In a mission the host runs the gauges for everybody. Here each game still has a world of its own, so a joined game that
+left them to the host would have a gauge that stays empty. The weather and the clock get no answer: the game's own
+answer keeps a joined game's weather lottery off, as in a mission, and the room's creator sends its time and weather
+([world.md](world.md)).
 
 The game's session ends a little after the room does, and a story member can come back to its party entry in between.
 The adapter therefore holds the table (`session_answers_hold`) from its start of the session to the session's end.
