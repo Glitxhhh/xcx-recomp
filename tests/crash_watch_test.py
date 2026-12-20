@@ -30,6 +30,7 @@ class CrashWatch(unittest.TestCase):
                 self.fail('no clang (XCX_CLANG)')
             self.skipTest('no clang')
         work = ROOT / 'build' / 'test' / 'crash_watch'
+        work.mkdir(parents=True, exist_ok=True)
         exe = work / ('crash_watch_check.exe' if os.name == 'nt' else 'crash_watch_check')
         env = dict(os.environ)
         if os.name == 'nt':

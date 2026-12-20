@@ -29,6 +29,7 @@ class MemReadable(unittest.TestCase):
                 self.fail('no clang (XCX_CLANG)')
             self.skipTest('no clang')
         work = ROOT / 'build' / 'test' / 'mem_readable'
+        work.mkdir(parents=True, exist_ok=True)
         exe = work / ('mem_readable_check.exe' if os.name == 'nt' else 'mem_readable_check')
         env = dict(os.environ)
         if os.name == 'nt':

@@ -34,6 +34,7 @@ class CoopAddon(unittest.TestCase):
                 self.fail('no clang (XCX_CLANG)')
             self.skipTest('no clang')
         work = ROOT / 'build' / 'test' / 'coop_addon'
+        work.mkdir(parents=True, exist_ok=True)
         exe = work / ('coop_addon_check.exe' if os.name == 'nt' else 'coop_addon_check')
         env = dict(os.environ)
         if os.name == 'nt':

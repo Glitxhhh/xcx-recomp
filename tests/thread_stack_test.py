@@ -30,6 +30,7 @@ class ThreadStack(unittest.TestCase):
                 self.fail('no clang (XCX_CLANG)')
             self.skipTest('no clang')
         work = ROOT / 'build' / 'test' / 'thread_stack'
+        work.mkdir(parents=True, exist_ok=True)
         exe = work / ('thread_stack_check.exe' if os.name == 'nt' else 'thread_stack_check')
         env = dict(os.environ)
         if os.name == 'nt':

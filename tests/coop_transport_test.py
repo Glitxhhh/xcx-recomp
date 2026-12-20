@@ -35,6 +35,7 @@ class CoopTransport(unittest.TestCase):
                 self.fail('no clang (XCX_CLANG)')
             self.skipTest('no clang')
         work = ROOT / 'build' / 'test' / 'coop_transport'
+        work.mkdir(parents=True, exist_ok=True)
         exe = work / ('coop_transport_check.exe' if os.name == 'nt' else 'coop_transport_check')
         env = dict(os.environ)
         if os.name == 'nt':
