@@ -411,6 +411,7 @@ static void stations(Cpu *c, uint64_t actor, uint64_t now) {
             g.travel_open &= ~(1u << s);
             g.lifts_had[s] = 0, g.bosses_had[s] = 0;
             coop_lift_left(s);
+            coop_bosses_left(s);
         }
         if (!g.seen[s] && arrival && (g.flags & STATUS_SESSION) && (g.room.status[s] & STATUS_SESSION) &&
             coop_provider_add(c, g.provider, s)) {
