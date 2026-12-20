@@ -77,6 +77,21 @@ enemy objects' HP at +0x264): the joiner's hit showed 99 on the enemy's tail, an
 to 61507 HP. No other enemy of the owner's lost HP. The joiner's battle then ended within a few seconds: the owner's
 game releases an enemy whose own side is not in the battle (main+0x4c3a8), which the engagement of 10c changes.
 
+More runs on `scirpos-accepted`, each with temporary readouts (a copy's HP at +0x264 on the joiner, the calls asking
+whether a defeated enemy gives experience and class points, and character record 0's experience +0x7c and class word
++0x2f6, as main+0x34a8c0 returns it):
+
+| Run | Who fights | Joiner | Owner |
+|---|---|---|---|
+| `r10a4`, `r10a5` | both | the copy's HP follows the owner's enemy down to 0; the experience and class point calls once; its own Battle Spoils window | the same calls once; Battle Spoils |
+| `r10a6` | the owner, the joiner stands by | sees the fight (damage numbers, Arts) and the copy dies; no reward call | the reward calls once |
+| `r10a7` | both, then the joiner saves from its menu | experience 4753 to 4760, class word +1; the save written | the same values |
+| `r10a8` | the joiner loads that save | experience 4760 and the class word as saved | its fresh copy of the save: 4753 |
+
+Each game pays its own player from its own death handler and writes it to its own save: the copy's death record makes
+the joiner's handler run, and a game that took no part in the fight gets nothing, the original's rule for a mission.
+The items in the Battle Spoils window were taken but not checked in the save. A kill by the joiner alone needs 10c.
+
 ### A fight before the rest of step 10
 
 Battle starts, deaths and rewards across games are the rest of step 10. Until then a fight is each game's own, apart
