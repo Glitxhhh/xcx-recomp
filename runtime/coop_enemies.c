@@ -115,8 +115,10 @@ int rt_coop_enemy_placement(Cpu *c) {
 }
 
 int rt_coop_enemy_spawn(Cpu *c) {
-    if (!here() || c->x[30] != COOP_MAIN(0x384bac) || (uint32_t)c->x[6]) return 0;
-    if (!owner()) return coop_bosses_spawn(c);      // a boss's spawner a joined game let run
+    if (!here() || c->x[30] != COOP_MAIN(0x384bac)) return 0;
+    // a boss's spawner a joined game let run, also one whose row asks for a network enemy itself (x6, row +0x70)
+    if (!owner()) return coop_bosses_spawn(c);
+    if ((uint32_t)c->x[6]) return 0;
     // With the argument set and the byte clear the spawn makes no enemy at all (main+0x384d78): it stays local then.
     if (coop_u8(controller, CONTROLLER_MEMBERS) == 1) c->x[6] = 1;
     return 0;

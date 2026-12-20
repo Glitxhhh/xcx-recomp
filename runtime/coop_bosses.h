@@ -16,8 +16,12 @@ enum {
     // how far from the spawner's point the owner's copy of its enemy may stand (the mod's played value: a boss the
     // owner's player already fights moves from its point)
     COOP_BOSS_REACH = 150,
-    // memory safety of the owner's search through the placement manager's two containers: a count read from a
-    // container that is not one must not run away
+    // updates of the session after which a spawner that no longer waits gives up its request: a held spawner's update
+    // comes every frame while its timer is out (main+0x382a7c..0x382aa8), so one not seen for this long is gone (its
+    // bank unloaded) or waits no more
+    COOP_BOSS_STALE = 120,
+    // memory safety of the owner's search through the placement manager's two containers, and of the walk through a
+    // spawner's list: a count or a list read from memory that is not one must not run away
     COOP_BOSS_WALK = 4096,
 };
 
@@ -79,6 +83,8 @@ int coop_bosses_spawn(Cpu *c);
 unsigned coop_bosses_requests(uint8_t out[COOP_BOSS_REQUESTS * COOP_BOSS_BYTES]);
 // The owner: the requests of the game at station s.
 void coop_bosses_requested(unsigned s, const uint8_t *f, unsigned count);
+// The owner: the game at station s left the room; what it asked for is forgotten.
+void coop_bosses_left(unsigned s);
 
 // A joined game: a copy of the owner's enemies is about to be retired (coop_enemies.c, the session's end).
 void coop_bosses_leaving(Cpu *c, uint64_t actor);
