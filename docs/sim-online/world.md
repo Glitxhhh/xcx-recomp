@@ -101,6 +101,10 @@ owner and 26 of 53 went between 150 and 250 m. A joiner far from the owner stand
   a field toast "You are far from the squad leader." once, in the co-op add-on's name (`mod_action_toast`, the card
   mod logic's `toast` shows at the top left of the field; the add-on's own toast, `online_addon_toast`, draws only on
   Squad Select), and is in range again below 150 m, so the edge does not flicker;
+- there is no range, and so no notice and no return, while a travel with the owner waits (the join's, a fast travel's,
+  the one after the owner's game over: this game still stands where it was before it), with a place of the owner's
+  from before such a travel, or while the owner's message carries no place (it is loading). The range starts over
+  with the owner's next place, and a return asked for before the travel is dropped;
 - the main menu's Online list has a row "Return to Squad Leader" on every game in co-op mode
   ([menu-rows.md](../menu-rows.md)). It is always in the list, so the list keeps its length as the player walks, and
   greyed unless this is a joined game out of range; the game greys it, and refuses a press with its own sound, from
@@ -161,7 +165,10 @@ other's resting place without its ride count rode the lift back down.
 `tests/coop_game_test.py`, `range`: the owner's place in its `WORLD` message; a joiner in range at 150 and 199 m, out of
 range at 201 m with one toast, still out at 160 m and without a second toast at 300 m, in range at 149 m, out of range
 in another zone, no range before the owner's place, out of the world or after the room; the menu row's callbacks
-follow the range; the return goes to the owner's last place once, and is asked again when the dev warp refused it.
+follow the range; the return goes to the owner's last place once, and is asked again when the dev warp refused it; no
+range while the owner's message carries no place, and no second notice when it is back; a return asked for as the
+owner fast travels is dropped and the travel followed, and the owner's place from before the travel is not compared
+after it; a join from another zone gets no notice and no enabled row before its travel, and is in range after it.
 `tests/menu/contract.py` (the adapter): the runtime row alone and beside the mod page's row, the handler's answers for
 it and for the game's own rows, its label, message and press. `world_state`: the creator sends to every other game, again after a second and at once when
 the weather changes or the clock jumps, not for a clock that runs on, nothing after the room ended; a joiner beside

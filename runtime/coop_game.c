@@ -451,6 +451,7 @@ static void travel_share(Cpu *c, uint64_t actor, uint64_t now);
 static void lifts_share(uint64_t now);
 static void bosses_share(uint64_t now);
 static void range_update(uint64_t actor);
+static void range_restart(void);
 static void world_share(Cpu *c, uint64_t actor, uint64_t now) {
     travel_share(c, actor, now);
     lifts_share(now);
@@ -487,16 +488,30 @@ static void world_share(Cpu *c, uint64_t actor, uint64_t now) {
 // main menu's Return to Squad Leader row is enabled (mod_menu_adapter.c asks coop_game_range). It is in range again
 // below RANGE_NEAR. The return is the join's travel (coop_world_go) to the owner's place from its last world message;
 // the row asks for it from the menu's thread and this update makes it.
+// The owner's place is compared only with where this game stands with it: not while a travel with the owner waits (the
+// join's, a fast travel's, the one after its game over), where this game still stands at the place from before, and
+// not with a place from before such a travel or from before the owner left the world (range_restart, and a world
+// message without a place). There is no range then, and no return.
 int coop_game_range(void) { return atomic_load_explicit(&range_now, memory_order_acquire); }
 int coop_game_return(void) {
     if (coop_game_range() != COOP_RANGE_FAR) return 0;
     atomic_store_explicit(&return_asked, 1, memory_order_release);
     return 1;
 }
+// This game makes a travel with the owner: the owner's place it has, where it is out of range, and a return asked for
+// are all from before it.
+static void range_restart(void) {
+    g.leader_given = g.away = 0;
+    atomic_store_explicit(&range_now, COOP_RANGE_NONE, memory_order_release);
+    atomic_store_explicit(&return_asked, 0, memory_order_release);
+}
 static void range_update(uint64_t actor) {
     CoopPlace at;
-    if (!actor) atomic_store_explicit(&range_now, COOP_RANGE_NONE, memory_order_release);
-    if (!actor || !g.leader_given || !coop_world_place(&at) || !at.zone) return;
+    int travelling = (g.travel_given && g.travel_want) || (g.place_given && g.place_done != g.place_had);
+    if (!actor || travelling || !g.leader_given || !coop_world_place(&at) || !at.zone) {
+        atomic_store_explicit(&range_now, COOP_RANGE_NONE, memory_order_release);
+        return;
+    }
     float dx = at.p[0] - g.leader.p[0], dz = at.p[2] - g.leader.p[2], d = sqrtf(dx * dx + dz * dz);
     int other_zone = at.zone != g.leader.zone;
     if (!g.away && (other_zone || d > RANGE_FAR)) {
@@ -570,11 +585,13 @@ static void travel_share(Cpu *c, uint64_t actor, uint64_t now) {
         rt_log("coop: this game follows the owner's fast travel to skip travel %u", g.travel_want);
         g.travel_want = 0;
         if (g.place_given) g.place_done = g.place_had;
+        range_restart();
         domain_send(HOST, DOMAIN_WORLD, TYPE_TRAVEL_HAVE, g.travel_had, NULL, 0);
     } else if (g.place_given && g.place_done != g.place_had && coop_world_go(&g.place)) {
         rt_log("coop: this game travels to the owner, zone %u at %.1f %.1f %.1f", g.place.zone, g.place.p[0],
                g.place.p[1], g.place.p[2]);
         g.place_done = g.place_had;
+        range_restart();
         domain_send(HOST, DOMAIN_WORLD, TYPE_PLACE_HAVE, g.place_had, NULL, 0);
     }
 }
@@ -679,6 +696,8 @@ static int take(Cpu *c, const Message *m) {
                 at.facing = NAN;
                 if (at.zone && isfinite(at.p[0]) && isfinite(at.p[1]) && isfinite(at.p[2]))
                     g.leader = at, g.leader_given = 1;
+            } else {
+                g.leader_given = 0;     // the owner does not stand in the world now
             }
         }
         return 1;

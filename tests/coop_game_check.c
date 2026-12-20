@@ -1768,9 +1768,63 @@ static void range(void) {
           logged);
     steps(5);
     CHECK(warp.requests == 1, "the return was made twice");
+    // the owner leaves the world (its message carries no place): no range and no return until it stands again; the
+    // notice is not given a second time for the same absence
+    warp.zone = 1301, warp.p[0] = -500, warp.p[2] = 40;
+    owner_says(9, 1301, -500, 500), steps(2);
+    CHECK(coop_game_range() == COOP_RANGE_FAR && toasts == 2, "out of range before the owner left the world");
+    world_says(1, 10, 540, 5), steps(2);
+    CHECK(coop_game_range() == COOP_RANGE_NONE && !menu_row->enabled() && !coop_game_return(),
+          "a range with the owner out of the world: %d", coop_game_range());
+    owner_says(11, 1301, -500, 500), steps(2);
+    CHECK(coop_game_range() == COOP_RANGE_FAR && toasts == 2, "the range with the owner back: %d, %d toasts",
+          coop_game_range(), toasts);
+    // a return is asked for as the owner fast travels: this game follows the travel, and makes no return to the place
+    // the owner had before it
+    unsigned returns = warp.requests;
+    uint8_t id[4] = {42, 0, 0, 0};
+    warp.refuse = 1;
+    menu_row->choose();
+    world_message(1, TYPE_TRAVEL, 30, id, 4), steps(3);
+    CHECK(coop_game_range() == COOP_RANGE_NONE && !menu_row->enabled(), "a range while a fast travel waits: %d",
+          coop_game_range());
+    warp.refuse = 0, steps(3);
+    CHECK(warp.skips == 1 && warp.requests == returns && !atomic_load(&return_asked) &&
+          coop_game_range() == COOP_RANGE_NONE, "the return after the owner's fast travel: %d skips, %d requests",
+          warp.skips, warp.requests - returns);
+    // this game arrives first: the owner's place from before the travel is not compared, in whatever zone it is
+    warp.zone = 1101, warp.p[0] = 0, warp.p[2] = 0;
+    steps(5);
+    CHECK(coop_game_range() == COOP_RANGE_NONE && toasts == 2, "the owner's old place was compared after the travel");
+    owner_says(12, 1101, 10, 10), steps(2);
+    CHECK(coop_game_range() == COOP_RANGE_NEAR && toasts == 2, "the range after the travel: %d", coop_game_range());
     coop_game_room(0, 0);
     steps(30);
     CHECK(coop_game_range() == COOP_RANGE_NONE, "a range after the room");
+
+    // joining from another place: the owner's place comes with its clock while the join's travel still waits; no
+    // notice and no row for where this game stood before it joined
+    party_reset(0);
+    memset(&warp, 0, sizeof warp);
+    warp.there = 1, warp.zone = 1501, warp.refuse = 1;
+    toasts = 0;
+    joined_room(2, 1);
+    uint8_t place[20];
+    uint32_t zone = 1301;
+    float there[4] = {100, 5, -200, 90};
+    memcpy(place, &zone, 4), memcpy(place + 4, there, 16);
+    world_message(1, TYPE_PLACE, 5, place, sizeof place);
+    owner_says(6, 1301, 100, -200), steps(5);
+    CHECK(coop_game_range() == COOP_RANGE_NONE && !toasts && !menu_row->enabled() && !warp.requests,
+          "the range was judged before the join's travel: %d, %d toasts", coop_game_range(), toasts);
+    warp.refuse = 0, steps(2);
+    CHECK(warp.requests == 1 && warp.asked_zone == 1301 && coop_game_range() == COOP_RANGE_NONE && !toasts,
+          "the join's travel: %d requests, range %d", warp.requests, coop_game_range());
+    warp.zone = 1301, warp.p[0] = 100, warp.p[2] = -200;
+    owner_says(7, 1301, 100, -200), steps(2);
+    CHECK(coop_game_range() == COOP_RANGE_NEAR && !toasts, "the range after the join's travel: %d", coop_game_range());
+    coop_game_room(0, 0);
+    steps(30);
 }
 
 static void world_state(void) {
