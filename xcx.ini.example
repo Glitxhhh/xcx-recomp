@@ -207,6 +207,10 @@
 # big_fights keeps the field's music playing through ordinary fights; Tyrants, bosses, scripted fights and enemies with a
 # track of their own keep theirs. Takes effect with the next fight. Game version 2.0.0 only.
 # battle_music = original
+# Whether Overdrive brings in its own theme (the Sound tab's Overdrive music). original (default) is the game's own: the
+# Overdrive theme comes in over the fight's music. battle_track lets the fight's music play on through Overdrive. Takes
+# effect with the next Overdrive. Game version 2.0.0 only.
+# overdrive_music = original
 # 1 pauses the game and its sound while the window is in the background, as a console does under its HOME menu.
 # 0 (default) keeps the game running in the background, so cutscenes and their sound always stay together; pause with
 # the game's own menu (+ / Start).

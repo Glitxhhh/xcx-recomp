@@ -70,6 +70,7 @@ void rt_watch_jump(Cpu *c);                  // game_watch.c: the game asks for 
 void rt_field_notice(Cpu *c);                 // game_field.c: the game's own notice window updates (x0)
 void rt_battle_music_pick(Cpu *c);             // battle_music.c: before the game picks the music layer to play
 void rt_battle_music_lock(Cpu *c, int start);  // battle_music.c: before a battle lock starts or ends
+int rt_battle_music_overdrive(Cpu *c);         // battle_music.c: before Overdrive's theme plays; 1 = skip it
 void rt_file_cancel_check(uint64_t holder);   // file_cancel.c: a file holder may only cancel its own read
 void rt_load_menu_update(uint64_t menu);   // load_menu.c: the main menu's Data row (Save and Load)
 int rt_load_menu_handler(Cpu *c);

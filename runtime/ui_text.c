@@ -423,6 +423,10 @@ static const char *const text_en[UI_TEXT_COUNT] = {
                                   "ordinary fights; Tyrants, bosses and other special fights keep their own. Takes effect with the "
                                   "next fight.",
     [UI_MENU_BATTLE_MUSIC_BIG] = "Big fights only",
+    [UI_MENU_OVERDRIVE_MUSIC] = "Overdrive music",
+    [UI_MENU_OVERDRIVE_MUSIC_DESC] = "Whether Overdrive brings in its own theme. Keep battle track lets the fight's music play on "
+                                     "through Overdrive. Takes effect with the next Overdrive.",
+    [UI_MENU_OVERDRIVE_MUSIC_KEEP] = "Keep battle track",
     [UI_MENU_OPERATION_MODE] = "Console mode",
     [UI_MENU_OPERATION_MODE_DESC] = "Whether the game thinks it runs docked or handheld.",
     [UI_MENU_MODE_DOCKED] = "Docked", [UI_MENU_MODE_HANDHELD] = "Handheld",
@@ -1147,6 +1151,10 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MENU_BATTLE_MUSIC_DESC] = "Когда бой меняет музыку. «Только крупные бои»: в обычных боях продолжает играть музыка "
                                   "местности, у тиранов, боссов и в особых боях остаётся своя. Действует со следующего боя.",
     [UI_MENU_BATTLE_MUSIC_BIG] = "Только крупные бои",
+    [UI_MENU_OVERDRIVE_MUSIC] = "Музыка овердрайва",
+    [UI_MENU_OVERDRIVE_MUSIC_DESC] = "Звучит ли во время овердрайва его собственная тема. «Оставить музыку боя»: музыка боя "
+                                     "продолжает играть во время овердрайва. Действует со следующего овердрайва.",
+    [UI_MENU_OVERDRIVE_MUSIC_KEEP] = "Оставить музыку боя",
     [UI_MENU_OPERATION_MODE] = "Режим консоли",
     [UI_MENU_OPERATION_MODE_DESC] = "Игра считает, что консоль в док-станции или в портативном режиме.",
     [UI_MENU_MODE_DOCKED] = "В док-станции", [UI_MENU_MODE_HANDHELD] = "Портативный",
