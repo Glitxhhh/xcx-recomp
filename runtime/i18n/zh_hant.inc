@@ -523,7 +523,7 @@ static const char *const text_zh_hant[UI_TEXT_COUNT] = {
     [UI_MENU_VK_RECORDER_DESC] = "在獨立執行緒上執行每幀的 Vulkan 呼叫。自動：開啟，AMD GPU 除外（部分驅動開啟後會丟失裝置）。Steam Deck 配置檔案會將其開啟。",
     [UI_MENU_MIRROR_COW] = "提交時快照 GPU 資料",
     [UI_MENU_MIRROR_COW_NO_MIRROR] = "未啟用映象：整合顯示卡，或 GPU 記憶體模式為 Import。",
-    [UI_MENU_MIRROR_COW_DESC] = "配合獨立執行緒幀準備：按遊戲提交時的狀態保留每幀的頂點與儲存資料，避免人群密集時轉動鏡頭之初模型被拉成尖刺。每幀約 1 ms 開銷。",
+    [UI_MENU_MIRROR_COW_DESC] = "提交影格時複製已變更的 GPU 資料，減少人群中模型被拉成尖刺的現象。同時寫入的資料仍可能影響目前的影格。若問題持續，請嘗試 XCX_MIRROR_COW_MODE=lazy。",
     [UI_MENU_FREE_CORES] = "虛擬核心閘門",
     [UI_MENU_FREE_CORES_DESC] = "每個虛擬核心只允許一個執行緒執行，與主機一致。",
     [UI_MENU_TIMER_1MS] = "1 ms Windows 計時器",

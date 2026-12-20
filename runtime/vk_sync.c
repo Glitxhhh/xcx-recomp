@@ -238,6 +238,7 @@ void vk_sync_start(void) {
         if (reserved < now) reserved = now;
         stop = 0;
         plat_mutex_unlock(&st_lock);
+        vk_mem_staging_start();
         vk_mem_note_submit(now);
         completion_thread = plat_thread_new(completion_main, c, "vk completion");
         if (!completion_thread) rt_fatal("vk: cannot start the completion thread");
@@ -371,7 +372,7 @@ uint64_t vk_sync_submit(const uint64_t *handles, int n) {
     perf_replay(t0);
     // After the recording: the uploads it asked for (and every earlier one) precede it in queue order.
     vk_upload_flush(0);
-    VkCommandBuffer pro = prologue(c, fence);
+    VkCommandBuffer pro = n ? prologue(c, fence) : VK_NULL_HANDLE;
     VkCommandBuffer epi = recorded ? epilogue(c, fence) : VK_NULL_HANDLE;
     s = &slots[cur_slot];
     VkCommandBufferSubmitInfo cbi[3];
