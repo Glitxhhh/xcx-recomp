@@ -52,7 +52,7 @@ setting. If a Tyrant joins the fight while an Overdrive still runs, the Tyrant's
 Overdrive theme comes in with it for the rest of that Overdrive. In a big fight the two rows together keep the big
 fight's theme through Overdrive.
 
-The idea came from @ulvvi (Discussion #690).
+The idea came from @ulvvi (Discussion #690), who also found where the game starts the Overdrive theme.
 
 ## How it works
 
