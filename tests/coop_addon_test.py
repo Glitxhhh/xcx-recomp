@@ -34,10 +34,6 @@ class CoopAddon(unittest.TestCase):
                 self.fail('no clang (XCX_CLANG)')
             self.skipTest('no clang')
         work = ROOT / 'build' / 'test' / 'coop_addon'
-        (work / 'sdl' / 'SDL3').mkdir(parents=True, exist_ok=True)
-        # linux.c's one SDL call gets a declaration of its own, as in tests/crash_watch_test.py: no SDL package needed
-        (work / 'sdl' / 'SDL3' / 'SDL_clipboard.h').write_text(
-            '#include <stdbool.h>\nbool SDL_SetClipboardText(const char *text);\n')
         exe = work / ('coop_addon_check.exe' if os.name == 'nt' else 'coop_addon_check')
         env = dict(os.environ)
         if os.name == 'nt':
@@ -58,7 +54,7 @@ class CoopAddon(unittest.TestCase):
         include = [f'-I{d}' for d in mbedtls_units.INCLUDES]
         for opt in ('-O0', '-O2'):
             subprocess.run([cc, opt, '-std=gnu11', '-Wall', '-Wno-unused-function', '-I', str(rt),
-                            '-I', str(work / 'sdl'), *include, *map(str, sources), *library, '-o', str(exe), *libs],
+                            *include, *map(str, sources), *library, '-o', str(exe), *libs],
                            check=True, env=env, cwd=ROOT)
             r = subprocess.run([str(exe)], capture_output=True, text=True, env=env, timeout=600)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
