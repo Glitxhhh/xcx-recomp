@@ -37,6 +37,14 @@ why: what's missing today, and what it would be like to have it.
 When someone builds a big idea, the discussion stays open for everyone's thoughts, and the plan and its progress go in a
 design issue. [docs/ideas-and-designs.md](docs/ideas-and-designs.md) explains how the two work together.
 
+## Hidden comments
+
+A comment with a command that downloads and runs code is hidden automatically, on issues and in a pull request's
+conversation, unless GitHub lists its author as a collaborator or contributor here
+([tools/hide_malware_comments.py](tools/hide_malware_comments.py)). Nothing is deleted and nobody is banned; a note
+tells the author. Editing the comment doesn't bring it back, but anyone with write access can (its `...` menu >
+Unhide). An edit is checked again, so a comment that still has the command is hidden again.
+
 ## Pull requests
 
 - One topic per pull request: it does one thing you can say in a sentence, and it can be tried or tested without the
