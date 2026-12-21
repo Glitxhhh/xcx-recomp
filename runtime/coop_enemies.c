@@ -473,6 +473,29 @@ void rt_coop_enemy_counted(Cpu *c) {
                -delta, keep, have, me.old);
 }
 
+// ---- a copy's death (10d)
+// An enemy's death handler (main+0x1a4204, event 0x2f) tells the game "this enemy was defeated" (main+0xef690(enemy
+// data id, 0, 0), called at main+0x1a4264): the quest manager (main+0xd5c74) and the squad and segment receivers hear of
+// a kill only from that call. For a network copy (actor +0xd0 bit 6) the handler skips it (main+0x1a424c), because in a
+// mission the copy's own game, the host's, makes it. Here a joiner's enemies are all copies of the owner's, so its quests
+// would never count a kill. The handler then rewards this game only if it was in the battle: the enemy's battle flags
+// (+0xb6, bit 5) and the combat manager's participation (main+0x1d55678's object, +0x2e8). On a joined game, right after
+// the call that comes after the skip (main+0x1a426c, both ways reach it), a copy that passes those two tests is told
+// defeated with the same call and arguments, once, as the handler tells an enemy of its own; a game that did not fight
+// gets neither the rewards nor the count. The earlier split-screen mod made the same call for a copy (its V251).
+void rt_coop_enemy_defeated(Cpu *c) {
+    if (!here() || owner()) return;
+    uint64_t actor = c->x[0];         // main+0x48088's answer: the dying actor
+    uint16_t battle = 0, data = 0;
+    if (!actor || !(coop_u32(actor, ACTOR_FLAGS) & FLAG_REMOTE) || !coop_read(actor + 0xb6, &battle, 2) || !(battle & 0x20) ||
+        !coop_read(actor + 0x28c, &data, 2))
+        return;
+    uint64_t combat = coop_u64(coop_u64(COOP_MAIN(0x1d55678), 0), 0);
+    if (!combat || !coop_u32(combat, 0x2e8)) return;
+    coop_call(c, COOP_MAIN(0xef690), data, 0, 0, 0, 0);
+    if (lines++ < 32) rt_log("coop: a copy of the owner's enemy (%u) was defeated in this game's battle", data);
+}
+
 void coop_enemies_update(Cpu *c, uint64_t actor) {
     if (here() && !owner()) player_watch(actor);
     if (!here() || !actor) return;

@@ -47,7 +47,8 @@ SHA256 = '0a9dbf1f3816dd0fab0a08883d538c74d9b9fd7d939cb29aaf0947d71a201026'
 UPDATE_CALL, UPDATE_TARGET = 0x45fd80, 0x4dd480
 LEFT_CALLS = {0x44663c: 0x174eec, 0x446664: 0x1751f8}   # a left station's character and Skell, by party entry
 OVER_CALL, OVER_TARGET = 0x446e78, 0x166ec8             # the end of a session, told to a part of the world
-CALLS = {UPDATE_CALL: UPDATE_TARGET, **LEFT_CALLS, OVER_CALL: OVER_TARGET}
+DEFEAT_CALL, DEFEAT_TARGET = 0x1a426c, 0x48088          # a death handler's actor, right after the defeat call or its skip
+CALLS = {UPDATE_CALL: UPDATE_TARGET, **LEFT_CALLS, OVER_CALL: OVER_TARGET, DEFEAT_CALL: DEFEAT_TARGET}
 HOOKS = {
     0x3bb5f0: 'if (rt_coop_start_host(c)) return;',
     0x3bbe90: 'if (rt_coop_start_join(c)) return;',
@@ -80,6 +81,9 @@ WORDS = {
     0x44663c: 0x97f4ba2c,     # bl main+0x174eec
     0x446664: 0x97f4bae5,     # bl main+0x1751f8
     OVER_CALL: 0x97f48014,    # bl main+0x166ec8
+    0x1a424c: 0x373000e8,     # tbnz w8, #6, main+0x1a4268: a copy's death skips the defeat call
+    0x1a4264: 0x97fd2d0b,     # bl main+0xef690: the defeat call
+    DEFEAT_CALL: 0x97fa8f87,  # bl main+0x48088
     0x3bb5f0: 0xd10343ff,     # sub sp, sp, #0xd0
     0x3bbe90: 0xd10343ff,     # sub sp, sp, #0xd0
     0x4df2a0: 0xa9bf7bfd,     # stp x29, x30, [sp, #-0x10]!
@@ -135,6 +139,8 @@ def call(mod, address, target):
         return f'rt_coop_start_left(c); f_{target:x}(c);'
     if site == OVER_CALL:
         return f'if (!rt_coop_start_over(c)) f_{target:x}(c);'
+    if site == DEFEAT_CALL:
+        return f'f_{target:x}(c); rt_coop_enemy_defeated(c);'
     return f'f_{target:x}(c); rt_coop_controller_update(c, c->x[19]);'   # x19: the controller, kept by the callee
 
 
