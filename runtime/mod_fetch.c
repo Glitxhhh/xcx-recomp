@@ -1,6 +1,6 @@
-// HTTPS downloads for the mod library and the update check. Windows downloads through WinHTTP, which brings the
-// system's certificate store and proxy settings; Linux runs curl, which every desktop distribution ships, so neither
-// build links a TLS library of its own.
+// HTTPS downloads for the mod library and the in-game update (its check and its download). Windows downloads through
+// WinHTTP, which brings the system's certificate store and proxy settings; Linux runs curl, which every desktop
+// distribution ships, so neither build links a TLS library of its own.
 #include "mod_fetch.h"
 #include <ctype.h>
 #include <stdbool.h>
@@ -45,19 +45,19 @@ static int header_count(const char *v) {
     return (int)(n < 1000000 ? n : 1000000);
 }
 
-void fetch_parse_headers(const char *text, FetchAnswer *ans) {
-    ans->status = 0;
-    ans->ratelimit_left = -1;
+void fetch_parse_headers(const char *text, FetchJob *job) {
+    job->status = 0;
+    job->ratelimit_left = -1;
     for (const char *line = text; line && *line;) {
         const char *end = strchr(line, '\n');
         if (!end) end = line + strlen(line);
         if (!strncmp(line, "HTTP/", 5)) {   // a new answer (each redirect has its own): only the last one counts
             const char *sp = memchr(line, ' ', (size_t)(end - line));
-            ans->status = sp ? atoi(sp + 1) : 0;
-            ans->ratelimit_left = -1;
+            job->status = sp ? atoi(sp + 1) : 0;
+            job->ratelimit_left = -1;
         } else {
             char v[32];
-            if (header_value(line, end, "X-RateLimit-Remaining", v, sizeof v)) ans->ratelimit_left = header_count(v);
+            if (header_value(line, end, "X-RateLimit-Remaining", v, sizeof v)) job->ratelimit_left = header_count(v);
         }
         line = *end ? end + 1 : end;
     }
@@ -88,7 +88,7 @@ static void query_header(HINTERNET request, const wchar_t *name, char *out, size
 }
 
 static const char *fetch_os(const char *url, PlatFile *out, uint64_t max, FetchProgress progress, void *ctx,
-                            FetchAnswer *ans) {
+                            FetchJob *job) {
     const char *err = "the download failed";
     wchar_t *wurl = widen(url);
     HINTERNET session = NULL, connect = NULL, request = NULL;
@@ -117,16 +117,17 @@ static const char *fetch_os(const char *url, PlatFile *out, uint64_t max, FetchP
         !WinHttpSendRequest(request, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) ||
         !WinHttpReceiveResponse(request, NULL)) {
         err = "the server could not be reached; check the internet connection";
+        if (job) job->unreachable = true;
         goto done;
     }
     DWORD status = 0, len = sizeof status;
     WinHttpQueryHeaders(request, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX,
                         &status, &len, WINHTTP_NO_HEADER_INDEX);
-    if (ans) {
-        ans->status = (int)status;
+    if (job) {
+        job->status = (int)status;
         char left[32];
         query_header(request, L"X-RateLimit-Remaining", left, sizeof left);
-        ans->ratelimit_left = header_count(left);
+        job->ratelimit_left = header_count(left);
     }
     if (status != 200) {
         err = status_error((int)status);
@@ -139,25 +140,29 @@ static const char *fetch_os(const char *url, PlatFile *out, uint64_t max, FetchP
                             WINHTTP_NO_HEADER_INDEX))
         total = _wcstoui64(clen, NULL, 10);
     if (total > max) {
-        err = "the file is larger than the library says";
+        err = MOD_FETCH_TOO_BIG;
         goto done;
     }
     static __thread char buf[1 << 16];
     uint64_t done_bytes = 0;
     for (;;) {
         DWORD got = 0;
+        if (job && job->stop && *job->stop) {
+            err = MOD_FETCH_STOPPED;
+            goto done;
+        }
         if (!WinHttpReadData(request, buf, sizeof buf, &got)) {
             err = "the download broke off";
             goto done;
         }
         if (!got) break;
         if (done_bytes + got > max) {
-            err = "the file is larger than the library says";
+            err = MOD_FETCH_TOO_BIG;
             goto done;
         }
         if (plat_file_pwrite(out, buf, got, done_bytes) != (int64_t)got) {
-            if (ans) ans->local = true;
-            err = "the file could not be written to the disk";
+            if (job) job->local = true;
+            err = MOD_FETCH_WRITE_FAILED;
             goto done;
         }
         done_bytes += got;
@@ -173,16 +178,16 @@ done:
 }
 #else
 // curl into the file at path (opened by the caller only to create it); the progress comes from the file's size. -q
-// first: the player's ~/.curlrc must not change the output, the status or the exit code. With ans, curl dumps the
+// first: the player's ~/.curlrc must not change the output, the status or the exit code. With job, curl dumps the
 // answer's headers next to the file (-D) and keeps a 4xx answer (no -f), so the status and rate limit come from that
 // dump; the dump is removed before curl starts, so a dump read afterwards is always this run's.
 static const char *fetch_curl(const char *url, const char *path, uint64_t max, FetchProgress progress, void *ctx,
-                              FetchAnswer *ans) {
+                              FetchJob *job) {
     char maxs[32];
     snprintf(maxs, sizeof maxs, "%llu", (unsigned long long)max);
     size_t hn = strlen(path) + 5;
-    char *hdr_path = ans ? malloc(hn) : NULL;
-    if (ans && !hdr_path) return "the download failed";
+    char *hdr_path = job ? malloc(hn) : NULL;
+    if (job && !hdr_path) return "the download failed";
     if (hdr_path) {
         snprintf(hdr_path, hn, "%s.hdr", path);
         plat_fs_unlink(hdr_path);
@@ -191,20 +196,20 @@ static const char *fetch_curl(const char *url, const char *path, uint64_t max, F
     int n = 0;
     argv[n++] = "curl";
     argv[n++] = "-q";
-    argv[n++] = ans ? "-sSL" : "-fsSL";
+    argv[n++] = job ? "-sSL" : "-fsSL";
     char *common[] = {"--proto", "=https", "--proto-redir", "=https", "--max-filesize", maxs,
                       "--connect-timeout", "15", "--speed-limit", "1", "--speed-time", "30",   // a stalled transfer ends
                       "-A", "XCX-Recomp-mods", "-o", (char *)path};
     for (size_t i = 0; i < sizeof common / sizeof *common; i++) argv[n++] = common[i];
     // a proxy's "Connection established" stays out of the dump: a failure after it is no answer, as on Windows
-    if (ans) argv[n++] = "-D", argv[n++] = hdr_path, argv[n++] = "--suppress-connect-headers";
+    if (job) argv[n++] = "-D", argv[n++] = hdr_path, argv[n++] = "--suppress-connect-headers";
     argv[n++] = (char *)url;
     argv[n] = NULL;
     const char *err = NULL;
     pid_t pid;
     int status = 0;
     if (posix_spawnp(&pid, "curl", NULL, NULL, argv, environ)) {
-        if (ans) ans->local = true;
+        if (job) job->local = true;
         err = "curl, which downloads mods on Linux, is missing";
         goto done;
     }
@@ -212,29 +217,38 @@ static const char *fetch_curl(const char *url, const char *path, uint64_t max, F
         pid_t r = waitpid(pid, &status, WNOHANG);
         if (r == pid) break;
         if (r < 0) { err = "the download failed"; goto done; }
+        if (job && job->stop && *job->stop) {   // the player stopped it: curl ends, its part of the file goes with the unlink
+            kill(pid, SIGTERM);
+            waitpid(pid, &status, 0);
+            err = MOD_FETCH_STOPPED;
+            goto done;
+        }
         struct stat st;
         if (progress && !stat(path, &st)) progress((uint64_t)st.st_size, 0, ctx);
         plat_sleep_ms(200);
     }
-    if (ans) {
+    if (job) {
         uint64_t sz = 0;
         uint8_t *h = plat_file_read(hdr_path, &sz);   // NUL-terminated by plat_file_read
-        if (h) fetch_parse_headers((const char *)h, ans);
+        if (h) fetch_parse_headers((const char *)h, job);
         free(h);
     }
     if (!WIFEXITED(status) || WEXITSTATUS(status)) {
         int code = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
         // The status stays when an answer came and the transfer broke after it (as on Windows); a redirect that was
         // never followed through is no answer.
-        if (ans && ans->status >= 300 && ans->status < 400) ans->status = 0;
-        if (ans && code == 23) ans->local = true;   // curl could not write the file
-        err = code == 63 ? "the file is larger than the library says"
-            : code == 23 ? "the file could not be written to the disk"
+        if (job && job->status >= 300 && job->status < 400) job->status = 0;
+        if (job && code == 23) job->local = true;   // curl could not write the file
+        // 28 is also a transfer that stalled: with an answer in hand the server was reached
+        bool unreachable = (code == 6 || code == 7 || code == 28) && !(job && job->status);
+        if (job) job->unreachable = unreachable;
+        err = code == 63 ? MOD_FETCH_TOO_BIG
+            : code == 23 ? MOD_FETCH_WRITE_FAILED
             : code == 22 ? "the server refused the download"
-            : code == 6 || code == 7 || code == 28 ? "the server could not be reached; check the internet connection"
+            : unreachable ? "the server could not be reached; check the internet connection"
             : "the download failed";
-    } else if (ans && ans->status != 200) {
-        err = status_error(ans->status);
+    } else if (job && job->status != 200) {
+        err = status_error(job->status);
     }
 done:
     if (hdr_path) {
@@ -245,27 +259,27 @@ done:
 }
 #endif
 
-const char *mod_fetch_answer(const char *url, const char *path, uint64_t max, FetchProgress progress, void *ctx,
-                             FetchAnswer *ans) {
-    if (ans) { ans->status = 0; ans->ratelimit_left = -1; ans->local = false; }
+const char *mod_fetch_ex(const char *url, const char *path, uint64_t max, FetchProgress progress, void *ctx,
+                         FetchJob *job) {
+    if (job) { job->status = 0; job->ratelimit_left = -1; job->local = job->unreachable = false; }
     if (strncmp(url, "https://", 8)) return "the link is not https";
     int ferr = 0;
     PlatFile *out = plat_fs_create(path, &ferr);
     if (!out) {
-        if (ans) ans->local = true;
-        return "the download could not be saved: its folder cannot be written";
+        if (job) job->local = true;
+        return MOD_FETCH_NOT_SAVED;
     }
 #ifdef _WIN32
-    const char *err = fetch_os(url, out, max, progress, ctx, ans);
+    const char *err = fetch_os(url, out, max, progress, ctx, job);
     plat_file_close(out);
 #else
     plat_file_close(out);
-    const char *err = fetch_curl(url, path, max, progress, ctx, ans);
+    const char *err = fetch_curl(url, path, max, progress, ctx, job);
 #endif
     if (err) plat_fs_unlink(path);
     return err;
 }
 
 const char *mod_fetch(const char *url, const char *path, uint64_t max, FetchProgress progress, void *ctx) {
-    return mod_fetch_answer(url, path, max, progress, ctx, NULL);
+    return mod_fetch_ex(url, path, max, progress, ctx, NULL);
 }

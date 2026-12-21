@@ -1,7 +1,7 @@
 // runtime/update_check.c on its own, for tests/update_check_test.py: the JSON reader, version compare, release
 // filtering, skip, the critical marker, digests, the launcher refusal, due logic and the state file, against a
 // release list we wrote by hand (tests/update_check/feed.json, shaped like the GitHub API's). argv[1] is that folder,
-// argv[2] an empty scratch folder standing in for the game folder's update/. mod_fetch_answer is a stub that copies the feed;
+// argv[2] an empty scratch folder standing in for the game folder's update/. mod_fetch_ex is a stub that copies the feed;
 // the other release lists the checks need are written into the scratch folder as they go.
 // Prints "FAIL file:line: expr" per failed check and "ok <n> checks" at the end; exit 1 on any failure.
 #include <stdarg.h>
@@ -55,13 +55,14 @@ static char fetch_src[1100], fetch_url[600];
 static int fetch_calls;
 static int fetch_fail, fetch_local, fetch_broken;
 static int fetch_status = 200, fetch_left = -1;
-const char *mod_fetch_answer(const char *url, const char *path, uint64_t max, FetchProgress progress, void *ctx,
-                             FetchAnswer *ans) {
+const char *mod_fetch_ex(const char *url, const char *path, uint64_t max, FetchProgress progress, void *ctx,
+                         FetchJob *ans) {
     (void)max; (void)progress; (void)ctx;
     fetch_calls++;
     snprintf(fetch_url, sizeof fetch_url, "%s", url);
-    *ans = (FetchAnswer){0, -1, false};
-    if (fetch_local) { ans->local = true; return "the download could not be saved: its folder cannot be written"; }
+    *ans = (FetchJob){0};
+    ans->ratelimit_left = -1;
+    if (fetch_local) { ans->local = true; return MOD_FETCH_NOT_SAVED; }
     if (fetch_fail) return "the server could not be reached; check the internet connection";
     ans->ratelimit_left = fetch_left;
     ans->status = fetch_status;
