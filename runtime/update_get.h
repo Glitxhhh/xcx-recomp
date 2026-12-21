@@ -1,15 +1,16 @@
 // In-game updates, the download and the switch: the update window's Update button downloads
-// the release's Setup package (the asset for this system, through mod_fetch on a thread of its own), checks it against
+// the release's Setup package (the asset for this system, through mod_fetch_ex on its own thread), checks it against
 // the SHA-256 digest GitHub lists for it, and unpacks it into <game>/update/setup-<version>/. Nothing in the install
 // changes until the game quits: then (or at the window's Restart button) the game starts that Setup's update mode
 // (installer/update.py: --apply-update --wait-pid <game> --relaunch), which backs up the saves, rebuilds the game in
 // place and starts it again, back at the title screen. Under RecompLauncher (RECOMPLAUNCHER set) none of it is offered.
 //
-// Files under <game>/update/: download/<asset>.part while it downloads; setup-<version>.part/ while it unpacks, renamed
-// to setup-<version>/ with xcx-ready.json in it once whole (a ready package outlives a restart, so it is not fetched
-// again). As the game starts the helper it writes xcx-started.json (with the time) and removes xcx-ready.json: a package
-// is tried once, never again at every quit. result.json is the helper's answer (installer/update.py), read at the next start. A dropped package is
-// renamed to setup-<version>.part/ first, which every start removes. Linux keeps the AppImage itself in setup-<version>/.
+// Files under <game>/update/: download/<asset>.part while it downloads; setup-<version>.part/ while it unpacks,
+// renamed to setup-<version>/ with xcx-ready.json in it once whole (a ready package outlives a restart, so it is not
+// fetched again). As the game starts the helper it writes xcx-started.json (with the time) and removes
+// xcx-ready.json: a package is tried once, never again at every quit. result.json is the helper's answer
+// (installer/update.py), read at the next start. A dropped package is renamed to setup-<version>.part/ first, which
+// every start removes. Linux keeps the AppImage itself in setup-<version>/.
 #pragma once
 #include <stdbool.h>
 #include <stddef.h>
@@ -58,6 +59,10 @@ bool upg_start(const UpdRelease *r);
 // ready package (its folder is removed; the update then does not run at quit). The stop takes effect between reads; a
 // connection still being made ends at WinHTTP's own timeouts (15 s; curl's on Linux) first.
 void upg_cancel(void);
+// The player skipped a release (Skip this version): a running download stops and a ready package goes, as with
+// upg_cancel. With neither, nothing changes (the last failure stays). After a skip the update window can't be opened
+// to cancel it.
+void upg_skipped(void);
 UpgStatus upg_status(void);
 // Looks at <game>/update/ once per run (later calls return at once): a package left ready by an earlier run becomes
 // UPG_READY, a package whose install ended without its version (result.json written since it started) goes, and the

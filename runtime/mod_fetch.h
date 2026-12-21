@@ -1,4 +1,5 @@
-// HTTPS downloads for the mod library (runtime/mod_library.c) and the update check (runtime/update_check.c).
+// HTTPS downloads for the mod library (runtime/mod_library.c), the update check (runtime/update_check.c) and the update
+// download (runtime/update_get.c).
 #pragma once
 #include <stdbool.h>
 #include <stddef.h>

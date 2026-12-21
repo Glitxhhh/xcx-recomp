@@ -1,6 +1,6 @@
-// HTTPS downloads for the mod library and the update check. Windows downloads through WinHTTP, which brings the
-// system's certificate store and proxy settings; Linux runs curl, which every desktop distribution ships, so neither
-// build links a TLS library of its own.
+// HTTPS downloads for the mod library and the in-game update (its check and its download). Windows downloads through
+// WinHTTP, which brings the system's certificate store and proxy settings; Linux runs curl, which every desktop
+// distribution ships, so neither build links a TLS library of its own.
 #include "mod_fetch.h"
 #include <ctype.h>
 #include <stdbool.h>
@@ -239,11 +239,13 @@ static const char *fetch_curl(const char *url, const char *path, uint64_t max, F
         // never followed through is no answer.
         if (job && job->status >= 300 && job->status < 400) job->status = 0;
         if (job && code == 23) job->local = true;   // curl could not write the file
-        if (job && (code == 6 || code == 7 || code == 28)) job->unreachable = true;
+        // 28 is also a transfer that stalled: with an answer in hand the server was reached
+        bool unreachable = (code == 6 || code == 7 || code == 28) && !(job && job->status);
+        if (job) job->unreachable = unreachable;
         err = code == 63 ? MOD_FETCH_TOO_BIG
             : code == 23 ? MOD_FETCH_WRITE_FAILED
             : code == 22 ? "the server refused the download"
-            : code == 6 || code == 7 || code == 28 ? "the server could not be reached; check the internet connection"
+            : unreachable ? "the server could not be reached; check the internet connection"
             : "the download failed";
     } else if (job && job->status != 200) {
         err = status_error(job->status);
@@ -258,7 +260,7 @@ done:
 #endif
 
 const char *mod_fetch_ex(const char *url, const char *path, uint64_t max, FetchProgress progress, void *ctx,
-                             FetchJob *job) {
+                         FetchJob *job) {
     if (job) { job->status = 0; job->ratelimit_left = -1; job->local = job->unreachable = false; }
     if (strncmp(url, "https://", 8)) return "the link is not https";
     int ferr = 0;

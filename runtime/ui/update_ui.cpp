@@ -132,6 +132,7 @@ void hint(ImDrawList *dl, float &x, float cy, const char *cap, bool round, UiTex
 void skip(const UpdRelease *r) {
     rt_log("update: %s skipped", r->tag);
     upd_skip(r->tag);
+    upg_skipped();   // its download or ready package goes too: nothing installs at quit
     g_window = false;
 }
 
@@ -635,23 +636,24 @@ void upd_ui_window(const char *version, uint32_t w, uint32_t h, float scale, boo
                 g_last_read = true;
                 g_last_failed = upg_last_failure(g_last_v, sizeof g_last_v, g_last_err, sizeof g_last_err, &g_last_exit);
             }
-            if (u.state == UPG_FAILED) {
+            const bool mine = !strcmp(u.version, r->version);   // the last download was of this release
+            if (mine && u.state == UPG_FAILED) {
                 static const UiTextId ids[] = {UI_UPD_STOPPED, UI_UPD_STOPPED, UI_UPD_ERR_OFFLINE, UI_UPD_ERR_DOWNLOAD,
                                                UI_UPD_ERR_CHECKSUM, UI_UPD_ERR_DISK, UI_UPD_ERR_WRITE, UI_UPD_ERR_DAMAGED};
                 UiTextId id = (unsigned)u.error < sizeof ids / sizeof *ids ? ids[u.error] : UI_UPD_ERR_DOWNLOAD;
                 snprintf(msg, sizeof msg, menu_text(id), u.need / 1e9);
                 line(msg, kAmber);
-            } else if (u.error == UPG_ERR_CANCELLED) {
+            } else if (mine && u.error == UPG_ERR_CANCELLED) {
                 line(menu_text(UI_UPD_STOPPED), dim);
             } else if (g_last_failed) {
                 snprintf(msg, sizeof msg, menu_text(g_last_exit == 3 ? UI_UPD_LAST_NEEDS_FILES : UI_UPD_LAST_FAILED), g_last_v);
                 line(msg, kAmber);
             }
-            if (u.state == UPG_READY && strcmp(u.version, r->version)) {   // installs at quit unless Update replaces it
+            if (u.state == UPG_READY) {   // another version or file: it installs at quit unless Update replaces it
                 snprintf(msg, sizeof msg, menu_text(UI_UPD_READY), u.version);
                 line(msg, dim);
             }
-            get = button(u.state == UPG_FAILED ? UI_UPD_GET_AGAIN : UI_UPD_GET);
+            get = button(mine && u.state == UPG_FAILED ? UI_UPD_GET_AGAIN : UI_UPD_GET);
         }
     }
     bool skip_it = game ? look::button(menu_text(UI_UPD_SKIP), ImVec2(left_w, row_h), scale)

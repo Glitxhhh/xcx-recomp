@@ -1,5 +1,5 @@
 // In-game update check (update_check.h): GitHub releases feed -> newer stable releases, kept in
-// <game folder>/update/state.json. The only network access is one GET through mod_fetch on a thread of its own.
+// <game folder>/update/state.json. The only network access is one GET through mod_fetch_ex on a thread of its own.
 #include "update_check.h"
 #include <ctype.h>
 #include <math.h>

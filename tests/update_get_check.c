@@ -502,6 +502,44 @@ int main(int argc, char **argv) {
     reboot();
     CHECK(upg_status().state == UPG_IDLE);
 
+    // ---- Skip this version: a ready package goes and nothing installs at quit; with none, nothing changes
+    upg_skipped();
+    st = upg_status();
+    CHECK(st.state == UPG_IDLE && st.error == UPG_ERR_NONE);
+    CHECK(upg_start(&g_r));
+    st = wait_settled();
+    CHECK(st.state == UPG_READY);
+    upg_skipped();
+    CHECK(!exists("setup-0.2.1"));
+    wait_settled();
+    upg_at_quit();
+    CHECK(started == 0);
+    // a running download stops
+    setenv("XCX_UPDATE_TEST_SLOW_MS", "50", 1);
+    snprintf(url, sizeof url, "file:%s", big);
+    release(ASSET, url, big, size_of(big));
+    CHECK(upg_start(&g_r));
+    upg_skipped();
+    st = wait_settled();
+    CHECK(st.state == UPG_IDLE && !exists("setup-0.2.1"));
+    unsetenv("XCX_UPDATE_TEST_SLOW_MS");
+    // a stop that comes after the worker's last look at it: the package it just put in place goes too
+    ready_package("0.2.1");
+    reboot();
+    CHECK(upg_status().state == UPG_READY);
+    g_upg_running = true;
+    upg_skipped();
+    CHECK(exists("setup-0.2.1"));
+    upg_finish(UPG_READY, UPG_ERR_NONE, NULL, 0);
+    CHECK(!exists("setup-0.2.1"));
+    st = wait_settled();
+    CHECK(st.state == UPG_IDLE && st.error == UPG_ERR_CANCELLED);
+    upg_at_quit();
+    CHECK(started == 0);
+    snprintf(url, sizeof url, "file:%s", good);
+    release(ASSET, url, good, size_of(good));
+    reboot();
+
     // ---- a ready package that lost its program: Restart and update does not close the game
     ready_package("0.2.1");
     char p[2048];

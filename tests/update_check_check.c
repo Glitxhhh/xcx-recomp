@@ -56,7 +56,7 @@ static int fetch_calls;
 static int fetch_fail, fetch_local, fetch_broken;
 static int fetch_status = 200, fetch_left = -1;
 const char *mod_fetch_ex(const char *url, const char *path, uint64_t max, FetchProgress progress, void *ctx,
-                             FetchJob *ans) {
+                         FetchJob *ans) {
     (void)max; (void)progress; (void)ctx;
     fetch_calls++;
     snprintf(fetch_url, sizeof fetch_url, "%s", url);

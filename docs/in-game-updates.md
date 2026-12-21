@@ -50,7 +50,8 @@ Only `off` turns the check off; any other word means Daily. The setting applies 
 *The update window in the Game menu style*
 
 **Skip this version** quiets that release and every older one: the card and the plate come back only for a newer
-release. The menu has no way to undo a skip; the next release shows as usual.
+release. A download of it stops and a ready package is removed, so nothing installs when you quit. The menu has no way
+to undo a skip; the next release shows as usual.
 
 ## Updating from the window
 
