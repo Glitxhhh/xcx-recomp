@@ -69,7 +69,15 @@ the script commands change it, and a lock can end without them, so it isn't used
 teardown included, goes through the hooked function; as a safeguard the count also goes back to 0 at the title screen,
 where no fight runs.
 
-Overdrive's theme is not a layer of its own. When an Overdrive starts, the battle director sets a pending flag and stores who initiated it. On its next update, it checks that pending flag, ensures the battle layer is currently playing, and loads the initiator before calling a function that checks the character's remaining Overdrive time and starts the theme on a third player of the music manager. While that Overdrive lasts, the third player turns the other two (the battle track) down, and over its last five seconds brings them back up. After the call returns, the director clears the pending flag back to 0. A request made while another layer is active waits for the battle layer and is dropped at the fight's end, and a request whose Overdrive has already expired before the third player starts plays nothing. At *Keep battle track*, an entry hook on that function returns early before it can reach the third player, leaving the battle layer and its track untouched. Nothing else in the binary calls this path, and no pending request is left behind because the director still clears the flag right after the call returns.
+Overdrive's theme is not a layer of its own. When an Overdrive starts, the battle director sets a pending flag and stores 
+who initiated it. On its next update, it checks that pending flag, ensures the battle layer is currently playing, and loads 
+the initiator before calling a function that checks the character's remaining Overdrive time and starts the theme on a third 
+player of the music manager. While that Overdrive lasts, the third player turns the other two (the battle track) down, and 
+over its last five seconds brings them back up. After the call returns, the director clears the pending flag back to 0. 
+A request made while another layer is active waits for the battle layer and is dropped at the fight's end, and a request whose 
+Overdrive has already expired before the third player starts plays nothing. At *Keep battle track*, an entry hook on that 
+function returns early before it can reach the third player, leaving the battle layer and its track untouched. Nothing else 
+calls this path, and no pending request is left behind because the director still clears the flag right after the call returns.
 
 The hooks are at `recomp/battle_music.py` (sites checked against the 2.0.0 build's instructions; another build gets
 none) and the code is `runtime/battle_music.c`.
