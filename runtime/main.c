@@ -1262,6 +1262,13 @@ static atomic_int restart_started;
 
 int rt_restart_started(void) { return atomic_load(&restart_started); }
 
+int rt_restart_claim(void) {
+    int expect = 0;
+    return atomic_compare_exchange_strong(&restart_started, &expect, 1);
+}
+
+void rt_restart_release(void) { atomic_store(&restart_started, 0); }
+
 int rt_restart_game(void) {
     int expect = 0;
     if (!atomic_compare_exchange_strong(&restart_started, &expect, 1)) return 1;   // under way already
@@ -1363,6 +1370,11 @@ int main(int argc, char **argv) {
         cfg.boot = cfg.seconds > 0;   // --seconds starts the game like --boot, with its checkpoints
         mod_data_pages_install();   // before the Lua mods: their register asks whether a mod.json has the page
         upd_init();   // the update check's state file (update_check.c); the check itself waits for the title screen
+        // the installed version's notes and whether this is its first start (What's new); a driven start (--seconds, an
+        // input script, a test key) neither shows it nor records it, so the player still gets it at their own first start
+        const char *input_script = cfg_get("XCX_INPUT_SCRIPT");
+        upd_whats_new_init(cfg.seconds > 0 || TEST_HOOKS_ON() || (input_script && *input_script));
+        if (cfg_bool("XCX_MOD_AUTHOR_MODE")) rt_mods_author((unsigned)plat_now_ns() | 1u);   // its seed: in the log
         if (!cfg.shot && !cfg.seconds) rt_mods_start();
         coop_addon_init();   // after the mods (an add-on a mod registered keeps the place), before the Online mode applies
         rt_boot();

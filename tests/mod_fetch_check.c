@@ -9,7 +9,7 @@ static int fails, checks;
 #define CHECK(c) do { checks++; if (!(c)) { printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); fails++; } } while (0)
 
 int main(void) {
-    FetchAnswer r;
+    FetchJob r;
     fetch_parse_headers("HTTP/2 200 \r\ncontent-type: application/json\r\nx-ratelimit-remaining: 57\r\n\r\n", &r);
     CHECK(r.status == 200 && r.ratelimit_left == 57);
 

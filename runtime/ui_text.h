@@ -211,6 +211,7 @@ typedef enum {
     UI_MENU_FLIGHT, UI_MENU_FLIGHT_DESC,
     UI_MENU_FLIGHT_SPIKE_MS, UI_MENU_FLIGHT_SPIKE_MS_DESC,
     UI_MENU_FREEZE_REPORT, UI_MENU_FREEZE_REPORT_DESC,
+    UI_MENU_MOD_AUTHOR, UI_MENU_MOD_AUTHOR_DESC,
     UI_MENU_INPUT_RECORD, UI_MENU_INPUT_RECORD_DESC,
     UI_MENU_OPEN_LOG, UI_MENU_OPEN_LOG_DESC,
     UI_MENU_COPY_INFO, UI_MENU_COPY_INFO_DESC, UI_MENU_COPY_INFO_DONE,
@@ -278,7 +279,7 @@ typedef enum {
     UI_MODS_MERGE_NOW, UI_MODS_MERGE_NOW_DESC, UI_MODS_MERGING, UI_MODS_MERGES_NEXT, UI_MODS_MERGES_NEXT_NONE,
     UI_MODS_MERGES_START, UI_MODS_MERGE_AUTO, UI_MODS_MERGE_AUTO_DESC,
     UI_MODS_PRIORITY_OF, UI_MODS_DETAILS_HINT, UI_MODS_DETAILS_NONE, UI_MODS_UNDO, UI_MODS_UNDO_DESC, UI_MODS_RESTART,
-    UI_MODS_RESTART_CONFIRM, UI_MODS_RESTART_YES, UI_MODS_RESTART_NO, UI_MODS_RESTART_FAILED, UI_MODS_LIST_WRITE_FAILED,
+    UI_MODS_RESTART_CONFIRM, UI_MODS_RESTART_YES, UI_MODS_RESTART_NO, UI_MODS_RESTART_FAILED, UI_MODS_LIST_WRITE_FAILED, UI_MODS_AUTHOR_MODE,
     UI_MODS_CHANGED_UPDATED, UI_MODS_CHANGED_ON,
     UI_CHEATS_LIST, UI_CHEATS_LIST_DESC, UI_CHEATS_LIST_BUILTIN, UI_CHEATS_LIST_FILES,
     UI_CHEATS_CHEST_NOTE,
@@ -312,6 +313,27 @@ typedef enum {
     UI_UPD_IMPORTANT_NOTE,    // "%s fixes an important problem": %s the newest release since yours marked critical
     UI_UPD_HINT_SELECT, UI_UPD_HINT_CLOSE, UI_UPD_HINT_SCROLL,
     UI_UPD_GROUP, UI_UPD_CHECK, UI_UPD_CHECK_DESC, UI_UPD_DAILY, UI_UPD_LAUNCHER_NOTE,
+    // the update window's download and switch (runtime/update_get.c)
+    UI_UPD_GET, UI_UPD_GET_AGAIN,   // the Update button; after a failure
+    UI_UPD_DOWNLOADING,       // "Downloading: %.0f of %.0f MB"
+    UI_UPD_VERIFYING, UI_UPD_UNPACKING, UI_UPD_CANCEL,
+    UI_UPD_READY,             // "%s is ready: it installs when you quit."
+    UI_UPD_RESTART, UI_UPD_DROP, UI_UPD_SAVES_NOTE, UI_UPD_STOPPED,
+    UI_UPD_ERR_OFFLINE, UI_UPD_ERR_DOWNLOAD, UI_UPD_ERR_CHECKSUM,
+    UI_UPD_ERR_DISK,          // "%.1f GB" the room needed
+    UI_UPD_ERR_WRITE, UI_UPD_ERR_DAMAGED,
+    UI_UPD_LAST_FAILED, UI_UPD_LAST_NEEDS_FILES,   // "%s" the version the last update was for
+    // the background build and going back (runtime/update_get.c upg_stage_*, upg_rollback_*)
+    UI_UPD_BUILDING,          // "Building %s: %.0f%%": the bar while it builds
+    UI_UPD_BUILD_PAUSES, UI_UPD_BUILD_WAITING,   // at the title; "%s ... (%.0f%% done)" paused in the world
+    UI_UPD_BUILD_KEEP, UI_UPD_BUILD_KEEP_NOTE, UI_UPD_BUILD_PAUSE,
+    UI_UPD_STAGED,            // "%s is built: ..."
+    UI_UPD_BUILD_FAILED, UI_UPD_SWAP_NOTE,
+    UI_UPD_ROLLBACK,          // "Go back to %s"
+    UI_UPD_ROLLBACK_NOTE, UI_UPD_KEPT,
+    UI_UPD_PLATE_KEPT,        // "%s kept": the plate after an update that kept the old version
+    UI_UPD_TITLE_KEPT,        // the window's title when only going back is offered
+    UI_UPD_KEPT_ABOUT,        // its text: "%s" the installed version, "%s" the kept one
     // The status window (nothing newer): its title, the status lines, the failure reasons, Check now, "5 min ago"
     UI_UPD_ST_TITLE,
     UI_UPD_ST_CURRENT,        // "Up to date · checked %s": %s is a UI_UPD_AGO_* text
@@ -330,6 +352,12 @@ typedef enum {
     UI_UPD_CARD_TITLE,        // "XCX Recomp %s is out"
     UI_UPD_CARD_PRESS,        // "Press %s to see what's new": %s is where the F1 cap (a pad: Minus and Plus) is drawn
     UI_UPD_CARD_IMPORTANT,    // the second line for a release marked critical
+    UI_UPD_CARD_READY, UI_UPD_CARD_READY_LINE, UI_UPD_CARD_READY_PRESS,   // the card when the background build is done
+    // What's new (runtime/ui/update_ui.cpp upd_ui_whats_new): menu text, the window over F1 and the Game tab's row
+    UI_WN_TITLE,              // "What's new in %s": the window's title tab
+    UI_WN_TRY,                // a highlight's button and the footer hint: opens F1 on the setting it adds
+    UI_WN_THANKS,             // "Thanks to the people who made %s": over the release's contributors
+    UI_WN_ROW, UI_WN_ROW_DESC,
     UI_TEXT_COUNT
 } UiTextId;
 
