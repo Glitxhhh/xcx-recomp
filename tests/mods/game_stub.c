@@ -57,6 +57,8 @@ int mod_game_take(ModGameEvent *out) {
     out->value[0]=script[taken].a; out->value[1]=script[taken].b; out->value[2]=script[taken].c; taken++; stamp(out);
     return 1;
 }
+// The clock of author mode's hold on events: 40 ms on at every look, so a held event is due after a few.
+uint64_t mod_game_now_ns(void) { clock_ms += 40; return (uint64_t)clock_ms * 1000000u; }   // the clock events are stamped by
 void mod_game_set_wake(void (*wake)(void)) { (void)wake; }
 void mod_game_delivered(const ModGameEvent *e) { (void)e; }
 int mod_game_flag(const char *owner,const char *name,uint32_t value) { printf("game: %s flag %s = %u\n",owner,name,value); return 1; }

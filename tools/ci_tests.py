@@ -38,6 +38,7 @@ TESTS = [
     (['tests/hide_malware_comments_test.py', '-v'], BOTH, [],
      'tools/hide_malware_comments.py: which comments it hides, its calls to GitHub, what its workflow may do'),
     (['tests/installer_test.py', '-v'], BOTH, [], "the installer's bookkeeping with fake steps"),
+    (['tests/installer_shortcuts_test.py', '-v'], LINUX, [r'gio is unavailable'], 'Linux game shortcuts'),
     (['tests/installer_update_test.py', '-v'], BOTH, [],
      'updating from the game (installer/update.py) with fake steps: in place, staged, swap and rollback'),
     (['tests/installer_extracted_test.py', '-v'], BOTH, [], 'installer/extracted.py on synthetic files'),
@@ -69,6 +70,7 @@ TESTS = [
     (['tests/cheats_clash_test.py', '-v'], BOTH, [], "tools/cheats.py's pairs of cheats that cannot act together"),
     (['tests/cheats_groups_test.py', '-v'], BOTH, [], "the Cheats tab's group rows against the built-in cheat list"),
     (['tests/cheats_pace_test.py', '-v'], BOTH, [], "tools/cheats.py's frame-rate step for caves that add a constant each run"),
+    (['tests/cheats_cave_test.py', '-v'], BOTH, [], "tools/cheats.py's code caves inside main's image, past its code (#681)"),
     (['tests/build_game_quoting_test.py', '-v'], LINUX, [], "tools/build_game.py's arguments through Ninja and /bin/sh"),
     (['tests/build_game_lifted_ld_test.py', '-v'], LINUX, [], "tools/build_game.py's lifted.ld section isolation under ld.lld"),
     # By module name: tests/release has no __init__.py, so unittest discover refuses it as a start directory.

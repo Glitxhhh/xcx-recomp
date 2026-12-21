@@ -78,8 +78,9 @@
 # xcx.exe) also runs DLSS on the 3D scene in place of the game's FXAA: DLAA at render_scale game or 100, DLSS upscaling
 # below; the window scaling stays FSR 1. fsr4 does the same with AMD FSR 4 (Radeon RX 9000, 7000 and 6000 cards;
 # amd_fidelityfx_loader_vk.dll and amd_fidelityfx_upscaler_vk.dll next to xcx.exe, amd_fidelityfx_upscaler_vk.so next
-# to xcx on Linux): Native AA at render_scale game or 100, FSR 4 upscaling below; elsewhere the game keeps its FXAA.
-# Switching to or from dlss or fsr4 takes effect after a restart.
+# to xcx on Linux): Native AA at render_scale game or 100, FSR 4 upscaling below. fsr3 runs AMD FSR 3.1 instead, on most
+# graphics cards and lighter than FSR 4 (the same DLLs on Windows, libffx_fsr3_vk.so next to xcx on Linux). Where the one
+# chosen cannot run the game keeps its FXAA. Switching to or from dlss, fsr4 or fsr3 takes effect after a restart.
 # upscaler = fsr
 # sharpness = 80
 # Anisotropic filtering: 0 keeps the game's own level; 2, 4, 8 or 16 force it on mipmapped textures with linear
@@ -187,6 +188,9 @@
 # a newer release is out; a card on the title screen and the version at the top right of the F1 menu then say so.
 # Nothing is sent but the request. off: no check. Never under RecompLauncher, which keeps the game up to date itself.
 # update_check = daily
+# What's new after an update (the Game tab, group Updates): 1 (default) shows the new version's highlights, notes and
+# contributors once, at the title screen, on the first start after an update. 0: never.
+# whats_new = 1
 
 [audio]
 # none mixes without opening an audio device.
@@ -207,6 +211,10 @@
 # big_fights keeps the field's music playing through ordinary fights; Tyrants, bosses, scripted fights and enemies with a
 # track of their own keep theirs. Takes effect with the next fight. Game version 2.0.0 only.
 # battle_music = original
+# Whether Overdrive brings in its own theme (the Sound tab's Overdrive music). original (default) is the game's own: the
+# Overdrive theme comes in over the fight's music. battle_track lets the fight's music play on through Overdrive. Takes
+# effect with the next Overdrive. Game version 2.0.0 only.
+# overdrive_music = original
 # 1 pauses the game and its sound while the window is in the background, as a console does under its HOME menu.
 # 0 (default) keeps the game running in the background, so cutscenes and their sound always stay together; pause with
 # the game's own menu (+ / Start).
@@ -443,6 +451,10 @@
 # Freeze report: crash.txt (kind freeze) when no frame is presented for this many seconds while the window is visible
 # and in focus; the game keeps running. 0 to 120, 0 off.
 # freeze_report = 15
+# Lua mod author mode: Lua mods hear events in a shuffled order between mods, held back a while, with gaps in e.seq
+# and only the floor of steps per game event handler, and each script starts again at every save load
+# (docs/lua-mods.md, "Author mode"). For mod authors; restart required.
+# mod_author_mode = 0
 # Tutorials of the recomp's own features in the game's tip window: 0 opens none by itself (each is only listed in
 # System > Gameplay Tips, as with the game's New Tips Screen setting off), for automated runs. Default: 1.
 # tutorials = 1

@@ -19,6 +19,14 @@ holds only the game; the installer and its tools stay outside it.
    a Play screen while the folder holds a finished build of its release ([command-line.md](command-line.md),
    "XCX-Setup"). The source NSP or XCI can be deleted.
 
+On Linux, after a successful install or on the Play screen, **Create desktop shortcut** and **Add to applications menu**
+each create a launcher for the installed `xcx` in its game folder. Neither runs automatically. The first uses
+the desktop folder reported by `xdg-user-dir` (or an existing `~/Desktop` if the tool is missing). Some desktops
+also require you to allow launching the new file. The second uses `$XDG_DATA_HOME/applications` (by default
+`~/.local/share/applications`). Setup copies its icon beside the game so it stays available after Setup closes.
+Existing files are left alone. If you move the game, remove the old
+`xcx-recomp.desktop` entry before creating its replacement.
+
 ![The Setup window working through its steps with a progress bar.](images/installer-run.webp)
 *Setup running its steps*
 

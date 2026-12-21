@@ -1,8 +1,13 @@
-"""Verified XCX DE 2.0.0 site for the dev warp (runtime/dev_warp.c, XCX_DEV_WARP).
+"""Verified XCX DE 2.0.0 sites for the dev warp (runtime/dev_warp.c, XCX_DEV_WARP) and the test log line of the barracks
+network console.
 
 One entry hook on the game's frame update, so a warp the dev warp's thread or a request (dev_warp_request) asks
 for runs on the game thread, where the game's own fast travel and map jump are called. The hook reads one flag and
-returns while nothing is asked. Another build gets no hook.
+returns while nothing is asked.
+
+One entry hook on the first of the network console's script commands (CONSOLE), which the console's event script runs
+when the console opens and a refused press never reaches. The hook logs one line behind TEST_HOOKS_ON() and changes
+nothing (rt_dev_console_command). Another build gets no hooks.
 """
 
 BUILD = 'ec4ed46bbc4a9ebbe7ce0af7a4a8ebbc09e5724a'
@@ -11,8 +16,11 @@ SHA256 = '0a9dbf1f3816dd0fab0a08883d538c74d9b9fd7d939cb29aaf0947d71a201026'
 # The game's frame update (main+0x1e287c, a virtual reached through main+0x1e2b44): it passes the frame's step on to
 # the field, battle and event updates (recomp/patches-upd.txt, xcx60), once per frame on the game thread.
 FRAME = 0x1e287c
-HOOKS = {FRAME: 'rt_dev_warp_frame(c);'}
-WORDS = {FRAME: 0x6dbd23e9}
+# The script command `network` (main+0x3f2cb0; the table of script commands at main+0x1d86488 names it): the console's
+# event script runs it first when the console opens, and a refused press (the red toast) runs `openHudTelop` instead.
+CONSOLE = 0x3f2cb0
+HOOKS = {FRAME: 'rt_dev_warp_frame(c);', CONSOLE: 'rt_dev_console_command(c);'}
+WORDS = {FRAME: 0x6dbd23e9, CONSOLE: 0xa9be7bfd}
 
 
 def verified(mod):
