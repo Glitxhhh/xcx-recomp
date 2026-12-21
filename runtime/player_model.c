@@ -38,11 +38,12 @@
 #define REQUEST_NAME 0x20
 #define NAME_BYTES 40
 #define PLAYER_NAME "myAvatar"             // in both of the player's request names
-// A look reads from this far below the controller to this far above it. Over 20 map jumps on two Windows PCs and on
-// Linux every holder sat between 12.5 MiB below and 112 MiB above its controller (the on-foot "myAvatar" up to 72 MiB
-// above, the cockpit copy's "cockpit_myAvatar" 37 to 84 MiB above), so the window leaves 19.5 MiB below and 16 MiB
-// above, at about 2.5 times the pages of 32 MiB on either side. A holder past it is not found and its model keeps the
-// game's look; the trace logs the farthest found, so a change shows.
+// A look reads from this far below the controller to this far above it. Over 20 map jumps on two Windows PCs every
+// holder sat between 12.5 MiB below and 112 MiB above its controller (the on-foot "myAvatar" up to 72 MiB above, the
+// cockpit copy's "cockpit_myAvatar" 37 to 84 MiB above), so the window leaves 19.5 MiB below and 16 MiB above, at about
+// 2.5 times the pages of 32 MiB on either side. On Linux some holders lay 34 to 49.7 MiB below (a third of those found
+// below, docs/character-creator-beards.md). A holder past the window is not found and its model keeps the game's
+// look; the trace logs the farthest found, so a change shows.
 #define NEAR_BELOW (32ull << 20)
 #define NEAR_ABOVE (128ull << 20)
 #define LOOK_MAX 64                        // holder records one look keeps
@@ -50,13 +51,13 @@
 #define HOLDERS_MAX 256                    // holder records the list keeps
 // How long a kept holder answers before a question about its controller looks again. A model built at a freed model's
 // address and asked about later than this after the old holder was found gets a look, which meets the old holder and
-// the new one together (drop_clashes); within it the old holder still answers. A look costs 0.2 to 0.6 ms (measured on
-// two machines: 200 to 510 us on one, 580 to 620 us on the other), and in the field the questions came 3 or 4 a run of
-// about a minute, each from a model being set up (docs/character-creator-beards.md).
+// the new one together (drop_clashes); within it the old holder still answers. A look costs 0.2 to 1.2 ms (on the
+// laptop 0.37 ms on average over five runs of 20 map jumps, at most 1.17 ms in one 600-tick window), and in the field
+// the questions came 3 or 4 a run of about a minute, each from a model being set up (docs/character-creator-beards.md).
 #define LIST_KEEP_NS 1000000000ull
 // How long a controller found not known is answered not known without another look: 100 ms, six 60 Hz ticks. A male
 // avatar model with no holder near it (a cutscene's copy of the avatar, a holder outside the window) asks again at each
-// of its facial-hair loops, and without this each question is a look (0.2 to 0.6 ms, as above). It holds back no real
+// of its facial-hair loops, and without this each question is a look (0.2 to 1.2 ms, as above). It holds back no real
 // answer: the list is asked first, so a holder another look found answers at once, and a holder that appears with no
 // other look is found at most 100 ms late. Only not known is kept here; a YES or NO answers from the list as before.
 #define UNKNOWN_KEEP_NS 100000000ull
