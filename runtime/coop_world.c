@@ -87,7 +87,8 @@ int coop_world_go(const CoopPlace *to) {
 
 int coop_world_went(void) {
     if (dev_warp_pending()) return COOP_GO_WAITING;
-    return dev_warp_last_move() == DEV_WARP_NEAR ? COOP_GO_NEAR : COOP_GO_LOAD;
+    int move = dev_warp_last_move();
+    return !move ? COOP_GO_NONE : move == DEV_WARP_NEAR ? COOP_GO_NEAR : COOP_GO_LOAD;
 }
 
 int coop_world_go_skip(uint32_t skip_travel_id) {

@@ -110,6 +110,10 @@ owner and 26 of 53 went between 150 and 250 m. A joiner far from the owner stand
   world, or it made a fast travel whose load has not ended (it still reads the place it left, so its place is left out
   until its world went down and stands again). The range starts over with the owner's next place, and a return asked
   for before the travel is dropped;
+- a hold always ends: a request whose frame made no move (the dev warp had nothing to move) is over with that frame,
+  and a load that has not taken the world down 15 s after the move was made (a fast travel the game was asked for and
+  did not carry out) is not waited for, on the joined game and for the owner's own fast travel alike. Both states are
+  cleared at a session's start, so a travel the last session ended in holds nothing in the next;
 - the main menu's Online list has a row "Return to Squad Leader" on a joined game while its session runs
   ([menu-rows.md](../menu-rows.md)); alone and on the owner it is not in the list. On a joined game it is always in
   the list, so the list keeps its length as the player walks, and greyed unless the game is out of range; the game
@@ -182,7 +186,10 @@ in another zone, no range before the owner's place, out of the world or after th
 follow the range; the return goes to the owner's last place once, and is asked again when the dev warp refused it; no
 range while the owner's message carries no place, and no second notice when it is back; a return asked for as the
 owner fast travels is dropped and the travel followed, and the owner's place from before the travel is not compared
-after it; a join from another zone gets no notice and no enabled row before its travel, and is in range after it.
+after it; a join from another zone gets no notice and no enabled row before its travel, and is in range after it; a
+return whose frame made no move holds nothing, a load that never comes holds the range for 15 s and no longer, one
+that comes within that time ends the hold as before; the owner's place is sent again 15 s into a fast travel without
+a load, and from the start of a session that follows one ended during its fast travel.
 `tests/menu/contract.py` (the adapter): the runtime row alone and beside the mod page's row, the handler's answers for
 it and for the game's own rows, its label, message and press. `world_state`: the creator sends to every other game, again after a second and at once when
 the weather changes or the clock jumps, not for a clock that runs on, nothing after the room ended; a joiner beside
