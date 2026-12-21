@@ -163,9 +163,7 @@ Every guest thread is a host thread. XCX assumes Horizon's scheduler: three appl
   open source. Without it the game keeps its FXAA; `upscaler = fsr4` never runs FSR 3.1 in its place. The game also
   keeps its FXAA where the library cannot create a context: by the SDK's source, AMD's Windows DLL may be unable to on a
   GPU whose device-local memory is all host-visible (some integrated ones); the Linux library is built with that lifted.
-  FSR 3.1 requires an exposure input: both get a 1x1 image of 1. Known limit: characters that walk slowly have ragged,
-  smeared edges with FSR 3.1. Most of a character's body gets the camera's motion only (seen with `XCX_DLSS_MVDEBUG=2`,
-  cause not found), which FSR 4 hides better.
+  FSR 3.1 requires an exposure input: both get a 1x1 image of 1.
 - Depth of field (`bokeh`, `vk_bokeh.c`, live, off by default). As the game's scaling pass begins (before DLSS and
   FXAA read the light target), three compute passes blur what is far away: a half-size copy in linear light with a
   blur radius from each pixel's distance (the scene depth through the scene camera block's projection), a disc gather
