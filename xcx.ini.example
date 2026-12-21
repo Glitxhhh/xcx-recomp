@@ -402,9 +402,6 @@
 # tex_alias = 1
 
 # Render fixes.
-# Legacy 1.2.1 LOD double-buffer wait (still shown on the Advanced tab): makes the CPU producer wait for the GPU to
-# finish reading before rewriting per-object uniform data. Hardcoded to a 1.2.1 return address; no known 2.0.0 match.
-# lod_guard = 1
 # Fill the driver-reserved constant bank c0 (storage sizes, dispatch size, point size, base instance) instead of zeros.
 # fix_c0 = 1
 # New GPU memory pools start zero-filled, as Switch memory does.
@@ -450,7 +447,7 @@
 # Performance log sets perf (frame timings). Default: none.
 # trace =
 # Flight recorder: keeps the last frames and saves them to a flight folder next to the folder of xcx.exe when a frame
-# takes longer than flight_spike_ms (0 to 60000; 0 off; F1 slider 20 to 1000; active after 30 frames, 10 s cooldown).
+# takes longer than flight_spike_ms (0 to 60000; 0 off; F1 slider 0 to 1000; active after 30 frames, 10 s cooldown).
 # flight = 0
 # flight_spike_ms = 100
 # Game state in the log (docs/state-log.md): where you are in the game and what changes while you play, as ids and
