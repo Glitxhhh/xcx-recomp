@@ -353,6 +353,11 @@ typedef enum {
     UI_UPD_CARD_PRESS,        // "Press %s to see what's new": %s is where the F1 cap (a pad: Minus and Plus) is drawn
     UI_UPD_CARD_IMPORTANT,    // the second line for a release marked critical
     UI_UPD_CARD_READY, UI_UPD_CARD_READY_LINE, UI_UPD_CARD_READY_PRESS,   // the card when the background build is done
+    // What's new (runtime/ui/update_ui.cpp upd_ui_whats_new): menu text, the window over F1 and the Game tab's row
+    UI_WN_TITLE,              // "What's new in %s": the window's title tab
+    UI_WN_TRY,                // a highlight's button and the footer hint: opens F1 on the setting it adds
+    UI_WN_THANKS,             // "Thanks to the people who made %s": over the release's contributors
+    UI_WN_ROW, UI_WN_ROW_DESC,
     UI_TEXT_COUNT
 } UiTextId;
 
