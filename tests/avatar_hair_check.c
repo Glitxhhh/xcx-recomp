@@ -57,8 +57,11 @@ int mem_alias_read(uint64_t a, void *out, size_t n) {
 // runtime/player_model.c: the answer for each controller, by address; every other one is not the player's.
 static struct { uint64_t ctl; int answer; } answers[32];
 static int questions;
+static uint64_t watched, watched_at[16];   // the ticks at which the controller watched was asked about
+static int watched_n;
 int player_model_is_players(uint64_t ctl) {
     questions++;
+    if (ctl == watched && watched_n < 16) watched_at[watched_n++] = ticks;
     for (int i = 0; i < 32; i++)
         if (answers[i].ctl == ctl) return answers[i].answer;
     return PLAYER_MODEL_NO;
@@ -660,6 +663,30 @@ static void check_field(void) {
     ticks += 100;
     avatar_hair_present();
     CHECK(questions == q0, "the present asked with no copy kept (%d questions)", questions - q0);
+
+    // a copy that stays not known (a cutscene's) is asked on a skin's schedule: 30 ticks after it was kept, then after gaps
+    // that double, the last 7200 ticks after it was kept, then never; a copy found to be the player's is asked no more
+    Ctl stay = make_ctl(0xc), found_late = make_ctl(0xc);
+    answer(A(stay.ctl), PLAYER_MODEL_UNKNOWN);
+    answer(A(found_late.ctl), PLAYER_MODEL_UNKNOWN);
+    loop(&stay), loop(&found_late);
+    uint64_t kept_at = ticks;
+    const uint64_t ages[] = {30, 60, 120, 240, 480, 960, 1920, 3840, 7200};
+    watched = A(stay.ctl), watched_n = 0;
+    int found_asks = 0;
+    for (uint64_t t = 1; t <= 9000; t++) {
+        ticks++;
+        int q = questions, w = watched_n;
+        avatar_hair_present();
+        found_asks += t > 100 && questions - q > watched_n - w;   // a question that was not about stay: found_late's
+        if (t == 100) answer(A(found_late.ctl), PLAYER_MODEL_YES);   // its third ask (age 120) makes it the player's
+    }
+    CHECK(watched_n == 9, "a copy not known was asked %d times in 9000 ticks, not 9", watched_n);
+    for (int k = 0; k < watched_n && k < 9; k++)
+        CHECK(watched_at[k] - kept_at >= ages[k] && watched_at[k] - kept_at < ages[k] + 30, "ask %d at age %llu, not %llu",
+              k, (unsigned long long)(watched_at[k] - kept_at), (unsigned long long)ages[k]);
+    CHECK(found_asks == 1, "the copy found to be the player's was asked %d times after it was found", found_asks);
+    watched = 0;
 
     // the table evicts by when a skin was last served, not when it was decided: a hair drawn all the time stays while other
     // skins of its set pass through (its decision is logged once; evicted, it would be decided and logged again)

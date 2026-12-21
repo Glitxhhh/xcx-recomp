@@ -657,7 +657,9 @@ static int hair_res_gender(uint32_t res) {
 }
 static int face_res_gender(uint32_t res) { return res >= 58 && res <= 64 ? 0 : res >= 65 && res <= 71 ? 1 : -1; }
 
-typedef struct { uint64_t ctl; uint64_t seq; int female, copy; } FieldCtl;
+// kept, due: for a copy, the tick it was kept at and the age at which the present asks about it next (COPY_DONE: never)
+typedef struct { uint64_t ctl; uint64_t seq; int female, copy; uint64_t kept, due; } FieldCtl;
+#define COPY_DONE UINT64_MAX
 static PlatMutex field_lock = PLAT_MUTEX_INIT;
 static FieldCtl field_ctls[FIELD_CTLS];   // under field_lock
 static uint64_t field_seq;                // under field_lock
@@ -780,11 +782,13 @@ static void field_forget(uint64_t ctl) {
     plat_mutex_unlock(&field_lock);
 }
 
-// Asks again about every kept copy, once per present and at most every FIELD_READ_GAP ticks: a model whose holder record
-// is not written yet is a copy for a while, and its own facial-hair loop runs only a few times per model load, so no loop
-// may be left to ask. A yes makes it the player's model. While no copy is kept (the usual case) this is one load. Called
-// from the present (boot.c rt_frame_presented), never from the palette builder's thread; player_model_is_players is safe
-// on any thread, and keeps a not-known answer for 100 ms, so the question costs little.
+// Asks again about the kept copies from the present, at most every FIELD_READ_GAP ticks: a model whose holder record is
+// not written yet is a copy for a while, and its own facial-hair loop runs only a few times per model load, so no loop
+// may be left to ask. A yes makes it the player's model. Each question is a look (player_model.c), and a cutscene's
+// copy is never found, so a copy is asked on a skin's schedule: SKIN_RECHECK ticks after it was kept, then after gaps
+// that double, the last on the SKIN_GIVE_UP tick, and no more after that. While no copy is kept (the usual case) this
+// is one load. Called from the present (boot.c rt_frame_presented), never from the palette builder's thread;
+// player_model_is_players is safe on any thread.
 void avatar_hair_present(void) {
     static uint64_t asked_at;   // frame_step_ticks() + 1 of the last round of questions, 0 before any (the present's thread only)
     if (!__atomic_load_n(&copies_kept, __ATOMIC_RELAXED)) return;
@@ -792,17 +796,24 @@ void avatar_hair_present(void) {
     if (asked_at && now + 1 - asked_at < FIELD_READ_GAP) return;
     asked_at = now + 1;
     if (!fit_on()) return;
-    struct { uint64_t ctl; int female; } copies[FIELD_CTLS];
+    struct { uint64_t ctl; int female, ask; } copies[FIELD_CTLS];
     int n = 0;
     plat_mutex_lock(&field_lock);
     for (int i = 0; i < FIELD_CTLS; i++)
-        if (field_ctls[i].ctl && field_ctls[i].copy) copies[n].ctl = field_ctls[i].ctl, copies[n++].female = field_ctls[i].female;
+        if (field_ctls[i].ctl && field_ctls[i].copy) {
+            int ask = field_ctls[i].due != COPY_DONE && now - field_ctls[i].kept >= field_ctls[i].due;
+            if (ask)   // the next ask: the gap doubles, and the last one falls on the give-up tick
+                field_ctls[i].due = field_ctls[i].due >= SKIN_GIVE_UP ? COPY_DONE
+                                  : field_ctls[i].due * 2 < SKIN_GIVE_UP ? field_ctls[i].due * 2 : SKIN_GIVE_UP;
+            copies[n].ctl = field_ctls[i].ctl, copies[n].female = field_ctls[i].female, copies[n++].ask = ask;
+        }
     plat_mutex_unlock(&field_lock);
     for (int k = 0; k < n; k++) {
         if (!ctl_alive(copies[k].ctl, copies[k].female)) {   // a copy the game freed: no question makes it the player's model
             field_forget(copies[k].ctl);
             continue;
         }
+        if (!copies[k].ask) continue;
         if (trace_on()) tr_count(&tr.questions, 1);
         if (player_model_is_players(copies[k].ctl) != PLAYER_MODEL_YES) {
             static uint64_t explained_at;   // XCX_HAIR_TRACE: what the holder search did since the last line, once per 300 ticks
@@ -911,7 +922,7 @@ void avatar_hair_field_ctl(uint64_t ctl) {
                 rt_log("avatar hair: %d controllers are kept, the %s %#llx is dropped for %#llx", FIELD_CTLS, field_ctls[at].copy ? "copy" : "model",
                        (unsigned long long)field_ctls[at].ctl, (unsigned long long)ctl);
         }
-        field_ctls[at] = (FieldCtl){ctl, ++field_seq, g, copy};
+        field_ctls[at] = (FieldCtl){ctl, ++field_seq, g, copy, frame_step_ticks(), SKIN_RECHECK};
         field_bump();
         if (trace_on())
             rt_log("avatar hair: controller %#llx (%s) kept as the player's %s", (unsigned long long)ctl, g ? "female" : "male", copy ? "copy" : "model");
