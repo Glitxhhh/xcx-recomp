@@ -310,8 +310,8 @@
 # heap of at least 8 GiB. Saves system RAM at the cost of VRAM and can slow CPU reads. Restart to apply.
 # shadow_vram = 0
 # The keys of this section and of [diagnostics] are for testing and troubleshooting, and take effect at the next start.
-# The Advanced tab of the settings menu (F1) shows all of them except zstd_native, zstd_check, state_log and
-# tutorials.
+# The Advanced tab of the settings menu (F1) shows all of them except shadow_vram, zstd_native, zstd_check,
+# state_log and tutorials.
 
 # Scheduling.
 # A thread waiting for a virtual core interrupts the owner when it runs game code: 1 = on, 2 = priority inheritance
