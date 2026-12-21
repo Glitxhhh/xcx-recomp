@@ -230,7 +230,7 @@ static uint64_t rt_extra_for(unsigned ow, unsigned oh, unsigned sw, unsigned sh,
     static uint64_t base;
     if (!base)
         base = scratch_bytes(BASE_W, BASE_H) + 4 * display_frame_bytes(BASE_W, BASE_H) + menu_rt_bytes(BASE_W, BASE_H);
-    uint64_t need = scratch_bytes(sw, sh) + 4 * display_frame_bytes(ow, oh) + menu_rt_bytes(sw, sh);
+    uint64_t need = scratch_bytes(sw, sh) + 4 * display_frame_bytes(ow, oh) + menu_rt_bytes(ow, oh);
     if (need <= base) {
         *overflow = 0;
         return 0;
@@ -333,7 +333,6 @@ static void plan_init(void) {
             R.req_ow = R.ow;
             R.req_oh = R.oh;
             fit_same_aspect(R.req_ow, R.req_oh, &R.ow, &R.oh);
-            R.ui_fit = (cfg_bool("XCX_UI_FIT") && R.ow * 9 > R.oh * 16) ? (16.0f * R.oh) / (9.0f * R.ow) : 1.0f;
             R.rt_extra = rt_extra_for(R.ow, R.oh, R.ow, R.oh, &R.rt_overflow);
         }
     } else {

@@ -173,21 +173,22 @@ int main(void) {
     check_golden();
 
     // XCX_RES_BUFFER decouples scratch dimensions from docked display dimensions.
-    // 4K output + 1080p buffers adds 4 * (0x01fe0000 - 0x00870000) = 93.75 MiB -> 96 MiB aligned.
-    // 1080p output + 4K buffers adds (0x35cb1000 - 0x1188d000) + (0x01fe0000 - 0x00870000) = 603.58 MiB -> 608 MiB aligned.
+    // 4K output + 1080p buffers adds 5 * (0x01fe0000 - 0x00870000) = 117.19 MiB -> 128 MiB aligned.
+    // 1080p output + 4K buffers adds (0x35cb1000 - 0x1188d000) = 580.14 MiB -> 592 MiB aligned.
     reset("3840x2160");
     resbuf_cfg = "1920x1080";
-    assert(res_heap_extra_bytes() == (96ull << 20));
+    assert(res_heap_extra_bytes() == (128ull << 20));
     reset("1920x1080");
     resbuf_cfg = "3840x2160";
-    assert(res_heap_extra_bytes() == (608ull << 20));
+    assert(res_heap_extra_bytes() == (592ull << 20));
     res_init();
     assert(patch_state[SET_RTPOOL] == 1 && patch_state[SET_RESBUF] == 1 && patch_state[SET_RTGUARD] == 1);
 
     // Oversized XCX_OUTPUT_RES without XCX_RES_BUFFER falls back cleanly to the largest fitting same-aspect size.
     reset("7680x4320");
+    fit = 1;
     uint64_t extra_8k = res_heap_extra_bytes();
-    assert(R.clamped && R.ow < 7680 && R.oh < 4320 && !(R.ow & 1u) && !(R.oh & 1u));
+    assert(R.clamped && R.ow < 7680 && R.oh < 4320 && !(R.ow & 1u) && !(R.oh & 1u) && R.ui_fit == 1.0f);
     assert(extra_8k > 0 && GPU_ROOT_BASE + extra_8k < GPU_ROOT_LIMIT);
     assert(llabs((long long)R.ow * 4320 - (long long)R.oh * 7680) * 100 <= (long long)R.oh * 7680);
     res_init();
@@ -195,8 +196,9 @@ int main(void) {
     memcpy(written, (const void *)(uintptr_t)TABLE, sizeof written);
     assert(written[0] == R.ow && written[1] == R.oh && saw_clamp_log);
     reset("7680x2160");
+    fit = 1;
     uint64_t extra_dw = res_heap_extra_bytes();
-    assert(R.clamped && R.ow < 7680 && R.oh < 2160 && !(R.ow & 1u) && !(R.oh & 1u));
+    assert(R.clamped && R.ow < 7680 && R.oh < 2160 && !(R.ow & 1u) && !(R.oh & 1u) && R.ui_fit == 0.5f);
     assert(extra_dw > 0 && GPU_ROOT_BASE + extra_dw < GPU_ROOT_LIMIT);
     assert(llabs((long long)R.ow * 2160 - (long long)R.oh * 7680) * 100 <= (long long)R.oh * 7680);
     res_init();
