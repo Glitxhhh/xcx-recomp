@@ -241,8 +241,8 @@ void vk_mvprev_want(uint32_t index_mask);   // also keep these binding indices' 
 int vk_mvprev_find(int index, uint64_t addr, uint64_t size, uint64_t *prev, int *how);
 void vk_mvprev_frame(void);   // each present, beside vk_upscale_frame
 void vk_mem_mirror_begin(void);
-// XCX_REPLAY_ASYNC copy-on-write snapshot (vk_memory.c): the game thread protects the recently synced mirror blocks at
-// each submit (returns its number, 0 off); the replay names the submission it records and says when it is done.
+// With async replay the game thread captures dirty pages or protects blocks at submit.
+// Replay selects the resulting snapshot by number (0 for none) and releases it after recording.
 uint32_t vk_mem_cow_submit(void);
 void vk_mem_cow_use(uint32_t s);
 void vk_mem_cow_done(uint32_t s);
@@ -265,11 +265,13 @@ void vk_mem_census(uint64_t frame);               // at each present: pool censu
 // VRAM in use and its budget, summed over the DEVICE_LOCAL heaps. exact 1: VK_EXT_memory_budget (the whole process),
 // 0: this allocator's own allocations against the heap sizes. 0 when unknown.
 int vk_mem_vram(uint64_t *used, uint64_t *budget, int *exact);
+void vk_mem_staging_start(void);   // once before publishing the submission queue
 // VRAM headroom (vk_headroom.c): the VMA callbacks that see new device memory, and the thread that allocates the next
 // block of each memory type in use ahead of the render thread.
 const VmaDeviceMemoryCallbacks *vk_headroom_callbacks(void);
 void vk_headroom_start(void);
 void vk_headroom_stop(void);   // before vmaDestroyAllocator
+
 int vk_mem_resolve(uint64_t addr, uint64_t size, VkMemSpan *out);   // 1 when all of [addr, addr+size) is backed
 // Changes whenever vk_mem_resolve plus VK_MEM_USE may give another span for an address: a pool added, finalized or
 // mapped, a mirror created, refused or forgotten, a submission started.
@@ -322,7 +324,7 @@ void vk_astc_time_enable(int on);
 int vk_astc_time_get(uint32_t bw, uint32_t bh, uint64_t *texels, uint64_t *calls, double *us);   // totals so far
 void vk_astc_time_summary(void);        // logs the totals
 void vk_astc_release(void);             // vk_device.c, before the device goes: frees the decoder's objects
-void vk_mem_note_submit(uint64_t timeline_value);  // vk_sync.c: after each submit that signals ctx->timeline with this value
+void vk_mem_note_submit(uint64_t timeline_value);  // vk_sync.c: before recording each submission that signals ctx->timeline with this value
 void vk_mem_collect(void);                         // frees what has completed
 typedef struct { uint64_t imported_pools, physical_pools, virtual_pools, import_failures, upload_batches; } VkMemStats;
 void vk_mem_stats(VkMemStats *s);
