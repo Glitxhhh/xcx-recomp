@@ -105,10 +105,15 @@ owner and 26 of 53 went between 150 and 250 m. A joiner far from the owner stand
   the one after the owner's game over: this game still stands where it was before it), with a place of the owner's
   from before such a travel, or while the owner's message carries no place (it is loading). The range starts over
   with the owner's next place, and a return asked for before the travel is dropped;
-- the main menu's Online list has a row "Return to Squad Leader" on every game in co-op mode
-  ([menu-rows.md](../menu-rows.md)). It is always in the list, so the list keeps its length as the player walks, and
-  greyed unless this is a joined game out of range; the game greys it, and refuses a press with its own sound, from
-  the row's answer. A press while it is enabled is the join's travel (`coop_world_go`) to the owner's last place.
+- the main menu's Online list has a row "Return to Squad Leader" on a joined game while its session runs
+  ([menu-rows.md](../menu-rows.md)); alone and on the owner it is not in the list. On a joined game it is always in
+  the list, so the list keeps its length as the player walks, and greyed unless the game is out of range; the game
+  greys it, and refuses a press with its own sound, from the row's answer. A press while it is enabled is the join's
+  travel (`coop_world_go`) to the owner's last place.
+- the joined game's update logs the game's screen mode when it changes (`coop: the co-op update runs, screen mode N`:
+  4 while the map or the main menu is open, 0 on the field), and the press and the return name the mode they ran in.
+  A run shows from these whether the update runs under the open main menu and whether the menu has closed when the
+  return is made.
 
 The row is the mod menu's runtime row (`mod_menu_runtime_row` in `runtime/mod_menu.h`, registered by
 `coop_game_register`): `runtime/mod_menu_adapter.c` builds it beside the mod page's row, runs the game's plain parent

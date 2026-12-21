@@ -72,6 +72,7 @@ typedef struct Message {
 } Message;
 
 static atomic_int range_now, return_asked;   // the range (9c), for the menu's thread: see range_update
+static atomic_int joined_now;                // a joined game in a running session: the menu row is shown (9c)
 
 // The room as the add-on tells it. Under the lock.
 typedef struct {
@@ -131,6 +132,7 @@ static struct {
     // the others: the owner's place from its world message, and whether this game is out of range (9c)
     CoopPlace leader;
     int leader_given, away;
+    uint32_t screen_logged;                 // the screen mode the update logged last (screen_mode)
     // the lifts: what this game told last and when, and the sequence of the last ones taken from each station
     uint8_t lifts[COOP_LIFTS * COOP_LIFT_BYTES];
     unsigned lift_count;
@@ -193,14 +195,26 @@ static void answers(const char *owner_name) {
         session_answer_row(owner, SESSION_TEST_CHECK, rows[i].site, SESSION_DOWN, rows[i].when, 0, rows[i].why);
 }
 
+// The game's screen mode, [main+0x1fefb70] + 0xb0 (game_field.c): 4 while its map or main menu is open, 0 on the field.
+// Logged by the joined game's update when it changes, so a run shows whether the update runs under the open main menu
+// and where a return asked for from it is made (9c, #687).
+enum { SCREEN_UNSEEN = 0xffffffffu };
+static uint32_t screen_mode(void) { return coop_u32(coop_u64(COOP_MAIN(0x1fefb70), 0), 0xb0); }
+
 static const char *toast_owner = "co-op";   // the add-on's name, for its field toasts (mod_action_toast)
+static int range_shown(void) { return atomic_load_explicit(&joined_now, memory_order_acquire); }
 static int range_far(void) { return coop_game_range() == COOP_RANGE_FAR; }
-static void range_return(void) { coop_game_return(); }
+static void range_return(void) {
+    rt_log("coop: Return to Squad Leader pressed, screen mode %u", screen_mode());
+    coop_game_return();
+}
 
 int coop_game_register(const char *owner) {
-    // The main menu's Online list gets Return to Squad Leader (9c). It stays in the list, so the list keeps its length,
-    // and is greyed unless this is a joined game out of the owner's range (range_update).
-    static const ModMenuRow back = {.label = "Return to Squad Leader", .enabled = range_far, .choose = range_return};
+    // The main menu's Online list gets Return to Squad Leader (9c) on a joined game in a running session. There it stays
+    // in the list, so the list keeps its length, and is greyed unless the game is out of the owner's range
+    // (range_update). Alone and on the owner it is not in the list.
+    static const ModMenuRow back = {
+        .label = "Return to Squad Leader", .shown = range_shown, .enabled = range_far, .choose = range_return};
     if (registered) return 1;
     registered = coop_provider_register() && coop_topic_register() && coop_start_register() &&
                  coop_players_register() && coop_enemies_register();
@@ -336,6 +350,7 @@ static void end(const char *why) {
     rt_log("coop: the play session ends: %s", why);
     g.state = ENDING;
     atomic_store(&range_now, COOP_RANGE_NONE);
+    atomic_store(&joined_now, 0);
     coop_lift_stop();
     g.since = plat_now_ms();
     g.topic_quiet = g.late = 0;
@@ -375,6 +390,8 @@ static void begin(Cpu *c, uint64_t controller, uint64_t now) {
     g.leader_given = g.away = 0;
     atomic_store(&range_now, COOP_RANGE_NONE);
     atomic_store(&return_asked, 0);
+    atomic_store(&joined_now, !host);
+    g.screen_logged = SCREEN_UNSEEN;
     g.over = 0;
     g.travels = coop_world_map_travels(&g.travel_id);
     g.lift_count = 0, g.lifts_sent = 0;
@@ -507,6 +524,11 @@ static void range_restart(void) {
 }
 static void range_update(uint64_t actor) {
     CoopPlace at;
+    uint32_t mode = screen_mode();
+    if (mode != g.screen_logged) {
+        g.screen_logged = mode;
+        rt_log("coop: the co-op update runs, screen mode %u", mode);
+    }
     int travelling = (g.travel_given && g.travel_want) || (g.place_given && g.place_done != g.place_had);
     if (!actor || travelling || !g.leader_given || !coop_world_place(&at) || !at.zone) {
         atomic_store_explicit(&range_now, COOP_RANGE_NONE, memory_order_release);
@@ -528,8 +550,8 @@ static void range_update(uint64_t actor) {
     if (!g.away) atomic_store_explicit(&return_asked, 0, memory_order_release);
     else if (coop_world_go(&g.leader)) {
         atomic_store_explicit(&return_asked, 0, memory_order_release);
-        rt_log("coop: this game returns to the owner, zone %u at %.1f %.1f %.1f", g.leader.zone, g.leader.p[0],
-               g.leader.p[1], g.leader.p[2]);
+        rt_log("coop: this game returns to the owner, zone %u at %.1f %.1f %.1f, screen mode %u", g.leader.zone,
+               g.leader.p[0], g.leader.p[1], g.leader.p[2], mode);
     }
 }
 

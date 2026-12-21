@@ -1719,8 +1719,10 @@ static void range(void) {
     if (w) memcpy(&z, sent[w - 1].bytes + HEADER + 4, 4), memcpy(p, sent[w - 1].bytes + HEADER + 8, 12);
     CHECK(w && sent[w - 1].size == HEADER + 20 && z == 1501 && p[0] == 10 && p[2] == 20, "the owner's place was not sent");
     CHECK(coop_game_range() == COOP_RANGE_NONE && !coop_game_return(), "the owner has a range");
+    CHECK(menu_row && menu_row->shown && !menu_row->shown(), "the owner's Online list shows the row");
     coop_game_room(0, 0);
     steps(30);
+    CHECK(!menu_row->shown(), "the Online list shows the row after the session");
 
     // a joiner
     party_reset(0);
@@ -1730,6 +1732,8 @@ static void range(void) {
     joined_room(2, 2);
     steps(3);
     CHECK(coop_game_range() == COOP_RANGE_NONE, "a range before the owner's place");
+    CHECK(menu_row->shown() && !menu_row->enabled(), "the joined game's row: shown %d", menu_row->shown());
+    CHECK(log_has("the co-op update runs, screen mode 0"), "the screen mode was not logged: %s", logged);
     owner_says(1, 1501, 150, 0), steps(2);
     CHECK(coop_game_range() == COOP_RANGE_NEAR && !toasts && !coop_game_return(), "150 m: %d", coop_game_range());
     CHECK(menu_row && !menu_row->enabled(), "the menu row was enabled in range");
@@ -1738,7 +1742,7 @@ static void range(void) {
     owner_says(3, 1501, 0, 201), steps(2);
     CHECK(coop_game_range() == COOP_RANGE_FAR && toasts == 1 && !strcmp(toast, "You are far from the squad leader."),
           "201 m: range %d, %d toasts", coop_game_range(), toasts);
-    CHECK(menu_row && !strcmp(menu_row->label, "Return to Squad Leader") && !menu_row->shown && menu_row->enabled() &&
+    CHECK(menu_row && !strcmp(menu_row->label, "Return to Squad Leader") && menu_row->shown() && menu_row->enabled() &&
           menu_row->choose, "the menu row out of range");
     owner_says(4, 1501, 160, 0), steps(2);
     CHECK(coop_game_range() == COOP_RANGE_FAR && toasts == 1, "160 m was in range again");
@@ -1758,13 +1762,14 @@ static void range(void) {
     CHECK(coop_game_range() == COOP_RANGE_FAR, "the range back in the world: %d", coop_game_range());
     warp.refuse = 1;
     menu_row->choose();                 // as the menu's press
-    CHECK(atomic_load(&return_asked), "the press asked for no return");
+    CHECK(atomic_load(&return_asked) && log_has("Return to Squad Leader pressed, screen mode 0"),
+          "the press asked for no return");
     steps(2);
     CHECK(!warp.requests, "a refused travel was counted");
     warp.refuse = 0;                    // asked for again at the next update, without another press
     steps(2);
     CHECK(warp.requests == 1 && warp.asked_zone == 1301 && warp.asked_p[0] == -500 && warp.asked_p[2] == 40 &&
-          log_has("returns to the owner, zone 1301 at -500.0 7.0 40.0"), "the return: %d requests: %s", warp.requests,
+          log_has("returns to the owner, zone 1301 at -500.0 7.0 40.0, screen mode 0"), "the return: %d requests: %s", warp.requests,
           logged);
     steps(5);
     CHECK(warp.requests == 1, "the return was made twice");
@@ -1825,6 +1830,7 @@ static void range(void) {
     CHECK(coop_game_range() == COOP_RANGE_NEAR && !toasts, "the range after the join's travel: %d", coop_game_range());
     coop_game_room(0, 0);
     steps(30);
+    CHECK(!menu_row->shown() && !menu_row->enabled(), "the row after the joined game left the room");
 }
 
 static void world_state(void) {
