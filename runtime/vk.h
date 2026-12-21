@@ -109,8 +109,9 @@ void vk_present_image(VkImage src, VkImageLayout layout, VkFormat fmt, int w, in
 // queues it. The next blit or a swapchain rebuild queues a waiting present first.
 void vk_present_blit(VkImage src, VkImageLayout layout, VkFormat fmt, int w, int h, const int crop[4]);
 // FSR 1 on the present (vk_fsr.c): records EASU (+ RCAS) of src's crop rectangle {x, y, w, h} into the dw x dh
-// rectangle at {dx, dy} of dst, a swapchain image in TRANSFER_DST; src is in GENERAL and fmt its format. 0 = nothing
-// recorded (the setting says bilinear, no upscale is needed, or FSR is not available): the caller blits.
+// rectangle at {dx, dy} of dst, a swapchain image in TRANSFER_DST; src is in GENERAL and fmt its format. Under
+// upscaler = rcas a linear blit takes EASU's place, at any size. 1 = FSR 1, 2 = bilinear + RCAS, 0 = nothing recorded
+// (the setting says bilinear, no upscale is needed, sharpness 0 under rcas, or FSR is not available): the caller blits.
 int vk_fsr_record(VkCommandBuffer cb, unsigned slot, VkImage src, VkFormat fmt, int sw, int sh, const int crop[4],
                   VkImage dst, int dx, int dy, uint32_t dw, uint32_t dh);
 void vk_fsr_release(void);   // before the device goes away
@@ -240,8 +241,8 @@ void vk_mvprev_want(uint32_t index_mask);   // also keep these binding indices' 
 int vk_mvprev_find(int index, uint64_t addr, uint64_t size, uint64_t *prev, int *how);
 void vk_mvprev_frame(void);   // each present, beside vk_upscale_frame
 void vk_mem_mirror_begin(void);
-// XCX_REPLAY_ASYNC copy-on-write snapshot (vk_memory.c): the game thread protects the recently synced mirror blocks at
-// each submit (returns its number, 0 off); the replay names the submission it records and says when it is done.
+// With async replay the game thread captures dirty pages or protects blocks at submit.
+// Replay selects the resulting snapshot by number (0 for none) and releases it after recording.
 uint32_t vk_mem_cow_submit(void);
 void vk_mem_cow_use(uint32_t s);
 void vk_mem_cow_done(uint32_t s);
@@ -264,11 +265,13 @@ void vk_mem_census(uint64_t frame);               // at each present: pool censu
 // VRAM in use and its budget, summed over the DEVICE_LOCAL heaps. exact 1: VK_EXT_memory_budget (the whole process),
 // 0: this allocator's own allocations against the heap sizes. 0 when unknown.
 int vk_mem_vram(uint64_t *used, uint64_t *budget, int *exact);
+void vk_mem_staging_start(void);   // once before publishing the submission queue
 // VRAM headroom (vk_headroom.c): the VMA callbacks that see new device memory, and the thread that allocates the next
 // block of each memory type in use ahead of the render thread.
 const VmaDeviceMemoryCallbacks *vk_headroom_callbacks(void);
 void vk_headroom_start(void);
 void vk_headroom_stop(void);   // before vmaDestroyAllocator
+
 int vk_mem_resolve(uint64_t addr, uint64_t size, VkMemSpan *out);   // 1 when all of [addr, addr+size) is backed
 // Changes whenever vk_mem_resolve plus VK_MEM_USE may give another span for an address: a pool added, finalized or
 // mapped, a mirror created, refused or forgotten, a submission started.
@@ -321,7 +324,7 @@ void vk_astc_time_enable(int on);
 int vk_astc_time_get(uint32_t bw, uint32_t bh, uint64_t *texels, uint64_t *calls, double *us);   // totals so far
 void vk_astc_time_summary(void);        // logs the totals
 void vk_astc_release(void);             // vk_device.c, before the device goes: frees the decoder's objects
-void vk_mem_note_submit(uint64_t timeline_value);  // vk_sync.c: after each submit that signals ctx->timeline with this value
+void vk_mem_note_submit(uint64_t timeline_value);  // vk_sync.c: before recording each submission that signals ctx->timeline with this value
 void vk_mem_collect(void);                         // frees what has completed
 typedef struct { uint64_t imported_pools, physical_pools, virtual_pools, import_failures, upload_batches; } VkMemStats;
 void vk_mem_stats(VkMemStats *s);
@@ -360,11 +363,13 @@ void vk_hdr_image_gone(VkImage image);
 const VkTexImage *vk_texture_get(const tex_t *t);   // created and made current; NULL for BUFFER or unmapped formats
 // A texture slot; a slot whose texture was finalized follows the live texture at the same storage (hle_nvn.c).
 const VkTexImage *vk_texture_by_id(int id, view_t *view, int *has_view);
+const VkTexImage *vk_texture_storage_by_id(int id, view_t *view, int *has_view, int writable);
 // The replay looks up many slots per draw: it takes the texture lock once around them (vk_texture_lock) and uses the
 // _locked lookups; vk_texture_slots_gen changes whenever a slot may resolve to another image or view.
 void vk_texture_lock(void);
 void vk_texture_unlock(void);
 const VkTexImage *vk_texture_by_id_locked(int id, view_t *view, int *has_view);
+const VkTexImage *vk_texture_storage_by_id_locked(int id, view_t *view, int *has_view, int writable);
 const VkTexImage *vk_appendage_texture_locked(uint64_t handle, view_t *view, int *has_view);
 VkSampler vk_sampler_by_id_locked(int id);
 // The slot's sampler with nearest filtering and no anisotropy: a depth texture read without a compare lands on one texel
@@ -373,8 +378,9 @@ VkSampler vk_sampler_by_id_locked(int id);
 VkSampler vk_sampler_point_by_id_locked(int id);
 uint32_t vk_texture_slots_gen(void);
 // What vk_texture_by_id(id) returns can change only when this does: the slot is registered again, or a texture entry at
-// its storage address is created, dropped, released or taken back into use. Unlocked; read it before the lookup it
-// guards (a lookup may create an entry). 0 when the slot was never registered: nothing is kept under 0.
+// its storage address is created, dropped, released or taken back into use, or GPU write order or mirrored GPU content
+// validity redirects it to another alias at the same storage. Unlocked; read it before the lookup it guards (a lookup
+// may create an entry). 0 when the slot was never registered: nothing is kept under 0.
 uint64_t vk_texture_slot_token(int id);
 void vk_sampler_dlss_bias(float bias);              // texture LOD bias added for DLSS upscaling (material samplers)
 // Forced anisotropic filtering: the max anisotropy of a mipmapped, linearly minified sampler, 0 for the game's own.
@@ -382,7 +388,7 @@ void vk_sampler_dlss_bias(float bias);              // texture LOD bias added fo
 void vk_sampler_aniso(float level);
 uint32_t vk_sampler_gen(void);                      // changes whenever a sampler slot is registered
 void vk_texture_gpu_written(const tex_t *t);        // rendered or copied into by the GPU: no re-upload from storage
-void vk_texture_storage_bound_locked(const VkTexImage *img);   // bound as a storage image in the recording submission
+void vk_texture_storage_bound_locked(const VkTexImage *img, int slot_id, int writable);   // bound as a storage image in the recording submission
 uint64_t vk_texture_last_write(const tex_t *t);    // timeline value of the newest submission recorded to write it; 0: none
 size_t vk_texture_texel_span(const tex_t *t, const view_t *v, const NVNcopyRegion *r, uint64_t row, uint64_t img);   // bytes ReadTexels spans; 0 for a bad region
 int vk_texture_small_dirty(void);                   // a small mirrored target holds GPU texels its storage lacks
@@ -446,7 +452,8 @@ int rdoc_active(void);
 void rdoc_after_present(uint64_t frame);
 void vk_present_drain(void);               // returns once every queued present was submitted to gfx_queue
 int vk_replay_async(void);                 // XCX_REPLAY_ASYNC (default 0): submissions replay on the replay thread
-void vk_program_release(const prog_t *p);  // GfxBackend.program_release: vk_pipeline.c; weak no-op in vk_backend.c
+// Weak no-op in vk_backend.c; vk_be_program_release calls this on the guest thread without a replay drain.
+void vk_program_release(const prog_t *p);
 void vk_backend_shutdown(void);            // presents, vk_sync_shutdown, vk_mem_shutdown, vk_shutdown in that order
 
 // ---- pipelines (vk_pipeline.c)

@@ -64,21 +64,26 @@ void rt_restart_release(void) { restart_started = 0; }
 static int restarts;
 int rt_restart_game(void) { restarts++; return 1; }
 
-// mod_fetch (update_check.c's list) is not used here; mod_fetch_ex stands for a server: "https://offline/" cannot be
-// reached, "https://refused/" answers 404, "https://copy/<path>" serves the local file at <path>.
+// mod_fetch is not used here; mod_fetch_ex (the packages, and update_check.c's list from an https feed) stands for a
+// server: "https://offline/" cannot be reached, "https://refused/" answers 404, "https://copy/<path>" serves the local
+// file at <path>.
 const char *mod_fetch(const char *url, const char *path, uint64_t max, FetchProgress progress, void *ctx) {
     (void)url; (void)path; (void)max; (void)progress; (void)ctx;
     return "not used";
 }
 const char *mod_fetch_ex(const char *url, const char *path, uint64_t max, FetchProgress progress, void *ctx,
-                         const volatile int *stop, int *unreachable) {
-    (void)max; (void)stop;
-    if (unreachable) *unreachable = 0;
+                         FetchJob *job) {
+    (void)max;
+    if (job) { job->status = 0; job->ratelimit_left = -1; job->local = job->unreachable = false; }
     if (!strncmp(url, "https://offline/", 16)) {
-        if (unreachable) *unreachable = 1;
+        if (job) job->unreachable = true;
         return "the server could not be reached; check the internet connection";
     }
-    if (!strncmp(url, "https://refused/", 16)) return "the file is no longer at its link";
+    if (!strncmp(url, "https://refused/", 16)) {
+        if (job) job->status = 404;
+        return "the file is no longer at its link";
+    }
+    if (job) job->status = 200;
     if (!strncmp(url, "https://copy/", 13)) {
         uint64_t n;
         uint8_t *d = plat_file_read(url + 13, &n);
@@ -594,6 +599,44 @@ int main(int argc, char **argv) {
     reboot();
     CHECK(upg_status().state == UPG_IDLE);
 
+    // ---- Skip this version: a ready package goes and nothing installs at quit; with none, nothing changes
+    upg_skipped();
+    st = upg_status();
+    CHECK(st.state == UPG_IDLE && st.error == UPG_ERR_NONE);
+    CHECK(upg_start(&g_r));
+    st = wait_settled();
+    CHECK(st.state == UPG_READY);
+    upg_skipped();
+    CHECK(!exists("setup-0.2.1"));
+    wait_settled();
+    upg_at_quit();
+    CHECK(started == 0);
+    // a running download stops
+    setenv("XCX_UPDATE_TEST_SLOW_MS", "50", 1);
+    snprintf(url, sizeof url, "file:%s", big);
+    release(ASSET, url, big, size_of(big));
+    CHECK(upg_start(&g_r));
+    upg_skipped();
+    st = wait_settled();
+    CHECK(st.state == UPG_IDLE && !exists("setup-0.2.1"));
+    unsetenv("XCX_UPDATE_TEST_SLOW_MS");
+    // a stop that comes after the worker's last look at it: the package it just put in place goes too
+    ready_package("0.2.1");
+    reboot();
+    CHECK(upg_status().state == UPG_READY);
+    g_upg_running = true;
+    upg_skipped();
+    CHECK(exists("setup-0.2.1"));
+    upg_finish(UPG_READY, UPG_ERR_NONE, NULL, 0);
+    CHECK(!exists("setup-0.2.1"));
+    st = wait_settled();
+    CHECK(st.state == UPG_IDLE && st.error == UPG_ERR_CANCELLED);
+    upg_at_quit();
+    CHECK(started == 0);
+    snprintf(url, sizeof url, "file:%s", good);
+    release(ASSET, url, good, size_of(good));
+    reboot();
+
     // ---- a ready package that lost its program: Restart and update does not close the game
     ready_package("0.2.1");
     char p[2048];
@@ -831,6 +874,50 @@ int main(int argc, char **argv) {
     CHECK(st.stage == UPG_STAGE_NONE);
     wait_settled();
     CHECK(!exists("setup-0.2.1"));
+    // Skip this version while it builds: the same, and nothing installs at the quit
+    ready_package("0.2.1");
+    reboot();
+    st = tick(true);
+    CHECK(st.stage == UPG_STAGE_BUILDING);
+    upg_skipped();
+    CHECK(exists(UPG_STAGE_STOP) && !exists("setup-0.2.1/" UPG_READY_FILE));
+    stage_ends(5);
+    int skip_starts = stage_starts;
+    st = tick(true);
+    CHECK(st.state == UPG_IDLE && st.stage == UPG_STAGE_NONE && stage_starts == skip_starts);
+    wait_settled();
+    CHECK(!exists("setup-0.2.1"));
+    started = 0;
+    upg_at_quit();
+    CHECK(started == 0);
+    // Skip this version once it is built (staged), and in the moment between the build's end and the look that sees it:
+    // no swap at the quit, though the built files stay, and none after a restart
+    for (int seen = 0; seen < 2; seen++) {
+        ready_package("0.2.1");
+        reboot();
+        st = tick(true);
+        CHECK(st.stage == UPG_STAGE_BUILDING);
+        put("staged/" UPG_STAGE_MARK, "{\"staged\": \"0.2.1+abc\"}");
+        put(exe_rel, "exe");
+        stage_ends(0);
+        if (seen) {
+            st = tick(true);
+            CHECK(st.stage == UPG_STAGE_STAGED);
+        }
+        upg_skipped();
+        started = 0;
+        upg_at_quit();
+        CHECK(started == 0 && exists("staged/" UPG_STAGE_MARK));
+        st = tick(true);
+        CHECK(st.state == UPG_IDLE && st.stage == UPG_STAGE_NONE);
+        wait_settled();
+        CHECK(!exists("setup-0.2.1"));
+        reboot();
+        st = tick(true);
+        upg_at_quit();
+        CHECK(started == 0 && st.state == UPG_IDLE && st.stage == UPG_STAGE_NONE);
+        put("staged/" UPG_STAGE_MARK, "{}");   // not a finished build, for what follows
+    }
     // the check off, or RecompLauncher: no build
     reboot();
     ready_package("0.2.1");

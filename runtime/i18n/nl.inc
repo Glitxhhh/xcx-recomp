@@ -532,7 +532,7 @@ static const char *const text_nl[UI_TEXT_COUNT] = {
     [UI_MENU_VK_RECORDER_DESC] = "Maakt de Vulkan oproepen van elk frame op een eigen draad. Automatisch: aan, behalve op AMD GPU's, waar sommige stuurprogramma's het apparaat verloren. Het profiel van het stoomdek zet het aan.",
     [UI_MENU_MIRROR_COW] = "Snapshot GPU-gegevens bij indienen",
     [UI_MENU_MIRROR_COW_NO_MIRROR] = "Niet gespiegeld: geïntegreerde GPU of GPU geheugen modus Importeren.",
-    [UI_MENU_MIRROR_COW_DESC] = "Met frame prep op zijn eigen draad: houdt de vertex en opslaggegevens van elk frame zoals het was toen het spel ingezonden, zodat modellen niet uitrekken tot spikes aan het begin van camera pannen met grote menigte. Kost ongeveer 1 ms per frame.",
+    [UI_MENU_MIRROR_COW_DESC] = "Kopieert gewijzigde GPU-gegevens wanneer de game een frame indient om pieken op modellen in menigten te verminderen. Gelijktijdige schrijfbewerkingen kunnen dat frame nog steeds beïnvloeden. Blijven pieken optreden, probeer dan XCX_MIRROR_COW_MODE=lazy.",
     [UI_MENU_FREE_CORES] = "Virtuele kernpoort",
     [UI_MENU_FREE_CORES_DESC] = "Laat slechts één draad draaien per virtuele kern, zoals op de console.",
     [UI_MENU_TIMER_1MS] = "1 ms Windows-timer",

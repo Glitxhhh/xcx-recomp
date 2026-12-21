@@ -532,7 +532,7 @@ static const char *const text_fr[UI_TEXT_COUNT] = {
     [UI_MENU_VK_RECORDER_DESC] = "Fait les appels Vulkan de chaque cadre sur un fil de son propre. Automatique: sur, sauf sur les GPU AMD, où certains pilotes ont perdu le périphérique avec. Le profil du Deck Steam l'allume.",
     [UI_MENU_MIRROR_COW] = "Snapshot données GPU à soumettre",
     [UI_MENU_MIRROR_COW_NO_MIRROR] = "Non miroir : mode mémoire GPU ou GPU intégré Importer.",
-    [UI_MENU_MIRROR_COW_DESC] = "Avec la préparation de cadre sur son propre fil: conserve le vertex et les données de stockage de chaque cadre comme c'était quand le jeu l'a soumis, de sorte que les modèles ne s'étirent pas dans les pics au début des casseroles de caméra avec de grandes foules. Coûte environ 1 ms par cadre.",
+    [UI_MENU_MIRROR_COW_DESC] = "Copie les données GPU modifiées à l’envoi de chaque image pour limiter les déformations des modèles dans la foule. Une écriture simultanée peut affecter cette image. Si le problème persiste, essayez XCX_MIRROR_COW_MODE=lazy.",
     [UI_MENU_FREE_CORES] = "Porte du noyau virtuel",
     [UI_MENU_FREE_CORES_DESC] = "Permet de n'exécuter qu'un seul thread par noyau virtuel, comme sur la console.",
     [UI_MENU_TIMER_1MS] = "1 ms minuterie Windows",

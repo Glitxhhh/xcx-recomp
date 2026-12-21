@@ -41,18 +41,8 @@ class ModState(unittest.TestCase):
         plat = 'win32' if os.name == 'nt' else 'linux'
         libs = ['-lwinmm', '-lbcrypt'] if os.name == 'nt' else ['-lpthread', '-lm', '-ldl']
         cls.exe = Path(cls.build.name) / ('mod_state_check' + ('.exe' if os.name == 'nt' else ''))
-        stub = []
-        if os.name != 'nt':
-            # linux.c's one SDL call (the clipboard), declared and defined here: the test needs no SDL3 package
-            sdl = Path(cls.build.name) / 'sdl'
-            (sdl / 'SDL3').mkdir(parents=True)
-            (sdl / 'SDL3' / 'SDL_clipboard.h').write_text(
-                '#include <stdbool.h>\nbool SDL_SetClipboardText(const char *t);\n')
-            (sdl / 'sdl_stub.c').write_text(
-                '#include <SDL3/SDL_clipboard.h>\nbool SDL_SetClipboardText(const char *t) { (void)t; return false; }\n')
-            stub = [f'-I{sdl}', str(sdl / 'sdl_stub.c')]
         subprocess.run([clang(), '-O1', '-Wall', '-Wextra', '-Werror=implicit-function-declaration', f'-I{rt}',
-                        f'-I{rt / "platform"}', *stub, str(ROOT / 'tests/mod_state_check.c'), str(rt / 'collect_box.c'),
+                        f'-I{rt / "platform"}', str(ROOT / 'tests/mod_state_check.c'), str(rt / 'collect_box.c'),
                         # "@setting:" options read the mod's settings page (runtime/mod_data_pages.c)
                         str(rt / 'mod_data_pages.c'), str(rt / 'mod_page.c'), str(rt / 'mod_settings.c'),
                         str(rt / f'platform/{plat}.c'), str(rt / 'platform/common.c'), *libs, '-o', str(cls.exe)],
@@ -364,6 +354,17 @@ class ModState(unittest.TestCase):
         self.assertEqual(self.answers(out, 'reward'), [['4']])
         out = self.run_script(*self.load('gamedataa', 2000), f'get 1 {FLAG}')
         self.assertEqual(self.answers(out, 'get'), [['1', '8']])
+
+    def test_a_load_says_which_version_of_each_mod_wrote_the_save(self):
+        # save.loaded's saved_version: the mod's version in the save's section; nothing for a mod the save lacks or a
+        # New Game
+        self.run_script(f'set 1 {FLAG} 7', *self.save())
+        self.assertEqual(self.state()['mods']['isle']['version'], '2')
+        out = self.run_script(*self.load(), 'saved isle', 'saved reef', 'saved nobody')
+        self.assertEqual(self.answers(out, 'saved'), [['1', '2'], ['1' if 'reef' in self.state()['mods'] else '0',
+                                                                    self.state()['mods'].get('reef', {}).get('version', '-')], ['0', '-']])
+        out = self.run_script(*self.load(), 'title', 'time 0', 'present 10', 'world', 'present 200', 'saved isle')
+        self.assertEqual(self.answers(out, 'saved'), [['0', '-']])
 
     def test_a_big_file_reads_back(self):
         # big enough that growing the read buffer by one byte moves it (a pointer taken before that went stale once)

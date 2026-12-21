@@ -140,11 +140,17 @@ static void upg_set(UpgState s, uint64_t done, uint64_t total) {
     plat_mutex_unlock(&g_upg_mu);
 }
 
+static void upg_drop_locked(const char *ver);
 static void upg_finish(UpgState s, UpgError e, const char *detail, uint64_t need) {
     char dl[UPG_PATH];
     snprintf(dl, sizeof dl, "%s/download", g_upg_dir);
     plat_fs_rmdir(dl);   // the download's folder, when nothing is left in it
     plat_mutex_lock(&g_upg_mu);
+    if (s == UPG_READY && g_upg_stop) {   // stopped after the worker's last look: the finished package goes all the same
+        upg_drop_locked(g_upg_st.version);
+        s = UPG_IDLE;
+        e = UPG_ERR_CANCELLED;
+    }
     g_upg_st.state = s;
     g_upg_st.error = e;
     g_upg_st.need = need;
@@ -221,7 +227,11 @@ static const char *upg_fetch(const char *url, const char *path, uint64_t max, Up
                              uint8_t *buf) {
     *unreachable = 0;
     if (!strncmp(url, "file:", 5)) return upg_copy_local(url + 5, path, max, p, unreachable, buf);
-    return mod_fetch_ex(url, path, max, upg_on_progress, p, &g_upg_stop, unreachable);
+    FetchJob job = {0};
+    job.stop = &g_upg_stop;
+    const char *err = mod_fetch_ex(url, path, max, upg_on_progress, p, &job);
+    *unreachable = job.unreachable;
+    return err;
 }
 
 // The SHA-256 of the file at path, as lower-case hex; its size into *size. False when it can't be read or was stopped.
@@ -895,6 +905,11 @@ void upg_cancel(void) {
     g_upg_st.state = UPG_IDLE;
     g_upg_st.error = UPG_ERR_CANCELLED;
     plat_mutex_unlock(&g_upg_mu);
+}
+
+void upg_skipped(void) {
+    UpgState s = upg_status().state;
+    if (s == UPG_DOWNLOADING || s == UPG_VERIFYING || s == UPG_UNPACKING || s == UPG_READY) upg_cancel();
 }
 
 // The program that runs the ready package's update mode, into exe.

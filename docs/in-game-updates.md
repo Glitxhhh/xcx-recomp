@@ -30,6 +30,15 @@ Only `off` turns the check off; any other word means Daily. The setting applies 
   you have and the one that is available ("0.2.1 available"), in amber for an important fix. Click it, or press Y on a
   controller or U on the keyboard, to open the update window. In the Game menu style the footer's hints add the same
   key ("See 0.2.1"); the Classic style has no hint line, so its plate names the key itself.
+- **The status window.** With nothing newer, the version text looks as it always did, but a click (or Y, or U) opens
+  a small window that says how the check stands: up to date, with when it last checked ("checked 5 min ago") and a
+  newer release you skipped, if there is one; why the last check failed (no connection, an error from GitHub, GitHub's
+  hourly limit for your network, an answer that could not be read, or a check that cannot run here: a game folder it
+  cannot write to, or no curl on Linux) and when
+  the last good check was; or that the check is off. **Check now** checks at once. It can be pressed once a minute, and
+  while it waits it counts the seconds down; after GitHub's hourly limit it waits out the hour. When a check finds a
+  newer release, the update window takes the status window's place. While the last update's old version is kept, the
+  same key opens the window that offers going back, with the check's status and **Check now** in it ("Going back" below).
 - **The update window**, over the F1 menu: your full version (with the build and the game version, as the F1 menu's
   version line has them), the new one, **Skip this version**, **Release page** (it has the cursor when the window
   opens), and the notes of every release since the one you have, newest first. When the important fix is not the
@@ -43,7 +52,8 @@ Only `off` turns the check off; any other word means Daily. The setting applies 
 *The update window in the Game menu style*
 
 **Skip this version** quiets that release and every older one: the card and the plate come back only for a newer
-release. The menu has no way to undo a skip; the next release shows as usual.
+release. A download or a background build of it stops and a ready package is removed, so nothing installs when you
+quit. The menu has no way to undo a skip; the next release shows as usual.
 
 ## Updating from the window
 
@@ -120,14 +130,15 @@ rebuild of some minutes.
 ## Going back
 
 After a switch the version it replaced stays in `update/previous/`, and the Setup that made the switch in
-`update/setup-<version>/`. While nothing newer is out, the version in the F1 title strip reads "0.2.1 · 0.2.0 kept",
-and Y, U or a click opens the window with **Go back to 0.2.0**. The press asks first (a second press goes), then the
-game closes, Setup's `--rollback` backs up the saves and swaps the kept version back in, and the game starts again on
-it. Only one version is kept: the next update replaces it, and an update installed the long way (a rebuild in place)
-keeps none. After going back the newer release shows as available again; **Skip this version** quiets it. After going
-back, `update/previous/` holds the newer build until the next update replaces it. With
-**Check for updates** off there is no plate and no going back from the game. A going back that Setup refused (the kept
-version was made for other game files, say) is not offered again.
+`update/setup-<version>/`. While nothing newer is out, the version in the F1 title strip reads "0.2.1 · 0.2.0 kept", and
+Y, U or a click opens the window with **Go back to 0.2.0**, and under it how the check stands and **Check now**, as in
+the status window. The press asks first (a second press goes), then the game closes, Setup's `--rollback` backs up the
+saves and swaps the kept version back in, and the game starts again on it. Only one version is kept: the next update
+replaces it, and an update installed the long way (a rebuild in place) keeps none. After going back the newer release
+shows as available again; **Skip this version** quiets it. After going back, `update/previous/` holds the newer build
+until the next update replaces it. With **Check for updates** off the game does not offer going back: the status window
+says the check is off. A going back that Setup refused (the kept version was made for other game files, say) is not
+offered again.
 
 Starting F1's **Restart** (after a mod change) while an update is ready restarts the game without updating it; the update
 then runs at the next quit.
@@ -135,10 +146,15 @@ then runs at the next quit.
 ## What is sent
 
 One request a day to `api.github.com`, for the project's public list of releases. Nothing about you or your game goes
-with it. **Update** downloads the release's Setup package from GitHub; nothing is sent with that either. Drafts and pre-releases are left out, and so are tags that are not a plain version number. After a failed
-check (no connection, GitHub busy) the game tries again at the next title screen at least an hour after the failed
-try, or at the next start. The answer is kept in `update/state.json` in the game folder, so the plate and the notes
-show at once on the next start, even offline.
+with it. **Update** downloads the release's Setup package from GitHub; nothing is sent with that either. Drafts and
+pre-releases are left out, and so are tags that are not a plain version number. After a failed check (no connection,
+GitHub busy) the game tries again at the next title screen at least an hour after the failed try, or at the next start;
+after GitHub's hourly limit, the next start waits out the hour too. The answer is kept in `update/state.json` in the
+game folder, so the plate and the notes show at once on the next start, even offline. The file also keeps how the last
+check went, so the status window can say so after a restart.
+
+GitHub allows 60 requests an hour without sign-in, shared by everyone behind one address (a household, a school, a
+café). The game tells that limit apart from other refusals by the answer's `X-RateLimit-Remaining` header.
 
 ## RecompLauncher
 
@@ -159,3 +175,5 @@ API; it is not an `xcx.ini` setting) replaces the GitHub request, and every titl
 skip and the card then live in `update/state-test.json`, so a test never touches the player's `update/state.json`.
 `tests/update_check/feed.json` is such a file. A test feed's assets may name local files (`file:<path>`) instead of
 https links; `XCX_UPDATE_TEST_SLOW_MS` slows such a copy down (milliseconds per 64 KB) so the progress can be seen.
+With a local feed file, `XCX_UPDATE_FEED_ANSWER` stands in for the server's answer: `offline`, or an HTTP status (`403`
+and `429` as GitHub's rate limit sends them, others as an error; `200` reads the file).

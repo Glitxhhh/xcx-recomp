@@ -532,7 +532,7 @@ static const char *const text_de[UI_TEXT_COUNT] = {
     [UI_MENU_VK_RECORDER_DESC] = "Der Vulkan ruft jeden Frame auf einen eigenen Thread. Automatisch: an, außer auf AMD-GPUs, bei denen einige Fahrer das Gerät damit verloren haben. Das Profil des Steam Decks schaltet es ein.",
     [UI_MENU_MIRROR_COW] = "Snapshot-GPU-Daten bei der Übermittlung",
     [UI_MENU_MIRROR_COW_NO_MIRROR] = "Nicht gespiegelt: integrierte GPU oder GPU-Speichermodus Import.",
-    [UI_MENU_MIRROR_COW_DESC] = "Mit Frame-Vorbereitung auf einem eigenen Thread: behält den Scheitelpunkt und die Speicherdaten jedes Frames so, wie es war, als das Spiel es eingereicht hat, so dass sich die Modelle zu Beginn der Kameraschwenks mit großen Menschenmengen nicht in Spikes ausdehnen. Kosten ca. 1 ms pro Frame.",
+    [UI_MENU_MIRROR_COW_DESC] = "Kopiert geänderte GPU-Daten beim Übermitteln eines Frames, um Spitzen an Modellen in Menschenmengen zu verringern. Gleichzeitige Schreibzugriffe können diesen Frame dennoch beeinflussen. Wenn Spitzen bestehen bleiben, versuche XCX_MIRROR_COW_MODE=lazy.",
     [UI_MENU_FREE_CORES] = "Virtuelles Kern-Gate",
     [UI_MENU_FREE_CORES_DESC] = "Lässt nur einen Thread pro virtuellem Kern laufen, wie auf der Konsole.",
     [UI_MENU_TIMER_1MS] = "1 ms Windows Timer",

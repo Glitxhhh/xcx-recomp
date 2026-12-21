@@ -532,7 +532,7 @@ static const char *const text_it[UI_TEXT_COUNT] = {
     [UI_MENU_VK_RECORDER_DESC] = "Rende le chiamate Vulkan di ogni frame su un filo proprio. Automatico: on, tranne su GPU AMD, dove alcuni driver hanno perso il dispositivo con esso. Il profilo di Steam Deck lo attiva.",
     [UI_MENU_MIRROR_COW] = "snapshot dati GPU al momento dell'invio",
     [UI_MENU_MIRROR_COW_NO_MIRROR] = "Non rispecchiato: modalità di memoria integrata GPU o GPU Import.",
-    [UI_MENU_MIRROR_COW_DESC] = "Con frame prep sul proprio thread: mantiene i dati di vertex e storage di ogni frame come era quando il gioco lo ha presentato, così i modelli non si allungano in punte all'inizio di telecamere pan con grandi folle. Costi circa 1 ms a frame.",
+    [UI_MENU_MIRROR_COW_DESC] = "Copia i dati GPU modificati all’invio di ogni fotogramma per ridurre le deformazioni dei modelli nella folla. Una scrittura simultanea può influire su quel fotogramma. Se il problema persiste, prova XCX_MIRROR_COW_MODE=lazy.",
     [UI_MENU_FREE_CORES] = "Cancello del nucleo virtuale",
     [UI_MENU_FREE_CORES_DESC] = "Consente di eseguire solo un thread per core virtuale, come sulla console.",
     [UI_MENU_TIMER_1MS] = "1 ms Timer di Windows",

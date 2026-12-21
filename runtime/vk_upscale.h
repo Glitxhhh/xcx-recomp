@@ -86,6 +86,9 @@ typedef struct {
     // The scene depth (D32F or D32F_S8) at the render size: the game projects with OpenGL clip depth, stored as
     // z_ndc * 0.5 + 0.5, so the near plane is 0 and the far plane 1 (not inverted).
     VkUpscaleImage depth;
+    // Optional R32F colour copy of depth written by mv_pass (shaders/dlss_mv.comp) when the backend sets
+    // wants_r32_depth, avoiding a separate depth -> buffer -> R32F image copy per frame.
+    VkUpscaleImage depth_r32;
     // RG16F at the render size: per pixel, last frame's window position minus this frame's, in render pixels, x right
     // and y down, without the jitter (shaders/dlss_mv.comp): the camera's motion plus, where a draw moves on its own,
     // the per-object pass's.
@@ -120,6 +123,7 @@ typedef struct {
     // Records the upscaler into cb (as create). 1 on success, else 0 after vk_upscale_fail.
     int (*evaluate)(VkCommandBuffer cb, void *feat, const VkUpscaleEval *in);
     const char *(*mode)(uint32_t w, uint32_t ow);   // the overlay's name for the mode at that ratio: "DLAA", "Quality"
+    int wants_r32_depth;   // 1: mv_pass also writes an R32F colour copy of depth into VkUpscaleEval.depth_r32
 } VkUpscaler;
 
 // what failed and the library's result code: logged, and the upscaler is off for the rest of the run

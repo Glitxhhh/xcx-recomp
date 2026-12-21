@@ -850,9 +850,86 @@ static int test_mirror(const GfxBackend *b, uint8_t *guest, int *bytes) {
     CHECK(xf_submit(b, stream, p), "fence_wait of the third mirror submission timed out");
     for (int i = 0; i < 0x800; i++) CHECK(m[0x4000 + i] == 0x11, "CPU byte %#x beside a fill is %02x", i, m[0x4000 + i]);
     for (int i = 0; i < 0x800; i++) CHECK(m[0x4800 + i] == 0x77, "fill byte %#x is %02x", i, m[0x4800 + i]);
+    // 4: the prologue must upload the CPU input even though a later command overwrites that range.
+    memset(m, 0x39, 4096);
+    p = put(stream, OP_BEGIN, NULL, 0);
+    const p_copy_b2b c4 = {a, a + 0x5000, 4096};
+    const p_clear_buf f4 = {a, 4096, 0xababababu, 0};
+    p = put(p, OP_COPY_B2B, &c4, sizeof c4);
+    p = put(p, OP_CLEAR_BUF, &f4, sizeof f4);
+    CHECK(xf_submit(b, stream, p), "fourth mirror submission timed out");
+    for (int i = 0; i < 4096; i++) {
+        CHECK(m[0x5000 + i] == 0x39, "read before fill at %d got %02x expected 39", i, m[0x5000 + i]);
+        CHECK(m[i] == 0xab, "fill after read at %d got %02x expected ab", i, m[i]);
+    }
+    // 5: back-to-back submissions with immediate CPU overwrite and explicit flushes.
+    // Use a separate command stream so replay can still read the first while the second is queued.
+    static _Alignas(8) uint8_t stream2[1024];
+    memset(m, 0x42, 4096);
+    nvn_pool_flushed(&pool, 0, 4096);
+    p = put(stream, OP_BEGIN, NULL, 0);
+    const p_copy_b2b c5a = {a, a + 0x6000, 4096};
+    p = put(p, OP_COPY_B2B, &c5a, sizeof c5a);
+    p = put(p, OP_END, NULL, 0);
+    uint64_t h1 = (uint64_t)(uintptr_t)stream;
+    uint64_t f5a = b->submit(&h1, 1);
+    (void)f5a;
+    memset(m, 0x99, 4096);
+    nvn_pool_flushed(&pool, 0, 4096);
+    p = put(stream2, OP_BEGIN, NULL, 0);
+    const p_copy_b2b c5b = {a, a + 0x7000, 4096};
+    p = put(p, OP_COPY_B2B, &c5b, sizeof c5b);
+    p = put(p, OP_END, NULL, 0);
+    uint64_t h2 = (uint64_t)(uintptr_t)stream2;
+    uint64_t f5b = b->submit(&h2, 1);
+    // Pool initialization and shadow write-backs put the 2 MiB region in lazy CoW's thaw hold (read live).
+    // Sync mode without XCX_MIRROR_SNAPSHOT also copies live data at submit execution time.
+    const char *ms = cfg_get("XCX_MIRROR_SNAPSHOT");
+    int sync_snap = !ms || !*ms || strcmp(ms, "0");
+    const char *cow_mode = cfg_get("XCX_MIRROR_COW_MODE");
+    int expect_snap = (!gfx_replay_async() && sync_snap) ||
+                      (gfx_replay_async() && cfg_bool("XCX_MIRROR_COW") && (!cow_mode || strcmp(cow_mode, "lazy")));
+    CHECK(b->fence_wait(f5b, 5000000000ull), "back-to-back mirror submissions timed out");
+    for (int i = 0; i < 4096; i++) {
+        CHECK(m[0x7000 + i] == 0x99, "second async submit at %d got %02x expected 99", i, m[0x7000 + i]);
+        if (expect_snap)
+            CHECK(m[0x6000 + i] == 0x42, "first async submit at %d got %02x expected 42", i, m[0x6000 + i]);
+    }
+    // 6: an empty submission after mirror work completes cleanly.
+    uint64_t fe = b->submit(NULL, 0);
+    CHECK(b->fence_wait(fe, 5000000000ull), "empty submit after mirror work timed out");
+    // 7: two separated explicit pool flushes bracketing a GPU-owned texture in the same mirrored pool must not
+    // stamp the untouched texture pages as CPU-rewritten and discard the texture's write-back.
+    memset(m + 0x20000, 0, 0x20000);
+    static tex_t mt;
+    CHECK(xf_tex(&mt, &pool, 0x20000, 301), "mirror texture exceeds its pool slot");
+    const VkTexImage *mimg = vk_texture_get(&mt);
+    CHECK(mimg && mimg->format == VK_FORMAT_R8G8B8A8_UNORM, "vk_texture_get of mirror probe texture");
+    vk_texture_gpu_written(&mt);
+    const float rgba[4] = {0.2f, 0.4f, 0.6f, 1.0f};
+    VkClearColorValue cv;
+    memcpy(cv.float32, rgba, sizeof cv.float32);
+    VkImageSubresourceRange rng = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    VkCommandBuffer ucb = vk_upload_begin();
+    vkCmdClearColorImage(ucb, mimg->image, VK_IMAGE_LAYOUT_GENERAL, &cv, 1, &rng);
+    vk_upload_end();
+    m[0] = 0x55;
+    nvn_pool_flushed(&pool, 0, 4096);
+    m[0x40000] = 0x66;
+    nvn_pool_flushed(&pool, 0x40000, 4096);
+    p = put(stream, OP_BEGIN, NULL, 0);
+    const p_copy_b2b c7 = {a, a + 0x8000, 4096};
+    p = put(p, OP_COPY_B2B, &c7, sizeof c7);
+    CHECK(xf_submit(b, stream, p), "seventh mirror submission timed out");
+    vk_texture_write_back((uint64_t)(uintptr_t)(m + 0x20000), mt.L.size);
+    CHECK(m[0x20000] == to_byte(0.2f) && m[0x20001] == to_byte(0.4f) &&
+          m[0x20002] == to_byte(0.6f) && m[0x20003] == 0xff,
+          "mirror texture write-back lost between flushes: %02x %02x %02x %02x",
+          m[0x20000], m[0x20001], m[0x20002], m[0x20003]);
+    vk_texture_release(&mt);
     vk_mem_coverage_probe();
     b->pool_fini(&pool);
-    *bytes = 4096 + 0x1000 + 4096 + 0x1000;
+    *bytes = (expect_snap ? 8 : 7) * 4096 + 4;
     return 0;
 }
 
@@ -924,7 +1001,7 @@ int probe_vkexec(void) {
            zero_bytes, cfg_value("XCX_FIX_ZERO"));
     if (vk_mirror_on)
         printf("probe-vkexec: mirror part passed (B2B and fill in a VRAM mirror written back by the fence, a CPU write "
-               "between submissions mirrored, CPU bytes beside a fill kept, %d bytes compared)\n", mirror_bytes);
+               "between submissions mirrored, CPU bytes beside and before a fill kept, %d bytes compared)\n", mirror_bytes);
     else
         printf("probe-vkexec: mirror part skipped (memory mode import)\n");
     return 0;

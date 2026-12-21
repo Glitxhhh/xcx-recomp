@@ -102,8 +102,8 @@ typedef struct VkExec {
     uint32_t fb_dirty;                   // attachments of the open pass written by a draw or clear since the pass began
                                          // or the last in-pass barrier
     uint32_t fb_read;                    // attachments of the open pass a draw sampled since then (write after read)
-    const void *fb_fs;                   // feedback_scan's memo: fragment shader, texture bind serial, pass serial
-    uint32_t fb_serial, fb_pass, fb_sampled;
+    const void *fb_fs;                   // feedback_scan's memo: fragment shader, texture bind serial, pass serial, slots gen
+    uint32_t fb_serial, fb_pass, fb_slots_gen, fb_sampled;
     uint32_t tex_serial, pass_serial;    // bumped by every texture or image bind and pass begin
 } VkExec;
 
