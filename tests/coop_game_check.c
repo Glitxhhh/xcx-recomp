@@ -721,7 +721,8 @@ enum { BOSS_AT = 0x5f70000, BOSS_SPAWNER_BYTES = 0x1000, BOSS_ROWS = BOSS_AT + 0
        BOSS_MANAGER = BOSS_AT + 0xc000, BOSS_COUNT_FN = 0x7f0100, BOSS_ITEM_FN = 0x7f0110 };
 static struct {
     unsigned spawners;              // in the manager's container
-    unsigned removals, requests, own, walks;
+    unsigned removals, requests, own, walks, updates;
+    uint64_t updated;               // the spawner the last update ran for
     unsigned retired_then;          // the copies retired when the removal ran
     uint64_t request_args[3];
 } boss;
@@ -769,6 +770,7 @@ static int boss_call(uint64_t fn, const uint64_t *a, uint64_t *result) {
     case BOSS_COUNT_FN: *result = boss.spawners, boss.walks++; return 1;
     case BOSS_ITEM_FN: *result = boss_spawner((unsigned)a[1]); return 1;
     case 0x383cd0: *result = boss.own; return 1;
+    case 0x383e40: boss.updates++, boss.updated = a[0]; return 1;   // the spawner's update, run by the hook
     case 0x382ba0: {        // the removal: the copy leaves the list; a spawner a script asked for goes extinct
         uint64_t head = get64(a[0] + 0x1e8), node = get64(head);
         if (node == head || get32(node + 0x10) != get32(a[1] + 0x130)) return 1;    // not in its list: nothing
@@ -2482,6 +2484,91 @@ static void bosses(void) {
     memcpy(&flags, (void *)(uintptr_t)(quest + 0x2a8), 2);
     CHECK((flags & 0x21) == 1 && !get32(quest + 0x214), "the spawner was left extinct: %04x", flags);
     CHECK(!boss_update(quest), "the spawner held after the end");
+
+    // At the enemy limit (the manager's word clear) the placement's update of a spawner runs no spawner of size class 1
+    // or 2: the hook runs a boss's spawner whose owner's copy stands near, as the original would at its time
+    {
+        Cpu at = {0};
+        party_reset(0);
+        foes_reset();
+        memset(&boss, 0, sizeof boss);
+        quest = boss_make(3, 1, 0, 12, 4076, 10, 10);
+        joined_room(2, 1);
+        put8(GAME(CTRL + 0x10e8), 0);
+        uint64_t o = foe_object(0, 0x1000000000001ull, 1, 0, 4076, 45);
+        foe.objects = 1, foe_arrived(o), foe_read(o, 0x3b00d8), steps(1);
+        copy = coop_actor(get32(foe_list() + 0xe40 + 8ull * get8(foe_list() + 0xe46)));
+        CHECK(copy != 0, "the owner's boss was not built");
+        put32(quest + 0x168, 1), put8(quest + 0x2ac, 1);
+        unsigned before = boss.updates;
+        at.x[0] = quest;
+        put32(GAME(0x26e1db0), 1), rt_coop_enemy_spawners(&at);
+        CHECK(boss.updates == before, "a spawner ran by the hook below the limit");
+        put32(GAME(0x26e1db0), 0);
+        uint64_t plain = boss_make(4, 0, 0, 12, 4076, 10, 10);       // no boss's spawner
+        put32(plain + 0x168, 1), put8(plain + 0x2ac, 1), at.x[0] = plain, rt_coop_enemy_spawners(&at);
+        CHECK(boss.updates == before, "a spawner that is no boss's ran at the limit");
+        at.x[0] = quest;
+        float later = 2;
+        memcpy((void *)(uintptr_t)(quest + 0x2a4), &later, 4), rt_coop_enemy_spawners(&at);
+        CHECK(boss.updates == before, "a spawner ran at the limit before its time");
+        later = 0, memcpy((void *)(uintptr_t)(quest + 0x2a4), &later, 4);
+        put8(quest + 0x2ac, 4), rt_coop_enemy_spawners(&at);
+        CHECK(boss.updates == before, "a spawner of another class ran at the limit");
+        put8(quest + 0x2ac, 1), put16(quest + 0x2a8, 0x21), rt_coop_enemy_spawners(&at);
+        CHECK(boss.updates == before, "a spawner marked not to run ran at the limit");
+        put16(quest + 0x2a8, 1), logged[0] = 0, rt_coop_enemy_spawners(&at);
+        CHECK(boss.updates == before + 1 && boss.updated == quest && log_has("ran at the enemy limit"),
+              "a boss's spawner with the owner's copy near did not run at the limit");
+        CHECK(boss_spawn(4076, 12, 8) == (int64_t)copy, "the update the hook ran was not answered with the copy");
+        put32(GAME(0x26e1db0), 1);
+        coop_game_room(0, 0);
+        steps(30);
+    }
+
+    // during the session: a boss's copy the owner removes (it walked or warped away) leaves its spawner while its body
+    // is still here, so the spawner's script does not read the handle as its boss beaten; one whose object still
+    // stands stays, and it leaves only once
+    for (unsigned how = 0; how < 2; how++) {
+        quest = boss_taken(1, 0, 12, 4076, 0, &copy, &handle);
+        uint64_t o = foe_object_at(0);
+        steps(5);
+        CHECK(boss.removals == 0 && boss.requests == 0, "a standing boss's copy left its spawner (%u)", how);
+        if (how == 0) put32(o + 0x1900 + 0xc, 2);                         // the owner's record: removed
+        else memset((void *)(uintptr_t)(o - 0x20), 0, FOE_OBJECT_BYTES);  // the object: gone
+        logged[0] = 0;
+        steps(1);
+        CHECK(coop_actor(handle) && foe.retired == 0 && boss.removals == 1 && boss.retired_then == 0 &&
+              boss.requests == 1 && boss.request_args[0] == quest &&
+              log_has("leaves this game's spawner (bank 5 row 12) alive: the spawner is asked"),
+              "a removed boss's copy did not leave its spawner while here (%u): %u %u", how, boss.removals,
+              boss.requests);
+        memcpy(&flags, (void *)(uintptr_t)(quest + 0x2a8), 2);
+        CHECK((flags & 0x21) == 1 && !get32(quest + 0x214), "the spawner was left counting it (%u): %04x", how, flags);
+        steps(5);
+        CHECK(boss.removals == 1 && boss.requests == 1, "the copy left its spawner twice (%u)", how);
+        int held = boss_update(quest);
+        int64_t answered = boss_spawn(4076, 12, 8);
+        CHECK(held && answered == -1, "the spawner took the removed copy again (%u): %d %lld", how, held,
+              (long long)answered);
+        coop_game_room(0, 0);
+        steps(30);
+        CHECK(boss.removals == 1, "the end took a copy out again that had left (%u)", how);
+    }
+    // an enemy's copy that no spawner holds: the owner's removal is the game's alone
+    party_reset(0);
+    foes_reset();
+    memset(&boss, 0, sizeof boss);
+    joined_room(2, 1);
+    put8(GAME(CTRL + 0x10e8), 0);
+    {
+        uint64_t o = foe_object(0, 0x1000000000001ull, 1, 0, 4032, 45);
+        foe.objects = 1, foe_arrived(o), foe_read(o, 0x3b00d8), steps(1);
+        put32(o + 0x1900 + 0xc, 2), steps(2);
+        CHECK(foe.built == 1 && boss.removals == 0 && boss.requests == 0, "a plain copy's removal reached a spawner");
+        coop_game_room(0, 0);
+        steps(30);
+    }
 
     // a boss's spawner no script asked for (a quest's condition enables it; here its row also asks for a network
     // enemy): its living copy leaves it too, or it would keep counting it; the request is the script's, so none here

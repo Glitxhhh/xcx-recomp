@@ -51,6 +51,7 @@ typedef struct {
     uint64_t id;                // the object's id
     uint32_t handle;            // the copy; 0: none yet
     uint32_t world;             // this game's player when it was built
+    int removed;                // the owner removed it while its body is still here: no spawner takes it again
 } Copy;
 
 // A body a placement spawned locally, and where it came from.
@@ -112,6 +113,28 @@ static int owner(void) { return own_station == owner_station; }
 // runs once the owner's copy of its enemy is here (coop_bosses.c).
 int rt_coop_enemy_placement(Cpu *c) {
     return c->x[30] == COOP_MAIN(0x382aac) && here() && !owner() && !coop_bosses_placement(c, c->x[0]);
+}
+
+// A placement's update of its spawners (main+0x382a10) runs a spawner of size class 1 or 2 only while the placement
+// manager's "below the limit" word (main+0x26e1db0) is set (main+0x382a6c); main+0x37cd00 sets it while the live
+// enemies (main+0x1f473c, type 5) are fewer than the manager's maximum (+0x10a4). On a joined game the owner's copies
+// count there, so near many of them the spawner of a boss never runs, and never takes the owner's copy that stands
+// there (TechnoOerba's runs: 64 of 64, all copies, three bosses not taken). Taking the copy adds no enemy. So while
+// the word is clear, the update runs here for a boss's spawner that the original would have run at its time (not
+// marked 0x8024, its list in use, its timer out), and only when the owner's copy is chosen for it; the original goes
+// on as it would, and with the word clear it runs no update itself.
+void rt_coop_enemy_spawners(Cpu *c) {
+    uint64_t spawner = c->x[0];
+    if (!here() || owner() || !coop_pointer(spawner) || coop_u32(COOP_MAIN(0x26e1db0), 0)) return;
+    uint16_t flags = 0;
+    float timer = 0;
+    uint8_t size = coop_u8(spawner, 0x2ac);
+    if (!coop_read(spawner + 0x2a8, &flags, 2) || (flags & 0x8024) || size < 1 || size > 2 ||
+        !coop_u32(spawner, 0x168) || !coop_read(spawner + 0x2a4, &timer, 4) || timer > 0)
+        return;
+    if (!coop_bosses_placement(c, spawner) || !coop_bosses_taking()) return;
+    coop_call(c, COOP_MAIN(0x383e40), spawner, 0, 0, 0, 0);
+    if (lines++ < 32) rt_log("coop: a boss's spawner of this game ran at the enemy limit to take the owner's copy");
 }
 
 int rt_coop_enemy_spawn(Cpu *c) {
@@ -372,7 +395,23 @@ static void copies_update(Cpu *c, uint64_t actor) {
     for (unsigned i = 0; i < COOP_ENEMIES_COPIES && builds < COOP_ENEMIES_BUILDS; i++) {
         Copy *e = &copies[i];
         if (!e->id) continue;
-        if (e->handle && coop_actor(e->handle)) continue;
+        uint64_t body = e->handle ? coop_actor(e->handle) : 0;
+        if (body) {
+            // A boss's copy the owner removes (it walked or warped away) goes with the game's network removal, which
+            // leaves it in this game's spawner, as a retirement does: there the spawner's script would read the
+            // handle that no longer resolves as the boss beaten and move its story on. While the body is still here
+            // and the owner's object is gone or marked removed, the copy leaves its spawner as at the end.
+            if (coop_bosses_bound(e->handle)) {
+                CoopPair o = lookup(c, e->id);
+                uint64_t record = o.object ? coop_u64(o.object, OBJECT_RECORD) : 0;
+                if (!record || (coop_u32(record, RECORD_FLAGS) & RECORD_REMOVED)) {
+                    e->removed = 1;
+                    coop_bosses_leaving(c, body);
+                }
+                coop_shared_unwatch(c, &o);
+            }
+            continue;
+        }
         // a copy that went with this game's world (a reset, a travel) is built again; one that went otherwise is not
         if (e->handle && e->world == world) continue;
         CoopPair o = lookup(c, e->id);
@@ -443,6 +482,6 @@ int coop_enemies_end(Cpu *c, int attached) {
 unsigned coop_enemies_copies(uint32_t *out, unsigned most) {
     unsigned n = 0;
     for (unsigned i = 0; i < COOP_ENEMIES_COPIES && n < most; i++)
-        if (copies[i].handle && coop_actor(copies[i].handle)) out[n++] = copies[i].handle;
+        if (copies[i].handle && !copies[i].removed && coop_actor(copies[i].handle)) out[n++] = copies[i].handle;
     return n;
 }
