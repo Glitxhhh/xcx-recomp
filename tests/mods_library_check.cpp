@@ -68,6 +68,7 @@ int mod_ui_text(const char *, const char *, const char *, char *, size_t) { retu
 __attribute__((weak)) void mod_ui_interaction(int) {}
 __attribute__((weak)) int rt_mods_ui_submit(const ModAction *) { return 0; }
 __attribute__((weak)) int rt_mods_ui_intent(const struct ModIntent *) { return 0; }
+__attribute__((weak)) int rt_mods_author_on(void) { return 0; }
 __attribute__((weak)) int romfs_mods_priority(char (*)[65], int) { return 0; }
 __attribute__((weak)) int romfs_mods_move(const char *, int) { return 0; }
 __attribute__((weak)) int romfs_mods_unmet(const char *, char *why, size_t cap) {

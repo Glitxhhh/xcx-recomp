@@ -43,6 +43,7 @@ __attribute__((weak)) int mod_ui_text(const char *, const char *, const char *, 
 __attribute__((weak)) void mod_ui_interaction(int) {}
 __attribute__((weak)) int rt_mods_ui_submit(const ModAction *) { return 0; }
 __attribute__((weak)) int rt_mods_ui_intent(const struct ModIntent *) { return 0; }
+__attribute__((weak)) int rt_mods_author_on(void) { return 0; }
 __attribute__((weak)) int romfs_mods_priority(char (*ids)[65], int cap) {
     for (int i = 0; i < test_n && i < cap; i++) memcpy(ids[i], test_ids[i], 65);
     return test_n;

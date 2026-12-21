@@ -282,7 +282,7 @@ fail:
 }
 
 // ---------------------------------------------------------------- bias mask
-// XCX_DLSS_MASK (default 1): the per-object pass's vectors only mark where something moved on its own
+// XCX_DLSS_MASK (default 0). 1: the per-object pass's vectors only mark where something moved on its own
 // (shaders/dlss_mask.comp), the upscaler keeps the camera's vectors and takes the current frame's colour at the marked
 // pixels and where they were last frame, so a walking character leaves no trail. 2: the mask and the per-object
 // vectors. 0: no mask, the per-object vectors as they come.

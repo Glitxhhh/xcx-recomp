@@ -129,12 +129,37 @@ A condition (`until`, `press`, `skipif`) is one term or several joined by `|` (a
 `/<n>`: it has to hold n frames in a row (n from 1 to 10000000). A term is `flag:<bits>:<index><op><value>`, a flag
 store value as `XCX_DEV_STATE` writes it (bits 1, 2, 4, 8, 16 or 32; a mission's state is `flag:2:<its index>`), or
 `event<op><value>`, the game's event state (0 in normal play, 1 in a field talk, 2 or more in a cutscene); `<op>` is
-`==` (or `=`), `!=`, `>=`, `<=`, `>` or `<`, and the value a whole number that fits the width. So
+`==` (or `=`), `!=`, `>=`, `<=`, `>` or `<`, and the value a whole number that fits the width. A third term, for
+`until` and `press` only, is `log:<regex>`, below. So
 `press A 45 event==0/40 2700` presses A through a talk until it has been closed for 40 frames, and
 `until flag:2:1234>=2 1800` waits for a mission step to be done. A value that cannot be read (another build than 2.0.0,
 the store not there yet) counts as not holding; a line whose words do not fit these shapes (a frame count is 1 to
 10000000) is refused when the plan is read, as any line not understood. Frames are the frames the game presents, so 600
 is 10 s at 60 fps. The presses go to the game only while our menu is closed: use `nomenu`, or `tab off` after a `step`.
+
+A log term, `log:<regex>`, holds once the game has written a log line that matches the regex, which takes the guesswork
+out of a press timed by frame counts: `press A 45 log:^\[host\]\sexample:\sready 900` presses A every 45 frames until
+a line that starts `[host] example: ready` is written, or gives up after 900 frames as any `press` does (the plan then
+goes on, and the line is logged as `timed out`). It is for `until` and `press`; `skipif` looks once and has no wait for
+a line to come after, so it refuses a log term.
+
+Only lines written after the `until` or `press` line began waiting count, so a line from before it can never satisfy it.
+That also means a line an earlier plan line causes in the very frame it ends is missed: start the action in the waiting
+line (`press` does) instead of before it. The plan reads the lines as the game writes them, not the log file, so
+nothing depends on where the log goes: a file that does not exist yet, one moved aside at start and one that has
+reached its size limit all work alike. The writing thread only queues each
+complete line (the last 256, each up to its first 4096 bytes); the plan matches them on its own thread at its next
+check, in the order they were written, so a line counts at the first check after it was written: at most one frame late,
+and a regex's cost never falls on a game thread. A plan that did not check for 256 lines in a row (a long stall) loses
+the oldest; the wait's end then logs `plan: log lines dropped <n>`, and a regex that missed its line may have been
+waiting for one of those. Once a line has matched, the term holds until the wait ends, so a `/<n>` counts
+from that match.
+
+The regex is ECMAScript syntax, case sensitive, searched anywhere in the line. The line is matched whole as written,
+with the `[host] ` start that most log lines carry and without its newline. The regex is 1 to 100 characters and has to compile, or the plan
+line is refused when the plan is read. A plan line is split at spaces, `|` and `/`, so write `\s` for a space, `\x7c`
+for a literal `|` and `\x2f` for a `/`. To wait for one of several lines, join log terms with `|` like any other
+terms (at most 8 log terms in a condition).
 
 The party lines (`pos`, `warp`, `jump`, `spot`) work on the 2.0.0 game only, and the moves not together with
 `XCX_DEV_WARP`, whose warp after every load would undo theirs. `warp`, `jump` and `spot` first wait, up to 60 s, until the field is ready:
@@ -288,6 +313,9 @@ in a shell or a system setting that a game started by hand also sees, or that ga
   taken), and `accepted=clear` empties the list so the `accept=` lines after it refill it in their order (all three
   2.0.0 only, as the `data:` lines). A file holds up to 16384 settings (comments and blank lines not counted), room for
   a whole save's non-zero values.
+- The barracks network console writes `screen: barracks console opened` to the log once each time it opens (with the
+  test hooks on, 2.0.0 only; `runtime/dev_warp.c`, `rt_dev_console_command`), so a run can wait for it with
+  `run_game.py --expect`. A refused press (the red toast) writes nothing: no line within the wait means refused.
 - `XCX_DEV_GRANT=<file>` (`runtime/dev_grant.c`): once per run, when the player has been in the field for 3 s after the
   first save load (the n-th time the field comes up with `XCX_DEV_GRANT_LOADS=<n>`, for a plan that saves and loads that
   save first; each earlier load is logged, and any time the field goes down counts, a map jump too; a value that is not
@@ -495,11 +523,13 @@ function that applies a weather change (a few times per area, not per frame):
 | `input.c`, the gamepad read | every input poll | before the fake pad's update |
 | `ui/menu.cpp`, the overlay frame | every frame | before the test plan and the perf stepper's box |
 | `ui/menu.cpp`, `ui/option_rows.cpp` | while the menu is open | before the plan's and the row log's work |
+| `main.c`, `rt_log_raw` | every log write | before the plan's `log:` watch queues its complete lines, with no regex work on that thread (nothing is armed unless a plan line waits on a log term) |
 | `romfs_mods.c`, `romfs_mod_declines` | every file the game looks up | before the romfs trace |
 | `ui/mods_page.cpp`, the Mods tab | twice per frame while the tab is open | before the focus trace |
 | `boot.c`, start-up | once | before the time and weather pins, the world probe, the draw tools, the debug traces, the dev grant, the save metadata and the perf stepper start |
 | `boot.c`, the run's end (`--seconds`, a plan's end) | once | before waiting for the save metadata's dumps |
 | `dev_warp.c`, `rt_dev_warp_frame` (2.0.0 game only) | every game frame update | before the dev grant |
+| `dev_warp.c`, `rt_dev_console_command` (2.0.0 game only) | the barracks console's first script command, a few times per console opened | the function's first statement; the call itself is one `rt_dev_console_command(c)` at the command's entry |
 | `fs_host.c`, a save's commit | each save the game writes | before noting it for the save metadata |
 | `ui/menu.cpp`, the overlay's update | every frame | before the perf log (and the stepper's run test that turns it on) |
 | ImGui's item code (`IMGUI_ENABLE_TEST_ENGINE`) | each menu item, while the overlay is drawn | ImGui's own `TestEngineHookItems` flag, which only a plan with `padpress` lines sets |
