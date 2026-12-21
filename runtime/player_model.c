@@ -5,7 +5,7 @@
 // controller's address a pointer to the request the model was built from. The request's first word is the vtable at
 // main+0x1c4a368 and its name is inline at +0x20: "myAvatar" for the player on foot, "cockpit_myAvatar" in a Skell's
 // cockpit, another name for a party member or a hired avatar. Each holder record sits 0xb28 bytes into a 4 KiB page of
-// the alias region, up to about 112 MiB after its controller or 12.5 MiB before it (docs/character-creator-beards.md,
+// the alias region, up to about 112 MiB after its controller or 50 MiB before it (docs/character-creator-beards.md,
 // "The field", has the distances measured). Nothing points from a controller to its holder, so a controller not known
 // yet is looked for by reading that word of the mapped pages from NEAR_BELOW below it to NEAR_ABOVE above it
 // (mem_alias_runs: the memory lock is held for a few thousand pages at a time, so the game cannot unmap a page while it
@@ -40,11 +40,11 @@
 #define PLAYER_NAME "myAvatar"             // in both of the player's request names
 // A look reads from this far below the controller to this far above it. Over 20 map jumps on two Windows PCs every
 // holder sat between 12.5 MiB below and 112 MiB above its controller (the on-foot "myAvatar" up to 72 MiB above, the
-// cockpit copy's "cockpit_myAvatar" 37 to 84 MiB above), so the window leaves 19.5 MiB below and 16 MiB above, at about
-// 2.5 times the pages of 32 MiB on either side. On Linux some holders lay 34 to 49.7 MiB below (a third of those found
-// below, docs/character-creator-beards.md). A holder past the window is not found and its model keeps the game's
-// look; the trace logs the farthest found, so a change shows.
-#define NEAR_BELOW (32ull << 20)
+// cockpit copy's "cockpit_myAvatar" 37 to 84 MiB above); on Linux a third of the holders found below their controller
+// lay 34 to 49.7 MiB below it (docs/character-creator-beards.md). The window leaves 14 MiB below and 16 MiB above the
+// farthest seen, at about 3 times the pages of 32 MiB on either side. A holder past it is not found and its model keeps
+// the game's look; the trace logs the farthest found, so a change shows.
+#define NEAR_BELOW (64ull << 20)
 #define NEAR_ABOVE (128ull << 20)
 #define LOOK_MAX 64                        // holder records one look keeps
 #define ASKED_MAX 2                        // of them kept for the controller asked about, whatever comes first
@@ -52,7 +52,7 @@
 // How long a kept holder answers before a question about its controller looks again. A model built at a freed model's
 // address and asked about later than this after the old holder was found gets a look, which meets the old holder and
 // the new one together (drop_clashes); within it the old holder still answers. A look costs 0.2 to 1.2 ms (on the
-// laptop 0.37 ms on average over five runs of 20 map jumps, at most 1.17 ms in one 600-tick window), and in the field
+// laptop 0.53 ms on average over three runs of 20 map jumps, about 35,600 pages), and in the field
 // the questions came 3 or 4 a run of about a minute, each from a model being set up (docs/character-creator-beards.md).
 #define LIST_KEEP_NS 1000000000ull
 // How long a controller found not known is answered not known without another look: 100 ms, six 60 Hz ticks. A male
