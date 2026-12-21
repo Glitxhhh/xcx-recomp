@@ -132,9 +132,10 @@ static struct {
     // the others: the owner's place from its world message, and whether this game is out of range (9c)
     CoopPlace leader;
     int leader_given, away;
-    // where this game stood when it made its last travel with the owner, while it has not moved from there yet
-    CoopPlace went_from;
+    // a travel with the owner that this game made and has not come out of yet (range_update): ARRIVE_*
     int arriving;
+    // the owner: a fast travel of its own whose load has not ended yet (its place is left out of its world message)
+    int travel_loading;
     uint32_t screen_logged;                 // the screen mode the update logged last (screen_mode)
     // the lifts: what this game told last and when, and the sequence of the last ones taken from each station
     uint8_t lifts[COOP_LIFTS * COOP_LIFT_BYTES];
@@ -477,6 +478,10 @@ static void world_share(Cpu *c, uint64_t actor, uint64_t now) {
     lifts_share(now);
     bosses_share(now);
     if (g.room.self == HOST) {
+        // From its own fast travel until that load has taken the world down and it stands again, the owner still reads
+        // the place it left: it is left out, as while the owner is out of the world (the others have no range then).
+        if (g.travel_loading == 1 && !actor) g.travel_loading = 2;
+        else if (g.travel_loading == 2 && actor) g.travel_loading = 0;
         CoopWorld w;
         if (!coop_world_read(&w)) return;
         int changed = w.weather != g.world.weather || coop_world_clock_differs(w.minute, g.world.minute);
@@ -487,7 +492,8 @@ static void world_share(Cpu *c, uint64_t actor, uint64_t now) {
         uint8_t f[20] = {(uint8_t)w.minute, (uint8_t)(w.minute >> 8), (uint8_t)w.weather, (uint8_t)(w.weather >> 8)};
         CoopPlace at;
         size_t size = 4;
-        if (actor && coop_world_place(&at) && at.zone) memcpy(f + 4, &at.zone, 4), memcpy(f + 8, at.p, 12), size = 20;
+        if (actor && !g.travel_loading && coop_world_place(&at) && at.zone)
+            memcpy(f + 4, &at.zone, 4), memcpy(f + 8, at.p, 12), size = 20;
         for (unsigned s = 1; s <= STATIONS; s++)
             if (g.seen[s]) domain_send(s, DOMAIN_WORLD, TYPE_WORLD, g.sequence, f, size);
         return;
@@ -511,9 +517,11 @@ static void world_share(Cpu *c, uint64_t actor, uint64_t now) {
 // The owner's place is compared only with where this game stands with it: not while a travel with the owner waits (the
 // join's, a fast travel's, the one after its game over), where this game still stands at the place from before, and
 // not with a place from before such a travel or from before the owner left the world (range_restart, and a world
-// message without a place). There is no range then, and no return. Nor is there while this game still stands where
-// it made such a travel: the request is made on the next frame, and a map jump's load can take seconds, during which
-// the game still reads the place from before it (#687: the notice came during the join's load, from another zone).
+// message without a place). There is no range then, and no return. Nor is there until such a travel of this game's is
+// over: its request is made on a later frame, and a map jump's or a fast travel's load can take seconds, during which
+// the game still reads the place from before it (#687: the notice came during the join's load, from another zone); a
+// move within the zone has no load. The owner leaves its place out of its world message from its own fast travel
+// until that load is over, for the same reason.
 int coop_game_range(void) { return atomic_load_explicit(&range_now, memory_order_acquire); }
 int coop_game_return(void) {
     if (coop_game_range() != COOP_RANGE_FAR) return 0;
@@ -522,9 +530,10 @@ int coop_game_return(void) {
 }
 // This game makes a travel with the owner: the owner's place it has, where it is out of range, and a return asked for
 // are all from before it.
+enum { ARRIVE_ASKED = 1, ARRIVE_LOADING, ARRIVE_LOADED };
 static void range_restart(void) {
     g.leader_given = g.away = 0;
-    g.arriving = coop_world_place(&g.went_from) && g.went_from.zone;
+    g.arriving = ARRIVE_ASKED;
     atomic_store_explicit(&range_now, COOP_RANGE_NONE, memory_order_release);
     atomic_store_explicit(&return_asked, 0, memory_order_release);
 }
@@ -535,18 +544,18 @@ static void range_update(uint64_t actor) {
         g.screen_logged = mode;
         rt_log("coop: the co-op update runs, screen mode %u", mode);
     }
+    // A travel this game made with the owner is over once it was made, and, for a map jump or a fast travel, once its
+    // load took the world down and the world stands again (actor is 0 until world_up says so).
+    if (g.arriving == ARRIVE_ASKED) {
+        int went = coop_world_went();
+        if (went != COOP_GO_WAITING) g.arriving = went == COOP_GO_NEAR ? 0 : ARRIVE_LOADING;
+    }
+    if (g.arriving == ARRIVE_LOADING && !actor) g.arriving = ARRIVE_LOADED;
+    else if (g.arriving == ARRIVE_LOADED && actor) g.arriving = 0;
     int travelling = (g.travel_given && g.travel_want) || (g.place_given && g.place_done != g.place_had);
-    if (!actor || travelling || !g.leader_given || !coop_world_place(&at) || !at.zone) {
+    if (!actor || travelling || g.arriving || !g.leader_given || !coop_world_place(&at) || !at.zone) {
         atomic_store_explicit(&range_now, COOP_RANGE_NONE, memory_order_release);
         return;
-    }
-    if (g.arriving) {
-        float mx = at.p[0] - g.went_from.p[0], my = at.p[1] - g.went_from.p[1], mz = at.p[2] - g.went_from.p[2];
-        if (at.zone == g.went_from.zone && mx * mx + my * my + mz * mz < 1.0f) {   // not moved yet: no range
-            atomic_store_explicit(&range_now, COOP_RANGE_NONE, memory_order_release);
-            return;
-        }
-        g.arriving = 0;
     }
     float dx = at.p[0] - g.leader.p[0], dz = at.p[2] - g.leader.p[2], d = sqrtf(dx * dx + dz * dz);
     int other_zone = at.zone != g.leader.zone;
@@ -564,6 +573,7 @@ static void range_update(uint64_t actor) {
     if (!g.away) atomic_store_explicit(&return_asked, 0, memory_order_release);
     else if (coop_world_go(&g.leader)) {
         atomic_store_explicit(&return_asked, 0, memory_order_release);
+        g.arriving = ARRIVE_ASKED;      // as for a travel with the owner: no range until it is over
         rt_log("coop: this game returns to the owner, zone %u at %.1f %.1f %.1f, screen mode %u", g.leader.zone,
                g.leader.p[0], g.leader.p[1], g.leader.p[2], mode);
     }
@@ -587,6 +597,7 @@ static void travel_share(Cpu *c, uint64_t actor, uint64_t now) {
             for (unsigned s = 1; s <= STATIONS; s++)
                 if (g.seen[s]) g.travel_open |= 1u << s;
             rt_log("coop: this game's fast travel to skip travel %u goes to the others", id);
+            g.travel_loading = 1;
         }
         if (g.travel_open && (!g.travel_sent || now - g.travel_sent >= REPEAT_MS)) {
             g.travel_sent = now;

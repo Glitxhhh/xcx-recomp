@@ -17,6 +17,7 @@
 #endif
 
 #include "../runtime/coop_game.c"
+#include "../runtime/dev_warp.h"
 #include "../runtime/coop_provider.c"
 #include "../runtime/dispatch.h"
 
@@ -913,8 +914,11 @@ static struct {
     uint32_t zone, skip;
     float p[3], facing, asked_p[3], asked_facing;
     int there, refuse, requests, skips;
+    int pending, load;                  // a request waits for its frame; the last one made was a load (else near)
     uint32_t asked_zone;
 } warp;
+int dev_warp_pending(void) { return warp.pending; }
+int dev_warp_last_move(void) { return warp.load ? DEV_WARP_MAP_JUMP : DEV_WARP_NEAR; }
 uint32_t dev_warp_zone(void) { return warp.zone; }
 int dev_warp_player_pos(float p[3]) {
     if (warp.there) memcpy(p, warp.p, sizeof warp.p);
@@ -1717,6 +1721,7 @@ static void owner_companions(void) {
 // own routines, and only what differs.
 // The range (9c): the owner's place in its world message, a joiner out of range past RANGE_FAR or in another zone, in
 // range again below RANGE_NEAR, and its return.
+static void map_travel(uint32_t id, uint32_t from);
 static void owner_says(uint32_t sequence, uint32_t zone, float x, float z) {
     uint8_t f[20] = {30, 2, 5, 0};      // 09:00, weather 5
     float p[3] = {x, 7, z};
@@ -1736,6 +1741,17 @@ static void range(void) {
     if (w) memcpy(&z, sent[w - 1].bytes + HEADER + 4, 4), memcpy(p, sent[w - 1].bytes + HEADER + 8, 12);
     CHECK(w && sent[w - 1].size == HEADER + 20 && z == 1501 && p[0] == 10 && p[2] == 20, "the owner's place was not sent");
     CHECK(coop_game_range() == COOP_RANGE_NONE && !coop_game_return(), "the owner has a range");
+    // the owner's fast travel: until its load has taken its world down and it stands again, its world message has no
+    // place (it still reads the place it left)
+    map_travel(7, 0x562bd0), steps(12);
+    w = sent_world_type(2, TYPE_WORLD);
+    CHECK(w && sent[w - 1].size == HEADER + 4, "the owner's place was sent before its travel's load");
+    world(0), steps(12);
+    warp.zone = 1101, warp.p[0] = 50;
+    world(1), steps(40);
+    w = sent_world_type(2, TYPE_WORLD);
+    if (w) memcpy(&z, sent[w - 1].bytes + HEADER + 4, 4), memcpy(p, sent[w - 1].bytes + HEADER + 8, 12);
+    CHECK(w && sent[w - 1].size == HEADER + 20 && z == 1101 && p[0] == 50, "the owner's place after its travel's load");
     CHECK(menu_row && menu_row->shown && !menu_row->shown(), "the owner's Online list shows the row");
     coop_game_room(0, 0);
     steps(30);
@@ -1839,17 +1855,29 @@ static void range(void) {
     owner_says(6, 1301, 100, -200), steps(5);
     CHECK(coop_game_range() == COOP_RANGE_NONE && !toasts && !menu_row->enabled() && !warp.requests,
           "the range was judged before the join's travel: %d, %d toasts", coop_game_range(), toasts);
-    warp.refuse = 0, steps(2);
+    warp.refuse = 0, warp.pending = 1, warp.load = 1, steps(2);
     CHECK(warp.requests == 1 && warp.asked_zone == 1301 && coop_game_range() == COOP_RANGE_NONE && !toasts,
           "the join's travel: %d requests, range %d", warp.requests, coop_game_range());
-    // its map jump loads: the game still reads the place it joined from, in another zone, while the owner's place
-    // comes again
-    owner_says(7, 1301, 100, -200), steps(5);
+    // its request waits for its frame, then its map jump loads: the game still reads the place it joined from, in
+    // another zone, and moves 3 m there before the load, while the owner's place comes again
+    owner_says(7, 1301, 100, -200), steps(3);
+    warp.pending = 0, warp.p[0] += 3, steps(3);
     CHECK(coop_game_range() == COOP_RANGE_NONE && !toasts && !menu_row->enabled(),
-          "the range was judged during the join's load: %d, %d toasts", coop_game_range(), toasts);
+          "the range was judged before the join's load: %d, %d toasts", coop_game_range(), toasts);
+    world(0), steps(5);
     warp.zone = 1301, warp.p[0] = 100, warp.p[2] = -200;
-    owner_says(8, 1301, 100, -200), steps(2);
+    CHECK(coop_game_range() == COOP_RANGE_NONE && !toasts, "a range during the join's load");
+    world(1), owner_says(8, 1301, 100, -200), steps(25);
     CHECK(coop_game_range() == COOP_RANGE_NEAR && !toasts, "the range after the join's travel: %d", coop_game_range());
+    // a travel within the zone has no load: the range is judged once it is made
+    owner_says(9, 1301, 400, -200), steps(2);
+    CHECK(coop_game_range() == COOP_RANGE_FAR && toasts == 1, "300 m away: %d", coop_game_range());
+    warp.load = 0, warp.pending = 1, menu_row->choose(), steps(2);
+    CHECK(warp.requests == 2 && coop_game_range() == COOP_RANGE_NONE, "the return: %d requests, range %d",
+          warp.requests, coop_game_range());
+    warp.pending = 0, warp.p[0] = 400, steps(2);       // the frame makes the move
+    CHECK(coop_game_range() == COOP_RANGE_NEAR && toasts == 1, "the range after a return within the zone: %d",
+          coop_game_range());
     coop_game_room(0, 0);
     steps(30);
     CHECK(!menu_row->shown() && !menu_row->enabled(), "the row after the joined game left the room");
