@@ -1080,7 +1080,8 @@ static void tab_game(float scale) {
     opt_end();
 }
 
-// Sound: the volume, the speaker setup (stereo or 5.1), the voices' language and when a fight changes the music.
+// Sound: the volume, the speaker setup (stereo or 5.1), the voices' language, when a fight changes the music and whether
+// Overdrive brings in its own theme.
 static void tab_sound(float scale) {
     opt_begin("##sound", scale);
     opt_slider("XCX_VOLUME", UI_MENU_VOLUME, 0, 100, UI_MENU_VOLUME_DESC, 5, "%.0f %%");
@@ -1092,6 +1093,10 @@ static void tab_sound(float scale) {
     static const char *const bm_values[] = {"original", "big_fights"};
     const char *bm_names[] = {menu_text(UI_MENU_DAY_ORIGINAL), menu_text(UI_MENU_BATTLE_MUSIC_BIG)};
     opt_choice_list("XCX_BATTLE_MUSIC", UI_MENU_BATTLE_MUSIC, bm_values, bm_names, 2, UI_MENU_BATTLE_MUSIC_DESC);
+    if (!rt_battle_music_available()) opt_disable_next(UI_MENU_NEEDS_GAME_200);
+    static const char *const od_values[] = {"original", "battle_track"};
+    const char *od_names[] = {menu_text(UI_MENU_DAY_ORIGINAL), menu_text(UI_MENU_OVERDRIVE_MUSIC_KEEP)};
+    opt_choice_list("XCX_OVERDRIVE_MUSIC", UI_MENU_OVERDRIVE_MUSIC, od_values, od_names, 2, UI_MENU_OVERDRIVE_MUSIC_DESC);
     opt_end();
 }
 
