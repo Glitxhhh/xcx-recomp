@@ -17,7 +17,8 @@ static uint32_t fake_handle = 0x1234u;
 static uint64_t fake_handle_ptr = 0xdeadbeef00000000ull;
 static jmp_buf fatal_jmp;
 static int fatal_armed, fatal_hits;
-static char last_fatal[512];
+static char last_fatal[512], last_log[512];
+static int saw_clamp_log;
 
 static void (*reg_oom_fn)(Cpu *);
 
@@ -29,7 +30,13 @@ const char *cfg_get(const char *name) {
     if (!strcmp(name, "XCX_RT_GUARD")) return rtguard_cfg;
     return NULL;
 }
-void rt_log(const char *fmt, ...) {}
+void rt_log(const char *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(last_log, sizeof last_log, fmt, ap);
+    va_end(ap);
+    if (strstr(last_log, "exceeds the 2048 MiB GPU root heap limit")) saw_clamp_log = 1;
+}
 _Noreturn void rt_fatal(const char *fmt, ...) {
     va_list ap;
     va_start(ap, fmt);
@@ -91,6 +98,8 @@ static void reset(const char *out_res) {
     protect_ok = 1;
     fatal_hits = 0;
     last_fatal[0] = 0;
+    last_log[0] = 0;
+    saw_clamp_log = 0;
 }
 
 static int expect_fatal(void (*fn)(void)) {
@@ -124,12 +133,12 @@ static void check_golden(void) {
         {1920, 1080, 0x1188d000ull, 0x00870000ull,    0, 1},
         {2560, 1080, 0x15efb000ull, 0x00b40000ull,   96, 1},
         {2560, 1440, 0x1b6bb000ull, 0x00f00000ull,  192, 1},
-        {3440, 1440, 0x235fd000ull, 0x01428000ull,  336, 1},
-        {3840, 2160, 0x35cb1000ull, 0x01fe0000ull,  688, 1},
-        {5120, 1440, 0x32847000ull, 0x01e00000ull,  624, 1},
-        {5120, 2160, 0x46487000ull, 0x02a80000ull,  992, 1},
-        {5120, 2880, 0x5d15f000ull, 0x03980000ull, 1408, 1},
-        {7680, 4320, 0xc891b000ull, 0x07f80000ull, 3408, 0},
+        {3440, 1440, 0x235fd000ull, 0x01428000ull,  352, 1},
+        {3840, 2160, 0x35cb1000ull, 0x01fe0000ull,  704, 1},
+        {5120, 1440, 0x32847000ull, 0x01e00000ull,  640, 1},
+        {5120, 2160, 0x46487000ull, 0x02a80000ull, 1024, 1},
+        {5120, 2880, 0x5d15f000ull, 0x03980000ull, 1456, 1},
+        {7680, 4320, 0xc891b000ull, 0x07f80000ull, 3536, 0},
     };
     for (size_t i = 0; i < sizeof cases / sizeof *cases; i++) {
         assert(scratch_bytes(cases[i].w, cases[i].h) == cases[i].scratch);
@@ -165,21 +174,37 @@ int main(void) {
 
     // XCX_RES_BUFFER decouples scratch dimensions from docked display dimensions.
     // 4K output + 1080p buffers adds 4 * (0x01fe0000 - 0x00870000) = 93.75 MiB -> 96 MiB aligned.
-    // 1080p output + 4K buffers adds (0x35cb1000 - 0x1188d000) = 580.14 MiB -> 592 MiB aligned.
+    // 1080p output + 4K buffers adds (0x35cb1000 - 0x1188d000) + (0x01fe0000 - 0x00870000) = 603.58 MiB -> 608 MiB aligned.
     reset("3840x2160");
     resbuf_cfg = "1920x1080";
     assert(res_heap_extra_bytes() == (96ull << 20));
     reset("1920x1080");
     resbuf_cfg = "3840x2160";
-    assert(res_heap_extra_bytes() == (592ull << 20));
+    assert(res_heap_extra_bytes() == (608ull << 20));
     res_init();
     assert(patch_state[SET_RTPOOL] == 1 && patch_state[SET_RESBUF] == 1 && patch_state[SET_RTGUARD] == 1);
 
-    // Unsupported sizes defer fatal reporting until res_init() (after log_open and CLI mode dispatch).
+    // Oversized XCX_OUTPUT_RES without XCX_RES_BUFFER falls back cleanly to the largest fitting same-aspect size.
     reset("7680x4320");
-    assert(res_heap_extra_bytes() == 0);
-    assert(expect_fatal(call_res_init) == 1);
+    uint64_t extra_8k = res_heap_extra_bytes();
+    assert(R.clamped && R.ow < 7680 && R.oh < 4320 && !(R.ow & 1u) && !(R.oh & 1u));
+    assert(extra_8k > 0 && GPU_ROOT_BASE + extra_8k < GPU_ROOT_LIMIT);
+    assert(llabs((long long)R.ow * 4320 - (long long)R.oh * 7680) * 100 <= (long long)R.oh * 7680);
+    res_init();
+    uint32_t written[4] = {0};
+    memcpy(written, (const void *)(uintptr_t)TABLE, sizeof written);
+    assert(written[0] == R.ow && written[1] == R.oh && saw_clamp_log);
     reset("7680x2160");
+    uint64_t extra_dw = res_heap_extra_bytes();
+    assert(R.clamped && R.ow < 7680 && R.oh < 2160 && !(R.ow & 1u) && !(R.oh & 1u));
+    assert(extra_dw > 0 && GPU_ROOT_BASE + extra_dw < GPU_ROOT_LIMIT);
+    assert(llabs((long long)R.ow * 2160 - (long long)R.oh * 7680) * 100 <= (long long)R.oh * 7680);
+    res_init();
+    memcpy(written, (const void *)(uintptr_t)TABLE, sizeof written);
+    assert(written[0] == R.ow && written[1] == R.oh);
+    // Explicit XCX_RES_BUFFER that overflows still stops in res_init().
+    reset("7680x4320");
+    resbuf_cfg = "7680x4320";
     assert(res_heap_extra_bytes() == 0);
     assert(expect_fatal(call_res_init) == 1);
     // res_output_fits() reflects active XCX_RES_BUFFER and caches repeated checks.
@@ -188,14 +213,24 @@ int main(void) {
     reset("7680x2160");
     resbuf_cfg = "1920x1080";
     assert(res_output_fits(7680, 2160) && res_output_fits(7680, 2160));
+    // With XCX_RT_POOL=0, res_output_fits() only allows sizes needing no pool growth.
+    reset("1920x1080");
+    rtpool_cfg = "0";
+    assert(res_output_fits(1920, 1080) && !res_output_fits(2560, 1440) && !res_output_fits(2560, 1440));
 
     // Explicit XCX_APP_POOL is reflected in res_output_fits() and defers fatal until res_init().
     reset("2560x1440");
-    res_pool_clamp(0xcd500000ull + (192ull << 20), 0xcd500000ull);
+    res_pool_check(0xcd500000ull + (192ull << 20), 0xcd500000ull);
     assert(res_output_fits(2560, 1440));
-    res_pool_clamp(0xcd500000ull, 0xcd500000ull);
+    res_pool_check(0xcd500000ull, 0xcd500000ull);
     assert(!res_output_fits(2560, 1440) && !res_output_fits(2560, 1440));
     assert(expect_fatal(call_res_init) == 1);
+    assert(strstr(last_fatal, "whole pool") != NULL);
+    // Invalid XCX_APP_POOL (e.g. negative string) defers fatal until res_init().
+    reset("1920x1080");
+    res_pool_bad("-1");
+    assert(expect_fatal(call_res_init) == 1);
+    assert(strstr(last_fatal, "invalid XCX_APP_POOL=-1") != NULL);
 
     // 1080p keeps rtpool off and arms rtguard with a populated callback slot.
     reset("1920x1080");

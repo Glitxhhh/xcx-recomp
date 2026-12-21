@@ -564,12 +564,17 @@ void mem_init(void) {
     const char *pool = cfg_get("XCX_APP_POOL");
     uint64_t app_pool;
     if (pool) {
+        const char *p = pool;
+        while (*p == ' ' || *p == '\t') p++;
         char *end = NULL;
         errno = 0;
-        app_pool = strtoull(pool, &end, 0);
-        if (end == pool || *end || errno || !app_pool)
-            rt_fatal("memory: invalid XCX_APP_POOL=%s", pool);
-        res_pool_clamp(app_pool, DEFAULT_POOL);
+        app_pool = (*p && *p != '-') ? strtoull(p, &end, 0) : 0;
+        if (!*p || *p == '-' || end == p || *end || errno || !app_pool) {
+            app_pool = DEFAULT_POOL + res_heap_extra_bytes();
+            res_pool_bad(pool);
+        } else {
+            res_pool_check(app_pool, DEFAULT_POOL);
+        }
     } else {
         app_pool = DEFAULT_POOL + res_heap_extra_bytes();
     }

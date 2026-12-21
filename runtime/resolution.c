@@ -45,12 +45,16 @@ static struct {
     int decided;
     int planned;
     unsigned ow, oh;   // output (docked)
+    int clamped;       // 1 when an oversized XCX_OUTPUT_RES was lowered to fit the < 2 GiB GPU root heap
+    unsigned req_ow, req_oh;
     int has_resbuf;
     unsigned bw, bh;   // XCX_RES_BUFFER scratch dimensions when active
+    int rt_pool_on;    // 1 when rtpool patch set is available and XCX_RT_POOL is not "0"
     uint64_t rt_extra; // extra bytes added to GPU root heap and 0xa4 RT pool
-    int rt_overflow;   // 1 when required GPU root heap would reach or exceed 2 GiB
+    int rt_overflow;   // 1 when explicit XCX_RES_BUFFER would reach or exceed 2 GiB
     int has_app_pool;  // explicit XCX_APP_POOL supplied in mem_init
     int pool_too_small;
+    char bad_app_pool[128];
     uint64_t app_pool, def_pool;
     int on;            // res_init wrote the table
     float ui_fit;      // read with the output size, applied only after the table write succeeds
@@ -210,10 +214,23 @@ static uint64_t display_frame_bytes(unsigned w, unsigned h) {
     return L.size;
 }
 
+// Opening the Ground/Fashion/Skell Gear 3D preview allocates one unaliased full-resolution RGBA8 render target
+// (fmt=0x25, flags=0x0c) above the boot scratch block (~31.9 MiB at 4K, ~57.5 MiB at 5K); include it so 4K and 5K
+// keep retail-like headroom under the OOM guard while 5120x2880 stays under the 2 GiB GPU root heap limit.
+static uint64_t menu_rt_bytes(unsigned w, unsigned h) {
+    nvn_texdesc d = {.target = NVN_TEXTURE_TARGET_2D, .format = NVN_FORMAT_RGBA8,
+                     .flags = NVN_TEXTURE_FLAGS_IMAGE | NVN_TEXTURE_FLAGS_COMPRESSIBLE,
+                     .samples = 1, .width = w, .height = h, .depth = 1, .levels = 1};
+    nvn_texlayout L;
+    nvn_tex_layout(&d, &L);
+    return L.size;
+}
+
 static uint64_t rt_extra_for(unsigned ow, unsigned oh, unsigned sw, unsigned sh, int *overflow) {
     static uint64_t base;
-    if (!base) base = scratch_bytes(BASE_W, BASE_H) + 4 * display_frame_bytes(BASE_W, BASE_H);
-    uint64_t need = scratch_bytes(sw, sh) + 4 * display_frame_bytes(ow, oh);
+    if (!base)
+        base = scratch_bytes(BASE_W, BASE_H) + 4 * display_frame_bytes(BASE_W, BASE_H) + menu_rt_bytes(BASE_W, BASE_H);
+    uint64_t need = scratch_bytes(sw, sh) + 4 * display_frame_bytes(ow, oh) + menu_rt_bytes(sw, sh);
     if (need <= base) {
         *overflow = 0;
         return 0;
@@ -221,6 +238,33 @@ static uint64_t rt_extra_for(unsigned ow, unsigned oh, unsigned sw, unsigned sh,
     uint64_t extra = align_up_u64(need - base, RT_POOL_ALIGN);
     *overflow = (GPU_ROOT_BASE + extra >= GPU_ROOT_LIMIT);
     return extra;
+}
+
+// Largest even width/height with the same aspect ratio as (ow, oh) that stays under the < 2 GiB GPU root heap limit.
+static void fit_same_aspect(unsigned ow, unsigned oh, unsigned *out_w, unsigned *out_h) {
+    unsigned lo = 320, hi = ow / 2, best_w = 0, best_h = 0;
+    while (lo <= hi) {
+        unsigned mid = lo + (hi - lo) / 2;
+        unsigned w = mid * 2;
+        unsigned h = (unsigned)(((uint64_t)w * oh + ow / 2) / ow) & ~1u;
+        int ov = 0;
+        if (h >= 360) rt_extra_for(w, h, w, h, &ov);
+        if (h >= 360 && !ov) {
+            best_w = w;
+            best_h = h;
+            lo = mid + 1;
+        } else {
+            if (mid == 0) break;
+            hi = mid - 1;
+        }
+    }
+    if (best_w && best_h) {
+        *out_w = best_w;
+        *out_h = best_h;
+    } else {
+        *out_w = BASE_W;
+        *out_h = BASE_H;
+    }
 }
 
 static void plan_init(void);
@@ -236,19 +280,22 @@ int res_output_fits(unsigned w, unsigned h) {
     static struct {
         uint32_t w, h, sw, sh;
         uint64_t app_pool, def_pool;
-        uint8_t has_app_pool, valid, fits;
+        uint8_t has_app_pool, rt_pool_on, valid, fits;
     } cache[32];
     static unsigned next;
     uint8_t has_pool = (uint8_t)(R.has_app_pool != 0);
+    uint8_t rt_on = (uint8_t)(R.rt_pool_on != 0);
     for (unsigned i = 0; i < 32; i++) {
         if (cache[i].valid && cache[i].w == w && cache[i].h == h && cache[i].sw == sw && cache[i].sh == sh &&
-            cache[i].has_app_pool == has_pool && cache[i].app_pool == R.app_pool && cache[i].def_pool == R.def_pool)
+            cache[i].has_app_pool == has_pool && cache[i].rt_pool_on == rt_on &&
+            cache[i].app_pool == R.app_pool && cache[i].def_pool == R.def_pool)
             return cache[i].fits;
     }
     int overflow = 0;
     uint64_t extra = rt_extra_for(w, h, sw, sh, &overflow);
-    int fits = !overflow && !(R.has_app_pool && extra > 0 &&
-                              (R.app_pool < R.def_pool || R.app_pool - R.def_pool < extra));
+    int fits = !rt_on ? (extra == 0)
+                      : (!overflow && !(R.has_app_pool && extra > 0 &&
+                                        (R.app_pool < R.def_pool || R.app_pool - R.def_pool < extra)));
     unsigned slot = next++ % 32;
     cache[slot].w = w;
     cache[slot].h = h;
@@ -257,6 +304,7 @@ int res_output_fits(unsigned w, unsigned h) {
     cache[slot].app_pool = R.app_pool;
     cache[slot].def_pool = R.def_pool;
     cache[slot].has_app_pool = has_pool;
+    cache[slot].rt_pool_on = rt_on;
     cache[slot].valid = 1;
     cache[slot].fits = (uint8_t)fits;
     return fits;
@@ -274,10 +322,20 @@ static void plan_init(void) {
     }
     const char *e = cfg_get("XCX_RT_POOL");
     int pool_off = e && !strcmp(e, "0");
-    if (rt_patch_set("rtpool") >= 0 && !pool_off) {
+    R.rt_pool_on = (rt_patch_set("rtpool") >= 0 && !pool_off);
+    if (R.rt_pool_on) {
         unsigned sw = R.has_resbuf ? R.bw : R.ow;
         unsigned sh = R.has_resbuf ? R.bh : R.oh;
         R.rt_extra = rt_extra_for(R.ow, R.oh, sw, sh, &R.rt_overflow);
+        // Existing configs saved from 0.2.0 may name 7680x2160 or 8K; fall back cleanly instead of blocking boot.
+        if (R.rt_overflow && !R.has_resbuf) {
+            R.clamped = 1;
+            R.req_ow = R.ow;
+            R.req_oh = R.oh;
+            fit_same_aspect(R.req_ow, R.req_oh, &R.ow, &R.oh);
+            R.ui_fit = (cfg_bool("XCX_UI_FIT") && R.ow * 9 > R.oh * 16) ? (16.0f * R.oh) / (9.0f * R.ow) : 1.0f;
+            R.rt_extra = rt_extra_for(R.ow, R.oh, R.ow, R.oh, &R.rt_overflow);
+        }
     } else {
         R.rt_extra = 0;
         R.rt_overflow = 0;
@@ -285,6 +343,9 @@ static void plan_init(void) {
 }
 
 static void check_rt_budget(void) {
+    if (R.bad_app_pool[0]) {
+        rt_fatal("memory: invalid XCX_APP_POOL=%s", R.bad_app_pool);
+    }
     if (R.rt_overflow) {
         unsigned sw = R.has_resbuf ? R.bw : R.ow;
         unsigned sh = R.has_resbuf ? R.bh : R.oh;
@@ -293,8 +354,8 @@ static void check_rt_budget(void) {
                  R.ow, R.oh, sw, sh, (unsigned long long)((GPU_ROOT_BASE + R.rt_extra) >> 20));
     }
     if (R.pool_too_small) {
-        rt_fatal("memory: XCX_APP_POOL (%llu MiB) is too small for %ux%u (needs at least %llu MiB); increase or unset "
-                 "XCX_APP_POOL",
+        rt_fatal("memory: XCX_APP_POOL (%llu MiB) sets the whole pool and is too small for %ux%u (needs at least %llu "
+                 "MiB; RT growth is not added on top of an explicit XCX_APP_POOL); increase or unset XCX_APP_POOL",
                  (unsigned long long)(R.app_pool >> 20), R.ow, R.oh, (unsigned long long)((R.def_pool + R.rt_extra) >> 20));
     }
 }
@@ -304,13 +365,17 @@ uint64_t res_heap_extra_bytes(void) {
     plan_init();
     return R.rt_overflow ? 0 : R.rt_extra;
 }
-void res_pool_clamp(uint64_t app_pool, uint64_t def_pool) {
+void res_pool_check(uint64_t app_pool, uint64_t def_pool) {
     plan_init();
     R.has_app_pool = 1;
     R.app_pool = app_pool;
     R.def_pool = def_pool;
     R.pool_too_small = R.rt_extra > 0 && !R.rt_overflow &&
                        (app_pool < def_pool || app_pool - def_pool < R.rt_extra);
+}
+void res_pool_bad(const char *val) {
+    plan_init();
+    snprintf(R.bad_app_pool, sizeof R.bad_app_pool, "%s", val ? val : "");
 }
 int res_heapdef_build(const void *in, size_t n, void **out, size_t *out_n) {
     (void)in, (void)n, (void)out_n;
@@ -355,6 +420,9 @@ void res_init(void) {
         return;
     }
     check_rt_budget();
+    if (R.clamped)
+        rt_log("resolution: %ux%u exceeds the 2048 MiB GPU root heap limit; using %ux%u instead (lower XCX_OUTPUT_RES in xcx.ini)",
+               R.req_ow, R.req_oh, R.ow, R.oh);
     uint8_t *page = rt_patch_page();
     const char *guard_env = cfg_get("XCX_RT_GUARD");
     if (rtguard >= 0 && page && !(guard_env && !strcmp(guard_env, "0"))) {
@@ -371,7 +439,6 @@ void res_init(void) {
         rt_log("resolution: the buffers of main+0x9ccce0 at %ux%u", R.bw, R.bh);
     }
     if (R.rt_extra > 0 && rtpool >= 0 && page) {
-        check_rt_budget();
         uint32_t root = (uint32_t)(GPU_ROOT_BASE + R.rt_extra);
         uint32_t rt = (uint32_t)(RT_POOL_BASE + R.rt_extra);
         memcpy(page + 0x150, &root, sizeof root);
