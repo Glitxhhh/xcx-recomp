@@ -23,7 +23,7 @@
 # Keep the interface in proportion above 16:9. Set to 0 for a stretched interface. This does not change
 # the field of view. Use picture_fit = keep to preserve the frame when the window has a different shape.
 # ui_fit = 1
-# Frame rate limit: 30, 40, 45, 60, 90, 120, 144, any whole rate from 30 to 360, or display (the refresh rate of the
+# Frame rate limit: 30, 40, 45, 60, 72, 80, 90, 120, 144, any whole rate from 30 to 360, or display (the refresh rate of the
 # window's monitor). Above 60 is experimental and needs realtime = 1. Changes while the game runs take effect at once.
 # fps_limit = 60
 # Start the next frame earlier at the cap. Can add a frame of input lag. Live.
