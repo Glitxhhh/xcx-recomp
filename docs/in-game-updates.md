@@ -65,8 +65,8 @@ version, works offline, and works the same when RecompLauncher did the updating.
 - **Every change**, by area (Crashes, Graphics, Game and menus, ...), fills the pane below; the mouse wheel, L and R
   on a controller, or Page Up and Page Down scroll it.
 - B or Esc closes the window, and the F1 menu with it when the window opened it.
-- Under RecompLauncher the plate at the top right of the F1 menu ("0.2.1 · RecompLauncher") opens the same window
-  again: Y on a controller, U on the keyboard, or a click.
+- Under RecompLauncher the version plate at the top right of the F1 menu opens the same window again: Y on a
+  controller, U on the keyboard, or a click.
 
 **What's new after an update** (the F1 menu's Game tab, **Updates** group; `whats_new` in the `[game]` section of
 `xcx.ini`): `1` (*On*, the default) or `0` (*Off*: never). The setting does not depend on the update check.
@@ -74,12 +74,13 @@ version, works offline, and works the same when RecompLauncher did the updating.
 The notes come with the release, not from the network: Setup writes `whats-new.json` into the game folder when it
 installs or updates a release (`installer/whats_new.py`), from the release's changelog fragments. Test builds carry
 none, so they never show the window. A release candidate's notes match only that candidate: `0.3.0-rc1` and `0.3.0`
-are different versions, each with its own notes and its own first start. The game keeps the version it last started on in
-`update/whats-new-seen.txt`; a start on another version with notes for it shows the window, and the window records the
-new version as soon as it opens. A start with nothing recorded counts as a new version too. A start with What's new
-off records the version all the same, so turning it on later never brings up an older release's notes. Notes with
-neither highlights nor changes (a release of only internal changes) show nothing. When the game folder can't be
-written, the record can't be kept and the window shows at every start, like the update check's own state.
+are different versions, each with its own notes and its own first start. The game keeps the version it last started on
+in `update/whats-new-seen.txt`; a start on another version with notes for it shows the window, and the window records
+the new version as soon as it opens. Going back to an older version counts as another version too, and so does a start
+with nothing recorded. A start with What's new off records the version all the same, so turning it on later never
+brings up an older release's notes. Notes with neither highlights nor changes (a release of only internal changes)
+show nothing. When the game folder can't be written, the record can't be kept and the window shows at every start,
+like the update check's own state.
 
 ![What's new at the title screen: three highlights, the release's contributors and the changes by area.](images/in-game-updates-whats-new.webp)
 *What's new in the Game menu style (a test release)*
