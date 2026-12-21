@@ -132,6 +132,9 @@ static struct {
     // the others: the owner's place from its world message, and whether this game is out of range (9c)
     CoopPlace leader;
     int leader_given, away;
+    // where this game stood when it made its last travel with the owner, while it has not moved from there yet
+    CoopPlace went_from;
+    int arriving;
     uint32_t screen_logged;                 // the screen mode the update logged last (screen_mode)
     // the lifts: what this game told last and when, and the sequence of the last ones taken from each station
     uint8_t lifts[COOP_LIFTS * COOP_LIFT_BYTES];
@@ -508,7 +511,9 @@ static void world_share(Cpu *c, uint64_t actor, uint64_t now) {
 // The owner's place is compared only with where this game stands with it: not while a travel with the owner waits (the
 // join's, a fast travel's, the one after its game over), where this game still stands at the place from before, and
 // not with a place from before such a travel or from before the owner left the world (range_restart, and a world
-// message without a place). There is no range then, and no return.
+// message without a place). There is no range then, and no return. Nor is there while this game still stands where
+// it made such a travel: the request is made on the next frame, and a map jump's load can take seconds, during which
+// the game still reads the place from before it (#687: the notice came during the join's load, from another zone).
 int coop_game_range(void) { return atomic_load_explicit(&range_now, memory_order_acquire); }
 int coop_game_return(void) {
     if (coop_game_range() != COOP_RANGE_FAR) return 0;
@@ -519,6 +524,7 @@ int coop_game_return(void) {
 // are all from before it.
 static void range_restart(void) {
     g.leader_given = g.away = 0;
+    g.arriving = coop_world_place(&g.went_from) && g.went_from.zone;
     atomic_store_explicit(&range_now, COOP_RANGE_NONE, memory_order_release);
     atomic_store_explicit(&return_asked, 0, memory_order_release);
 }
@@ -533,6 +539,14 @@ static void range_update(uint64_t actor) {
     if (!actor || travelling || !g.leader_given || !coop_world_place(&at) || !at.zone) {
         atomic_store_explicit(&range_now, COOP_RANGE_NONE, memory_order_release);
         return;
+    }
+    if (g.arriving) {
+        float mx = at.p[0] - g.went_from.p[0], my = at.p[1] - g.went_from.p[1], mz = at.p[2] - g.went_from.p[2];
+        if (at.zone == g.went_from.zone && mx * mx + my * my + mz * mz < 1.0f) {   // not moved yet: no range
+            atomic_store_explicit(&range_now, COOP_RANGE_NONE, memory_order_release);
+            return;
+        }
+        g.arriving = 0;
     }
     float dx = at.p[0] - g.leader.p[0], dz = at.p[2] - g.leader.p[2], d = sqrtf(dx * dx + dz * dz);
     int other_zone = at.zone != g.leader.zone;

@@ -1825,8 +1825,13 @@ static void range(void) {
     warp.refuse = 0, steps(2);
     CHECK(warp.requests == 1 && warp.asked_zone == 1301 && coop_game_range() == COOP_RANGE_NONE && !toasts,
           "the join's travel: %d requests, range %d", warp.requests, coop_game_range());
+    // its map jump loads: the game still reads the place it joined from, in another zone, while the owner's place
+    // comes again
+    owner_says(7, 1301, 100, -200), steps(5);
+    CHECK(coop_game_range() == COOP_RANGE_NONE && !toasts && !menu_row->enabled(),
+          "the range was judged during the join's load: %d, %d toasts", coop_game_range(), toasts);
     warp.zone = 1301, warp.p[0] = 100, warp.p[2] = -200;
-    owner_says(7, 1301, 100, -200), steps(2);
+    owner_says(8, 1301, 100, -200), steps(2);
     CHECK(coop_game_range() == COOP_RANGE_NEAR && !toasts, "the range after the join's travel: %d", coop_game_range());
     coop_game_room(0, 0);
     steps(30);

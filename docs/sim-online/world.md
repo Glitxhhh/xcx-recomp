@@ -103,7 +103,9 @@ owner and 26 of 53 went between 150 and 250 m. A joiner far from the owner stand
   Squad Select), and is in range again below 150 m, so the edge does not flicker;
 - there is no range, and so no notice and no return, while a travel with the owner waits (the join's, a fast travel's,
   the one after the owner's game over: this game still stands where it was before it), with a place of the owner's
-  from before such a travel, or while the owner's message carries no place (it is loading). The range starts over
+  from before such a travel, while this game still stands where it made such a travel (the move is made on the next
+  frame, and during a map jump's load the game still reads its place from before; a game that joined from another
+  zone got the notice there, #687), or while the owner's message carries no place (it is loading). The range starts over
   with the owner's next place, and a return asked for before the travel is dropped;
 - the main menu's Online list has a row "Return to Squad Leader" on a joined game while its session runs
   ([menu-rows.md](../menu-rows.md)); alone and on the owner it is not in the list. On a joined game it is always in
