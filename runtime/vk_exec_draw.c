@@ -691,6 +691,13 @@ static uint8_t type_of_handle(uint64_t h) {   // texture lock held
     return img ? (uint8_t)gfx_type_of(img, &v, hv) : 0;
 }
 
+static uint8_t type_of_storage_handle(uint64_t h) {   // texture lock held
+    view_t v;
+    int hv;
+    const VkTexImage *img = h ? vk_texture_storage_by_id_locked((int)(h & 0xfffff), &v, &hv, 0) : NULL;
+    return img ? (uint8_t)gfx_type_of(img, &v, hv) : 0;
+}
+
 // The answers of stage st for the slots in mask; the types of other slots stay zero.
 static void answers_for(VkExec *ex, int st, const uint8_t *ctl, uint32_t mask, GfxShaderAnswers *a) {
     memset(a, 0, sizeof *a);
@@ -716,8 +723,8 @@ static void answers_for(VkExec *ex, int st, const uint8_t *ctl, uint32_t mask, G
         uint64_t tt = tmiss ? token_of(h) : 0, it = imiss ? token_of(hi) : 0;
         if ((tmiss || imiss || check) && !locked) vk_texture_lock(), locked = 1, BS.ac_miss++;
         if (tmiss) c->tt[slot] = type_of_handle(h), c->tex[slot] = h, c->ttok[slot] = tt, c->tgen[slot] = gen;
-        if (imiss) c->it[slot] = type_of_handle(hi), c->img[slot] = hi, c->itok[slot] = it, c->igen[slot] = gen;
-        if (check && (type_of_handle(h) != c->tt[slot] || type_of_handle(hi) != c->it[slot]))   // XCX_SHADER_MEMO=check
+        if (imiss) c->it[slot] = type_of_storage_handle(hi), c->img[slot] = hi, c->itok[slot] = it, c->igen[slot] = gen;
+        if (check && (type_of_handle(h) != c->tt[slot] || type_of_storage_handle(hi) != c->it[slot]))   // XCX_SHADER_MEMO=check
             rt_fatal("vk_exec: kept texture types of stage %d slot %d differ from a lookup", st, slot);
         a->tex_type[slot] = c->tt[slot], a->img_type[slot] = c->it[slot];
     }
@@ -1106,13 +1113,15 @@ static SubRange sampled_sub(uint64_t h) {   // texture lock held
     return img ? sub_of(img, &v, hv) : (SubRange){0};
 }
 
-// Attachments of the open pass the fragment shader fs samples; kept while the shader, the texture bindings and the
-// pass stay the same.
+// Attachments of the open pass the fragment shader fs samples; kept while the shader, the texture bindings, the
+// pass and the texture slot generation stay the same.
 static uint32_t feedback_scan(VkExec *ex, const GfxShader *fs) {
-    if (ex->fb_fs == fs && ex->fb_serial == ex->tex_serial && ex->fb_pass == ex->pass_serial) return ex->fb_sampled;
+    uint32_t gen = vk_texture_slots_gen();   // before any lookup
+    if (ex->fb_fs == fs && ex->fb_serial == ex->tex_serial && ex->fb_pass == ex->pass_serial && ex->fb_slots_gen == gen)
+        return ex->fb_sampled;
     const GfxShaderRes *res;
     int n = gfx_shader_resources(fs, GFX_RES_TEX, &res);
-    uint32_t m = 0, gen = vk_texture_slots_gen();   // before any lookup
+    uint32_t m = 0;
     int memo = td_mode(), locked = 0;
     for (int r = 0; r < n; r++)
         for (int k = 0; k < (res[r].count ? res[r].count : 1); k++) {
@@ -1138,7 +1147,7 @@ static uint32_t feedback_scan(VkExec *ex, const GfxShader *fs) {
             else f->h = 0;
         }
     if (locked) vk_texture_unlock();
-    ex->fb_fs = fs, ex->fb_serial = ex->tex_serial, ex->fb_pass = ex->pass_serial, ex->fb_sampled = m;
+    ex->fb_fs = fs, ex->fb_serial = ex->tex_serial, ex->fb_pass = ex->pass_serial, ex->fb_slots_gen = gen, ex->fb_sampled = m;
     return m;
 }
 
@@ -1384,15 +1393,16 @@ static void tex_info_full(VkExec *ex, const GfxShaderRes *r, uint64_t h, int sto
     if (h) {
         view_t v;
         int hv;
-        const VkTexImage *img = vk_appendage_texture_locked(h, &v, &hv);
-        if (img && !(appendage_handle_tagged(h) && appendage_glyph_failure("view")))
+        const VkTexImage *img = storage ? vk_texture_storage_by_id_locked((int)(h & 0xfffff), &v, &hv, (r->flags & 4) != 0)
+                                        : vk_appendage_texture_locked(h, &v, &hv);
+        if (img && !(!storage && appendage_handle_tagged(h) && appendage_glyph_failure("view")))
             view = get_view(ex, img, &v, hv, r->type, storage), *image = img->image;
-        if (!view && appendage_handle_tagged(h)) {
+        if (!view && !storage && appendage_handle_tagged(h)) {
             appendage_glyph_note_fallback();
             img = vk_texture_by_id_locked((int)(h & 0xfffff), &v, &hv);
             if (img) view = get_view(ex, img, &v, hv, r->type, storage), *image = img->image;
         }
-        if (img && storage) vk_texture_storage_bound_locked(img);
+        if (img && view && storage) vk_texture_storage_bound_locked(img, (int)(h & 0xfffff), (r->flags & 4) != 0);
         if (img && !storage && ex->nfbl && in_fbl(ex, img->image)) layout = VK_IMAGE_LAYOUT_ATTACHMENT_FEEDBACK_LOOP_OPTIMAL_EXT;
         if (!storage && !separate) {
             // A depth texture sampled without a compare reads one texel on the Switch, whatever the sampler's filter:
