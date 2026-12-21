@@ -409,7 +409,7 @@ class App:
             self.prepare_var.set(shaders)
 
     def pick_file(self, name, pick_id):
-        types = [(self.cat('ui.type_game'), '*.nup *.nsp *.xci *.nsz *.xcz'),(self.cat('ui.type_all'), '*.*')]
+        types = [(self.cat('ui.type_game'), '*.nup *.nsp *.xci *.nsz *.xcz'), (self.cat('ui.type_all'), '*.*')]
         if name in ('update', 'dlc'):
             types = [(self.cat('ui.type_nsp'), '*.nsp *.nsz'), (self.cat('ui.type_all'), '*.*')]
         if name == 'keys':
