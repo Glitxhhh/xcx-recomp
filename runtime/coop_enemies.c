@@ -379,6 +379,29 @@ static void copies_update(Cpu *c, uint64_t actor) {
     }
 }
 
+// ---- who fights an enemy (10c)
+// An enemy's AI keeps a list of the actors it is in battle with (AI +0x158: rows at +0x10, their count at +0xb0, at most
+// 20). Where it takes up a fight it adds the actor that attacked (main+0x52050(list, actor, kind 2, propagate 1) at
+// main+0x4cd0c, returning to main+0x4cd10), and the propagation (main+0x524dc) adds the attacker's party with it. While
+// the game's online session is up that propagation leaves this game's own player out: in a mission every player's game
+// adds its own. Here only the owner's game has the enemy, so when only another game's player fights it, the owner's
+// list has no player of the owner's, its combat manager is not a participant, and the game releases the enemy within
+// seconds (main+0x4c3a8 in world mode 0, run r10a2). On the owner, after the game's call, the same function adds the
+// owner's own player with kind 2 and no propagation, as the propagation does offline; it skips a row that is there and a
+// full list itself. The earlier split-screen mod does the same (its V237, played). The Skell's row waits for step 11.
+int rt_coop_enemy_engage(Cpu *c) {
+    if (c->x[30] != COOP_MAIN(0x4cd10) || !here() || !owner()) return 0;
+    uint64_t list = c->x[0];
+    uint64_t result = coop_call(c, COOP_MAIN(0x52050), list, c->x[1], c->x[2], c->x[3], 0);
+    uint32_t own = coop_u32(COOP_MAIN(0x1df58d0), 0xc);   // party entry 0's character
+    if (own) {
+        scratch->handle = own;
+        coop_call(c, COOP_MAIN(0x52050), list, coop_address(&scratch->handle), 2, 0, 0);
+    }
+    c->x[0] = result;
+    return 1;
+}
+
 void coop_enemies_update(Cpu *c, uint64_t actor) {
     if (!here() || !actor) return;
     if (owner()) {

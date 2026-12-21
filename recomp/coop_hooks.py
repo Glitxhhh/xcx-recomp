@@ -67,6 +67,7 @@ HOOKS = {
     0xfcc90: 'rt_coop_enemy_body(c);',
     0x384f70: 'rt_coop_enemy_placed(c);',
     0x43b77c: 'rt_coop_enemy_read(c);',
+    0x52050: 'if (rt_coop_enemy_engage(c)) return;',
 }
 WORDS = {
     0x45fd50: 0xa9ba7bfd,     # stp x29, x30, [sp, #-0x60]!
@@ -97,6 +98,8 @@ WORDS = {
     0xfcc90: 0xa9ba7bfd,      # stp x29, x30, [sp, #-0x60]!
     0x384f70: 0xb40014a0,     # cbz x0, ...
     0x43b77c: 0x3944a008,     # ldrb w8, [x0, #0x128]
+    0x52050: 0xf9405808,      # ldr x8, [x0, #0xb0]
+    0x4cd0c: 0x940014d1,      # bl main+0x52050: an enemy's AI takes up a fight, and returns to main+0x4cd10
 }
 
 

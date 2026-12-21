@@ -637,6 +637,8 @@ static struct {
     int on;                         // the test's calls are answered here
     unsigned objects, battles, made, updates, built, retired, demoted, unregistered, parts_gone;
     uint64_t made_args[8], made_stack[2];
+    unsigned appends;               // main+0x52050: rows added to an enemy's list of who fights it
+    uint64_t append_list[4], append_handle[4], append_kind[4], append_propagate[4];
 } foe;
 static uint64_t foe_object_at(unsigned i) { return GAME(FOES_AT) + FOE_OBJECT_BYTES * (uint64_t)i + 0x20; }
 static uint64_t foe_list(void) { return GAME(FOES_AT + 0x40000); }
@@ -706,6 +708,14 @@ static int foe_call(Cpu *c, uint64_t fn, const uint64_t *a, uint64_t x8, uint64_
     *result = 0;
     if (!foe.on) return 0;
     switch (fn) {
+    case 0x52050:           // an enemy's AI adds a row to its list of who fights it
+        if (foe.appends < 4) {
+            unsigned i = foe.appends;
+            foe.append_list[i] = a[0], foe.append_handle[i] = get32(a[1]), foe.append_kind[i] = a[2];
+            foe.append_propagate[i] = a[3];
+        }
+        foe.appends++;
+        return 1;
     case 0x443de8: {        // the interface makes the object of a body that stands: a weak reference in x8's pair
         memcpy(foe.made_args, a, sizeof foe.made_args);
         foe.made_stack[0] = get64(c->sp), foe.made_stack[1] = get64(c->sp + 8);
@@ -2020,6 +2030,25 @@ static void enemies(void) {
     put64(nearer + 0x1c8, 0), put64(nearer + 0x1d0, 0);
     steps(1), updates = foe.updates, steps(1);
     CHECK(foe.updates == updates + 2, "a removed object was updated");
+    // a fight taken up: after the game's own call the owner's player is added beside the attacker
+    uint32_t entry0 = get32(GAME(PARTY_AT + 0xc));
+    put32(GAME(PARTY_AT + 0xc), 0x00410007);
+    uint64_t list = GAME(FOES_AT + 0x5e000);
+    put32(GAME(FOES_AT + 0x5e100), 0x80420009);         // another game's player attacked
+    Cpu fight = {0};
+    fight.x[0] = list, fight.x[1] = GAME(FOES_AT + 0x5e100), fight.x[2] = 2, fight.x[3] = 1;
+    fight.x[30] = GAME(0x4cd10);
+    foe.appends = 0;
+    CHECK(rt_coop_enemy_engage(&fight) && foe.appends == 2 && foe.append_list[0] == list &&
+          foe.append_handle[0] == 0x80420009 && foe.append_kind[0] == 2 && foe.append_propagate[0] == 1 &&
+          foe.append_list[1] == list && foe.append_handle[1] == 0x00410007 && foe.append_kind[1] == 2 &&
+          !foe.append_propagate[1], "the fight's rows: %u, %llx kind %llu", foe.appends,
+          (unsigned long long)foe.append_handle[1], (unsigned long long)foe.append_kind[1]);
+    fight.x[30] = GAME(0x4c000), foe.appends = 0;
+    CHECK(!rt_coop_enemy_engage(&fight) && !foe.appends, "another caller's row was taken");
+    put32(GAME(PARTY_AT + 0xc), 0), fight.x[30] = GAME(0x4cd10);
+    CHECK(rt_coop_enemy_engage(&fight) && foe.appends == 1, "a row for no player of the owner's");
+    put32(GAME(PARTY_AT + 0xc), entry0);
     // the end: each enemy keeps its body and loses its object (the players' end takes its own player's part)
     unsigned parts = foe.parts_gone;
     coop_game_room(0, 0);
@@ -2028,6 +2057,8 @@ static void enemies(void) {
           foe.parts_gone == parts + 3 && !foe.retired && log_has("2 enemies of this game's keep their bodies"),
           "the owner's end: %u demoted, %u parts gone: %s", foe.demoted, foe.parts_gone, logged);
     CHECK(!foe_spawn(&network, 0x384bac) && !network, "a spawn after the end");
+    fight.x[30] = GAME(0x4cd10), foe.appends = 0;
+    CHECK(!rt_coop_enemy_engage(&fight) && !foe.appends, "a fight's row taken after the end");
 
     // a joining game: its own enemies give way, its placements make none, the owner's are built from their objects
     party_reset(0);
@@ -2037,6 +2068,8 @@ static void enemies(void) {
     joined_room(2, 1);
     put8(GAME(CTRL + 0x10e8), 0);
     steps(1);
+    fight.x[30] = GAME(0x4cd10), foe.appends = 0;
+    CHECK(!rt_coop_enemy_engage(&fight) && !foe.appends, "a joined game's fight took a row of ours");
     CHECK(!coop_actor((uint32_t)get64(own + 0x130)) && foe.retired >= 1 && log_has("give way to the owner's"),
           "the joining game's own enemy stayed");
     unsigned retired = foe.retired;
