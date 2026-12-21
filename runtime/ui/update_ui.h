@@ -27,15 +27,17 @@ void upd_ui_card(ImDrawList *dl, float X, float Y, float H, bool pad);
 
 // The title strip's plate, in the Game look: right-aligned to right, centered on cy, text of size fs (today's version
 // text's), scale the menu's; pad: the last input was a pad (the Y cap, else U). With nothing newer (or the check off) it
-// draws the version text as the menu always had it, which a click turns into the status window.
+// draws the version text as the menu always had it, which a click turns into the status window; while the version the
+// last update replaced is kept, "0.2.1 · 0.2.0 kept", which opens the update window with Go back.
 void upd_ui_plate_game(const char *version, float right, float cy, float fs, float scale, bool pad);
 // The same in the Classic look, on the title line, right-aligned in the window.
 void upd_ui_plate_classic(const char *version, bool pad);
 // "See 0.2.1" for the footer's hints (the Game look's hint line) while a newer release is out; false otherwise.
 bool upd_ui_see(char *out, size_t n);
-// Y (or U while no text field has the keyboard) opens the update window while a newer release is out, else the status
-// window (how the check stands, with Check now); under RecompLauncher What's new, when the install has its notes. The
-// menu calls it only while nothing else (a prompt, a popup, a list) has the input.
+// Y (or U while no text field has the keyboard) opens the update window while a newer release is out or an older version
+// is kept (Go back, the check's status and Check now), else the status window (how the check stands, with Check now);
+// under RecompLauncher What's new, when the install has its notes. The menu calls it only while nothing else (a prompt, a
+// popup, a list) has the input.
 void upd_ui_keys(bool typing);
 
 // The update window, the status window or What's new over F1, in the menu's style (look::on): one at a time, up until B,

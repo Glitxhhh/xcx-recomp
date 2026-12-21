@@ -426,7 +426,8 @@ static int fonts_up(float scale) {
             static const UiTextId entry[] = {UI_SWKBD_TITLE, UI_SWKBD_PROMPT, UI_SWKBD_OK, UI_SWKBD_CANCEL,
                                              UI_SWKBD_SPACE, UI_SWKBD_BACKSPACE, UI_SWKBD_SHIFT,
                                              UI_SWKBD_MOMENTARY_SHIFT, UI_UPD_CARD_KIND, UI_UPD_CARD_TITLE,
-                                             UI_UPD_CARD_PRESS, UI_UPD_CARD_IMPORTANT};   // the title screen's update card
+                                             UI_UPD_CARD_PRESS, UI_UPD_CARD_IMPORTANT, UI_UPD_CARD_READY,
+                                             UI_UPD_CARD_READY_LINE, UI_UPD_CARD_READY_PRESS};   // the update cards
             for (UiTextId id : entry) b.AddText(ui_text_in(code, id));
         }
         if (!strcmp(code, "zh-Hans"))

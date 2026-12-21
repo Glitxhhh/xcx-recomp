@@ -771,4 +771,7 @@ static const char *const text_zh_hant[UI_TEXT_COUNT] = {
     [UI_WN_THANKS] = "感謝製作 %s 的各位",
     [UI_WN_ROW] = "更新後顯示新內容",
     [UI_WN_ROW_DESC] = "開：更新後首次啟動遊戲時，標題畫面會開啟一個視窗，介紹新版本的亮點、參與製作的人員以及所有變更。帶有設定的亮點有「試試看」，可直接前往該設定。每個版本只顯示一次，無需連線。\n\n關：從不顯示。",
+    [UI_UPD_CARD_READY] = "XCX Recomp %s 已就緒",
+    [UI_UPD_CARD_READY_LINE] = "結束遊戲時數秒內切換",
+    [UI_UPD_CARD_READY_PRESS] = "按 %s 立即更新",
 };

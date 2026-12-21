@@ -1,10 +1,11 @@
 // In-game update check: reads the project's GitHub releases once a day (on a thread of its own, never the main or
 // render thread) and tells the F1 menu whether a newer stable release exists. State lives in
 // <game folder>/update/state.json. Under RecompLauncher (env RECOMPLAUNCHER) nothing is checked or sent: the launcher
-// does the updating (What's new still keeps its own record in update/). Setting: XCX_UPDATE_CHECK (daily / off; while off the state file is not even read). Tests set
-// XCX_UPDATE_FEED in the environment: an https URL or a local file read instead of GitHub; every title screen then
-// checks, and the state goes to update/state-test.json instead. With a local feed, XCX_UPDATE_FEED_ANSWER stands in for
-// a server's answer: offline, or an HTTP status (403 / 429 read as GitHub's rate limit).
+// does the updating (What's new still keeps its own record in update/). Setting: XCX_UPDATE_CHECK (daily / off; while
+// off the state file is not even read). Tests set XCX_UPDATE_FEED in the environment: an https URL or a local file read
+// instead of GitHub; every title screen then checks, and the state goes to update/state-test.json instead. With a local
+// feed, XCX_UPDATE_FEED_ANSWER stands in for a server's answer: offline, or an HTTP status (403 / 429 read as GitHub's
+// rate limit).
 #pragma once
 #include <stdbool.h>
 #include <stddef.h>
@@ -12,8 +13,7 @@
 
 #define UPD_REPO "jmars125/xcx-recomp"   // the project's GitHub repository: the release list and the release pages
 
-// The assets' url, size and digest are kept (and saved in the state file) for the download that comes next; nothing
-// reads them yet but the window's size line.
+// The assets' url, size and digest are kept (and saved in the state file) for the download (runtime/update_get.c).
 typedef struct UpdAsset {
     char name[128];          // e.g. XCX-Setup-0.2.1-windows.zip
     char url[512];           // browser_download_url (https)
@@ -91,6 +91,20 @@ int  upd_version_cmp(const char *a, const char *b); // numeric per dot part; "0.
 void upd_installed(char *out, size_t n);   // the installed version without its build suffix: "0.2.0+973c626" -> "0.2.0"
 bool upd_card_due(const char *tag);    // the title card for that release has not been shown yet (a newer tag is due again)
 void upd_card_shown(const char *tag);  // records it in state.json ("card_shown"); never under the launcher
+void upd_folder(char *out, size_t n);  // <game folder>/update (the state file's, the download's and Setup's folder)
+bool upd_launcher(void);               // RecompLauncher started the game (RECOMPLAUNCHER set): nothing of ours updates
+bool upd_check_off(void);              // the player set Check for updates to Off
+
+// What Setup's update helper last did, from the result.json it writes (installer/update.py): the action
+// ("apply-update"), whether it succeeded, the release it was taking the install to ("" when it stopped before it knew),
+// the message id of its error (installer/text/en.json, "update.*"; "" on success) and its exit code (-1 when missing).
+typedef struct {
+    char action[24], to[40], error[64];
+    bool ok;
+    int exit;
+} UpdHelperResult;
+// False when path holds no readable result.
+bool upd_helper_result(const char *path, UpdHelperResult *out);
 
 // ---- What's new: the notes of the installed version, which Setup writes into the game folder as
 // whats-new.json (installer/whats_new.py; only release packages carry them). Shown once, at the title screen, on the

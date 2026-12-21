@@ -1,7 +1,7 @@
 // runtime/update_check.c on its own, for tests/update_check_test.py: the JSON reader, version compare, release
 // filtering, skip, the critical marker, digests, the launcher refusal, due logic and the state file, against a
 // release list we wrote by hand (tests/update_check/feed.json, shaped like the GitHub API's). argv[1] is that folder,
-// argv[2] an empty scratch folder standing in for the game folder's update/. mod_fetch_answer is a stub that copies the feed;
+// argv[2] an empty scratch folder standing in for the game folder's update/. mod_fetch_ex is a stub that copies the feed;
 // the other release lists the checks need are written into the scratch folder as they go.
 // Prints "FAIL file:line: expr" per failed check and "ok <n> checks" at the end; exit 1 on any failure.
 #include <stdarg.h>
@@ -56,13 +56,14 @@ static char fetch_src[1100], fetch_url[600];
 static int fetch_calls;
 static int fetch_fail, fetch_local, fetch_broken;
 static int fetch_status = 200, fetch_left = -1;
-const char *mod_fetch_answer(const char *url, const char *path, uint64_t max, FetchProgress progress, void *ctx,
-                             FetchAnswer *ans) {
+const char *mod_fetch_ex(const char *url, const char *path, uint64_t max, FetchProgress progress, void *ctx,
+                         FetchJob *ans) {
     (void)max; (void)progress; (void)ctx;
     fetch_calls++;
     snprintf(fetch_url, sizeof fetch_url, "%s", url);
-    *ans = (FetchAnswer){0, -1, false};
-    if (fetch_local) { ans->local = true; return "the download could not be saved: its folder cannot be written"; }
+    *ans = (FetchJob){0};
+    ans->ratelimit_left = -1;
+    if (fetch_local) { ans->local = true; return MOD_FETCH_NOT_SAVED; }
     if (fetch_fail) return "the server could not be reached; check the internet connection";
     ans->ratelimit_left = fetch_left;
     ans->status = fetch_status;
@@ -596,6 +597,25 @@ static void test_whats_new(const char *root) {
     plat_sleep_ms(50);
     CHECK(seen_is("whats-new-seen.txt", "0.1.9"));
 
+    // a switch to a built release swaps whats-new.json with the build (installer/update.py) and leaves update/ alone:
+    // the new version's notes show once, and so do the old one's after Go back
+    static const char *const swaps[][2] = {{"0.2.0", "0.2.1"}, {"0.2.1", "0.2.0"}};
+    for (size_t i = 0; i < sizeof swaps / sizeof *swaps; i++) {
+        char text[120], line[16];
+        snprintf(text, sizeof text, "{\"version\":\"%s\",\"highlights\":[{\"title\":\"T\",\"text\":\"t\"}]}", swaps[i][1]);
+        write_text(notes, text);
+        snprintf(line, sizeof line, "%s\n", swaps[i][0]);
+        write_text(seen, line);
+        upd_installed_override = swaps[i][1];
+        wn_reset();
+        upd_whats_new_init(false);
+        CHECK(upd_whats_new() && !strcmp(upd_whats_new()->version, swaps[i][1]) && upd_whats_new_due());
+        upd_whats_new_seen();
+        CHECK(seen_is("whats-new-seen.txt", swaps[i][1]));
+        wn_reset();
+        upd_whats_new_init(false);
+        CHECK(upd_whats_new() && !upd_whats_new_due());   // the next start is quiet
+    }
 
     // a release candidate is a version of its own: 0.3.0's notes never show on 0.3.0-rc1 or the other way round,
     // and the final release after its candidate is a first start again

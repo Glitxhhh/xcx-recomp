@@ -771,4 +771,7 @@ static const char *const text_ja[UI_TEXT_COUNT] = {
     [UI_WN_THANKS] = "%s を作ってくれた皆さんに感謝します",
     [UI_WN_ROW] = "アップデート後に新着情報を表示",
     [UI_WN_ROW_DESC] = "オン: アップデート後に初めてゲームを起動したとき、タイトル画面で新しいバージョンの注目点、制作に関わった人たち、すべての変更点をまとめたウィンドウを開きます。設定を追加する注目点には「試してみる」があり、その設定へ移動できます。バージョンごとに1回だけ表示され、通信は不要です。\n\nオフ: 表示しません。",
+    [UI_UPD_CARD_READY] = "XCX Recomp %s の準備ができました",
+    [UI_UPD_CARD_READY_LINE] = "終了時に数秒で切り替わります",
+    [UI_UPD_CARD_READY_PRESS] = "%s で今すぐアップデート",
 };
