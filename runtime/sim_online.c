@@ -85,12 +85,12 @@ static void sim_logged_in(Cpu *c) {
 // online_ext_session, so the game's screens see the add-on's squad as connected too.
 //
 // Two callers always hear no. The first is main+0x1197ac, which the game's per-frame update (through main+0x1196c8)
-// runs on a global state object. When connected, it sets that object's online bits, and with them set the BLADE Barracks shows
-// the room's defaults (no saved colors, every wall decal at once) and the Customization Center's camera stays on the
-// console, so changes made there show nothing (jmars125/xcx-recomp#523). With this caller answered no, the barracks
-// shows the player's own room and the console works as offline, in our squad or an add-on's; squad tasks, the squad
-// screen and notices ask elsewhere. The answer table (session_answers.c) answers only during an add-on's session, so
-// this caller is matched here.
+// runs on a global state object. When connected, it sets that object's online bits, and with them set the BLADE
+// Barracks shows the room's defaults (no saved colors, every wall decal at once) and the Customization Center's
+// camera stays on the console, so changes made there show nothing (jmars125/xcx-recomp#523). With this caller
+// answered no, the barracks shows the player's own room and the console works as offline, in our squad or an
+// add-on's; squad tasks, the squad screen and notices ask elsewhere. The answer table (session_answers.c) answers
+// only during an add-on's session, so this caller is matched here.
 //
 // The second is the "Mode" condition of the game's condition sets (FLD_GameCondition type 12,
 // FLD_ConditionList_Mode), checked in main+0xc89f0. Its `mode` column asks for connected (1) or not connected (0),

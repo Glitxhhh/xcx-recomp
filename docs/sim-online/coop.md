@@ -96,14 +96,14 @@ Three of the game's answers read `online_session()` (`sim_connected`, `sim_user_
 yes for either side's squad, so in Hybrid the game sees "in a squad" whichever side holds it, and doesn't post "squad
 will be disbanded" notices to an add-on's squad.
 
-Two callers of "connected" hear no from `sim_connected` in every squad, an add-on's too. One is the barracks' room check, the
-per-frame update at `main+0x1197ac` of a global state object (its call returns to `main+0x1197c8`). A yes there sets the
-object's online bits, and with them set the BLADE Barracks shows the room's defaults instead of the player's own room,
-and changes made at the Customization Center's console don't show. The other is the Mode condition of the game's
-condition sets (`FLD_GameCondition` type 12, checked in `main+0xc89f0`; its call returns to `main+0xc8e40`). A yes there
-hides the mission objects that ask for "not connected", such as the Skell wreckage of the normal mission Data Miner.
-`sim_connected` matches both callers by their return address; "same user" and the time left have no such exceptions. In
-Co-op the patch set is off, so the game's own code answers these callers like any other.
+Two callers of "connected" hear no from `sim_connected` in every squad, an add-on's too. One is the barracks' room
+check, the per-frame update at `main+0x1197ac` of a global state object (its call returns to `main+0x1197c8`). A yes
+there sets the object's online bits, and with them set the BLADE Barracks shows the room's defaults instead of the
+player's own room, and changes made at the Customization Center's console don't show. The other is the Mode condition
+of the game's condition sets (`FLD_GameCondition` type 12, checked in `main+0xc89f0`; its call returns to
+`main+0xc8e40`). A yes there hides the mission objects that ask for "not connected", such as the Skell wreckage of the
+normal mission Data Miner. `sim_connected` matches both callers by their return address; "same user" and the time left
+have no such exceptions. In Co-op the patch set is off, so the game's own code answers these callers like any other.
 
 **The add-on's side of the contract.** Call `online_ext_session(1)` when your session starts (once players can see each
 other, after a pending `join`) and `online_ext_session(0)` when it ends, whichever way it ends. `online_ext_on()` then
