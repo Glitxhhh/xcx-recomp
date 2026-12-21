@@ -37,6 +37,7 @@ extern "C" {
 #include "cfg.h"
 #include "clipboard_text.h"
 #include "dev_state.h"   // the test plan's until / press / skipif conditions
+#include "plan_log.h"    // ... and the log: condition
 #include "cheats.h"
 #include "credits.h"
 #include "mod_library.h"
@@ -503,6 +504,8 @@ extern "C" void menu_vk_release(void) {
 //   label <name>                   a place skipif can go to; does nothing itself
 //                                  Conditions: flag:<bits>:<index><op><value> (op = == != >= <= > <; '=' is ==),
 //                                  event<op><value> (the game's event state: 0 normal play, 1 field talk, 2+ cutscene),
+//                                  log:<regex> (until and press: a line written to the log after the wait began
+//                                  matches it; \s for a space, \x7c for '|', \x2f for '/'),
 //                                  or several joined by '|' (any holds); a trailing /<n> means it must hold n frames
 //                                  in a row (event==0/90: no talk for 1.5 s at 60 fps). A line that is not one of
 //                                  these shapes is refused at the start, as any line not understood
@@ -3258,12 +3261,14 @@ static double plan_secs(const char *s) {
 }
 
 // until / press / skipif conditions. One term: flag:<bits>:<index><op><value> (a flag store value, dev_state.c
-// dev_state_flag) or event<op><value> (the game's event state, dev_state_event); terms joined by '|' hold when any
-// does; a trailing /<n> asks for n frames in a row. With check set, only whether the text is one (the plan's parse);
+// dev_state_flag), event<op><value> (the game's event state, dev_state_event) or log:<regex> (a line written to the
+// log since the wait began, plan_log.cpp; until and press only); terms joined by '|' hold when any does; a trailing
+// /<n> asks for n frames in a row. With check set, only whether the text is one (the plan's parse);
 // otherwise whether it holds now, a value that cannot be read counting as not holding.
 static int plan_term(const char *t, int check) {
     uint32_t have = 0, bits = 0, index = 0;
     const char *p;
+    if (!strncmp(t, "log:", 4)) return check ? plan_log_term_check(t) : plan_log_hit(t + 4);
     if (!strncmp(t, "flag:", 5)) {
         char *e;
         if (!isdigit((unsigned char)t[5])) return 0;
@@ -3311,7 +3316,7 @@ static int plan_cond_now(const char *cond, int check = 0) {
         if (check && !plan_count_ok(slash + 1)) return 0;
         *slash = 0;
     }
-    if (check && !*buf) return 0;
+    if (check && (!*buf || plan_log_terms(buf) > PLAN_LOG_TERMS)) return 0;
     for (char *t = buf; t;) {   // terms joined by '|'
         char *bar = strchr(t, '|');
         if (bar) *bar = 0;
@@ -3360,7 +3365,9 @@ static int plan_closed_ok(char op, const char *rest) {
     if (op == '2')
         return (n == 3 || (n == 4 && plan_count_ok(w[3]))) && plan_button_bit(w[0]) >= 0 && plan_count_ok(w[1]) &&
                plan_cond_now(w[2], 1);
-    if (op == '3') return n == 2 && !strchr(w[0], '/') && strlen(w[1]) < 64 && plan_cond_now(w[0], 1);
+    // skipif looks once, at a moment, so a log line "since the wait began" has nothing to be: no log terms there
+    if (op == '3')
+        return n == 2 && !strchr(w[0], '/') && strlen(w[1]) < 64 && !plan_log_terms(w[0]) && plan_cond_now(w[0], 1);
     return n == 1 && strlen(w[0]) < 64;   // label <name>
 }
 
@@ -3821,13 +3828,18 @@ static void plan_frame(uint64_t frame) {
             int every = 45, limit = 600;
             if (c.op == '1') sscanf(c.text, "%159s %d", cond, &limit);
             else sscanf(c.text, "%31s %d %159s %d", nm, &every, cond, &limit);
-            if (!g_plan.cl_start)
+            if (!g_plan.cl_start) {
                 g_plan.cl_start = frame, g_plan.cl_held = 0, g_plan.cl_next = frame, g_plan.cl_presses = 0,
                 g_plan.cl_end = 0, g_plan.cl_nopad = 0;
+                plan_log_arm(cond);   // log: terms see the lines written from here on
+            }
             uint64_t took = g_plan.cl_end ? g_plan.cl_took : frame - g_plan.cl_start;
             int met = g_plan.cl_end ? g_plan.cl_end == 1 : plan_cond(cond, frame);
             if (g_plan.cl_end || met || took >= (uint64_t)limit) {
-                if (!g_plan.cl_end) g_plan.cl_end = met ? 1 : 2, g_plan.cl_took = took;
+                if (!g_plan.cl_end) {
+                    g_plan.cl_end = met ? 1 : 2, g_plan.cl_took = took;
+                    plan_log_disarm();   // before this line's own result is logged, so that cannot match
+                }
                 if (g_plan.btn_up) {   // a press still held: let go of it first (the release at the top of this)
                     g_plan.pc--;
                     g_plan.resume = frame + 1;
