@@ -198,6 +198,7 @@ def unexpected(rep, e):
     """build's result for an error before run_steps, which reports its own the same way."""
     rep.error('internal', {'exception': type(e).__name__, 'detail': str(e)})
     rep.emit('end', result='failed', seconds=0)
+    rep.close()
     return 'failed', rep
 
 
