@@ -14,6 +14,7 @@ Every event has "type" and "t" (seconds since the start). Types:
 Text is never the payload: ids name a step ("step.<id>"), a phase ("phase.<step>.<phase>") or a message ("<id>"),
 and installer/text/en.json holds their English text with {param} placeholders. The log renders events with it.
 """
+import contextlib
 import json
 import os
 import sys
@@ -67,12 +68,14 @@ class Reporter:
 
     def log(self, text):
         """A line for the log file only."""
-        if self.log_file:
-            with self.lock:
+        with self.lock:
+            if self.log_file:
                 try:
                     self.log_file.write(f'[{self.elapsed():8.1f}] {text}\n')
-                except OSError:   # a full disk: the events go on without this line
-                    pass
+                except OSError:   # a full disk: the events go on without the log
+                    with contextlib.suppress(OSError):
+                        self.log_file.close()
+                    self.log_file = None
 
     def emit(self, type, **fields):
         event = {'type': type, 't': round(self.elapsed(), 2), **fields}
