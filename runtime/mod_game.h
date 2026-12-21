@@ -28,6 +28,7 @@ typedef struct {
 int mod_game_kind(const char *name);   // an event's kind (1 ..< MOD_GAME_KINDS) by its name without "game."; 0 none
 void mod_game_want(int kind);          // a package listens for it: queue it from now on
 int mod_game_take(ModGameEvent *out);  // the mod worker: the oldest queued event; 0 when none
+uint64_t mod_game_now_ns(void);        // the clock of fired_ns (author mode's hold on events)
 void mod_game_set_wake(void (*wake)(void));   // mods.c: wakes the worker without waiting (NULL: none)
 void mod_game_delivered(const ModGameEvent *e);   // the mod worker, after its handlers ran: with XCX_MOD_EVENTS_TEST=log,
                                                   // logs how long after it fired

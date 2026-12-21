@@ -56,6 +56,7 @@ static inline __attribute__((always_inline)) Cpu *rt_cpu_rebase(Cpu *p) {
 int rt_mod_menu_select(uint64_t controller);
 void rt_mod_menu_install(uint64_t controller);
 void rt_mod_menu_invalidate(void);
+int rt_mod_menu_row(Cpu *c);
 uint64_t rt_mod_menu_label(uint64_t view,uint64_t level,uint64_t visible,uint64_t message);
 uint64_t rt_mod_menu_message(uint64_t view,uint64_t level,uint64_t span,uint64_t offset,uint64_t original);
 int rt_battle_results_ask(Cpu *c);             // battle_results.c: 1 = answered "is a notice still up" for the game
@@ -70,6 +71,7 @@ void rt_watch_jump(Cpu *c);                  // game_watch.c: the game asks for 
 void rt_field_notice(Cpu *c);                 // game_field.c: the game's own notice window updates (x0)
 void rt_battle_music_pick(Cpu *c);             // battle_music.c: before the game picks the music layer to play
 void rt_battle_music_lock(Cpu *c, int start);  // battle_music.c: before a battle lock starts or ends
+int rt_battle_music_overdrive(Cpu *c);         // battle_music.c: before Overdrive's theme plays; 1 = skip it
 void rt_file_cancel_check(uint64_t holder);   // file_cancel.c: a file holder may only cancel its own read
 void rt_load_menu_update(uint64_t menu);   // load_menu.c: the main menu's Data row (Save and Load)
 int rt_load_menu_handler(Cpu *c);
@@ -93,6 +95,8 @@ void rt_coop_save(Cpu *c);
 int rt_coop_member_free(Cpu *c);
 void rt_coop_map_travel(Cpu *c);       // main+0x128bc0: a fast travel, noted when the map asks for it (coop_world.c)
 void rt_coop_lift(Cpu *c);             // main+0x38fdc8: a lift platform's update (coop_lift.c)
+int rt_coop_boss_condition(Cpu *c);    // main+0x383cd0: a spawner's condition method (coop_bosses.c)
+void rt_coop_enemy_spawners(Cpu *c);  // main+0x382a10: a placement's update of one spawner (coop_enemies.c)
 int rt_coop_enemy_placement(Cpu *c);   // main+0x383e40: a placement's spawning update (coop_enemies.c)
 int rt_coop_enemy_spawn(Cpu *c);       // main+0x384c60: an enemy's spawn (coop_enemies.c)
 void rt_coop_enemy_body(Cpu *c);       // main+0xfcc90: an enemy body's factory
@@ -105,6 +109,7 @@ void rt_tutorials_tables(void);                // tutorials.c: our tips in the g
 int rt_tutorial_mark(Cpu *c, uint32_t bits, int set);
 int rt_session_test(Cpu *c);            // session_answers.c: 1 = answered the game's session test (x0) for its caller
 void rt_dev_warp_frame(Cpu *c);         // dev_warp.c: makes XCX_DEV_WARP's and requested warps, on the game thread
+void rt_dev_console_command(Cpu *c);    // dev_warp.c: logs the barracks console's opening behind TEST_HOOKS_ON() (main+0x3f2cb0)
 void dev_grant_frame(Cpu *c);           // dev_grant.c: XCX_DEV_GRANT's grants, from rt_dev_warp_frame behind TEST_HOOKS_ON()
 int rt_render_job(Cpu *c);                 // render_lists.c: the render job and its command lists against the slot flip
 void rt_render_list_open(Cpu *c);
