@@ -3,7 +3,11 @@ packages here are synthetic, written by the small packer below from SPEC.md of g
 
 Run: python tests/installer_nup_test.py   (needs the installer's packages: tools/requirements-installer.txt)
 """
+import contextlib
+import errno
 import hashlib
+import io
+import json
 import os
 import struct
 import sys
@@ -15,7 +19,7 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT), str(ROOT / 'tools')]
-from installer import extracted, game_files, nup, steps  # noqa: E402
+from installer import cli, extracted, game_files, nup, steps  # noqa: E402
 from installer.guilogic import Form  # noqa: E402
 from installer.runner import InstallError  # noqa: E402
 from installer.steps import aoc_index  # noqa: E402
@@ -239,6 +243,21 @@ class NupTest(unittest.TestCase):
         with self.assertRaises(InstallError) as caught:
             game_files.resolve(options, self.dir / 'temp')
         self.assertEqual(caught.exception.id, 'check.input_damaged')
+
+    def test_a_disk_error_before_the_steps_ends_with_the_events(self):
+        path = self.write(full_game())
+        blocked = self.dir / 'blocked'
+        blocked.write_bytes(b'')   # a file where the temp folder should be
+        full = OSError(errno.ENOSPC, 'No space left on device')
+        for temp, error in ((self.dir / 'temp', full), (blocked, None)):
+            out = io.StringIO()
+            with self.subTest(temp.name), contextlib.redirect_stdout(out), \
+                    mock.patch.object(nup, 'write_tree', side_effect=error):
+                code = cli.main(['--game', str(path), '--lang', 'en-US', '--dest', str(self.dir / 'out'),
+                                 '--temp', str(temp)])
+            events = [json.loads(line) for line in out.getvalue().splitlines()]
+            self.assertEqual((code, [e['type'] for e in events]), (1, ['error', 'end']))
+            self.assertEqual((events[0]['id'], events[1]['result']), ('internal', 'failed'))
 
     def test_window_asks_for_no_update_or_keys(self):
         path = self.write(full_game())

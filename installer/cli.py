@@ -194,6 +194,13 @@ def main(argv=None):
     return EXIT[result]
 
 
+def unexpected(rep, e):
+    """build's result for an error before run_steps, which reports its own the same way."""
+    rep.error('internal', {'exception': type(e).__name__, 'detail': str(e)})
+    rep.emit('end', result='failed', seconds=0)
+    return 'failed', rep
+
+
 def build(args, layout, dest, also=None, env=None):
     """One run of the steps on dest with the options in args: the command line's, or the updater's
     (installer/update.py). also: a stream for the launcher's progress lines besides stdout. env: environment variables
@@ -202,7 +209,11 @@ def build(args, layout, dest, also=None, env=None):
     base = args.temp or layout.temp
     temp = temp_folder(base.resolve(), dest) if base else dest / TEMP_IN_DEST
     log = temp / 'logs' / time.strftime('install-%Y%m%d-%H%M%S.log')
-    rep = Reporter(log_path=log, lines=args.progress_lines, also=also)
+    try:
+        rep = Reporter(log_path=log, lines=args.progress_lines, also=also)
+    except OSError as e:   # the temp folder cannot be written: no log then, but the window and the launcher hear why
+        rep = Reporter(lines=args.progress_lines, also=also)
+        return unexpected(rep, e)
     t0 = time.monotonic()
     try:
         state = statefile.load(dest)
@@ -221,6 +232,8 @@ def build(args, layout, dest, also=None, env=None):
             rep.error(e.id, e.params)
             rep.emit('end', result='failed', seconds=0)
             return 'failed', rep
+        except OSError as e:   # a .nup's ExeFS is written here: a full disk
+            return unexpected(rep, e)
     ctx = Context(layout, dest, temp, rep, args, state=state, verify=args.verify)
     ctx.state['paths'] = paths   # saved with the first finished step
     steps = all_steps()

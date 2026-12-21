@@ -69,7 +69,10 @@ class Reporter:
         """A line for the log file only."""
         if self.log_file:
             with self.lock:
-                self.log_file.write(f'[{self.elapsed():8.1f}] {text}\n')
+                try:
+                    self.log_file.write(f'[{self.elapsed():8.1f}] {text}\n')
+                except OSError:   # a full disk: the events go on without this line
+                    pass
 
     def emit(self, type, **fields):
         event = {'type': type, 't': round(self.elapsed(), 2), **fields}
