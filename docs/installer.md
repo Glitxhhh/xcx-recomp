@@ -313,7 +313,7 @@ options refuses, with exit code 2, and writes nothing.
 
 ```
 python -m installer --apply-update --dest GAME [--wait-pid PID] [--relaunch] [--progress-lines]
-python -m installer --stage DIR --dest GAME [--progress-lines]
+python -m installer --stage DIR --dest GAME [--watch-pid PID] [--jobs N] [--progress-lines]
 python -m installer --apply-staged DIR --dest GAME [--wait-pid PID] [--relaunch]
 python -m installer --rollback --dest GAME [--wait-pid PID] [--relaunch]
 ```
@@ -337,13 +337,22 @@ python -m installer --rollback --dest GAME [--wait-pid PID] [--relaunch]
   `profile/` is made when there is none, for its path). A disk without folder links (FAT32, exFAT) is refused before
   anything is made (`update.stage_no_links`); `--apply-update` still works there. A staging run that stopped resumes
   where it stopped, and one whose preparation was cut short starts over. `xcx-stage.json` in `DIR` names the install,
-  the release it was staged from and, once the build finished, the release it holds.
+  the release it was staged from and, once the build finished, the release it holds. A staging run stops, as canceled
+  (exit 5) and ready to resume, when `GAME/update/stage.stop` appears (the game writes it when the player loads a save)
+  or, with `--watch-pid`, when that process ends: it ends the tools it runs at once (so their memory goes back) and
+  leaves the stop file for the game to remove. On Linux the tools are ended by session, compiles included, and each
+  tool's session gets the lowest autogroup weight as well as nice 19. `--jobs N` caps the lift's and the compile's
+  parallel jobs below each tool's own choice by cores and memory (`gen.py` and `build_game.py --max-jobs`; the game
+  passes a quarter of the processor's threads while the player plays). A staging run sizes the lift and the compile by
+  the physical memory free as each starts (`gen.py` and `build_game.py --free-memory`), since the game holds part of
+  it; other runs size the lift by the memory the system can still commit and the compile by the installed RAM.
 - `--apply-staged DIR`: swaps the staged build in by renames, a matter of seconds. Each top-level entry the staged
   build made (`xcx.exe`, its DLLs, `romfs-index.bin`, the translator, the shader seed, `licenses/`, `build-cache/`,
   `xcx-install.json` last, ...) replaces `GAME`'s; the replaced ones go to `update/previous/`, whose `manifest.json`
   lists the names. `xcx.ini`, the inputs and everything the player made stay; `xcx.ini`'s language is the one it holds
-  at the swap. Refused when the staging did not finish, was staged from another build than the one in place, or read
-  other game files than the install holds now (the extraction's or add-on content's key differs).
+  at the swap. When the staging did not finish, was staged from another build than the one in place, read other game
+  files than the install holds now (the extraction's or add-on content's key differs), or sits on another disk, the
+  release is installed in place instead, as `--apply-update` does: the game asked for it as it closed.
 - `--rollback`: swaps `update/previous/` back in the same way; the build it replaces becomes `update/previous/`, so a
   second rollback undoes the first. One build back only, and refused when that build was made for other game files
   (`update.previous_stale`), or was not kept by the swap that brought in the build now in place.
@@ -359,9 +368,13 @@ python -m installer --rollback --dest GAME [--wait-pid PID] [--relaunch]
   game, detached, after a success and after a failure that left the old build intact, never after a refusal or a
   cancel that came while it waited for the game.
 - One helper runs per install at a time: `update/helper.lock` is locked by the operating system for the helper's life
-  (the lock goes with the process, also when it is killed), and a second helper exits 2 without writing a result. On
-  a file system without such locks the helper runs unlocked, with a warning.
-  `--stage` takes neither `--wait-pid` nor `--relaunch`; under `--play` both still go to the game. None of the four
+  (the lock goes with the process, also when it is killed), and a second helper exits 2 without writing a result. The
+  actions that wait for the game first wait for the lock while the `--wait-pid` process still runs (up to ten minutes)
+  and a minute after, so the helper the game starts as it quits goes on once its own background build has stopped,
+  also one that stops only with the game. On a file system without such locks the helper runs unlocked,
+  with a warning.
+  `--stage` takes neither `--wait-pid` nor `--relaunch`, and only `--stage` takes `--watch-pid` and `--jobs`; under
+  `--play` `--wait-pid` and `--relaunch` still go to the game. None of the four
   takes `--lang`, `--prepare-shaders` or `--dlss-file`: an update keeps the folder's own choices.
 - Exit codes: 0 done, 2 refused (RecompLauncher, the game still running, another helper running, a swap to undo
   first), 3 needs the game files (run Setup by hand), 4 failed (see `intact`), 5 canceled.

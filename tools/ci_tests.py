@@ -60,6 +60,8 @@ TESTS = [
     (['tests/worktree_test.py', '-v'], BOTH, [], "tools/worktree.py's links and the repository's .gitignore"),
     (['tests/target_lines_test.py', '-v'], BOTH, [], 'the fighter reader and the Target lines arcs on a fake game memory'),
     (['tests/build_game_rules_test.py', '-v'], BOTH, [], "tools/build_game.py's rules that take many files"),
+    (['tests/build_game_jobs_test.py', '-v'], BOTH, [],
+     "tools/build_game.py's parallel compiles from the processors and the installed or free memory"),
     (['tests/collect_sheets_test.py', '-v'], BOTH, [],
      "runtime/collect_sheets.c growing a picture sheet made in the test"),
     (['tests/tutorials_test.py', '-v'], BOTH, [],

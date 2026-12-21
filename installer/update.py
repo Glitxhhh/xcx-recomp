@@ -6,11 +6,13 @@ against the install folder, so where the player's own Setup lives does not matte
         Update mode in place (runner.py): waits for the game to end, backs up profile/, runs the steps with no game
         files (the extraction's record is enough while the expected hashes stay the same) and, when they are needed,
         stops in the check step before any step changes the folder.
-    --stage DIR --dest GAME [--progress-lines]
+    --stage DIR --dest GAME [--watch-pid PID] [--jobs N] [--progress-lines]
         Builds this release into DIR while the game may still run: at the lowest priority, against the installed
         romfs/, exefs/, aoc/, mods/ and profile/ through links (never a copy; the build bakes their real paths into the
         exe), and with nothing changed in GAME outside GAME/update/. DIR must be on GAME's disk; GAME/update/staged is
-        the usual place. A staging run that stopped resumes where it stopped, as any Setup run does.
+        the usual place. A staging run that stopped resumes where it stopped, as any Setup run does. It stops (exit 5,
+        canceled) when GAME/update/stage.stop appears or process PID ends (StageWatch); --jobs N caps the lift's and
+        the compile's parallel jobs (the game passes it while the player plays).
     --apply-staged DIR --dest GAME [--wait-pid PID] [--relaunch]
         Swaps the staged build in by renames (seconds): each top-level entry the staged build made replaces GAME's,
         whose old one goes to GAME/update/previous/ (one build back; manifest.json lists the names).
@@ -38,9 +40,11 @@ import json
 import os
 import re
 import shutil
+import signal
 import stat
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -50,6 +54,7 @@ from . import state as statefile
 from .events import GAME_EXE
 from .runner import now_utc
 from .shaders import CHOICES
+from .whats_new import TARGET as WHATS_NEW
 
 OK, REFUSED, NEEDS_GAME, FAILED, CANCELLED = 0, 2, 3, 4, 5
 FOLDER = 'update'              # GAME/update: the game's downloads and state (runtime) and everything below
@@ -62,6 +67,9 @@ WAIT_PID_SECONDS = 600        # --wait-pid: a game may take minutes to close (ca
 WAIT_SECONDS = 60              # then for the folder's exe to be released
 JOURNAL = 'swap.json'          # GAME/update/swap.json: the renames of a swap in progress (Action.swap, recover)
 LOCK = 'helper.lock'           # GAME/update/helper.lock: one helper at a time per install (take_lock)
+STOP = 'stage.stop'            # GAME/update/stage.stop: the game asks a --stage run to stop (StageWatch); the game removes it
+WATCH_SECONDS = 0.5            # StageWatch: how often it looks
+LOCK_WAIT_SECONDS = 60         # the actions that wait for the game also wait this long for another helper's lock
 # The install's inputs a staged build reads in place; never copied, never swapped
 LINKED = ('romfs', 'exefs', 'aoc', 'mods', 'profile')
 # Staging folder entries that are not the build: they stay in GAME as they are (compared without case: Windows)
@@ -105,6 +113,18 @@ class Action:
                     raise Stop(REFUSED, 'update.launcher')
                 self.folder.mkdir(parents=True, exist_ok=True)
                 self.lock = take_lock(self.folder / LOCK)
+                # An action the game starts as it quits may meet its own background build (--stage) still ending:
+                # that one stops when the game asks or ends (StageWatch), so the lock is waited for while the game
+                # still closes (up to WAIT_PID_SECONDS) and LOCK_WAIT_SECONDS after
+                start = time.monotonic()
+                end = start + (LOCK_WAIT_SECONDS if self.name != 'stage' else 0)
+                game = getattr(args, 'wait_pid', None) if self.name != 'stage' else None
+                while self.lock is None and (time.monotonic() < end or game and pid_alive(game)
+                                             and time.monotonic() < start + WAIT_PID_SECONDS):
+                    if game and pid_alive(game):
+                        end = time.monotonic() + LOCK_WAIT_SECONDS
+                    time.sleep(0.25)
+                    self.lock = take_lock(self.folder / LOCK)
                 if self.lock is None:
                     raise Stop(REFUSED, 'update.busy')
                 if self.name == 'stage':
@@ -185,6 +205,24 @@ class Action:
                    params=build_params(rep))
 
     def stage(self, args):
+        watch = StageWatch(self.folder / STOP, getattr(args, 'watch_pid', None))
+        taken = False
+        try:
+            self.stage_body(args)
+        except KeyboardInterrupt:
+            taken = True
+            raise
+        except Stop as e:   # the build's runner took the interrupt and reported the run as canceled
+            taken = e.code == CANCELLED
+            raise
+        finally:
+            # a stop that came as the run ended by itself: its interrupt is taken here, so it can't land in the
+            # result handling of Action.run, and the run ends as canceled (a finished build's mark still counts)
+            if watch.close() and not taken:
+                from .steps import await_stop
+                await_stop()
+
+    def stage_body(self, args):
         state = self.installed()
         self.release_to = self.layout.release
         where = Path(args.stage).absolute()
@@ -202,9 +240,12 @@ class Action:
             raise Stop(FAILED, 'update.stage_not_empty', path=str(where))
         if mark is not None and (not mark.get('prepared') or not (where / statefile.NAME).is_file()):
             # this helper's own folder, whose preparation was cut short (or whose record went with a swap that did
-            # not finish removing it): made again from the start
-            remove_tree(where)
-            where.mkdir()
+            # not finish removing it): made again from the start, its mark removed last, so a stop in the middle of
+            # this still leaves a folder the next --stage knows as its own
+            for entry in where.iterdir():
+                if entry.name != STAGE_MARK:
+                    remove_tree(entry)
+            remove_tree(where / STAGE_MARK)
             mark = None
         if mark is None:
             if any(where.iterdir()):
@@ -217,7 +258,7 @@ class Action:
         else:
             mark.pop('staged', None)   # built again (another release, or a resume)
             write_json(where / STAGE_MARK, mark)
-        lower_priority()
+        lower_priority(getattr(args, 'watch_pid', None))
         options(args, statefile.load(where))
         mark = read_json(where / STAGE_MARK) or {}
         mark.setdefault('shaders', args.prepare_shaders)   # the player's choice, given back at the swap
@@ -226,7 +267,15 @@ class Action:
             # the game may be running: its shaders are prepared at its next start instead (Prepare, "background")
             args.prepare_shaders = 'background'
         # A shader_cache path in xcx.ini could point outside the staging folder: the staged build prepares into its own
-        result, rep = self.build(args, where, env={'XCX_SHADER_CACHE': ''})
+        env = {'XCX_SHADER_CACHE': ''}
+        from . import steps
+        steps.MAX_JOBS = getattr(args, 'jobs', None) or 0   # the game's limit while the player plays (steps.job_args)
+        steps.FREE_MEMORY = True   # the game runs beside it, at the title screen too (steps.memory_args)
+        try:
+            result, rep = self.build(args, where, env=env)
+        finally:
+            steps.MAX_JOBS = 0
+            steps.FREE_MEMORY = False
         if result != 'ok':
             raise Stop(build_exit(result, rep), build_error(result, rep), params=build_params(rep))
         mark = read_json(where / STAGE_MARK) or {}
@@ -264,15 +313,21 @@ class Action:
             staged = statefile.load(where) if mark else None
         except statefile.StateError:
             staged = None
+        # A staging the swap can't use: not finished, made from another build than the install holds now (one
+        # updated or repaired since) or from other game files, or on another disk. The game asked for this release
+        # as it closed, so it is installed the long way instead, in place (apply_update, which also drops the staging)
+        why = ''
         if not mark or not same_path(mark.get('dest', ''), self.dest) or not mark.get('staged') \
                 or not staged or staged.get('complete') != mark['staged'] or not (where / GAME_EXE).is_file():
-            raise Stop(FAILED, 'update.stage_not_staged', path=str(where))
+            why = 'update.stage_not_staged'
+        elif mark.get('from') != state.get('release', '') or not same_inputs(staged, state):
+            why = 'update.stage_stale'
+        elif not same_disk(where, self.dest):
+            why = 'update.stage_other_disk'
+        if why:
+            say(f'apply-staged: {why}; updating in place instead')
+            return self.apply_update(args)
         self.release_to = mark['staged']
-        # made from the build the install holds now (not one updated since), and from the same game files
-        if mark.get('from') != state.get('release', '') or not same_inputs(staged, state):
-            raise Stop(FAILED, 'update.stage_stale')
-        if not same_disk(where, self.dest):
-            raise Stop(FAILED, 'update.stage_other_disk', path=str(where))
         self.backup()
         language = auto_language(self.dest, staged)   # as xcx.ini has it now: the game may have changed it meanwhile
         # the shader choice the player made, not the "background" the staging used (Prepare's record)
@@ -281,7 +336,8 @@ class Action:
         if 'lang' in staged:
             staged['lang'] = language
         statefile.save(where, staged)
-        names = sorted(p.name for p in where.iterdir() if not is_link(p) and swappable(p.name))
+        # what's-new notes go to previous/ with the build they describe also when the new release has none
+        names = sorted({WHATS_NEW} | {p.name for p in where.iterdir() if not is_link(p) and swappable(p.name)})
         names.append(statefile.NAME)   # last: the folder's record names the build it holds
         self.swap(names, where, {'release': state.get('release', ''), 'replaced_by': mark['staged']})
         try:
@@ -431,11 +487,12 @@ class Action:
         part, previous = self.folder / (PREVIOUS + '.part'), self.folder / PREVIOUS
         old = self.folder / (PREVIOUS + '.old')
         if exists(part):
+            until = time.monotonic() + COMMIT_RETRY_SECONDS
             if exists(previous):
                 if exists(old):
                     set_aside(old)
-                rename(previous, old)
-            rename(part, previous)
+                commit_rename(previous, old, until)
+            commit_rename(part, previous, until)
         (self.folder / JOURNAL).unlink(missing_ok=True)
         for leftover in [old, *self.folder.glob(PREVIOUS + '.orphan-*')]:
             try:
@@ -504,6 +561,25 @@ class Action:
 def rename(src, dst):
     """The renames of a swap (one place, so the tests can fail one)."""
     os.replace(src, dst)
+
+
+# How long the commit's renames of the previous folder are tried again, both together. Right after the game closed,
+# Windows can still hold a file just moved into previous.part for a moment (an antivirus scanning it, the closing
+# game's last handles), and a folder holding an open file cannot be renamed; seconds later it can. A rename still
+# refused then is left to the next Setup run, and until it ran the game does not offer going back.
+COMMIT_RETRY_SECONDS = 10
+
+
+def commit_rename(src, dst, until):
+    """rename, tried again until time.monotonic() reaches until while the system refuses it (PermissionError: Windows'
+    sharing violation and access denied). Other errors do not pass by waiting and are raised at once."""
+    while True:
+        try:
+            return rename(src, dst)
+        except PermissionError:
+            if time.monotonic() >= until:
+                raise
+            time.sleep(0.25)
 
 
 def say(text):
@@ -734,7 +810,81 @@ def release_lock(fd):
         os.close(fd)
 
 
-def lower_priority():
+class StageWatch:
+    """A --stage run beside the game stops when the game asks (it writes GAME/update/stage.stop once the player loads a
+    save) or ends (--watch-pid): the running tools end at once (steps.kill_running, which frees their memory) and the
+    main thread gets a KeyboardInterrupt, so the run ends as canceled (exit 5) and a later --stage resumes where it
+    stopped. The game removes the stop file before it starts the next run. close() ends the watch; after it returns
+    no interrupt comes (one sent just before it still arrives, and only makes the run end as canceled)."""
+
+    def __init__(self, stop_file, pid):
+        self.stop_file, self.pid = Path(stop_file), pid
+        self.lock = threading.Lock()
+        self.done = self.sent = False
+        from . import steps
+        steps.STOPPING.clear()
+        # interrupt_main does nothing while SIGINT is ignored, as a process started with it ignored (a launcher, a
+        # shell's background job) passes on to the game and from there to this helper
+        try:
+            signal.signal(signal.SIGINT, signal.default_int_handler)
+        except (ValueError, OSError):   # not the main thread (a test's)
+            pass
+        self.handle = self.kernel = None
+        if pid and os.name == 'nt':   # held for the watch: the id can't go to another process meanwhile
+            import ctypes
+            self.kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+            self.kernel.OpenProcess.restype = ctypes.c_void_p
+            self.kernel.WaitForSingleObject.argtypes = (ctypes.c_void_p, ctypes.c_uint32)
+            self.kernel.CloseHandle.argtypes = (ctypes.c_void_p,)
+            self.handle = self.kernel.OpenProcess(0x00100000, False, int(pid)) or None   # SYNCHRONIZE
+        self.thread = threading.Thread(target=self.loop, name='stage-watch', daemon=True)
+        self.thread.start()
+
+    def ended(self):
+        if not self.pid:
+            return False
+        if os.name == 'nt':
+            if self.handle is None:   # gone before the watch began (or not ours to open)
+                return True
+            return self.kernel.WaitForSingleObject(self.handle, 0) == 0
+        return not pid_alive(self.pid)
+
+    def loop(self):
+        try:
+            while True:
+                time.sleep(WATCH_SECONDS)
+                why = 'the game asked' if exists(self.stop_file) else 'the game ended' if self.ended() else ''
+                with self.lock:
+                    if self.done:
+                        return
+                    if why:
+                        say(f'stage: stopping ({why}); the next --stage resumes')
+                        # the flag and the interrupt first: a tool's exit code from the kill must not end the
+                        # step as failed (steps.run_tool waits for the interrupt once STOPPING is set)
+                        from . import steps
+                        steps.STOPPING.set()
+                        import _thread
+                        _thread.interrupt_main()
+                        self.sent = True
+                        steps.kill_running()
+                        self.done = True
+                        return
+        finally:   # the handle is this thread's: closed when it ends
+            if self.handle is not None:
+                self.kernel.CloseHandle(self.handle)
+
+    def close(self):
+        """Ends the watch; True when it already asked the run to stop (its interrupt may still be on its way)."""
+        with self.lock:
+            self.done = True
+            sent = self.sent
+        if not sent:
+            from .steps import STOPPING
+            STOPPING.clear()
+        return sent
+
+
+def lower_priority(watch_pid=None):
     """The lowest scheduling priority for this process and the tools it starts: a staged build runs beside the game."""
     try:
         if os.name == 'nt':
@@ -744,10 +894,12 @@ def lower_priority():
             kernel.SetPriorityClass(ctypes.c_void_p(kernel.GetCurrentProcess()), 0x40)   # IDLE_PRIORITY_CLASS
         else:
             os.nice(19)
+            from . import steps
+            steps.LOW = True   # and each tool's own session (steps.lower_session)
             # With autogroup scheduling (on in SteamOS's and most desktop kernels) nice counts only inside a session.
-            # A helper that leads its own session lowers that session's weight too; in the game's session it must
-            # not, as that would slow the game
-            if os.getsid(0) == os.getpid():
+            # The session the game started this helper in (its own, also when an AppImage runtime leads it) gets the
+            # lowest weight too; the game's own session must not, as that would slow the game
+            if os.getsid(0) == os.getpid() if watch_pid is None else os.getsid(0) != os.getsid(watch_pid):
                 Path('/proc/self/autogroup').write_text('19')
     except (OSError, AttributeError):
         pass

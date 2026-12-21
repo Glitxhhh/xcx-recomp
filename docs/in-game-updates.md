@@ -4,10 +4,11 @@ A new release of XCX Recomp brings fixes and features, but nothing in the game s
 check on, the game asks GitHub once a day whether a newer release exists and tells you where you already look: a card
 on the title screen, and the version at the top right of the F1 menu, which opens the release notes.
 
-The update window's **Update** button downloads the new release's Setup, checks it, and installs it when you quit (or
-at once with **Restart and update**): your saves are backed up, Setup rebuilds the game from the files you already have,
-and the game starts again at the title screen. You can still run the newer `XCX-Setup.exe` by hand as before; the
-window's **Release page** button opens the release on GitHub.
+The update window's **Update** button downloads the new release's Setup, checks it, and builds the new version in the
+background while you are at the title screen. When you quit (or at once with **Restart and update**) your saves are
+backed up, the new version takes the old one's place in a few seconds, and the game starts again at the title screen.
+The version it replaced is kept, so you can go back to it. You can still run the newer `XCX-Setup.exe` by hand as
+before; the window's **Release page** button opens the release on GitHub.
 
 **Check for updates** (the F1 menu's Game tab, **Updates** group; `update_check` in the `[game]` section of `xcx.ini`):
 
@@ -36,7 +37,8 @@ Only `off` turns the check off; any other word means Daily. The setting applies 
   cannot write to, or no curl on Linux) and when
   the last good check was; or that the check is off. **Check now** checks at once. It can be pressed once a minute, and
   while it waits it counts the seconds down; after GitHub's hourly limit it waits out the hour. When a check finds a
-  newer release, the update window takes the status window's place.
+  newer release, the update window takes the status window's place. While the last update's old version is kept, the
+  same key opens the window that offers going back, with the check's status and **Check now** in it ("Going back" below).
 - **The update window**, over the F1 menu: your full version (with the build and the game version, as the F1 menu's
   version line has them), the new one, **Skip this version**, **Release page** (it has the cursor when the window
   opens), and the notes of every release since the one you have, newest first. When the important fix is not the
@@ -50,8 +52,8 @@ Only `off` turns the check off; any other word means Daily. The setting applies 
 *The update window in the Game menu style*
 
 **Skip this version** quiets that release and every older one: the card and the plate come back only for a newer
-release. A download of it stops and a ready package is removed, so nothing installs when you quit. The menu has no way
-to undo a skip; the next release shows as usual.
+release. A download or a background build of it stops and a ready package is removed, so nothing installs when you
+quit. The menu has no way to undo a skip; the next release shows as usual.
 
 ## Updating from the window
 
@@ -67,9 +69,11 @@ Windows, the `.AppImage` on Linux) with a SHA-256 digest on GitHub, and never un
    file that does not match is deleted.
 3. **Preparing.** On Windows the package is unpacked into `update/setup-<version>/` in the game folder; on Linux the
    AppImage is put there. `xcx-ready.json` in that folder marks it whole and checked.
-4. **Ready.** "0.2.1 is ready: it installs when you quit." From now on, quitting the game (closing the window, or the
-   game's own exit) starts the new Setup's update mode, which waits for the game to close, backs up `profile/` to
-   `update/save-backups/`, rebuilds the game in place and starts it again. **Restart and update** does the same at once;
+4. **Ready.** From now on the new version builds in the background ("Building in the background" below), and quitting
+   the game (closing the window, or the game's own exit) installs it: Setup waits for the game to close, backs up
+   `profile/` to `update/save-backups/`, swaps the built version in (or, while the build is not done, rebuilds the game
+   in place) and starts it again. With the background build off ("0.2.1 is ready: it installs when you quit.") the
+   quit always rebuilds in place. **Restart and update** does the same at once;
    in the world it asks first, as F1's Restart does, because anything since the last save is lost. **Don't install**
    removes the prepared package, and quitting then changes nothing. A ready package stays ready across restarts: it is
    not downloaded again. **Update** for a newer release replaces a package still ready for an older one. With **Check
@@ -84,10 +88,57 @@ removes the package, and the window says what happened and offers **Update** aga
 XCX-Setup by hand. An update that sends no answer at all (stopped before it began) counts as ended after two hours. No
 quit starts a failed update again. If Setup's update mode can't be started after **Restart and update**, the game
 starts again as F1's Restart does. Setup's own record of the run is `update/result.json` ([installer.md](installer.md),
-"Updating from the game"). After a successful update the game removes the package it downloaded.
+"Updating from the game"). After a successful update the game removes the package it downloaded, except after a
+switch that kept the old version: then its Setup stays for going back.
 
 On Linux the AppImage mounts itself through FUSE; where `/dev/fuse` or `fusermount` is missing (some containers), the
 game asks it to unpack itself into a temporary folder and run from there instead.
+
+## Building in the background
+
+Once a package is ready, the new Setup builds the new version into `update/staged/` beside the game (its `--stage`,
+[installer.md](installer.md), "Updating from the game"), so the switch at quit is a swap of a few seconds instead of a
+rebuild of some minutes.
+
+- **At the title screen it starts by itself**, at the lowest priority (Windows' idle class; on Linux nice 19 and the
+  lowest autogroup weight), with only as many compile jobs as the memory left free beside the game holds. The window
+  shows how far it is, and that it pauses once you load a save.
+- **Once a save is loaded it steps aside**: the game asks Setup to stop, and Setup ends its tools at once, so their
+  memory and processor time go back to the game. It goes on where it stopped at the next title screen (Return to Title,
+  or the next start). In the world the window offers **Keep building while I play**: then it runs on at the lowest
+  priority with a quarter of the processor's threads (at least one; two on a Steam Deck), so the game comes first.
+  **Pause the build** steps aside again. A build never outlives the game: Setup also stops when the game ends.
+  On Linux without FUSE (the AppImage then runs unpacked, as above), a compile running as the game ends may go on
+  until it finishes by itself.
+- **When it is done**, a card says so ("XCX Recomp 0.2.1 is ready", in the look of the title card; also in the world
+  when you kept the build going there, and never over F1), and the window
+  says "0.2.1 is built: it switches in a few seconds when you quit." Quitting, or **Restart and update**, then starts
+  Setup's swap (`--apply-staged`): it backs up the saves, swaps the new build's files in by renames, keeps the ones it
+  replaced in `update/previous/`, and starts the game again. A build finished in an earlier run is found again at the
+  next start.
+- **A quit before it is done** installs the update the long way, as above: Setup's update mode rebuilds in place.
+  The same happens when the background build failed (the window says so in amber), when another Setup kept it from
+  running for about twenty minutes, and when the build can't be swapped in at the quit (the install changed since:
+  Setup was run by hand, say); it is not tried again in that run.
+- **Shaders**: with "Prepare shaders" set to now, the staged build prepares its shader seed as "background" instead,
+  so the new version translates its shaders at its first start while you play; the swap stays a matter of seconds.
+- **Room**: the build takes the room of a second game build (several GB) in `update/staged/` until the swap, and the
+  replaced version stays in `update/previous/` afterwards. `update/staged/` also stays after **Don't install** or
+  **Skip this version**, until the next update replaces it.
+- No background build with **Check for updates** off (the package then waits, as above) or under RecompLauncher.
+
+## Going back
+
+After a switch the version it replaced stays in `update/previous/`, and the Setup that made the switch in
+`update/setup-<version>/`. While nothing newer is out, the version in the F1 title strip reads "0.2.1 · 0.2.0 kept", and
+Y, U or a click opens the window with **Go back to 0.2.0**, and under it how the check stands and **Check now**, as in
+the status window. The press asks first (a second press goes), then the game closes, Setup's `--rollback` backs up the
+saves and swaps the kept version back in, and the game starts again on it. Only one version is kept: the next update
+replaces it, and an update installed the long way (a rebuild in place) keeps none. After going back the newer release
+shows as available again; **Skip this version** quiets it. After going back, `update/previous/` holds the newer build
+until the next update replaces it. With **Check for updates** off the game does not offer going back: the status window
+says the check is off. A going back that Setup refused (the kept version was made for other game files, say) is not
+offered again.
 
 Starting F1's **Restart** (after a mod change) while an update is ready restarts the game without updating it; the update
 then runs at the next quit.
