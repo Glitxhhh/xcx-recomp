@@ -639,6 +639,8 @@ static struct {
     uint64_t made_args[8], made_stack[2];
     unsigned appends;               // main+0x52050: rows added to an enemy's list of who fights it
     uint64_t append_list[4], append_handle[4], append_kind[4], append_propagate[4];
+    uint32_t rows[20];              // the list's rows, as the game keeps them: a handle once, at most 20
+    unsigned row_count, counter;    // and the owner's player's battle counter, one for each row that names it
 } foe;
 static uint64_t foe_object_at(unsigned i) { return GAME(FOES_AT) + FOE_OBJECT_BYTES * (uint64_t)i + 0x20; }
 static uint64_t foe_list(void) { return GAME(FOES_AT + 0x40000); }
@@ -715,6 +717,15 @@ static int foe_call(Cpu *c, uint64_t fn, const uint64_t *a, uint64_t x8, uint64_
             foe.append_propagate[i] = a[3];
         }
         foe.appends++;
+        {   // the game's append: a handle that is there, or a full list, adds nothing; a row counts on its actor
+            uint32_t h = get32(a[1]);
+            int there = 0;
+            for (unsigned i = 0; i < foe.row_count; i++) there |= foe.rows[i] == h;
+            if (!there && foe.row_count < 20) {
+                foe.rows[foe.row_count++] = h;
+                if (h == 0x00410007) foe.counter++;
+            }
+        }
         return 1;
     case 0x443de8: {        // the interface makes the object of a body that stands: a weak reference in x8's pair
         memcpy(foe.made_args, a, sizeof foe.made_args);
@@ -2044,6 +2055,21 @@ static void enemies(void) {
           foe.append_list[1] == list && foe.append_handle[1] == 0x00410007 && foe.append_kind[1] == 2 &&
           !foe.append_propagate[1], "the fight's rows: %u, %llx kind %llu", foe.appends,
           (unsigned long long)foe.append_handle[1], (unsigned long long)foe.append_kind[1]);
+    // the battle counter: the enemy takes the fight up again and again (58 times in run r10c2), one row stays
+    foe.row_count = foe.counter = 0;
+    for (int i = 0; i < 58; i++) rt_coop_enemy_engage(&fight);
+    CHECK(foe.row_count == 2 && foe.counter == 1, "rows %u, battle counter %u during the fight", foe.row_count,
+          foe.counter);
+    for (unsigned i = 0; i < foe.row_count; i++)      // the enemy dies: its AI clears the list (main+0x51fd0)
+        if (foe.rows[i] == 0x00410007) foe.counter--;
+    foe.row_count = 0;
+    CHECK(!foe.counter, "the battle counter after the fight: %u", foe.counter);
+    // a full list: the game adds nothing, and nothing of ours is counted
+    for (unsigned i = 0; i < 20; i++) foe.rows[i] = 0x80500000u + i;
+    foe.row_count = 20;
+    rt_coop_enemy_engage(&fight);
+    CHECK(foe.row_count == 20 && !foe.counter, "a full list took a row: %u, counter %u", foe.row_count, foe.counter);
+    foe.row_count = 0;
     fight.x[30] = GAME(0x4c000), foe.appends = 0;
     CHECK(!rt_coop_enemy_engage(&fight) && !foe.appends, "another caller's row was taken");
     put32(GAME(PARTY_AT + 0xc), 0), fight.x[30] = GAME(0x4cd10);

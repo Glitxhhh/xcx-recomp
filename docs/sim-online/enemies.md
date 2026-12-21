@@ -90,7 +90,42 @@ whether a defeated enemy gives experience and class points, and character record
 
 Each game pays its own player from its own death handler and writes it to its own save: the copy's death record makes
 the joiner's handler run, and a game that took no part in the fight gets nothing, the original's rule for a mission.
-The items in the Battle Spoils window were taken but not checked in the save. A kill by the joiner alone needs 10c.
+The items in the Battle Spoils window were taken but not checked in the save. A kill by the joiner alone is in the
+next section.
+
+### Who fights an enemy (10c)
+
+An enemy's AI keeps a list of the actors it is in battle with (AI +0x158: rows at +0x10, their count at +0xb0, at most
+20). Each row counts on its actor's battle counter (+0x2c0), and the game's combat manager calls a game in battle while
+that counter is not 0. Where the AI takes up a fight it adds the actor that attacked (main+0x52050(list, actor, kind 2,
+propagate 1), called at main+0x4cd0c), and the propagation (main+0x524dc) adds the attacker's party. While the online
+session is up the propagation leaves this game's own player out, because in a mission every player's game adds its own.
+Here only the owner's game has the enemy. When only a joiner fights it, the owner's list has no player of the owner's,
+the owner is not in the battle, and in world mode 0 the game releases the enemy within seconds (main+0x4c3a8, run
+`r10a2`).
+
+On the owner, a hook at main+0x52050's entry (`rt_coop_enemy_engage`, runtime/coop_enemies.c) lets the call from
+main+0x4cd0c run, then adds the owner's player to the same list with kind 2 and no propagation, as the propagation does
+offline. The game's append skips a handle that is there and a full list. Every other caller of main+0x52050, and every
+joined game, gets the game's own call. The earlier split-screen mod did the same on the owner (its V237, played). The
+joiner needs nothing of its own: the owner's records give the joiner's player its row on the copy, and the copy's death
+clears it.
+
+In the game (`scirpos-accepted`, the owner moved 80 m away and standing, the joiner attacking alone; a temporary readout
+every second of this game's player's battle counter and of character record 0's experience +0x7c and class word +0x2f6):
+
+| Run | Joiner | Owner |
+|---|---|---|
+| `r10c1` | its enemy keeps fighting; after 2 minutes half its HP is gone; counter 1 | counter 1; the owner stood beside the fight and died of the enemy's attacks |
+| `r10c2` | kills the enemy alone: counter 1, then 0; experience 4753 to 4759, class word +1; its Battle Spoils window, then the field out of battle | counter 1, then 0; experience +6, class word +1; its Battle Spoils window |
+
+The step added the owner's row once per fight; the game called main+0x52050 from main+0x4cd0c 58 times in `r10c2`.
+
+**Known limits.** The owner is in every fight a joiner takes up, wherever it stands (80 m away in `r10c2`): it shares
+the kill, as offline a party member who stood by does, and the enemy can attack it, as in `r10c1`. The battle counter is
+left as the game keeps it; it returned to 0 on both games in every run, and the unit test checks that the owner's row
+counts once however often the enemy takes the fight up, and that the counter is 0 once the dead enemy's list is cleared.
+A Skell's row (the owner riding) comes with step 11.
 
 ### A fight before the rest of step 10
 
@@ -110,11 +145,11 @@ from the hits above:
   address main+0xcff80), and letting a copy's death make the game's own "enemy defeated" call (main+0xef690, skipped for
   a copy at main+0x1a424c), counted and completed an accepted kill mission on both games (automated runs); that comes
   with step 10.
-- **A joiner and the owner's enemies.** A joiner's hits reach the owner's enemy (10a), but the owner's game releases
-  the enemy within seconds, as above. Before 10a nothing reached it: in the game (`fk2`) the joiner fought a copy for
-  85 s, its TP rising, while the copy's HP bar stayed full and the owner's game showed no fight. So until 10c and 10d a
-  joiner gets no kill of the owner's enemies, no reward and no quest count for them, and no tyrant of the owner's is
-  marked defeated in its save.
+- **A joiner and the owner's enemies.** A joiner's hits reach the owner's enemy (10a), and with 10c the owner's game
+  keeps the enemy in the fight and a joiner's kill rewards both (above); before 10c the owner's game released the enemy
+  within seconds. Before 10a nothing reached it: in the game (`fk2`) the joiner fought a copy for 85 s, its TP rising,
+  while the copy's HP bar stayed full and the owner's game showed no fight. Until 10d a joiner's kill gives no quest
+  count, and no tyrant of the owner's is marked defeated in the joiner's save.
 - **Joining during a fight.** The main menu, where the Online screen is, does not open in a battle (+ opens the battle's
   item list, `fk1`), and `coop_start` joins when a save loads, so a game joins out of battle and retires no enemy it is
   fighting. Not shown: an owner in a battle when a game joins.
