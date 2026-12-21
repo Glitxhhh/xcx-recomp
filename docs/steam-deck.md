@@ -7,6 +7,14 @@
    make it executable (its Properties > Permissions, or `chmod +x`), start it and pick your game files and an install
    folder ([installer.md](installer.md), "Linux release"). To play in Game Mode, add `xcx` from the install folder to
    Steam as a non-Steam game.
+
+   **Desktop Mode controls.** Start the game from Steam there too (the non-Steam game, not `xcx` from the file
+   manager). Started outside Steam, the game gets the Deck's buttons as keyboard and mouse from Steam's Desktop Layout,
+   which sends Esc for B: B then opens the F1 menu instead of going back in the game's own screens. The first time in
+   each such run, the game shows a tip saying so, in a card at the bottom left of the screen, until the menu closes
+   (an overlay: the game has no screen for a message of ours, and that same B opened the menu). Under Steam, pick a
+   gamepad layout in the game's controller settings (Gamepad, or Gamepad with Mouse Trackpad) if Steam offers a
+   desktop one.
 2. **Leave the rest to the Deck's device profile.** The game recognizes the Deck (LCD and OLED) and uses its profile
    for every setting `xcx.ini` does not set: fullscreen, game resolution 1280x720 letterboxed in the 1280x800 screen,
    the game's own 3D scale, vsync, a 40 fps limit, and two settings on the *Advanced* tab that the Deck needs for that

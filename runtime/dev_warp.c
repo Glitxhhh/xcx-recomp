@@ -19,7 +19,8 @@
 // xcx-db's tools/warp_for.py prints the line for a location, a placement or an FN site.
 //
 // Requests: other parts of the runtime ask for the same moves at any time (dev_warp_request, dev_warp_request_skip;
-// the test plan's warp and jump lines, runtime/world_probe.c), made by the same frame hook. A position request may
+// the test plan's warp and jump lines, runtime/world_probe.c; co-op's travel with the room's owner, coop_world.c),
+// made by the same frame hook. A position request may
 // leave the zone out (0): the move within NEAR units is made from any zone, a farther one is a map jump with the world
 // field 0 (measured to reach targets in Primordia, Noctilum, Oblivia and Sylvalum; the field itself is not traced), so
 // give 6000 and 7000. The party faces rot degrees (the game's yaw: 0 is +z, 90 is +x), or as the leader faces now
@@ -46,6 +47,7 @@
 
 #include "battle_actors.h"
 #include "dev_warp.h"
+#include "mod_events.h"
 #include "host.h"
 #include "platform/platform.h"
 #include "test_hooks.h"
@@ -200,9 +202,11 @@ static int warp_position(Cpu *c, uint32_t z, const float to[3], int any_zone, fl
 }
 
 // Entry hook of the game's frame update. Everything the game's functions may change is put back for the update.
-// The dev grant (dev_grant.c, a test hook) runs its calls from here too.
+// The dev grant (dev_grant.c, a test hook) and the mods' actions (mod_events.c) run their calls from here too.
 void rt_dev_warp_frame(Cpu *c) {
+    frame_step_game_tick();
     if (TEST_HOOKS_ON()) dev_grant_frame(c);
+    mod_actions_frame(c);   // what mods asked for (mod_events.c): here, before the game's updates, is its safe point
     int g = __atomic_load_n(&go, __ATOMIC_ACQUIRE), want = GO_REQUEST;
     if (!(g & GO_SETTING) &&
         !(g == GO_REQUEST && __atomic_compare_exchange_n(&go, &want, GO_BUSY, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)))

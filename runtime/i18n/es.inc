@@ -1,6 +1,11 @@
 static const char *const text_es[UI_TEXT_COUNT] = {
     SWKBD("Introducir texto", "Introduce un nombre", "Cross", "Aceptar", "Cancelar",
            "Mando: A = Aceptar, B = Cancelar"),
+    // ---- in-game updates (ui/update_ui.cpp)
+    [UI_UPD_CARD_KIND] = "ACTUALIZACIÓN",
+    [UI_UPD_CARD_TITLE] = "XCX Recomp %s ya está disponible",
+    [UI_UPD_CARD_PRESS] = "Pulsa %s para ver las novedades",
+    [UI_UPD_CARD_IMPORTANT] = "Corrección importante",
     [UI_CREDIT_SEP] = ", ",
     [UI_MENU_TAB_CREDITS] = "Créditos",
     [UI_CREDIT_ADDED] = "Añadido por %s",
@@ -525,7 +530,7 @@ static const char *const text_es[UI_TEXT_COUNT] = {
     [UI_MENU_VK_RECORDER_DESC] = "Hace las llamadas Vulkan de cada marco en un hilo propio. Automático: en, excepto en las GPUs AMD, donde algunos controladores perdieron el dispositivo con él. El perfil de Steam Deck lo excita.",
     [UI_MENU_MIRROR_COW] = "Datos de la GPU instantánea en el envío",
     [UI_MENU_MIRROR_COW_NO_MIRROR] = "No reflejado: GPU integrado o modo de memoria GPU Importación.",
-    [UI_MENU_MIRROR_COW_DESC] = "Con la preparación del marco en su propio hilo: mantiene el vértice y los datos de almacenamiento de cada marco como era cuando el juego lo presentó, por lo que los modelos no se estiran en picos al comienzo de las cacerolas con grandes multitudes. Costos alrededor de 1 ms un marco.",
+    [UI_MENU_MIRROR_COW_DESC] = "Copia los datos modificados de la GPU al enviar cada fotograma para reducir los picos en los modelos entre la multitud. Una escritura simultánea puede afectar a ese fotograma. Si persisten los picos, prueba XCX_MIRROR_COW_MODE=lazy.",
     [UI_MENU_FREE_CORES] = "Puerta central virtual",
     [UI_MENU_FREE_CORES_DESC] = "Sólo un hilo se ejecuta por núcleo virtual, como en la consola.",
     [UI_MENU_TIMER_1MS] = "1 ms Tiempor de Windows",

@@ -1,0 +1,766 @@
+// runtime/mod_rules.c with the real mod_events.c, for tests/mod_rules_test.py: what a bad "logic" is told, every limit,
+// the vocabulary (values, max, keep, else, chance, flags, items, toasts in the game's language), three mods at once, the
+// limit of mods with rules, when a logic starts counting, a full action queue, the line a broken mod.json gets in the
+// Mods tab, a mod.json's owner, and the proof: a chain of defeats written as rules gives the same count as a small C
+// model of it after every event of a long random run of defeats, fast travels, wipes, zone moves, city entries and
+// loads. No game files.
+#include <stdarg.h>
+#include <stdio.h>
+#include "../runtime/mod_events.c"
+#include "../runtime/mod_rules.c"
+
+static int fails;
+#define WANT(cond, ...) do { if (!(cond)) fails++, printf("FAIL line %d: ", __LINE__), printf(__VA_ARGS__), puts(""); } while (0)
+
+// ---- the runtime around them
+int g_test_hooks;
+static int verbose;
+void rt_log(const char *fmt, ...) {
+    if (!verbose) return;
+    va_list ap;
+    va_start(ap, fmt), vprintf(fmt, ap), va_end(ap), puts("");
+}
+void plat_mutex_lock(PlatMutex *m) { (void)m; }
+void plat_mutex_unlock(PlatMutex *m) { (void)m; }
+static uint64_t now_ns = 1;
+uint64_t kern_now_ns(void) { return now_ns; }
+static uint32_t loads = 1;
+uint32_t mod_state_loads(void) { return loads; }
+uint32_t mod_state_save_loads(void) { return loads; }
+uint32_t mod_state_switches(void) { return 0; }
+static int current = 1;   // 0: a load under way
+int mod_state_current(void) { return current; }
+static const char *owner_off;   // an owner the mod state has not read yet
+int mod_state_owner_on(const char *owner) { return !owner_off || strcmp(owner, owner_off); }
+int mod_state_on(void) { return 1; }
+int rt_world_loaded(void) { return 1; }
+const char *test_key(const char *name) { (void)name; return NULL; }
+int dev_warp_available(void) { return 1; }
+uint32_t dev_warp_zone(void) { return 0; }
+int field_hud_away(void) { return 0; }
+int field_notice_up(void) { return 0; }
+void *mem_kernel_alloc(uint64_t size, uint64_t align) { (void)size, (void)align; return NULL; }
+uint64_t rt_call(Cpu *c, uint64_t fn, int n, ...) { (void)c, (void)fn, (void)n; return 0; }
+static const char *lang = "en-US";
+const char *ov_language(void) { return lang; }
+// The mods folder for left_out_test: the enabled mods and their mod.json, by folder.
+static uint32_t generation;
+static struct { const char *folder, *json; } folder_json[40];
+static int nfolders;
+uint32_t romfs_mods_generation(void) { return generation; }
+int romfs_mods_enabled(char (*ids)[65], int cap) {
+    int n = 0;
+    for (int i = 0; i < nfolders && n < cap; i++) snprintf(ids[n++], 65, "%s", folder_json[i].folder);
+    return n;
+}
+const char *romfs_mods_dir(void) { return "."; }
+uint8_t *plat_file_read(const char *path, uint64_t *size) {
+    for (int i = 0; i < nfolders; i++) {
+        char want[128];
+        snprintf(want, sizeof want, "./%s/mod.json", folder_json[i].folder);
+        if (!strcmp(path, want)) {
+            *size = strlen(folder_json[i].json);
+            char *copy = malloc(*size + 1);
+            memcpy(copy, folder_json[i].json, *size + 1);
+            return (uint8_t *)copy;
+        }
+    }
+    return NULL;
+}
+// The mod state's verdict on a folder's mod.json (runtime/mod_state.c): its "id" (the folder's name without one), ""
+// when the id breaks the mod id rule (here: longer than 63 bytes); every mod.json declares the flags "badge" and
+// "found/shore".
+static const char *json_of(const char *folder) {
+    for (int i = 0; i < nfolders; i++)
+        if (!strcmp(folder_json[i].folder, folder)) return folder_json[i].json;
+    return NULL;
+}
+int mod_ids_id_of(const char *folder, char out[64]) {
+    const char *j = json_of(folder), *id = j ? strstr(j, "\"id\": \"") : NULL;
+    char got[200];
+    if (!j) got[0] = 0;
+    else if (!id) snprintf(got, sizeof got, "%s", folder);
+    else snprintf(got, sizeof got, "%.*s", (int)strcspn(id + 7, "\""), id + 7);
+    snprintf(out, 64, "%s", strlen(got) < 64 ? got : "");
+    return out[0] != 0;
+}
+static ModIdDecl two_flags[2] = {{.kind = BDAT_ID_FLAG, .name = "badge"}, {.kind = BDAT_ID_FLAG, .name = "found/shore"}};
+int mod_manifest_look(const char *folder, ModManifest *m) {
+    memset(m, 0, sizeof *m);
+    if (!mod_ids_id_of(folder, m->id)) return -1;
+    m->decls = two_flags, m->n = 2;
+    return 1;
+}
+void mod_manifest_free(ModManifest *m) { m->decls = NULL, m->n = 0; }
+
+// The status lines (mod_status.h): each mod's line now, and how many times one was set.
+static struct { char mod[65]; int text, arg; } lines[8];
+static int nlines, lines_set;
+void mod_status_set(const char *mod_id, UiTextId text, const int32_t *args, int nargs) {
+    int i = 0;
+    while (i < nlines && strcmp(lines[i].mod, mod_id)) i++;
+    if (i == nlines && nlines < 8) snprintf(lines[nlines++].mod, 65, "%s", mod_id);
+    if (i < 8) lines[i].text = (int)text, lines[i].arg = nargs ? args[0] : -1;
+    lines_set++;
+}
+void mod_status_clear(const char *mod_id) {
+    for (int i = 0; i < nlines; i++)
+        if (!strcmp(lines[i].mod, mod_id)) lines[i] = lines[--nlines];
+}
+static int line_of(const char *mod) {
+    for (int i = 0; i < nlines; i++)
+        if (!strcmp(lines[i].mod, mod)) return i;
+    return -1;
+}
+
+// the mod state: one mod "reef" declares the 1-bit flag "badge"; values kept per owner and name
+static struct { char owner[65], name[96]; uint32_t v; } kept[128];
+static int nkept;
+static uint32_t badge_flag;
+static int flag_reads, value_writes;
+int mod_state_value(const char *owner, const char *name, uint32_t *v) {
+    for (int i = 0; i < nkept; i++)
+        if (!strcmp(kept[i].owner, owner) && !strcmp(kept[i].name, name)) return *v = kept[i].v, 1;
+    return 0;
+}
+void mod_state_set_value(const char *owner, const char *name, uint32_t v) {
+    value_writes++;
+    for (int i = 0; i < nkept; i++)
+        if (!strcmp(kept[i].owner, owner) && !strcmp(kept[i].name, name)) { kept[i].v = v; return; }
+    if (nkept < 128) snprintf(kept[nkept].owner, 65, "%s", owner), snprintf(kept[nkept].name, 96, "%s", name), kept[nkept++].v = v;
+}
+uint32_t mod_state_flag_type(const char *owner, const char *name) { return !strcmp(owner, "reef") && !strcmp(name, "badge"); }
+int mod_state_set_flag(const char *owner, const char *name, uint32_t v) {
+    if (!mod_state_flag_type(owner, name)) return 0;
+    badge_flag = v;
+    return 1;
+}
+int mod_state_flag_value(const char *owner, const char *name, uint32_t *v) {
+    flag_reads++;
+    if (!mod_state_flag_type(owner, name)) return 0;
+    *v = badge_flag;
+    return 1;
+}
+
+// ---- helpers
+static int load(const char *owner, const char *json, char *err) {
+    return load_logic(owner, NULL, json, strlen(json), err, 300, NULL) != 0;
+}
+static void fire(uint32_t kind, uint32_t a0, uint32_t a1, uint32_t a2) {
+    const uint32_t a[3] = {a0, a1, a2};
+    mod_event_fire(kind, a, 3);
+}
+static uint32_t val(const char *owner, const char *name) { return mod_rules_value(owner, name, NULL); }
+static Cpu cpu;
+
+// ---- 1. what a bad "logic" is told
+static void errors(void) {
+    static const struct { const char *json, *says; } bad[] = {
+        {"{\"rules\": [{\"on\": \"enemy.defeated\", \"do\": [\"add chain 1\"]}]}", "\"chain\" is no value of this mod (values: none)"},
+        {"{\"values\": {\"chain\": {}}, \"rules\": [{\"on\": \"enemy.defeated\", \"if\": [\"chain >> 0\"], \"do\": [\"add chain 1\"]}]}",
+         "rule 1, if 1 \"chain >> 0\""},
+        {"{\"values\": {\"chain\": {}}, \"rules\": [{\"on\": \"enemy.defeated\", \"if\": [\"chain = 0\"], \"do\": [\"add chain 1\"]}]}",
+         "can't read it"},
+        {"{\"values\": {\"z\": {}}, \"rules\": [{\"on\": \"save.loaded\", \"do\": [\"set z event.zone\"]}]}", "save.loaded has no field \"zone\""},
+        {"{\"values\": {\"z\": {}}, \"rules\": [{\"on\": [\"zone.moved\", \"enemy.defeated\"], \"do\": [\"set z event.zone\"]}]}",
+         "enemy.defeated has no field \"zone\""},
+        {"{\"values\": {\"z\": {}}, \"rules\": [{\"do\": [\"set z 1\"]}]}", "rule 1: no \"on\""},
+        {"{\"values\": {\"z\": {}}, \"rules\": [{\"on\": \"enemy.died\", \"do\": [\"set z 1\"]}]}", "\"enemy.died\" is no event"},
+        {"{\"values\": {\"z\": {}}, \"rules\": [{\"on\": \"enemy.defeated\", \"if\": [\"z\"]}]}", "rule 1 does nothing"},
+        {"{\"values\": {\"z\": {}}, \"rules\": [{\"on\": \"enemy.defeated\", \"do\": [\"jump z 1\"]}]}", "\"jump\" is no action"},
+        {"{\"values\": {\"z\": {}}, \"rules\": [{\"on\": \"enemy.defeated\", \"do\": [\"toast hello\"]}]}", "\"hello\" is no text"},
+        {"{\"values\": {\"z\": {}}, \"rules\": [{\"on\": \"enemy.defeated\", \"if\": [\"chance 101\"], \"do\": [\"set z 1\"]}]}",
+         "chance takes a number from 0 to 100"},
+        {"{\"values\": {\"Z\": {}}}", "a name is a lower case letter"},
+        {"{\"values\": {\"event.zone\": {}}}", "value \"event.zone\": a name"},
+
+        {"{\"values\": {\"z\": {}, \"z\": {}}}", "value \"z\" twice"},
+        {"{\"values\": {\"z\": {\"keep\": \"forever\"}}}", "\"keep\" is \"save\""},
+        {"{\"values\": {\"z\": {\"max\": -1}}}", "\"max\" is a whole number"},
+        {"{\"texts\": {\"t\": {\"en\": \"\"}}}", "1 to 95 bytes"},
+        {"{\"texts\": {\"t\": {\"en\": \"a\\nb\"}}}", "only \\\" and \\\\ are escapes"},
+        {"{\"texts\": {\"t\": {\"en\": \"a\xC3\"}}}", "not UTF-8"},
+        {"{\"texts\": {\"t\": {\"en\": \"a\x01\"}}}", "text \"t\", en: a string"},   // a raw control character breaks the JSON
+        {"{\"texts\": {\"t\": {}}}", "text \"t\" has no language"},
+        {"{\"texts\": {\"t\": {\"en\": \"a\"}, \"t\": {\"en\": \"b\"}}}", "text \"t\" twice"},
+        {"{\"texts\": {\"t\": {\"en\": \"a\", \"en\": \"b\"}}}", "text \"t\": en twice"},
+        {"{\"texts\": {\"t\": {\"\": \"a\"}}}", "a language code is 1 to 11 bytes"},
+        {"{\"values\": {\"z\": {}}, \"rules\": [{\"on\": \"enemy.defeated\", \"if\": [\"setting:hard\"], \"do\": [\"set z 1\"]}]}",
+         "\"setting:hard\" is no value of this mod"},
+        {"{\"values\": {\"z\": {}}, \"rules\": [{\"on\": \"enemy.defeated\", \"do\": [\"set z 1\"] \"else\": []}]}",
+         "rule 1 is not readable as JSON"},
+        {"{\"values\": {\"z\": {}}, \"rules\": [{\"on\": \"enemy.defeated\", \"do\": [\"give 27 1 1\"]}]}", "the item type 27 is out of range"},
+        {"{\"values\": {\"z\": {}}, \"rules\": [{\"on\": \"enemy.defeated\", \"do\": [\"give 0x40 1 1\"]}]}", "the item type 64"},
+        {"{\"values\": {\"z\": {}}, \"rules\": [{\"on\": \"enemy.defeated\", \"do\": [\"give 3 8192 1\"]}]}", "the item id 8192"},
+        {"{\"values\": {\"z\": {}}, \"rules\": [{\"on\": \"enemy.defeated\", \"do\": [\"give 3 1 0\"]}]}", "the item count 0"},
+        {"{\"values\": {\"z\": {}}, \"rules\": [{\"on\": \"enemy.defeated\", \"do\": [\"give 3 1 100\"]}]}", "the item count 100"},
+        {"{\"values\": {\"z\": {}}, \"rules\": [{\"on\": \"enemy.defeated\", \"if\": [\"z == 0XFF\"], \"do\": [\"set z 1\"]}]}",
+         "can't read it at \"XFF\""},   // hex is lower case
+        {"{\"script\": \"main.lua\"}", "\"script\" is not a part of \"logic\" (values, texts, rules)"},
+        {"{\"answers\": {}}", "\"answers\" is not a part of \"logic\""},
+        {"{\"values\": {\"z\": {}}, \"rules\": [{\"on\": \"enemy.defeated\", \"do\": [\"set z 1\"], \"then\": []}]}",
+         "\"then\" is not a part of a rule"},
+        {"{\"values\": {\"z\": {}}, \"rules\": [{\"on\": \"enemy.defeated\", \"do\": [\"set z 1\",]}]}", "rule 1 is not readable as JSON"},
+        {"{\"values\": {\"z\": {}}, \"rules\": [{\"on\": \"enemy.defeated\", \"do\": [\"give 3 1201\"]}]}",
+         "\"give <item type> <item id> <count>\""},
+    };
+    for (unsigned i = 0; i < sizeof bad / sizeof *bad; i++) {
+        char err[300];
+        WANT(!load("bad", bad[i].json, err) && strstr(err, bad[i].says), "bad %u: told \"%s\", want \"%s\"", i, err, bad[i].says);
+    }
+    char err[300], owner[80];
+    memset(owner, 'a', 64), owner[64] = 0;
+    WANT(!load(owner, "{}", err) && !strcmp(err, "no owner"), "an owner past 63 bytes: %s", err);
+    owner[63] = 0;
+    WANT(load(owner, "{}", err), "an owner of 63 bytes, the longest mod id: %s", err);
+    drop_logic(owner);
+    WANT(load("empty", "{\"rules\": []}", err) && nlogics == 1, "\"rules\": [] loads: %s", err);
+    drop_logic("empty");
+    WANT(!mod_rules_value("bad", "z", NULL) && nlogics == 0, "a bad logic left something behind");
+    // a flag must be one the mod.json declares, '/' and all
+    static ModManifest man;
+    man.decls = two_flags, man.n = 2;
+    const char *flags = "{\"values\": {\"z\": {}}, \"rules\": [{\"on\": \"enemy.defeated\", \"if\": [\"flag:found/shore\"],"
+                        " \"do\": [\"flag badge 1\"]}]}";
+    WANT(load_logic("declared", &man, flags, strlen(flags), err, sizeof err, NULL) == 1, "declared flags: %s", err);
+    drop_logic("declared");
+    const char *undeclared = "{\"values\": {\"z\": {}}, \"rules\": [{\"on\": \"enemy.defeated\", \"do\": [\"flag hunter 1\"]}]}";
+    WANT(!load_logic("undeclared", &man, undeclared, strlen(undeclared), err, sizeof err, NULL) &&
+         strstr(err, "\"hunter\" is no flag in this mod.json's \"flags\""), "an undeclared flag: %s", err);
+    // the same logic text with fewer flags declared is checked again, not kept
+    WANT(load_logic("declared", &man, flags, strlen(flags), err, sizeof err, NULL) == 1, "%s", err);
+    man.n = 1;   // "found/shore" no longer declared
+    WANT(!load_logic("declared", &man, flags, strlen(flags), err, sizeof err, NULL) && strstr(err, "\"found/shore\" is no flag"),
+         "a flag no longer declared, the logic unchanged: %s", err);
+    man.n = 2;
+
+}
+
+// ---- 1b. every limit: the most loads, one more is refused with the limit named
+static void build(char *out, size_t cap, int values, int texts, int langs, int text_bytes, int flags, int flag_bytes,
+                  int rules, int conds, int acts) {
+    char *p = out, *e = out + cap;
+    p += snprintf(p, e - p, "{\"values\": {");
+    for (int v = 0; v < values; v++) p += snprintf(p, e - p, "%s\"v%d\": {}", v ? ", " : "", v);
+    p += snprintf(p, e - p, "}, \"texts\": {");
+    for (int t = 0; t < texts; t++) {
+        p += snprintf(p, e - p, "%s\"t%d\": {", t ? ", " : "", t);
+        for (int l = 0; l < langs; l++) p += snprintf(p, e - p, "%s\"l%d\": \"%0*d\"", l ? ", " : "", l, text_bytes, 0);
+        p += snprintf(p, e - p, "}");
+    }
+    p += snprintf(p, e - p, "}, \"rules\": [");
+    for (int r = 0; r < rules; r++) {
+        p += snprintf(p, e - p, "%s{\"on\": \"enemy.defeated\", \"if\": [", r ? ", " : "");
+        for (int c = 0; c < conds; c++) p += snprintf(p, e - p, "%s\"v0 < 5\"", c ? ", " : "");
+        p += snprintf(p, e - p, "], \"do\": [");
+        for (int a = 0; a < acts; a++) p += snprintf(p, e - p, "%s\"add v0 1\"", a ? ", " : "");
+        for (int f = 0; f < flags; f++)
+            p += snprintf(p, e - p, ", \"flag f%0*d 1\"", flag_bytes - 1, f);
+        p += snprintf(p, e - p, "]}");
+    }
+    snprintf(p, e - p, "]}");
+}
+static void limits(void) {
+    static char json[200000];
+    char err[300];
+    static const struct { int v, t, l, tb, f, fb, r, c, a; const char *says; } cases[] = {
+        {32, 16, 10, 95, 0, 0, 64, 8, 8, NULL},
+        {33, 0, 0, 0, 0, 0, 1, 1, 1, "more than 32 values"},
+        {1, 17, 1, 1, 0, 0, 1, 1, 1, "more than 16 texts"},
+        {1, 1, 11, 1, 0, 0, 1, 1, 1, "more than 10 languages"},
+        {1, 1, 1, 96, 0, 0, 1, 1, 1, "1 to 95 bytes"},
+        {1, 0, 0, 0, 0, 0, 65, 1, 1, "more than 64 rules"},
+        {1, 0, 0, 0, 0, 0, 1, 9, 1, "more than 8 in \"if\""},
+        {1, 0, 0, 0, 0, 0, 1, 1, 9, "more than 8 in \"do\""},
+    };
+    for (unsigned i = 0; i < sizeof cases / sizeof *cases; i++) {
+        build(json, sizeof json, cases[i].v, cases[i].t, cases[i].l, cases[i].tb, cases[i].f, cases[i].fb, cases[i].r,
+              cases[i].c, cases[i].a);
+        const int ok = load("limit", json, err);
+        if (!cases[i].says) WANT(ok, "limits %u: the most loads: %s", i, err);
+        else WANT(!ok && strstr(err, cases[i].says), "limits %u: told \"%s\", want \"%s\"", i, err, cases[i].says);
+    }
+    // flags: 16 of up to 95 bytes, without a manifest to check them against
+    build(json, sizeof json, 1, 0, 0, 0, 7, 95, 1, 0, 1);   // 7 flags and an add: 8 actions
+    WANT(load("limit", json, err), "flags of 95 bytes: %s", err);
+    build(json, sizeof json, 1, 0, 0, 0, 1, 96, 1, 0, 1);
+    WANT(!load("limit", json, err) && strstr(err, "a flag name is at most 95 bytes"), "a flag of 96 bytes: %s", err);
+    char *p = json;
+    p += sprintf(p, "{\"values\": {\"z\": {}}, \"rules\": [");
+    for (int r = 0; r < 3; r++) {   // 17 flags over three rules
+        p += sprintf(p, "%s{\"on\": \"enemy.defeated\", \"do\": [", r ? ", " : "");
+        for (int f = 0; f < 6; f++) p += sprintf(p, "%s\"flag f%d 1\"", f ? ", " : "", r * 6 + f);
+        p += sprintf(p, "]}");
+    }
+    sprintf(p, "]}");
+    WANT(!load("limit", json, err) && strstr(err, "rule 3, do 5 \"flag f16 1\": more than 16 flags"), "17 flags: %s", err);
+    // a text that fits only without its {n}: each {n} counts as 10 bytes
+    char text[200];
+    snprintf(text, sizeof text, "{\"texts\": {\"t\": {\"en\": \"%0*d{n}\"}}}", 85, 0);   // 88 bytes, 95 with the number
+    WANT(load("limit", text, err), "a text of 95 with its number: %s", err);
+    snprintf(text, sizeof text, "{\"texts\": {\"t\": {\"en\": \"%0*d{n}\"}}}", 86, 0);
+    WANT(!load("limit", text, err) && strstr(err, "each {n} counted as 10"), "a text of 96 with its number: %s", err);
+    // a long list of values in an error ends with how many more
+    p = json + sprintf(json, "{\"values\": {");
+    for (int v = 0; v < 32; v++) p += sprintf(p, "%s\"a-long-value-name-%02d\": {}", v ? ", " : "", v);
+    sprintf(p, "}, \"rules\": [{\"on\": \"enemy.defeated\", \"do\": [\"add nope 1\"]}]}");
+    WANT(!load("limit", json, err) && strstr(err, " more)"), "the values listed, then how many more: %s", err);
+    drop_logic("limit");
+}
+
+// ---- 2. the vocabulary
+static void vocabulary(void) {
+    char err[300];
+    const char *reef =
+        "{\"values\": {\"kills\": {\"keep\": \"save\", \"max\": 12}, \"last\": {}, \"paid\": {\"keep\": \"save\"}, \"luck\": {}},"
+        " \"texts\": {\"badge\": {\"en\": \"Badge: {n} kills\", \"fr\": \"Insigne : {n}\", \"ja\": \"x{n}\"}},"
+        " \"rules\": ["
+        "  {\"on\": \"enemy.defeated\", \"if\": [\"event.family == 600\"], \"do\": [\"add kills 1\"], \"else\": [\"set last event.row\"]},"
+        "  {\"on\": \"enemy.defeated\", \"if\": [\"kills >= 3\", \"paid == 0\"],"
+        "   \"do\": [\"set paid 1\", \"flag badge 1\", \"give 3 1201 1\", \"toast badge kills\"]},"
+        "  {\"on\": \"enemy.defeated\", \"if\": [\"chance 30\"], \"do\": [\"add luck 1\"]},"
+        "  {\"on\": \"zone.moved\", \"if\": [\"not flag:badge\"], \"do\": [\"sub kills 100\"]}"
+        " ]}";
+    WANT(load("reef", reef, err), "reef did not load: %s", err);
+    loads++, mod_events_update();   // a load: values start
+    WANT(val("reef", "kills") == 0 && val("reef", "paid") == 0, "values at a load");
+    ModActionStats st0, st;
+    mod_actions_stats(&st0);
+    fire(MOD_EV_ENEMY_DEFEATED, 77, 0, 0x1004d);
+    WANT(val("reef", "last") == 77 && val("reef", "kills") == 0, "else ran");
+    for (int i = 0; i < 2; i++) fire(MOD_EV_ENEMY_DEFEATED, 9, 600, 600);
+    WANT(val("reef", "kills") == 2 && val("reef", "paid") == 0, "two kills, nothing paid");
+    fire(MOD_EV_ENEMY_DEFEATED, 9, 600, 600);
+    fire(MOD_EV_ENEMY_DEFEATED, 9, 600, 600);   // the same frame: paid once, because values change at once
+    mod_actions_stats(&st);
+    WANT(val("reef", "paid") == 1 && st.queued - st0.queued == 3, "paid once: flag, item, toast queued (%u)", st.queued - st0.queued);
+    WANT(queue[(qtail - 1) % MOD_ACT_QUEUE].kind == MOD_ACT_TOAST && !strcmp(queue[(qtail - 1) % MOD_ACT_QUEUE].text, "Badge: 3 kills"),
+         "the toast's text with its number: %s", queue[(qtail - 1) % MOD_ACT_QUEUE].text);
+    WANT(queue[(qtail - 2) % MOD_ACT_QUEUE].kind == MOD_ACT_ITEM && queue[(qtail - 2) % MOD_ACT_QUEUE].b == 1201, "the item");
+    WANT(queue[(qtail - 3) % MOD_ACT_QUEUE].kind == MOD_ACT_FLAG && !strcmp(queue[(qtail - 3) % MOD_ACT_QUEUE].text, "badge"), "the flag");
+    for (int i = 0; i < 20; i++) fire(MOD_EV_ENEMY_DEFEATED, 9, 600, 600);
+    WANT(val("reef", "kills") == 12, "max holds: %u", val("reef", "kills"));
+    uint32_t k = 0;
+    WANT(mod_state_value("reef", "logic/kills", &k) && k == 12, "kept in the mod state");
+    // flag: reads the mod state; the queued flag has not been set yet (the safe point does it)
+    fire(MOD_EV_ZONE_MOVED, 1601, 1501, 0);
+    WANT(val("reef", "kills") == 0, "not flag:badge while the flag is still asked for");
+    badge_flag = 1;
+    mod_state_set_value("reef", "logic/kills", 5);
+    loads++, mod_events_update();   // kept values back from the save, unkept ones gone
+    WANT(val("reef", "kills") == 5 && val("reef", "last") == 0 && val("reef", "paid") == 1, "after a load");
+    fire(MOD_EV_ZONE_MOVED, 1601, 1501, 0);
+    WANT(val("reef", "kills") == 5, "flag:badge read");
+    // languages: the same code, the code's language alone, English
+    char t[96];
+    lang = "fr-CA", toast_text(&logics[0]->texts[0], 1, 7, t, sizeof t);
+    WANT(!strcmp(t, "Insigne : 7"), "fr-CA: %s", t);
+    lang = "de", toast_text(&logics[0]->texts[0], 1, 7, t, sizeof t);
+    WANT(!strcmp(t, "Badge: 7 kills"), "de falls back to English: %s", t);
+    lang = "ja", toast_text(&logics[0]->texts[0], 0, 7, t, sizeof t);
+    WANT(!strcmp(t, "x{n}"), "no number given: {n} stays: %s", t);
+    lang = "en-US";
+    // chance: about the share asked for, the same on every replay of the same events with the same seed
+    uint32_t seed = 0;
+    mod_state_value("reef", "logic/_seed", &seed);
+    WANT(seed != 0, "a seed made and kept");
+    loads++, mod_events_update();
+    for (int i = 0; i < 1000; i++) fire(MOD_EV_ENEMY_DEFEATED, 77, 0, 0x1004d);
+    const uint32_t luck1 = val("reef", "luck");
+    loads++, mod_events_update();
+    for (int i = 0; i < 1000; i++) fire(MOD_EV_ENEMY_DEFEATED, 77, 0, 0x1004d);
+    WANT(luck1 == val("reef", "luck"), "the same rolls after a reload: %u / %u", luck1, val("reef", "luck"));
+    WANT(luck1 > 250 && luck1 < 350, "chance 30 in 1000: %u", luck1);
+    // another mod's events change nothing: the same defeats among zone moves that only "other" runs on roll the same
+    WANT(load("other", "{\"values\": {\"n\": {}}, \"rules\": [{\"on\": \"party.wiped\", \"do\": [\"add n 1\"]}]}", err), "%s", err);
+    loads++, mod_events_update();
+    for (int i = 0; i < 1000; i++) fire(MOD_EV_ENEMY_DEFEATED, 77, 0, 0x1004d), fire(MOD_EV_PARTY_WIPED, 0, 0, 0);
+    WANT(luck1 == val("reef", "luck"), "the same rolls with another mod's events between: %u / %u", luck1, val("reef", "luck"));
+    drop_logic("other");
+    drop_logic("reef");
+    WANT(nlogics == 0 && !mod_rules_value("reef", "kills", NULL), "dropped");
+    // the example the guide for mod authors shows (docs/mod-logic.md) loads as it is
+    const char *guide =
+        "{\"values\":  {\"tyrant-kills\": {\"keep\": \"save\"}, \"paid\": {\"keep\": \"save\"}, \"streak\": {\"max\": 99}, \"last-kind\": {}},"
+        " \"texts\":   {\"badge\": {\"en\": \"Hunter badge: {n} tyrants\", \"fr\": \"Insigne de chasseur : {n} tyrans\"}},"
+        " \"rules\": ["
+        "  {\"on\": \"enemy.defeated\", \"if\": [\"event.family == 600\"], \"do\": [\"add tyrant-kills 1\"]},"
+        "  {\"on\": \"enemy.defeated\", \"if\": [\"tyrant-kills >= 10\", \"paid == 0\"],"
+        "   \"do\": [\"set paid 1\", \"flag hunter-badge 1\", \"give 3 1201 1\", \"toast badge tyrant-kills\"]},"
+        "  {\"on\": \"enemy.defeated\", \"if\": [\"streak > 0\", \"last-kind == event.kind\"], \"do\": [\"add streak 1\"],"
+        "   \"else\": [\"set last-kind event.kind\", \"set streak 1\"]},"
+        "  {\"on\": [\"party.wiped\", \"fast.traveled\", \"zone.moved\", \"city.entered\"], \"do\": [\"set streak 0\"]}"
+        " ]}";
+    WANT(load("guide", guide, err), "the guide's example: %s", err);
+    drop_logic("guide");
+    uint32_t s = 0;
+    WANT(!mod_state_value("guide", "logic/_seed", &s), "no chance, no seed in the mod state");
+}
+
+// ---- 2b. when a logic counts: not while a load is under way, nor before the mod state has read its mod (a mod turned
+// on while a save is up); then from the save's kept values
+static void starting(void) {
+    char err[300];
+    mod_state_set_value("late", "logic/n", 40);
+    owner_off = "late";
+    WANT(load("late", "{\"values\": {\"n\": {\"keep\": \"save\"}}, \"rules\": [{\"on\": \"enemy.defeated\", \"do\": [\"add n 1\"]}]}", err),
+         "%s", err);
+    fire(MOD_EV_ENEMY_DEFEATED, 1, 0, 0);
+    uint32_t kept = 0;
+    mod_state_value("late", "logic/n", &kept);
+    WANT(val("late", "n") == 0 && kept == 40, "not read yet: nothing counted, the save's value untouched (%u, %u)", val("late", "n"), kept);
+    owner_off = NULL;
+    fire(MOD_EV_ENEMY_DEFEATED, 1, 0, 0);
+    WANT(val("late", "n") == 41, "read: starts from the save's value (%u)", val("late", "n"));
+    current = 0;
+    fire(MOD_EV_ENEMY_DEFEATED, 1, 0, 0);
+    current = 1;
+    WANT(val("late", "n") == 41, "a load under way: nothing counted (%u)", val("late", "n"));
+    // another save in place before its save.loaded fires (a defeat on the game thread a frame earlier): its own values
+    mod_state_set_value("late", "logic/n", 5);
+    loads++;
+    fire(MOD_EV_ENEMY_DEFEATED, 1, 0, 0);
+    kept = 0;
+    mod_state_value("late", "logic/n", &kept);
+    WANT(val("late", "n") == 6 && kept == 6, "another save before its save.loaded: from its values (%u, %u)", val("late", "n"), kept);
+    mod_events_update();
+    WANT(val("late", "n") == 6, "its save.loaded after: the same (%u)", val("late", "n"));
+    drop_logic("late");
+}
+
+// ---- 2c. a full action queue: the first refused action stops that mod's queued actions for the rest of the event
+static void full_queue(void) {
+    char err[300];
+    WANT(load("reef", "{\"rules\": [{\"on\": \"enemy.defeated\", \"do\": [\"flag badge 1\", \"flag badge 1\", \"flag badge 1\","
+                      " \"flag badge 1\", \"flag badge 1\", \"flag badge 1\", \"flag badge 1\", \"flag badge 1\"]}]}", err), "%s", err);
+    ModActionStats a, b;
+    for (int i = 0; i < MOD_ACT_QUEUE / 8 + 1; i++) fire(MOD_EV_ENEMY_DEFEATED, 1, 0, 0);   // full by now
+    mod_actions_stats(&a);
+    fire(MOD_EV_ENEMY_DEFEATED, 1, 0, 0);
+    mod_actions_stats(&b);
+    WANT(b.refused - a.refused == 1 && b.queued == a.queued, "one refusal an event, not 8: %u", b.refused - a.refused);
+    drop_logic("reef");
+}
+
+// ---- 3. several mods at once: each its own values and order, one event heard by all; the limit
+static void many(void) {
+    char err[300];
+    static const char *const owners[3] = {"alpha", "beta", "gamma"};
+    for (int m = 0; m < 3; m++) {
+        char json[300];
+        snprintf(json, sizeof json, "{\"values\": {\"n\": {\"keep\": \"save\"}}, \"rules\": [{\"on\": \"enemy.defeated\", \"do\": [\"add n %d\"]},"
+                 " {\"on\": \"party.wiped\", \"if\": [\"n > %d\"], \"do\": [\"set n 0\"]}]}", m + 1, 10 * m);
+        WANT(load(owners[m], json, err), "%s: %s", owners[m], err);
+    }
+    WANT(nlogics == 3, "three mods with rules");
+    loads++, mod_events_update();
+    for (int i = 0; i < 5; i++) fire(MOD_EV_ENEMY_DEFEATED, 1, 0, 0);
+    WANT(val("alpha", "n") == 5 && val("beta", "n") == 10 && val("gamma", "n") == 15, "each counts its own: %u %u %u",
+         val("alpha", "n"), val("beta", "n"), val("gamma", "n"));
+    fire(MOD_EV_PARTY_WIPED, 0, 0, 0);
+    WANT(val("alpha", "n") == 0 && val("beta", "n") == 10 && val("gamma", "n") == 15, "each its own conditions (beta: 10 is not > 10): %u %u %u",
+         val("alpha", "n"), val("beta", "n"), val("gamma", "n"));
+    WANT(load("beta", "{\"values\": {\"m\": {}}, \"rules\": [{\"on\": \"enemy.defeated\", \"do\": [\"add m 7\"]}]}", err),
+         "beta again: %s", err);
+    fire(MOD_EV_ENEMY_DEFEATED, 1, 0, 0);
+    WANT(nlogics == 3 && val("beta", "m") == 7 && !mod_rules_value("beta", "n", NULL) && val("gamma", "n") == 18,
+         "a mod loaded again replaces its own rules alone");
+    for (int m = 0; m < 3; m++) drop_logic(owners[m]);
+    // MOD_RULES_MODS mods load, one more is refused and names the limit
+    for (int m = 0; m <= MOD_RULES_MODS; m++) {
+        char owner[16];
+        snprintf(owner, sizeof owner, "mod%02d", m);
+        const int ok = load(owner, "{\"values\": {\"n\": {}}, \"rules\": [{\"on\": \"save.loaded\", \"do\": [\"add n 1\"]}]}", err);
+        if (m < MOD_RULES_MODS) WANT(ok, "%s: %s", owner, err);
+        else WANT(!ok && strstr(err, "more than 32 mods with rules") && nlogics == MOD_RULES_MODS, "past the limit: %s", err);
+    }
+    for (int m = 0; m < MOD_RULES_MODS; m++) {
+        char owner[16];
+        snprintf(owner, sizeof owner, "mod%02d", m);
+        drop_logic(owner);
+    }
+    WANT(nlogics == 0, "all dropped");
+}
+
+// ---- 4. the proof: a chain of defeats as rules against a small C model of it
+// The chain: a defeat of the same kind as the last one adds 1, another kind starts over at 1; a party wipe, a fast
+// travel, a move into another zone and entering New LA end it; a load starts over at 0. Beside it a kept count of every
+// defeat, capped, which a load must give back from the save. After every event the rules and the model must agree.
+static const char CHAIN_RULES[] =
+    "{\"values\": {\"kind\": {}, \"chain\": {}, \"best\": {\"keep\": \"save\"}, \"total\": {\"keep\": \"save\", \"max\": 5000}},"
+    " \"rules\": ["
+    "  {\"on\": \"enemy.defeated\", \"if\": [\"chain > 0\", \"kind == event.kind\"], \"do\": [\"add chain 1\"],"
+    "   \"else\": [\"set kind event.kind\", \"set chain 1\"]},"
+    "  {\"on\": \"enemy.defeated\", \"do\": [\"add total 1\"]},"
+    "  {\"on\": \"enemy.defeated\", \"if\": [\"chain > best\"], \"do\": [\"set best chain\"]},"
+    "  {\"on\": [\"party.wiped\", \"fast.traveled\", \"zone.moved\", \"city.entered\"], \"do\": [\"set chain 0\"]}"
+    " ]}";
+typedef struct { uint32_t kind, chain, best, total; } Model;
+static void model_event(Model *m, uint32_t ev, uint32_t kind) {
+    if (ev == MOD_EV_ENEMY_DEFEATED) {
+        if (m->chain > 0 && m->kind == kind) m->chain++;
+        else m->kind = kind, m->chain = 1;
+        if (m->total < 5000) m->total++;
+        if (m->chain > m->best) m->best = m->chain;
+    } else if (ev == MOD_EV_PARTY_WIPED || ev == MOD_EV_FAST_TRAVELED || ev == MOD_EV_ZONE_MOVED || ev == MOD_EV_CITY_ENTERED) {
+        m->chain = 0;
+    }
+}
+static void proof(void) {
+    char err[300];
+    WANT(load("chain", CHAIN_RULES, err), "the chain rules: %s", err);
+    loads++, mod_events_update();
+    Model m = {0, 0, 0, 0};
+    uint32_t rnd = 12345, compared = 0, mismatches = 0, top = 0, kind = 0, nloads = 0;
+    static const uint32_t kinds[] = {0x10258, 0x10258, 0x10258, 0x10262, 0x1004d, 0x1004e, 0x102bc};
+    for (int step = 0; step < 20000; step++) {
+        rnd = rnd * 1103515245u + 12345u;
+        const uint32_t r = rnd >> 8 & 1023;
+        uint32_t ev;
+        if (r < 900) {   // a defeat, in runs of one kind: another kind about one defeat in 40
+            if (r % 40 == 0) kind = (rnd >> 20) % 7;
+            ev = MOD_EV_ENEMY_DEFEATED;
+            fire(ev, 2000 + r % 50, kinds[kind] & 0xffff, kinds[kind]);
+        } else if (r < 1020) {   // a move that ends the chain
+            static const uint32_t moves[] = {MOD_EV_FAST_TRAVELED, MOD_EV_PARTY_WIPED, MOD_EV_ZONE_MOVED, MOD_EV_CITY_ENTERED};
+            ev = moves[r % 4];
+            fire(ev, 1601, 1501, 0);
+        } else {   // a load: the kept values come back from the save, the others start at 0
+            ev = MOD_EV_SAVE_LOADED;
+            loads++, nloads++, mod_events_update();
+            m.kind = 0, m.chain = 0;
+        }
+        model_event(&m, ev, kinds[kind]);
+        const uint32_t rc = val("chain", "chain"), rb = val("chain", "best"), rt = val("chain", "total");
+        compared++;
+        if (rc != m.chain || rb != m.best || rt != m.total) {
+            if (mismatches++ < 5)
+                printf("step %d: chain %u / rules %u, best %u / %u, total %u / %u\n", step, m.chain, rc, m.best, rb, m.total, rt);
+        }
+        top = m.chain > top ? m.chain : top;
+    }
+    WANT(!mismatches && compared == 20000 && top >= 35 && nloads > 5 && m.total == 5000,
+         "the chain as rules: %u of %u events differ (longest chain %u, %u loads, total %u)", mismatches, compared, top, nloads,
+         m.total);
+    printf("proof: %u events compared, longest chain %u, %u loads, %u differ\n", compared, top, nloads, mismatches);
+    drop_logic("chain");
+}
+
+// ---- 5. bench (argument "bench"; not part of the test): what an event costs on the thread that fires it, for the
+// budgets in docs/mod-logic.md. The mutexes are stubs here (one uncontended lock in the game adds tens of ns).
+#include <time.h>
+static uint64_t ns_now(void) {
+    struct timespec t;
+    timespec_get(&t, TIME_UTC);
+    return (uint64_t)t.tv_sec * 1000000000u + (uint64_t)t.tv_nsec;
+}
+// ns per call of what(i), as the mean over n calls and the slowest mean of a batch of 64 calls
+static void timed(const char *label, int n, void (*what)(int)) {
+    for (int i = 0; i < n / 10; i++) what(i);   // warm
+    uint64_t worst = 0;
+    const uint64_t t0 = ns_now();
+    for (int i = 0; i < n; i += 64) {
+        const uint64_t b = ns_now();
+        for (int k = 0; k < 64; k++) what(i + k);
+        const uint64_t d = ns_now() - b;
+        if (d > worst) worst = d;
+    }
+    const double mean = (double)(ns_now() - t0) / n;
+    printf("bench %-44s %9.1f ns mean  %9.1f ns worst batch mean\n", label, mean, (double)worst / 64);
+}
+static void ev_defeat(int i) { fire(MOD_EV_ENEMY_DEFEATED, 2000 + (uint32_t)(i & 7), 610, 610 + (uint32_t)((i >> 5) & 1)); }
+static void ev_flag(int i) { (void)i; mod_action_flag("reef", "badge", 1); }
+static void ev_drain(int i) {
+    (void)i;
+    for (int k = 0; k < 8; k++) mod_action_flag("reef", "badge", 1);
+    mod_actions_frame(&cpu);
+}
+static void bench(void) {
+    char err[300];
+    const int n = 200000;
+    timed("enemy.defeated, no mod", n, ev_defeat);
+    static const char chain2[] =   // the chain alone: 2 rules, nothing kept
+        "{\"values\": {\"kind\": {}, \"chain\": {}}, \"rules\": ["
+        "  {\"on\": \"enemy.defeated\", \"if\": [\"chain > 0\", \"kind == event.kind\"], \"do\": [\"add chain 1\"],"
+        "   \"else\": [\"set kind event.kind\", \"set chain 1\"]},"
+        "  {\"on\": [\"party.wiped\", \"fast.traveled\", \"zone.moved\", \"city.entered\"], \"do\": [\"set chain 0\"]}]}";
+    WANT(load("chain", chain2, err), "%s", err);
+    timed("enemy.defeated, a chain as rules (2 rules)", n, ev_defeat);
+    WANT(load("chain", CHAIN_RULES, err), "%s", err);
+    timed("enemy.defeated, the proof's 4 rules, 2 kept", n, ev_defeat);
+    drop_logic("chain");
+    static char big[MOD_RULES_MODS][24000];
+    for (int m = 0; m < MOD_RULES_MODS; m++) {   // the most a build takes: MOD_RULES_MODS mods of 64 rules, 8 ifs and 8 dos each
+        char *p = big[m], *e = big[m] + sizeof big[m];
+        p += snprintf(p, e - p, "{\"values\": {");
+        for (int v = 0; v < 8; v++) p += snprintf(p, e - p, "%s\"v%d\": {\"max\": 4000000000}", v ? ", " : "", v);
+        p += snprintf(p, e - p, "}, \"rules\": [");
+        for (int r = 0; r < MOD_RULES_MAX; r++) {
+            p += snprintf(p, e - p, "%s{\"on\": \"enemy.defeated\", \"if\": [", r ? ", " : "");
+            for (int c = 0; c < MOD_RULE_CONDS; c++)
+                p += snprintf(p, e - p, "%s\"%s\"", c ? ", " : "", c & 1 ? "event.family == 610" : "v1 < 4000000000");
+            p += snprintf(p, e - p, "], \"do\": [");
+            for (int a = 0; a < MOD_RULE_ACTS; a++) p += snprintf(p, e - p, "%s\"add v%d 1\"", a ? ", " : "", a);
+            p += snprintf(p, e - p, "]}");
+        }
+        p += snprintf(p, e - p, "]}");
+        char owner[16];
+        snprintf(owner, sizeof owner, "big%02d", m);
+        WANT(load(owner, big[m], err), "big mod %d: %s", m, err);
+        if (m == 0) timed("enemy.defeated, 1 mod of 64 full rules", n / 20, ev_defeat);
+    }
+    char most[64];
+    snprintf(most, sizeof most, "enemy.defeated, %d mods of 64 full rules", MOD_RULES_MODS);
+    timed(most, n / 400, ev_defeat);
+    for (int m = 0; m < MOD_RULES_MODS; m++) {
+        char owner[16];
+        snprintf(owner, sizeof owner, "big%02d", m);
+        drop_logic(owner);
+    }
+    timed("a flag action queued (the queue full: refused)", n, ev_flag);
+    timed("8 flag actions queued and one frame's drain", n / 8, ev_drain);
+}
+
+// ---- 0. listening: with no rules nothing listens (the game watch behind the events stays idle); a logic listens to the
+// kinds its rules name and to save.loaded, nothing else
+static void listening_test(void) {
+    mod_rules_update();
+    for (uint32_t k = 1; k < MOD_EV_KINDS; k++) WANT(!mod_events_listened(k), "no rules: %s listened", mod_event_name(k));
+    char err[300];
+    WANT(load("one", "{\"values\": {\"n\": {}}, \"rules\": [{\"on\": \"enemy.defeated\", \"do\": [\"add n 1\"]}]}", err), "%s", err);
+    for (uint32_t k = 1; k < MOD_EV_KINDS; k++)
+        WANT(mod_events_listened(k) == (k == MOD_EV_ENEMY_DEFEATED || k == MOD_EV_SAVE_LOADED), "an enemy.defeated logic: %s %s",
+             mod_event_name(k), mod_events_listened(k) ? "listened" : "not listened");
+    drop_logic("one");
+}
+
+// ---- 5b. the mod state from a game thread: a flag read once an event however many conditions name it, a kept value
+// written once an event and only when it changed
+static void state_calls(void) {
+    char err[300];
+    WANT(load("reef", "{\"values\": {\"kills\": {\"keep\": \"save\"}, \"seen\": {\"keep\": \"save\", \"max\": 1}}, \"rules\": ["
+                      "{\"on\": \"enemy.defeated\", \"if\": [\"not flag:badge\", \"flag:badge == 0\", \"flag:badge < 1\"],"
+                      " \"do\": [\"add kills 1\", \"add kills 1\", \"add seen 1\"]},"
+                      "{\"on\": \"enemy.defeated\", \"if\": [\"flag:badge == 0\"], \"do\": [\"add kills 1\"]}]}", err), "%s", err);
+    loads++, mod_events_update();
+    badge_flag = 0;
+    const uint32_t k0 = val("reef", "kills");   // kept from the vocabulary's saves
+    int r0 = flag_reads, w0 = value_writes;
+    fire(MOD_EV_ENEMY_DEFEATED, 1, 0, 0);
+    WANT(flag_reads - r0 == 1, "a flag read once an event: %d reads", flag_reads - r0);
+    WANT(value_writes - w0 == 2 && val("reef", "kills") == k0 + 3, "two kept values changed: %d writes, kills %u from %u",
+         value_writes - w0, val("reef", "kills"), k0);
+    r0 = flag_reads, w0 = value_writes;
+    fire(MOD_EV_ENEMY_DEFEATED, 1, 0, 0);
+    WANT(flag_reads - r0 == 1 && value_writes - w0 == 1, "seen at its max, unchanged: not written (%d writes)", value_writes - w0);
+    r0 = flag_reads;
+    fire(MOD_EV_PARTY_WIPED, 0, 0, 0);
+    WANT(flag_reads == r0, "an event its rules don't run on reads nothing");
+    drop_logic("reef");
+}
+
+// ---- 6. a mod.json whose logic is left out gets a line under its row in the Mods tab, with the rule the error is in;
+// the line is set again for each save (mod state), and goes when the logic is fixed. A mod turned off takes its rules.
+static void left_out_test(void) {
+    folder_json[0].folder = "fine";
+    folder_json[0].json = "\xEF\xBB\xBF{\"id\": \"fine\", \"logic\": {\"values\": {\"z\": {}}, \"rules\": [{\"on\": \"enemy.defeated\", \"do\": [\"set z 1\"]}]}}";
+    folder_json[1].folder = "rule-two";
+    folder_json[1].json = "{\"logic\": {\"values\": {\"z\": {}}, \"rules\": [{\"on\": \"enemy.defeated\", \"do\": [\"set z 1\"]}, "
+                          "{\"do\": [\"set z 2\"]}]}}";
+    folder_json[2].folder = "bad-value";
+    folder_json[2].json = "{\"logic\": {\"values\": {\"Z\": {}}}}";
+    folder_json[3].folder = "data-only";
+    folder_json[3].json = "{\"id\": \"data-only\", \"note\": \"\\\"logic\\\": {}\"}";
+    folder_json[4].folder = "rule-text";   // an error whose text has "rule 7" in it is in no rule
+    folder_json[4].json = "{\"logic\": {\"rule 7\": 1}}";
+    folder_json[5].folder = "bad-after";   // the logic reads, the file after it does not
+    folder_json[5].json = "{\"logic\": {\"values\": {\"z\": {}}}, \"n\": ]}";
+    folder_json[6].folder = "bare";   // any JSON number or bare token around it
+    folder_json[6].json = "{\"n\": -1.5E+3, \"b\": true, \"logic\": {\"values\": {\"z\": {\"max\": 7}}}, \"e\": 1e5}";
+    folder_json[7].folder = "twin";   // the id of a mod above it in the list: its rules would act as that mod
+    folder_json[7].json = "{\"id\": \"fine\", \"logic\": {\"values\": {\"y\": {}}}}";
+    folder_json[8].folder = "long-id";   // an id the mod state refuses
+    folder_json[8].json = "{\"id\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\", \"logic\": {}}";
+    folder_json[9].folder = "named";   // a folder whose mod.json names its id: the rules are the id's
+    folder_json[9].json = "{\"id\": \"by-id\", \"logic\": {\"values\": {\"w\": {}}}}";
+    nfolders = 10;
+    generation++;
+    mod_rules_update();
+    int two = line_of("rule-two"), value = line_of("bad-value");
+    WANT(line_of("fine") < 0 && line_of("data-only") < 0, "left out: a mod whose logic loads, or with none, has no line");
+    WANT(mod_rules_value("fine", "z", NULL) == 0 && nlogics >= 1, "a mod.json that starts with a byte order mark");
+    WANT(nlogics == 3, "left out: only the good logics loaded (%d)", nlogics);
+    WANT(mod_rules_value("bare", "z", NULL) == 0 && line_of("bare") < 0, "any JSON number or bare token around the logic");
+    int found = 0;
+    mod_rules_value("fine", "y", &found);
+    WANT(line_of("twin") >= 0 && !found, "left out: an id a mod above has");
+    WANT(line_of("long-id") >= 0, "left out: an id the mod state refuses");
+    mod_rules_value("by-id", "w", &found);
+    WANT(found && line_of("named") < 0, "the rules are the mod.json id's, not the folder's");
+    WANT(two >= 0 && lines[two].text == UI_MODS_STATUS_RULES_LEFT_OUT_RULE && lines[two].arg == 2,
+         "left out: the line names rule 2");
+    WANT(value >= 0 && lines[value].text == UI_MODS_STATUS_RULES_LEFT_OUT && lines[value].arg == -1,
+         "left out: an error in no one rule has the line without a number");
+    const int text = line_of("rule-text"), after = line_of("bad-after");
+    WANT(text >= 0 && lines[text].text == UI_MODS_STATUS_RULES_LEFT_OUT && lines[text].arg == -1,
+         "left out: \"rule 7\" in the error's text is no rule number");
+    WANT(after >= 0 && lines[after].text == UI_MODS_STATUS_RULES_LEFT_OUT, "left out: a mod.json unreadable after its logic");
+    // a mods switch that leaves a mod's logic as it was keeps its values (a switch is no load)
+    fire(MOD_EV_ENEMY_DEFEATED, 1, 0, 0);
+    WANT(val("fine", "z") == 1, "fine ran");
+    generation++;
+    mod_rules_update();
+    WANT(val("fine", "z") == 1 && nlogics == 3, "an unchanged logic keeps its values across a switch: %u", val("fine", "z"));
+    const int before = lines_set;
+    mod_rules_update();
+    WANT(lines_set == before, "left out: nothing set again while nothing changed");
+    loads++;
+    mod_rules_update();
+    WANT(lines_set == before + 6, "left out: every line set again for another save (%d)", lines_set - before);
+    folder_json[1].json = "{\"logic\": {\"values\": {\"z\": {}}, \"rules\": [{\"on\": \"enemy.defeated\", \"do\": [\"set z 1\"]}]}}";   // fixed
+    generation++;
+    mod_rules_update();
+    WANT(line_of("rule-two") < 0 && line_of("bad-value") >= 0, "left out: a fixed mod's line goes");
+    nfolders = 0;
+    generation++;
+    mod_rules_update();
+    WANT(nlines == 0 && nlogics == 0, "left out: the lines and the rules go with the mods");
+    // every enabled mod with rules, then one swapped for another: the one turned off goes first, so the new one fits
+    static char names[ROMFS_MODS_MAX + 1][16], json[ROMFS_MODS_MAX + 1][128];
+    for (int m = 0; m <= ROMFS_MODS_MAX; m++) {
+        snprintf(names[m], sizeof names[m], "full%02d", m);
+        snprintf(json[m], sizeof json[m], "{\"logic\": {\"values\": {\"n\": {}}, \"rules\": [{\"on\": \"save.loaded\", \"do\": [\"add n %d\"]}]}}", m + 1);
+    }
+    for (int m = 0; m < ROMFS_MODS_MAX; m++) folder_json[m].folder = names[m], folder_json[m].json = json[m];
+    nfolders = ROMFS_MODS_MAX, generation++;
+    mod_rules_update();
+    WANT(nlogics == ROMFS_MODS_MAX && nlines == 0, "every enabled mod with rules: %d", nlogics);
+    folder_json[7].folder = names[ROMFS_MODS_MAX], folder_json[7].json = json[ROMFS_MODS_MAX];
+    generation++;
+    mod_rules_update();
+    WANT(nlogics == ROMFS_MODS_MAX && nlines == 0 && mod_rules_value(names[ROMFS_MODS_MAX], "n", NULL) == 0 &&
+         !mod_rules_value(names[7], "n", NULL), "a swap at the limit: the new mod's rules load (%d, %d lines)", nlogics, nlines);
+    nfolders = 0, generation++;
+    mod_rules_update();
+}
+
+int main(int argc, char **argv) {
+    verbose = argc > 1 && argv[1][0] == 'v';
+    if (argc > 1 && !strcmp(argv[1], "bench")) {
+        bench();
+        return fails != 0;
+    }
+    listening_test();
+    errors();
+    limits();
+    vocabulary();
+    starting();
+    full_queue();
+    many();
+    proof();
+    state_calls();
+    left_out_test();
+
+    printf("%s: %d failure(s)\n", fails ? "FAIL" : "ok", fails);
+    return fails != 0;
+}

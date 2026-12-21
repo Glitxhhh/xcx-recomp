@@ -645,7 +645,9 @@ class App:
         from . import shortcuts
         dest = self.model.dest if self.screen == 'finish' else self.vars['dest'].get().strip()
         try:
-            path = shortcuts.create(dest, desktop)
+            path = shortcuts.create(dest, desktop, self.layout.runtime / 'xcx.png')
+        except shortcuts.NoDesktopError:
+            messagebox.showerror(self.cat('ui.title'), self.cat('ui.shortcut_no_desktop'), parent=self.root)
         except FileExistsError as e:
             messagebox.showinfo(self.cat('ui.title'), self.cat('ui.shortcut_exists', path=e.filename), parent=self.root)
         except (OSError, ValueError, subprocess.SubprocessError) as e:
