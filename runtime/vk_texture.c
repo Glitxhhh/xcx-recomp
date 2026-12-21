@@ -799,7 +799,10 @@ static void upload(Tex *e) {
     VkCommandBuffer cb = vk_upload_begin();
     VkBuffer sb, rbuf = VK_NULL_HANDLE;
     VmaAllocation ralloc = NULL;
-    uint8_t *stg = vk_staging(total, &sb, NULL), *rmap = acheck ? vk_staging(decoded, &rbuf, &ralloc) : NULL;
+    // The compute decoder binds the whole source buffer, so keep its offsets relative to zero.
+    VkDeviceSize base = 0;
+    uint8_t *stg = agpu ? vk_staging(total, &sb, NULL) : vk_staging_image(total, &sb, &base);
+    uint8_t *rmap = acheck ? vk_staging(decoded, &rbuf, &ralloc) : NULL;
     k = 0;
     for (uint32_t lv = 0; lv < levels; lv++)
         for (uint32_t ly = 0; ly < layers; ly++, k++) {
@@ -842,6 +845,7 @@ static void upload(Tex *e) {
             log_limited(&n_undecoded, "ASTC texture %#llx (fmt %#x %ux%u) not decoded on the GPU: left as it was",
                         (unsigned long long)e->pub.addr, d->format, d->width, d->height);
     } else {
+        if (base) for (uint32_t i = 0; i < n; i++) rg[i].bufferOffset += base;
         vkCmdCopyBufferToImage(cb, sb, e->pub.image, VK_IMAGE_LAYOUT_GENERAL, n, rg);
     }
     barrier(cb, VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT, ALL_RW);

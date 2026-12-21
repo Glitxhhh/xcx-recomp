@@ -1172,6 +1172,23 @@ static int test_textures(pool_t *tpool, pool_t *phys) {
     vk_texture_release(&rw_a), vk_texture_release(&rw_b);
     vk_texture_release(&wt_cpu), vk_texture_release(&wt_rt);
     for (int i = 0; i < 4; i++) free(lin[i]), free(bl[i]);
+    // Queue distinct mip chains before the first readback flushes the upload batch.
+    // A missing slice offset would make later images read texels from the first one.
+    tex_t burst[8];
+    uint8_t *refs[8][2] = {0};
+    for (unsigned i = 0; i < 8; i++) {
+        burst[i] = make_tex(tpool, 0x20000 + i * 0x4000, 0x25, 48, 48, 2, 100 + i);
+        GCHECK(burst[i].L.size <= 0x4000, "burst texture exceeds its slot");
+        if (fill_storage(&burst[i], refs[i])) return 1;
+        GCHECK(vk_texture_get(&burst[i]), "burst upload %u", i);
+    }
+    for (unsigned i = 0; i < 8; i++) {
+        for (unsigned lv = 0; lv < 2; lv++) {
+            if (read_back(&burst[i], lv, refs[i], 1, "burst")) return 1;
+            free(refs[i][lv]);
+        }
+        vk_texture_release(&burst[i]);
+    }
     free(gl[0]);
     uint64_t images, ups, reups;
     vk_texture_stats(&images, &ups, &reups);
