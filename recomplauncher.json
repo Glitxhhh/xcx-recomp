@@ -58,6 +58,7 @@
       "--dlc={input:dlc}",
       "--keys={input:keys}",
       "--dlss-file={input:dlss}",
+      "--fsr4",
       "--lang", "auto",
       "--dest", "{install}/game",
       "--progress-lines"
@@ -117,11 +118,13 @@
     {
       "id": "upscaler",
       "label": "Upscaling",
-      "help": "FSR sharpens the picture on any card. DLSS needs an NVIDIA RTX card and takes effect after a restart.",
+      "help": "FSR sharpens the picture on any card. Bilinear + sharpen costs less than FSR and also sharpens at the game resolution. DLSS needs an NVIDIA RTX card, AMD FSR 4 a Radeon RX 9000, 7000 or 6000 card; both take effect after a restart.",
       "choices": [
         { "label": "Bilinear", "set": { "display/upscaler": "bilinear" } },
+        { "label": "Bilinear + sharpen", "set": { "display/upscaler": "rcas" } },
         { "label": "FSR", "set": { "display/upscaler": "fsr" } },
-        { "label": "DLSS", "set": { "display/upscaler": "dlss" } }
+        { "label": "DLSS", "set": { "display/upscaler": "dlss" } },
+        { "label": "AMD FSR 4", "set": { "display/upscaler": "fsr4" } }
       ],
       "defaults": { "display/upscaler": "fsr" }
     },

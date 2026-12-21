@@ -74,7 +74,7 @@ class ModsWindow:
         self.rows = {}   # tree item -> its entry, or ('part', entry, part row)
         self.tree = ttk.Treeview(box, columns=cols, show='tree headings', selectmode='browse', height=10)
         self.tree.column('#0', width=28, minwidth=28, stretch=False)   # the open/close mark of entries with parts
-        for c, width in zip(cols, (260, 110, 140, 150)):
+        for c, width in zip(cols, (200, 110, 120, 230)):   # State holds "On, not loaded: needs ..." (mod.json requires)
             self.tree.heading(c, text=cat('mods.col_' + c))
             self.tree.column(c, width=width, stretch=c == 'name')
         scroll = ttk.Scrollbar(box, orient='vertical', command=self.tree.yview)
@@ -186,11 +186,7 @@ class ModsWindow:
     # ---- list ----------------------------------------------------------------------------------------------------
 
     def state_text(self, row):
-        if not row['installed']:
-            return self.cat('mods.state_available')
-        if row.get('update'):
-            return self.cat('mods.state_update')
-        return self.cat('mods.state_on' if row['enabled'] else 'mods.state_off')
+        return mods.state_text(self.cat, row)
 
     def fill(self):
         keep = self.selected_id()
@@ -260,14 +256,14 @@ class ModsWindow:
             b['install'].state(state(target and in_library and (not target['installed'] or target.get('update'))))
             b['toggle'].configure(text=self.cat('mods.turn_off' if target and target['enabled'] else 'mods.turn_on'))
             b['toggle'].state(state(target and target['installed']))
-            b['remove'].state(state(target and target['installed']))
+            b['remove'].state(state(target and target['installed'] and not target.get('builtin')))
         b['add_zip'].state(state(True))
         b['refresh'].state(state(True))
         if not e:
             self.detail.configure(text=self.cat('mods.pick'))
             self.page.pack_forget()
             return
-        text = e.get('description') or ''
+        text = e.get('descriptions', {}).get(self.cat.lang) or e.get('description') or ''
         if part:
             text = part['name'] + (': ' + part['description'] if part.get('description') else '')
             inside = [p['name'] for p in e['parts'] if p['id'] in part.get('includes', ())]
@@ -281,6 +277,10 @@ class ModsWindow:
             text += '\n' + e['notes']
         if e['kind'] == 'lua':
             text += '\n' + self.cat('mods.lua_restart')
+        if target and target.get('builtin'):
+            text += '\n' + self.cat('mods.builtin_note')
+        if not many and (target.get('needs') or target.get('unfit')):   # the whole line: State may cut it short
+            text += ('\n' if text else '') + self.state_text(target)
         self.detail.configure(text=text)
         if e.get('homepage'):
             self.page.pack(anchor='w', pady=(6, 0))
@@ -295,9 +295,9 @@ class ModsWindow:
     @staticmethod
     def bare(e):
         """A library entry as the index lists it, without the window's state."""
-        out = {k: v for k, v in e.items() if k not in ('installed', 'enabled', 'update')}
+        out = {k: v for k, v in e.items() if k not in ('installed', 'enabled', 'update', 'needs', 'unfit')}
         if out.get('parts'):
-            out['parts'] = [{k: v for k, v in p.items() if k not in ('installed', 'enabled', 'update', 'mid')}
+            out['parts'] = [{k: v for k, v in p.items() if k not in ('installed', 'enabled', 'update', 'needs', 'unfit', 'mid')}
                             for p in out['parts']]
         return out
 

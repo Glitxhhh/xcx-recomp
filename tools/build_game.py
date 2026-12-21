@@ -65,6 +65,7 @@ import ctypes.wintypes as wt   # the job-object structures below; importing it w
 import hashlib
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -113,6 +114,24 @@ CPU_LEVELS = ('x86-64-v3', 'x86-64-v2')
 # name carries its source path by default; the base name alone keeps the names equal between the training build and a
 # build from another tree (a worktree, an install).
 PGO_NAMES = ['-mllvm', '-static-func-full-module-prefix=false']
+
+# CodeGenPrepare folds a field address such as &c->x[20] (the base register plus a displacement) into each load and
+# store only after scanning every user of the address, and gives up past 100 users. In a large lifted function the
+# address of a hot field, of a V register's slot in c->v or of the Cpu pointer itself has hundreds of users, so it
+# stays a value of its own, live across the function: a register while there is one, then a stack slot reloaded
+# before each access. A higher limit lets every access take the displacement form. The option is LLVM's own; a clang
+# that does not know it builds without it. (Based on TotK Recomp.)
+CGP_SCAN = ['-mllvm', '-cgp-max-address-users-to-scan=100000']
+
+
+def set_cgp_scan():
+    """Add CGP_SCAN to the generated code's flags when CLANG accepts it."""
+    r = subprocess.run([str(CLANG)] + CGP_SCAN + ['-x', 'c', '-S', '-o', os.devnull, '-'], input='',
+                       capture_output=True, text=True)
+    if r.returncode == 0:
+        GEN_FLAGS.extend(CGP_SCAN)
+    else:
+        print(f'build_game: {CLANG} does not take {" ".join(CGP_SCAN)}; generated code builds without it', flush=True)
 PGO_INPUT = None   # the .profdata of --pgo FILE: every compile depends on it, so a new profile rebuilds them
 
 
@@ -147,13 +166,13 @@ def set_pgo(pgo, out):
     RT_FLAGS.extend(flags + PGO_NAMES)
 if WIN:
     LINK_FLAGS = ['-fuse-ld=lld', '-Wl,--stack,16777216', '"-Wl,--Map=$builddir/xcx.map"']   # the map feeds tools/prof_report.py
-    LINK_LIBS = ['-lpsapi', '-lbcrypt', '-lwinhttp', '-lvulkan-1', '-luser32', '-lgdi32', '-ldwmapi', '-lwinmm', '-lSDL3', '-lopus', '-l:libvpx.a', '-l:libzstd.a', '-l:libstdc++.a', '-l:libwinpthread.a']   # Vulkan back end; libvpx static (movies); libzstd static (resolution.c)
+    LINK_LIBS = ['-lpsapi', '-lbcrypt', '-lwinhttp', '-lws2_32', '-lvulkan-1', '-luser32', '-lgdi32', '-ldwmapi', '-lwinmm', '-lSDL3', '-lopus', '-l:libvpx.a', '-l:libzstd.a', '-l:libstdc++.a', '-l:libwinpthread.a']   # Vulkan back end; libvpx static (movies); libzstd static (resolution.c)
     VMA_INCLUDE = UCRT.parent / 'include' / 'vma'   # vk_mem_alloc.h; MSYS2 package vulkan-memory-allocator
 else:
     # -no-pie: the lifted modules' function tables (hundreds of thousands of pointers) need no load-time relocation.
     # $ORIGIN: a libSDL3.so.0 next to xcx comes before the system's (the release's portable folder).
-    LINK_FLAGS = ['-fuse-ld=lld', '-no-pie', '-Wl,-z,noexecstack', "'-Wl,-rpath,$$ORIGIN'",
-                  '"-Wl,-Map=$builddir/xcx.map"']
+    LINK_FLAGS = ['-fuse-ld=lld', '-no-pie', '-Wl,-z,noexecstack', '-Wl,-z,keep-text-section-prefix',
+                  "'-Wl,-rpath,$$ORIGIN'", '"-Wl,-Map=$builddir/xcx.map"']
     LINK_LIBS = ['-lvulkan', '-lSDL3', '-lopus', '-lvpx', '-lzstd', '-l:libstdc++.a', '-lm', '-lpthread', '-ldl']
     VMA_INCLUDE = Path('/usr/include')   # vk_mem_alloc.h; Arch (AUR) vulkan-memory-allocator, Debian libvulkan-memory-allocator-dev
 # Without a system vk_mem_alloc.h, the header the Windows release pins (tools/make_release.py, VMA 3.4.0) is fetched once
@@ -184,7 +203,7 @@ def vma_include():
 
 
 # --toolchain: an llvm-mingw tree. The libraries, headers and DLLs MSYS2 supplies come from the deps directory instead.
-LLVM_LINK_LIBS = ['-lpsapi', '-lbcrypt', '-lwinhttp', '-luser32', '-lgdi32', '-ldwmapi', '-lwinmm', '-lvulkan-1', '-lSDL3', '-lopus',
+LLVM_LINK_LIBS = ['-lpsapi', '-lbcrypt', '-lwinhttp', '-lws2_32', '-luser32', '-lgdi32', '-ldwmapi', '-lwinmm', '-lvulkan-1', '-lSDL3', '-lopus',
                   '-l:libvpx.a', '-l:libzstd.a', '-l:libc++.a', '-l:libc++abi.a', '-l:libunwind.a', '-l:libwinpthread.a']
 DEFAULT_DEPS = ROOT / 'toolchain' / 'deps-mingw'
 # Runtime sources compiled per install, not in the library: romfs.c includes romfs_config.h, patches.c and ov_zstd.c
@@ -229,7 +248,10 @@ def flag_path(p):
 
 def cmd_arg(s):
     """s for a Ninja command line: Ninja-escaped, and quoted when it holds a space (a user or folder name), as clang and
-    lld split their Windows command line at unquoted spaces."""
+    lld split their Windows command line at unquoted spaces. Elsewhere Ninja runs the command with /bin/sh -c, which
+    expands $ and ` inside double quotes, so the argument is quoted for that shell (shlex.quote) instead."""
+    if not WIN:
+        return shlex.quote(s).replace('$', '$$')
     s = s.replace('$', '$$')
     return f'"{s}"' if ' ' in s else s
 
@@ -316,6 +338,8 @@ def runtime_object(out, src):
     """obj/runtime/<path below runtime>.o, so platform/win32.c cannot collide with a top-level win32.c."""
     src = Path(src)
     rel = src.relative_to(RUNTIME) if src.is_relative_to(RUNTIME) else Path(src.name)
+    if src.is_relative_to(ROOT / 'deps' / 'mbedtls'):   # its sha256.c and ours would be one member of libxcxrt.a
+        rel = Path('mbedtls_' + src.name)
     return out / 'obj' / 'runtime' / rel.with_suffix('.o')
 
 
@@ -358,12 +382,48 @@ def port_version():
     return path.read_text(encoding='utf-8').strip() if path.is_file() else 'unknown'
 
 
+# Only bytes ld.lld's ScriptLexer accepts in unquoted tokens and llvm::GlobPattern matches literally
+# (no whitespace, delimiters, comment starters '#', '/*', glob wildcards, or non-ASCII UTF-8 bytes).
+# GlobPattern matches raw bytes where '?' matches one byte, so encode with os.fsencode before substituting.
+LD_GLOB_SAFE = frozenset(b'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_./-')
+
+
+def lifted_ld_text(mods, out):
+    """Augmenting LLD script isolating lifted modules into .text.lifted after .text so PGO/cdsort or LTO cannot
+    interleave host runtime code inside runtime/kernel.c ap_init's [g_gen_lo, g_gen_hi] async-preemption range."""
+    obj_glob = ''.join(chr(b) if b in LD_GLOB_SAFE else '?' for b in os.fsencode(flag_path(out / 'obj')))
+    bands = (
+        '.text.hot .text.hot.*',
+        '.text .text.startup .text.startup.* .text.unknown .text.unknown.* .text.exit .text.exit.*',
+        '.text.unlikely .text.unlikely.* .text.split .text.split.*',
+        '.text.*',
+    )
+    # Keep {obj_glob}/{mod}/*.o unquoted (LLD treats double-quoted file patterns as literals and matches 0 files) and
+    # keep .text.lifted before .text.hot (LLD matches input sections in script order, first match wins).
+    entries = [f'    {obj_glob}/{mod}/*.o({band})' for band in bands for mod in mods]
+    return '\n'.join([
+        '/* Written by tools/build_game.py; do not edit. */',
+        'SECTIONS {',
+        '  .text.lifted : ALIGN(64) {',
+        *entries,
+        '  }',
+        '} INSERT AFTER .text;',
+        'SECTIONS {',
+        '  .text.hot : ALIGN(64) {',
+        '    *(.text.hot .text.hot.*)',
+        '  }',
+        '} INSERT BEFORE .text;',
+        '',
+    ])
+
+
 def ninja_file(gen, out, mods, pool_depth, skip=(), prebuilt=False, runtime_lib=None, make_lib=False):
     """build.ninja text, and the object lists per module. With prebuilt the generated objects already exist in
     out/obj and are link inputs without a compile edge. runtime_lib: a prebuilt library replaces the runtime objects
     except INSTALL_SIDE. make_lib: build only that library, from the runtime objects except INSTALL_SIDE."""
     lua = None
     if not runtime_lib:
+        import mbedtls_units
         from prepare_lua import prepare
         lua = prepare(out / 'lua')
     inc = f'-I {cmd_path(RUNTIME)} -I {cmd_path(gen)}'
@@ -372,7 +432,14 @@ def ninja_file(gen, out, mods, pool_depth, skip=(), prebuilt=False, runtime_lib=
     rt_inc = f'{inc} -I {cmd_path(out)} -I {vma} -I {imgui}'   # romfs_config.h, vk_mem_alloc.h (+ deps headers), imgui.h
     if lua:
         rt_inc += f' -I {cmd_path(lua)}'
+        rt_inc += ''.join(f' -I {cmd_path(d)}' for d in mbedtls_units.INCLUDES)   # runtime/coop_link.c
     libs = [f'-L {cmd_path(DEPS / "lib")}'] + (LLVM_LINK_LIBS if WIN else LINK_LIBS) if DEPS else LINK_LIBS
+    ldflags = list(LINK_FLAGS)
+    ld_script = None
+    if not WIN and not make_lib and any(mods.values()):
+        ld_script = out / 'lifted.ld'
+        write_if_changed(ld_script, lifted_ld_text(mods, out))
+        ldflags.append(f'-T {cmd_path(ld_script)}')
     lines = [
         '# Written by tools/build_game.py; do not edit.',
         'ninja_required_version = 1.10',
@@ -380,7 +447,7 @@ def ninja_file(gen, out, mods, pool_depth, skip=(), prebuilt=False, runtime_lib=
         f'cc = {cmd_arg(CLANG.as_posix())}',
         f'genflags = {" ".join(GEN_FLAGS)} {inc}',
         f'rtflags = {" ".join(RT_FLAGS)} {rt_inc}',
-        f'ldflags = {" ".join(LINK_FLAGS)}',
+        f'ldflags = {" ".join(ldflags)}',
         f'libs = {" ".join(libs)}',
         '',
         'pool gen',
@@ -425,6 +492,7 @@ def ninja_file(gen, out, mods, pool_depth, skip=(), prebuilt=False, runtime_lib=
     if lua:
         sources += sorted(p for p in lua.glob('*.c') if p.name not in {'lua.c', 'luac.c', 'linit.c'}
                           and (not p.name.endswith('lib.c') or p.name in lua_libs))
+        sources += mbedtls_units.units()
     if make_lib:
         sources = [p for p in sources if p.name not in INSTALL_SIDE]
     elif runtime_lib:
@@ -444,7 +512,11 @@ def ninja_file(gen, out, mods, pool_depth, skip=(), prebuilt=False, runtime_lib=
     exe = out / EXE
     if make_lib:
         exe = out / LIB_NAME
-        lines += ['', 'rule ar', f'  command = {cmd_arg(AR.as_posix())} rcs $out $in', '  description = AR $out', '', f'build {ninja_path(exe)}: ar ' + ' '.join(ninja_path(o) for o in every),
+        # A response file, as in the link rules: some 200 object paths, written in full when --out is outside the
+        # checkout, can pass Windows' 32K command line limit
+        lines += ['', 'rule ar', f'  command = {cmd_arg(AR.as_posix())} rcs $out @$out.rsp', '  rspfile = $out.rsp',
+                  '  rspfile_content = $in_newline', '  description = AR $out', '',
+                  f'build {ninja_path(exe)}: ar ' + ' '.join(ninja_path(o) for o in every),
                   'build objects: phony ' + ' '.join(ninja_path(o) for o in every), f'default {ninja_path(exe)}', '']
         return '\n'.join(lines), objs, exe
     rule = 'link'
@@ -455,8 +527,9 @@ def ninja_file(gen, out, mods, pool_depth, skip=(), prebuilt=False, runtime_lib=
         lines += ['', 'rule link_lib',
                   f'  command = $cc $ldflags @$out.rsp -Wl,--whole-archive {cmd_path(runtime_lib)} -Wl,--no-whole-archive $libs -o $out',
                   '  rspfile = $out.rsp', '  rspfile_content = $in_newline', '  description = LINK $out']
-    lines += ['', f'build {ninja_path(exe)}: {rule} ' + ' '.join(ninja_path(o) for o in every) +
-              (f' | {ninja_path(runtime_lib)}' if runtime_lib else ''),
+    link_deps = [d for d in (runtime_lib, ld_script) if d]
+    imp = (' | ' + ' '.join(ninja_path(d) for d in link_deps)) if link_deps else ''
+    lines += ['', f'build {ninja_path(exe)}: {rule} ' + ' '.join(ninja_path(o) for o in every) + imp,
               'build objects: phony ' + ' '.join(ninja_path(o) for o in every), f'default {ninja_path(exe)}', '']
     return '\n'.join(lines), objs, exe
 
@@ -695,17 +768,44 @@ def run_measured(cmd, env):
     return code, dt, info.PeakProcessMemoryUsed, info.PeakJobMemoryUsed
 
 
+class MemStatus(ctypes.Structure):
+    """GlobalMemoryStatusEx's MEMORYSTATUSEX (Windows)."""
+    _fields_ = [('dwLength', wt.DWORD), ('dwMemoryLoad', wt.DWORD)] + \
+               [(n, ctypes.c_ulonglong) for n in ('total', 'avail', 'tpf', 'apf', 'tv', 'av', 'aev')]
+
+
+def mem_status():
+    """The system's MemStatus, or None when it gives none (Windows only)."""
+    s = MemStatus()
+    s.dwLength = ctypes.sizeof(s)
+    return s if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(s)) else None
+
+
 def total_ram():
     if not WIN:
         return os.sysconf('SC_PAGE_SIZE') * os.sysconf('SC_PHYS_PAGES')
+    return mem_status().total
 
-    class MemStatus(ctypes.Structure):
-        _fields_ = [('dwLength', wt.DWORD), ('dwMemoryLoad', wt.DWORD)] + \
-                   [(n, ctypes.c_ulonglong) for n in ('total', 'avail', 'tpf', 'apf', 'tv', 'av', 'aev')]
-    s = MemStatus()
-    s.dwLength = ctypes.sizeof(s)
-    ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(s))
-    return s.total
+
+def free_ram():
+    """Physical memory free for new work now (Windows: ullAvailPhys; elsewhere MemAvailable), or None when the system
+    gives no reading. Setup's build beside a running game sizes its jobs from this, as the game holds much of the RAM."""
+    if not WIN:
+        try:
+            with open('/proc/meminfo') as f:
+                info = {k: int(v.split()[0]) << 10 for k, v in (line.split(':', 1) for line in f)}
+            return info['MemAvailable']
+        except (OSError, KeyError, ValueError):
+            return None
+    s = mem_status()
+    return s.avail if s else None
+
+
+def compile_jobs(cpus, ram, max_jobs=0):
+    """Parallel compiles: one per processor, as many as JOB_MEM each fits in 80 % of ram (capped at MEM_BUDGET), at
+    most max_jobs when it is set, and never fewer than one."""
+    budget = min(MEM_BUDGET, int(ram * 0.8))
+    return max(1, min(cpus, budget // JOB_MEM, max_jobs or cpus))
 
 
 def pe_sections(path):
@@ -758,6 +858,11 @@ def main():
     ap.add_argument('--out', type=Path, help='build directory (default build/<version>)')
     ap.add_argument('--modules', help='comma-separated subset of the layout modules (default all)')
     ap.add_argument('--jobs', type=int, help='parallel compiles (default: by memory budget and CPU count)')
+    ap.add_argument('--max-jobs', type=int, default=0,
+                    help='at most this many parallel compiles, below the default (Setup\'s build beside the game)')
+    ap.add_argument('--free-memory', action='store_true',
+                    help='size the default parallel compiles from the memory free now, not the installed RAM '
+                         '(Setup\'s build beside the game)')
     ap.add_argument('--compile-only', action='store_true', help='compile, do not link')
     ap.add_argument('--runtime', type=Path, help='runtime source directory (default runtime)')
     ap.add_argument('--full-build', action='store_true',
@@ -848,6 +953,7 @@ def main():
         if not tool.is_file():
             sys.exit(f'{tool} not found: install ' + ('MSYS2 UCRT64 clang, lld and ninja' if WIN else 'clang, lld and ninja')
                      + ' (docs/building.md)')
+    set_cgp_scan()
     if not (gen / 'layout.json').is_file():
         sys.exit(f'{gen / "layout.json"} not found: run the generator first')
 
@@ -860,9 +966,9 @@ def main():
     linked = [m for m in names if m in wanted]
     mods = {m: chunk_files(gen, m) for m in linked}
 
-    cpus = os.cpu_count() or 1
-    budget = min(MEM_BUDGET, int(total_ram() * 0.8))
-    jobs = args.jobs or max(1, min(cpus, budget // JOB_MEM))
+    free = free_ram() if args.free_memory else None
+    ram = free if free is not None else total_ram()   # an unreadable free memory: the installed RAM
+    jobs = args.jobs or compile_jobs(os.cpu_count() or 1, ram, args.max_jobs)
     missing = [n for n in names if n not in hashes]
     if missing:
         sys.exit(f'{expected}: no exefs_sha256 for {missing}')

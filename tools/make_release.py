@@ -128,41 +128,62 @@ def sha256_file(path):
     return h.hexdigest()
 
 
+def dl_path(name):
+    """Where fetch() keeps a pinned download in toolchain/release-dl."""
+    if name == 'libvpx-src':
+        return DL / 'libvpx-1.17.0.tar.gz'
+    return DL / Path(PINS[name][0].split('?')[0]).name.replace('%7E', '~')
+
+
 def fetch(name):
     """The pinned download, from the cache or the network, checked against its sha256."""
     url, want = PINS[name]
     DL.mkdir(parents=True, exist_ok=True)
-    path = DL / Path(url.split('?')[0]).name.replace('%7E', '~')
-    if name in ('tcl-linux-src', 'tk-linux-src'):
-        path = DL / f'{name}-9.0.4.tar.gz'   # upstream archives have identical basenames
-    if name == 'libvpx-src':
-        path = DL / 'libvpx-1.17.0.tar.gz'
-    if not path.is_file():
+    path = dl_path(name)
+    # A cached file that does not match the pin is downloaded again: a local release-dl from before a pin changed
+    # holds the old file. The new download must match the pin.
+    got = sha256_file(path) if path.is_file() else None
+    if got is not None and got != want:
+        print(f'{path.name}: the cached file does not match its pin; downloading it again')
+        got = None
+    if got is None:
         print(f'download {url}')
         with urllib.request.urlopen(url) as r, open(path, 'wb') as f:
             shutil.copyfileobj(r, f)
-    got = sha256_file(path)
+        got = sha256_file(path)
     if got != want:
         sys.exit(f'{path}: sha256 {got}, pinned {want}')
     return path
 
 
+def stamp_holds(stamp, pin):
+    """Whether an unpacked tree's stamp names this pin. A tree whose stamp names another pin, or none, is unpacked
+    again, so a pin change reaches toolchain/release-work as well as release-dl."""
+    try:
+        return stamp.read_text().strip() == pin
+    except OSError:
+        return False
+
+
 def unpack(name, member_filter=None):
-    """Extract a pinned archive into toolchain/release-work/<name> (once) and return that directory."""
+    """Extract a pinned archive into toolchain/release-work/<name> (once per pin) and return that directory.
+    member_filter: takes a member's path inside the archive, returns whether to extract it. The stamp names the pin
+    only, so a changed filter reaches a tree unpacked before only with a new pin."""
     dest = WORK / name
-    stamp = dest / '.unpacked'
-    if stamp.is_file():
+    stamp, want = dest / '.unpacked', PINS[name][1]
+    if stamp_holds(stamp, want):
         return dest
     shutil.rmtree(dest, ignore_errors=True)
     dest.mkdir(parents=True)
     path = fetch(name)
     if path.suffix == '.zip':
         with zipfile.ZipFile(path) as z:
-            z.extractall(dest)
+            z.extractall(dest, [n for n in z.namelist() if member_filter is None or member_filter(n)])
     else:
         with tarfile.open(path) as t:
-            t.extractall(dest, filter='data')
-    stamp.write_text('')
+            members = [m for m in t.getmembers() if member_filter is None or member_filter(m.name)]
+            t.extractall(dest, members=members, filter='data')
+    stamp.write_text(want)
     return dest
 
 
@@ -408,6 +429,8 @@ def runtime_lib(out, llvm):
     """Build libxcxrt.a, and libxcxrt-v2.a for CPUs without AVX2, with the folder's llvm/ and copy them, the headers and
     the install-side sources into runtime/. The runtime compiles with the update's execution profile when there is one:
     the training build instrumented it as well."""
+    import mbedtls_units
+    mbedtls_units.copy_license(out / 'licenses')   # the library holds Mbed TLS's code
     rt = out / 'runtime'
     pgo = profile()
     for cpu, name in RUNTIME_LIBS:
@@ -442,6 +465,27 @@ def build_sources(out):
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(src, dest)
     (out / 'VERSION').write_text(version() + '\n', encoding='utf-8')
+    if ships_notes():
+        shutil.copy2(ROOT / 'release-notes.json', out / 'release-notes.json')
+
+
+def ships_notes():
+    """True for a build of the exact tag v<VERSION>: only that package carries release-notes.json (the What's new data
+    of tools/gather_changelog.py --release). A test build or release candidate made later from a branch that still holds
+    the last release's notes would otherwise show them as its own."""
+    if not (ROOT / 'release-notes.json').is_file():
+        return False
+    want = 'v' + (ROOT / 'VERSION').read_text(encoding='utf-8').strip()
+    tag = os.environ.get('GITHUB_REF_NAME', '')
+    if os.environ.get('GITHUB_REF_TYPE', 'tag') != 'tag':
+        tag = ''
+    if not tag:
+        try:
+            r = subprocess.run(['git', '-C', ROOT, 'tag', '--points-at', 'HEAD'], capture_output=True, text=True)
+        except FileNotFoundError:
+            return False
+        return r.returncode == 0 and want in r.stdout.split()   # HEAD may carry other tags too
+    return tag == want
 
 
 def version():

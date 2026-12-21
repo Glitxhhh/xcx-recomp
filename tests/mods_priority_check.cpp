@@ -35,9 +35,15 @@ __attribute__((weak)) void modlib_set_enabled(const char *id, int on) {
     if (!on) snprintf(lib_off, sizeof lib_off, "%s", id);
 }
 __attribute__((weak)) void mod_ui_snapshot(ModSnapshot *out) { memset(out, 0, sizeof *out); }
+__attribute__((weak)) void mod_ui_snapshot_since(ModSnapshot *out) { memset(out, 0, sizeof *out); }
+// settings pages (runtime/mod_data_pages.c, runtime/mod_page.c): none in this test
+__attribute__((weak)) int mod_data_page(const char *, ModView *) { return 0; }
+__attribute__((weak)) int mod_data_page_set(const char *, const char *, int, int) { return 0; }
+__attribute__((weak)) int mod_ui_text(const char *, const char *, const char *, char *, size_t) { return 0; }
 __attribute__((weak)) void mod_ui_interaction(int) {}
 __attribute__((weak)) int rt_mods_ui_submit(const ModAction *) { return 0; }
 __attribute__((weak)) int rt_mods_ui_intent(const struct ModIntent *) { return 0; }
+__attribute__((weak)) int rt_mods_author_on(void) { return 0; }
 __attribute__((weak)) int romfs_mods_priority(char (*ids)[65], int cap) {
     for (int i = 0; i < test_n && i < cap; i++) memcpy(ids[i], test_ids[i], 65);
     return test_n;
@@ -47,6 +53,7 @@ __attribute__((weak)) int romfs_mods_move(const char *id, int up) {
     moved_up = up;
     return test_write_ok;
 }
+__attribute__((weak)) uint32_t romfs_mods_generation(void) { return 1; }
 __attribute__((weak)) int romfs_mods_tables_changed(void) { return test_changed; }
 static int test_file_checks;   // romfs_mods_check_files calls: one per refresh, never one per row
 __attribute__((weak)) void romfs_mods_check_files(void) { test_file_checks++; }
@@ -54,6 +61,7 @@ __attribute__((weak)) void romfs_mods_check_files(void) { test_file_checks++; }
 __attribute__((weak)) int map_overlay_state(void) { return 0; }
 __attribute__((weak)) int map_overlay_line(int, char *, size_t, int *) { return 0; }
 __attribute__((weak)) int map_overlay_changed(void) { return 0; }
+__attribute__((weak)) int mod_status_line(const char *, char *out, size_t cap) { if (cap) out[0] = 0; return 0; }   // no status lines here
 static int test_ahead, premerges;   // romfs_mods_premerge_state; calls of romfs_mods_premerge
 static const char *test_next[4];
 static int test_nnext;
@@ -77,6 +85,15 @@ __attribute__((weak)) int bdat_merge_mod_lines(const char *id, int next, char (*
     if (kinds) kinds[0] = 1;
     return 1;
 }
+// "needy" requires a capability this run lacks (runtime/romfs_mods.c's romfs_mods_unmet)
+__attribute__((weak)) int romfs_mods_unmet(const char *id, char *why, size_t cap) {
+    // "broken": its requires is no list; "numbered": it numbers what it adds (runtime/mod_strict.c)
+    int unmet = !strcmp(id, "needy") ? 1 : !strcmp(id, "broken") ? 2 : !strcmp(id, "numbered") ? ROMFS_MOD_NUMBERED : 0;
+    if (why && cap) snprintf(why, cap, "%s", unmet == 1 ? "globe" : unmet == ROMFS_MOD_NUMBERED ? "mod.json: the fix" : "");
+    return unmet;
+}
+// The game version a mod made for other versions is compared with (runtime/mod_whole.c)
+__attribute__((weak)) const char *mod_whole_game_version(void) { return "2.0.0"; }
 __attribute__((weak)) int romfs_mods_auto_merge(void) { return test_auto; }
 __attribute__((weak)) void romfs_mods_set_auto_merge(int on) { test_auto = on; }
 __attribute__((weak)) int mod_ids_status(int, char *, size_t, int *) { return 0; }
@@ -119,6 +136,8 @@ const char *plat_ui_language(void) { return "en"; }
 int plat_font_path(const char *, char *, size_t) { return 0; }
 int64_t plat_file_size(const char *) { return -1; }
 }
+// option_rows.cpp's section heading, as the Classic menu style draws it (the page's layout is what this checks)
+void opt_section(const char *title) { ImGui::SeparatorText(title); }
 
 static int checks, failures;
 static void verify(bool yes, const char *what) {
@@ -421,6 +440,31 @@ int main() {
     test_view.state = MODLIB_IDLE;
     refresh();
     verify(test_file_checks == 1, "once the library is idle again, its new view is looked at at once");
+
+    // a mod on whose requirement is unmet stays listed, greyed, saying what it needs; the others say nothing of it
+    row("needy", "Needy mod");
+    strcpy(test_ids[0], "whole");
+    strcpy(test_ids[1], "needy");
+    test_n = 2;
+    test_changed = 0;
+    refresh();
+    verify(find('P', "Needy mod") >= 0 && find('L', "needs globe") == find('P', "Needy mod") + 1,
+           "a mod left out for an unmet requirement is listed with what it needs");
+    verify(find('L', nullptr) == find('L', "needs globe"), "only that mod says it needs something");
+    // a requires that is not a list of names: left out too, saying so in its own words
+    row("broken", "Broken mod");
+    strcpy(test_ids[2], "broken");
+    test_n = 3;
+    refresh();
+    verify(find('L', "is not a list of names") == find('P', "Broken mod") + 1,
+           "a mod whose requires is not a list of names says so");
+    // a mod that numbers what it adds: the file and the fix, as the check gave them
+    row("numbered", "Numbered mod");
+    strcpy(test_ids[3], "numbered");
+    test_n = 4;
+    refresh();
+    verify(find('L', "name alone. mod.json: the fix") == find('P', "Numbered mod") + 1,
+           "a mod left out for its numbers says which and what to write");
 
     ImGui::DestroyContext();
     if (!failures) printf("ok %d\n", checks);

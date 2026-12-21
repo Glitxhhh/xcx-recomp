@@ -1,5 +1,5 @@
 // Temporal upscaling (vk_upscale.c): a temporal upscaler on the game's scene, chosen by the upscaler setting at start
-// (upscaler = dlss: NVIDIA DLSS, vk_dlss.c). Native anti-aliasing when the scene is drawn at the game resolution,
+// (upscaler = dlss: NVIDIA DLSS, vk_dlss.c; upscaler = fsr4: AMD FSR 4, vk_ffx.c). Native anti-aliasing when the scene is drawn at the game resolution,
 // upscaling at a smaller render scale. vk_upscale.c finds the scene in the frame, jitters it, builds the motion vectors
 // and the bias mask, and puts the upscaled picture in place of the game's FXAA; a backend (VkUpscaler below) runs the
 // upscaler itself.
@@ -8,7 +8,7 @@
 
 typedef struct VkExec VkExec;
 
-// The upscaler setting's value at start when it names a temporal upscaler ("dlss"), else NULL. Chosen while the game
+// The upscaler setting's value at start when it names a temporal upscaler ("dlss", "fsr4"), else NULL. Chosen while the game
 // runs, one applies after a restart: its device extensions can only be asked for at device creation.
 const char *vk_upscale_started(void);
 // vk_device.c: the backend's instance and device extensions join the lists (room for max names), and its device feature
@@ -60,12 +60,15 @@ void vk_mvcheck_output(VkCommandBuffer cb, VkImage out, uint32_t ow, uint32_t oh
 
 // ---- backends
 // One image an upscaler reads or writes: mip level 0, layer 0 of the view, in VK_IMAGE_LAYOUT_GENERAL (every image of
-// the back end stays there). image VK_NULL_HANDLE: not given.
+// the back end stays there). image VK_NULL_HANDLE: not given. level and layer: where the view starts in the image (the
+// game's targets may be a level or layer of a larger image; the upscaler's own images are 0, 0), for a backend whose
+// library takes images rather than views (vk_ffx.c).
 typedef struct {
     VkImage image;
     VkImageView view;   // depth: a depth-aspect view
     VkFormat format;
     uint32_t w, h;
+    uint32_t level, layer;
 } VkUpscaleImage;
 
 // A feature's sizes: the scene (render) size w x h, upscaled to ow x oh (w = ow: native anti-aliasing). The formats are
@@ -83,6 +86,9 @@ typedef struct {
     // The scene depth (D32F or D32F_S8) at the render size: the game projects with OpenGL clip depth, stored as
     // z_ndc * 0.5 + 0.5, so the near plane is 0 and the far plane 1 (not inverted).
     VkUpscaleImage depth;
+    // Optional R32F colour copy of depth written by mv_pass (shaders/dlss_mv.comp) when the backend sets
+    // wants_r32_depth, avoiding a separate depth -> buffer -> R32F image copy per frame.
+    VkUpscaleImage depth_r32;
     // RG16F at the render size: per pixel, last frame's window position minus this frame's, in render pixels, x right
     // and y down, without the jitter (shaders/dlss_mv.comp): the camera's motion plus, where a draw moves on its own,
     // the per-object pass's.
@@ -117,9 +123,11 @@ typedef struct {
     // Records the upscaler into cb (as create). 1 on success, else 0 after vk_upscale_fail.
     int (*evaluate)(VkCommandBuffer cb, void *feat, const VkUpscaleEval *in);
     const char *(*mode)(uint32_t w, uint32_t ow);   // the overlay's name for the mode at that ratio: "DLAA", "Quality"
+    int wants_r32_depth;   // 1: mv_pass also writes an R32F colour copy of depth into VkUpscaleEval.depth_r32
 } VkUpscaler;
 
 // what failed and the library's result code: logged, and the upscaler is off for the rest of the run
 void vk_upscale_fail(const char *what, int code);
 
 extern const VkUpscaler vk_upscaler_dlss;   // vk_dlss.c: NVIDIA DLSS through the driver's NGX core
+extern const VkUpscaler vk_upscaler_fsr4;   // vk_ffx.c: AMD FSR 4 through the FidelityFX API

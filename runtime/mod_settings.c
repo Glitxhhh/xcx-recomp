@@ -4,6 +4,7 @@
 #include "mod_settings.h"
 #include "platform/platform.h"
 #include <stdatomic.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -31,10 +32,25 @@ void mod_ui_publish(const ModView *view) {
     take(); int slot=-1;
     for (int i=0;i<snapshot.count;++i) if (!strcmp(view->id,snapshot.mods[i].id)) slot=i;
     if (slot<0 && snapshot.count<MOD_UI_MAX) slot=snapshot.count++;
-    if (slot>=0 && !stopped) snapshot.mods[slot]=*view;
+    if (slot>=0 && !stopped) {snapshot.mods[slot]=*view;++snapshot.changes;}
     release();
 }
-void mod_ui_snapshot(ModSnapshot *out) { take();*out=snapshot;out->pending=queued;out->intent_pending=intent_count;release(); }
+// Copies the header and the views in use only: the Mods tab takes a snapshot every frame.
+static void copy(ModSnapshot *out,int same) {
+    take();
+    same=same&&out->changes&&out->changes==snapshot.changes&&out->generation==snapshot.generation&&out->count==snapshot.count;
+    memcpy(out,&snapshot,offsetof(ModSnapshot,mods));
+    if(!same)memcpy(out->mods,snapshot.mods,(size_t)snapshot.count*sizeof *snapshot.mods);
+    out->pending=queued;out->intent_pending=intent_count;release();
+}
+void mod_ui_snapshot(ModSnapshot *out) { copy(out,0); }
+// At 64 views a whole copy is a megabyte: the Mods tab and the catalog take one every frame they are open.
+void mod_ui_snapshot_since(ModSnapshot *out) { copy(out,1); }
+int mod_ui_loaded(const char *id,const char *page) {
+    take();int ok=0;
+    for(int i=0;i<snapshot.count&&!ok;++i)ok=!strcmp(id,snapshot.mods[i].id)&&snapshot.mods[i].status==MOD_LOADED&&(!page||!strcmp(page,snapshot.mods[i].page_id));
+    release();return ok;
+}
 void mod_ui_interaction(int enabled) {
     take(); if (active!=enabled) {active=enabled;++snapshot.session;if (!active) queued=intent_count=0;} release();
 }
@@ -60,11 +76,13 @@ void mod_ui_shutdown(void) { take();stopped=1;active=0;queued=intent_count=0;++s
 void mod_ui_start_failed(const char *reason) {
     take();
     if(!stopped)for(int i=0;i<snapshot.count;++i)if(snapshot.mods[i].status==MOD_STARTING) {
-        snapshot.mods[i].status=MOD_FAULTED;
+        snapshot.mods[i].status=MOD_FAULTED;++snapshot.changes;   // mod_ui_snapshot_since copies again
         snprintf(snapshot.mods[i].diagnostic,sizeof snapshot.mods[i].diagnostic,"%s",reason);
     }
     release();
 }
+void mod_settings_directory(const char *dir) {take();if(!directory[0]&&dir)snprintf(directory,sizeof directory,"%s",dir);release();}
+
 static int setting_path(const char *id,char *out,size_t size) {
     if (!directory[0]) return 0;
     return snprintf(out,size,"%s/%s.ini",directory,id)<(int)size;
@@ -162,15 +180,26 @@ int mod_settings_save(ModView *view) {
     snprintf(view->save_note,sizeof view->save_note,"%s",ok?"Saved":"Save failed; previous file preserved. Session value retained.");return ok;
 }
 
-int mod_ui_intent_submit(const ModIntent *a) {
+// Shared by the overlay and native paths. The overlay path needs the Mods overlay active and its session; a native
+// request (a registered native screen confirming an option) needs neither, but names the same enabled button.
+static int intent_submit(const ModIntent *a,int native) {
     int ok=0;take();
-    if(!memchr(a->mod,0,sizeof a->mod)||!memchr(a->action,0,sizeof a->action)||!active||stopped||a->generation!=snapshot.generation||a->session!=snapshot.session)goto done;
+    if(!memchr(a->mod,0,sizeof a->mod)||!memchr(a->action,0,sizeof a->action)||stopped||a->generation!=snapshot.generation)goto done;
+    if(!native&&(!active||a->session!=snapshot.session))goto done;
     for(int i=0;i<snapshot.count;++i){ModView *m=&snapshot.mods[i];if(strcmp(m->id,a->mod)||m->status!=MOD_LOADED)continue;
         for(int j=0;j<m->button_count;++j){ModButton *b=&m->buttons[j];if(strcmp(b->id,a->action)||!b->enabled||(b->provider&&(!m->provider_available||m->provider_pending)))continue;
-            if(intent_count<MOD_ACTION_MAX){intents[intent_count++]=*a;ok=1;snapshot.notice[0]=0;}else snprintf(snapshot.notice,sizeof snapshot.notice,"Action queue is full; try again.");
+            if(intent_count<MOD_ACTION_MAX){intents[intent_count]=*a;intents[intent_count++].native=native;ok=1;if(!native)snapshot.notice[0]=0;}
+            else if(!native)snprintf(snapshot.notice,sizeof snapshot.notice,"Action queue is full; try again.");
         }
     }
  done:release();return ok;
 }
+int mod_ui_intent_submit(const ModIntent *a) {return intent_submit(a,0);}
+int mod_ui_native_intent_submit(const char *mod,const char *action,unsigned wait,const char *text) {
+    ModIntent a={0};
+    if(!mod||!action||strlen(mod)>=sizeof a.mod||strlen(action)>=sizeof a.action||(text&&strlen(text)>=sizeof a.text))return 0;
+    take();a.generation=snapshot.generation;release();
+    strcpy(a.mod,mod);strcpy(a.action,action);a.wait=wait;if(text)strcpy(a.text,text);return intent_submit(&a,1);
+}
 int mod_ui_intent_pop(ModIntent *a){take();int ok=intent_count>0&&!stopped;if(ok){*a=intents[0];memmove(intents,intents+1,(size_t)(--intent_count)*sizeof *intents);}release();return ok;}
-int mod_ui_intent_current(const ModIntent *a){take();int ok=active&&!stopped&&a->generation==snapshot.generation&&a->session==snapshot.session;release();return ok;}
+int mod_ui_intent_current(const ModIntent *a){take();int ok=!stopped&&a->generation==snapshot.generation&&(a->native||(active&&a->session==snapshot.session));release();return ok;}

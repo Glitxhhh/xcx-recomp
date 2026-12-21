@@ -17,6 +17,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "avatar_beard.h"
 #include "cfg.h"
 #include "flight.h"
 #include "fs.h"
@@ -25,6 +26,7 @@
 #include "nvn_api.h"
 #include "ui/menu.h"
 #include "vk.h"
+#include "update_get.h"
 #include "platform/platform.h"
 
 #define FRAMES 2
@@ -72,8 +74,10 @@ void gfx_window_focus_changed(int in) {
 void gfx_window_closed(void) {
     rt_log("gfx: window closed; exiting");
     fs_save_flush();
+    avatar_beard_flush();   // the creator's Mustache and Beard picks not written yet
     vk_pipeline_save();
     prof_write();   // plat_exit runs no atexit handlers
+    upg_at_quit();  // an update made ready in the game: Setup's update mode starts now and waits for this process
     plat_exit(0);
 }
 
@@ -116,7 +120,8 @@ static VkFormat g_sc_fmt;
 static int g_sc_hdr;                        // HDR10 (XCX_HDR, vk_hdr.c): PQ code values in Rec. 2020
 static VkExtent2D g_sc_ext;
 static int g_sc_client[2];                  // the window client size the swapchain was made for
-static int g_scaler;                        // the last present: 0 the game image 1:1, 1 scaled by the blit, 2 by FSR
+static int g_scaler;                        // the last present: 0 the game image 1:1, 1 scaled by the blit, 2 by FSR,
+                                            // 3 by the blit and sharpened by RCAS (upscaler = rcas)
 static uint32_t g_sc_n;
 static VkImage g_sc_img[MAX_IMAGES];
 static VkImageView g_sc_view[MAX_IMAGES];   // colour attachment views for the menu overlay
@@ -334,10 +339,11 @@ static int create_swapchain_once(void) {
     if (!ext.width || !ext.height) return 0;
     uint32_t nf = 0;
     vkGetPhysicalDeviceSurfaceFormatsKHR(c->phys, g_surface, &nf, NULL);
-    VkSurfaceFormatKHR fmts[64];
-    if (nf > 64) nf = 64;
-    vkGetPhysicalDeviceSurfaceFormatsKHR(c->phys, g_surface, &nf, fmts);
     if (!nf) return 0;
+    VkSurfaceFormatKHR *fmts = malloc((size_t)nf * sizeof *fmts);
+    if (!fmts) return 0;
+    VkResult fr = vkGetPhysicalDeviceSurfaceFormatsKHR(c->phys, g_surface, &nf, fmts);
+    if ((fr != VK_SUCCESS && fr != VK_INCOMPLETE) || !nf) { free(fmts); return 0; }
     // UNORM: the blit writes the bytes the game wrote (no sRGB encode). XCX_HDR: HDR10 when the surface offers it.
     VkSurfaceFormatKHR sf = fmts[0];
     int hdr = vk_hdr_surface_format(fmts, nf, &sf), found = hdr;
@@ -345,6 +351,7 @@ static int create_swapchain_once(void) {
         if (fmts[i].format == VK_FORMAT_B8G8R8A8_UNORM && fmts[i].colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) { sf = fmts[i]; found = 1; }
     for (uint32_t i = 0; i < nf && !found; i++)
         if (fmts[i].format == VK_FORMAT_R8G8B8A8_UNORM && fmts[i].colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) { sf = fmts[i]; found = 1; }
+    free(fmts);
     // Two more than the minimum, so the image an acquire returns is usually free already (present_image waits for it):
     // with one more, FIFO at the frame limit of the refresh rate gave 7.8 ms of present waits per frame and paired
     // frames (issue 106); with two, none. XCX_SWAPCHAIN_IMAGES sets the count.
@@ -731,10 +738,11 @@ static void present_image(VkImage src, VkImageLayout layout, VkFormat fmt, int w
     VkImage psrc = encoded ? encoded : src;
     VkFormat pfmt = encoded ? VK_FORMAT_R16G16B16A16_SFLOAT : fmt;
     const int *prect = encoded ? erect : rect;
-    // FSR (XCX_UPSCALER) when the picture's rectangle is larger than the crop; else the bilinear blit
-    int fsr = general && vk_fsr_record(cb, slot, psrc, pfmt, encoded ? cw : w, encoded ? ch : h, prect, dst, to[0], to[1],
-                                       (uint32_t)to[2], (uint32_t)to[3]);
-    g_scaler = fsr ? 2 : cw != to[2] || ch != to[3];
+    // FSR (XCX_UPSCALER) when the picture's rectangle is larger than the crop, or bilinear + RCAS at any size; else the
+    // bilinear blit
+    int fsr = general ? vk_fsr_record(cb, slot, psrc, pfmt, encoded ? cw : w, encoded ? ch : h, prect, dst, to[0], to[1],
+                                      (uint32_t)to[2], (uint32_t)to[3]) : 0;
+    g_scaler = fsr ? fsr + 1 : cw != to[2] || ch != to[3];
     if (!fsr) {
         if (general)   // a GENERAL source (vk_texture.c images): earlier submissions' writes become visible to the blit here
             sync_barrier(cb, psrc, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,

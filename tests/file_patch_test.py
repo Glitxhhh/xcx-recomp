@@ -90,6 +90,79 @@ class FilePatch(unittest.TestCase):
         self.assertEqual(file_patch.apply(src, p), dst)
         self.assertLess(file_patch.longest_game_run(src, p), file_patch.MIN_COPY)
 
+    def test_names_for_numbers(self):
+        src = game_file(5)
+        dst = bytearray(changed(src, 5))
+        dst[200:200] = bytes.fromhex('0100A6F1') + bytes.fromhex('F1A60002') + src[4000:4100] + bytes.fromhex('0100A6F1')
+        dst[9000:9002] = bytes.fromhex('5CF3')   # two bytes, in the middle of the game's own
+        marks = {'F1A60001': '@flag:a/one', '0xF1A60002': '@flag:two', 'F35C': '@flag:a/one'}
+        # two-byte marks turn up by chance in 20 KB, so this one is cleared from both copies first
+        src = src.replace(b'\xf3\x5c', b'\0\0').replace(b'\x5c\xf3', b'\0\0')
+        keep = bytes(dst[9000:9002])
+        dst = bytearray(bytes(dst).replace(b'\xf3\x5c', b'\0\0').replace(b'\x5c\xf3', b'\0\0'))
+        dst[9000:9002] = keep
+        p = file_patch.make(src, bytes(dst), marks)
+        self.assertEqual(p[4:8], b'\2\0\0\0')
+        self.assertLess(file_patch.longest_game_run(src, p), file_patch.MIN_COPY)
+        self.assertEqual([o for o in file_patch.ops_of(p) if o[0] == 3],
+                         [(3, 4, 0, '@flag:a/one'), (3, 4, 1, '@flag:two'), (3, 4, 0, '@flag:a/one'),
+                          (3, 2, 0, '@flag:a/one')])
+
+        def with_numbers(one, two):
+            out = bytearray(dst)
+            out[200:204] = out[308:312] = struct.pack('<I', one)
+            out[204:208] = struct.pack('>I', two)
+            out[9000:9002] = struct.pack('<H', one)
+            return bytes(out)
+        code, line, out = self.run_c(src, p)   # the patch alone: 0 for each number
+        self.assertEqual((code, out), (0, with_numbers(0, 0)), line)
+        self.assertEqual(file_patch.apply(src, p), out)
+        self.assertEqual(file_patch.apply(src, p, {'@flag:a/one': 0xC001, '@flag:two': 0xC123}),
+                         with_numbers(0xC001, 0xC123))
+        with self.assertRaisesRegex(ValueError, '"@flag:two" has no number'):
+            file_patch.apply(src, p, {'@flag:a/one': 0xC001})
+        with self.assertRaisesRegex(ValueError, "doesn't fit 2 bytes"):
+            file_patch.apply(src, p, {'@flag:a/one': 0x10000, '@flag:two': 1})
+        # a patch without names is the version every build reads
+        self.assertEqual(file_patch.make(src, bytes(dst))[4:8], b'\1\0\0\0')
+
+    def test_marks_that_cant_be_used(self):
+        src = bytes(range(256)) * 4
+        one = src + bytes.fromhex('F1A60001')
+        for dst, marks, reason in (
+                (one, {'F1A6': '@flag:a', 'F1A60001': '@flag:b'}, 'overlap'),
+                (one, {'F1A60009': '@flag:a'}, 'not in the changed copy'),
+                (one + bytes.fromhex('0100A6F1'), {'F1A60001': '@flag:a'}, 'both byte orders'),
+                (one, {'04050607': '@flag:a'}, "in the game's copy"),
+                (one, {'07060504': '@flag:a'}, "in the game's copy"),
+                (one, {'ABCDCDAB': '@flag:a'}, 'the same in both byte orders'),
+                (one, {'F1A600': '@flag:a'}, '4 or 8 hex digits'),
+                (one, {'F1A60001': '@row:a'}, 'is not @flag:'),
+                (one, {'F1A60001': '@flag:'}, 'is not @flag:'),
+                (one, {'F1A60001': '@flag:a\nb'}, 'is not @flag:')):
+            with self.subTest(marks=marks), self.assertRaisesRegex(ValueError, reason):
+                file_patch.make(src, dst, marks)
+
+    def test_the_command_line(self):
+        src, out, p = self.dir / 'game', self.dir / 'changed', self.dir / 'cli.xpatch'
+        src.write_bytes(game_file(6))
+        out.write_bytes(game_file(6) + bytes.fromhex('0100A6F1'))
+
+        def cli(*args):
+            return subprocess.run([sys.executable, str(ROOT / 'tools/file_patch.py'), *map(str, args)],
+                                  capture_output=True, text=True)
+        r = cli('make', src, out, p, 'F1A60001=@flag:a=b')
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn('the number of @flag:a=b goes in 1 place(s)', r.stdout)
+        self.assertEqual(cli('check', src, p).returncode, 0)
+        for marks in (['F1A60001'], ['F1A60001=@flag:a', 'F1A60001=@flag:b']):
+            r = cli('make', src, out, p, *marks)
+            self.assertEqual((r.returncode, r.stderr), (1, ''), r.stdout)
+        self.assertEqual(cli('make', src, out, p, 'F1A60001=@flag:a').returncode, 0)
+        made = self.dir / 'made'
+        self.assertEqual(cli('apply', src, p, made, '@flag:a=0xC005').returncode, 0)
+        self.assertEqual(made.read_bytes(), game_file(6) + b'\x05\xc0\0\0')
+
     def test_patches_that_cant_be_used(self):
         src = game_file(3)
         p = file_patch.make(src, changed(src, 3))
@@ -110,7 +183,32 @@ class FilePatch(unittest.TestCase):
             ('a cut-off operation', 'damaged', src, head(b'') + struct.pack('<B', 1) + b'\0\0'),
             ('a result past the largest', 'damaged', src,
              b'XPAT' + struct.pack('<IIQIQ', 1, len(src), file_patch.fnv64(src), 1 << 30, 0)),
+            ('a later version', 'not a file patch', src, p[:4] + b'\3' + p[5:]),
+            ('a name in a patch of version 1', 'damaged', src, head(bytes(4)) + b'\3\4\0\1a'),
         ]
+        # with operations 3, the hash is the one the header would have if the runtime took them, so the operation itself is
+        # what gets a patch refused
+        head2 = lambda dst, named=b'': b'XPAT\2' + head(dst)[5:24] + struct.pack('<Q', file_patch.fnv64(named + dst))
+        cases += [(what, 'damaged', src, head2(bytes(n), op) + op) for what, n, op in (
+            ('a number of three bytes', 3, b'\3\3\0\1a'),
+            ('an unknown byte order', 4, b'\3\4\2\1a'),
+            ('a name without a letter', 4, b'\3\4\0\0'),
+            ('a name past the end of the patch', 4, b'\3\4\0\5a'),
+            ('a number cut off', 4, b'\3\4'),
+            ('a name with a 0', 4, b'\3\4\0\3a\0b'),
+            ('a name with a line break', 4, b'\3\4\0\3a\nb'),
+            ('a number past the end of the result', 3, b'\3\4\0\1a'))]
+        # a whole, right patch and then the start of one more operation that ends with the file
+        sound = b'\3\4\0\7@flag:a'
+        self.assertEqual(self.run_c(src, head2(bytes(4), sound) + sound)[0], 0)
+        self.assertEqual(file_patch.apply(src, head2(bytes(4), sound) + sound), bytes(4))
+        cases += [('a whole patch, then %s' % tail.hex(), 'damaged', src, head2(bytes(4), sound) + sound + tail)
+                  for tail in (b'\3\4\0\7', b'\3\xc8\0\7', b'\3\4\0\xff', b'\1', b'\2', b'\3', b'\7',
+                               b'\1\0\0\0\0\xff\xff\xff\xff', b'\2\1\0\0\0')]
+        # one bit changed in a name or its byte order
+        flips = head2(bytes(4), sound) + sound
+        cases += [('a changed ' + what, 'damaged', src, flips[:-len(sound) + i] + bytes([flips[-len(sound) + i] ^ bit]) +
+                   flips[len(flips) - len(sound) + i + 1:]) for what, i, bit in (('byte order', 2, 1), ('name', 10, 2))]
         for what, reason, s, patch in cases:
             with self.subTest(what):
                 code, line, _ = self.run_c(s, patch)
@@ -133,17 +231,8 @@ class Serve(unittest.TestCase):
             plat = 'win32' if os.name == 'nt' else 'linux'
             libs = ['-lwinmm', '-lbcrypt'] if os.name == 'nt' else ['-lpthread', '-lm', '-ldl']
             rt = ROOT / 'runtime'
-            stub = []
-            if os.name != 'nt':   # linux.c's one SDL call, without an SDL3 package (as tests/romfs_mods_test.py)
-                sdl = tmp / 'sdl'
-                (sdl / 'SDL3').mkdir(parents=True)
-                (sdl / 'SDL3' / 'SDL_clipboard.h').write_text(
-                    '#include <stdbool.h>\nbool SDL_SetClipboardText(const char *text);\n')
-                (sdl / 'sdl_stub.c').write_text(
-                    '#include <stdbool.h>\nbool SDL_SetClipboardText(const char *text) { (void)text; return 0; }\n')
-                stub = [f'-I{sdl}', str(sdl / 'sdl_stub.c')]
             # no -Werror: the platform files' headers warn on some clang versions (as tests/romfs_mods_test.py)
-            subprocess.run([clang(), '-std=gnu11', '-O1', '-Wall', f'-I{rt}', f'-I{rt / "platform"}', *stub,
+            subprocess.run([clang(), '-std=gnu11', '-O1', '-Wall', f'-I{rt}', f'-I{rt / "platform"}',
                             str(ROOT / 'tests/file_patch_serve_check.c'), str(rt / f'platform/{plat}.c'),
                             str(rt / 'platform/common.c'), *libs, '-o', str(exe)], check=True)
             patches = tmp / 'patches'
@@ -154,8 +243,20 @@ class Serve(unittest.TestCase):
                 (patches / f'{key}.xpatch').parent.mkdir(parents=True, exist_ok=True)
                 result = b'' if key == 'empty' else b'mod!' + game
                 (patches / f'{key}.xpatch').write_bytes(file_patch.make(game, result))
-            (patches / 'bad.xpatch').write_bytes(b'XPAT' + bytes(40))   # made from no copy of anything
             game0 = bytes(j & 255 for j in range(GAME_N))
+            names = lambda body, marks: file_patch.make(game0, body, marks)
+            named = b'mod!' + game0 + bytes.fromhex('0100A6F1') + bytes.fromhex('F1A60002')
+            (patches / 'names.xpatch').write_bytes(names(named, {'F1A60001': '@flag:one', 'F1A60002': '@flag:two'}))
+            (patches / 'noname.xpatch').write_bytes(names(named, {'F1A60001': '@flag:one', 'F1A60002': '@flag:gone'}))
+            # as a later tool might write it: a kind of name this build gives no number for
+            number = lambda width, name: (3, width, 0, name)
+            by_hand = lambda ops, body: file_patch._join(ops, GAME_N, file_patch.fnv64(game0), len(body),
+                                                         file_patch._result_hash(ops, body))
+            (patches / 'kind.xpatch').write_bytes(by_hand([number(4, '@rowx:two')], bytes(4)))
+            # 2-byte numbers, one of them the end of the result
+            short = [number(2, '@flag:two'), (2, b'middle'), number(2, '@flag:one')]
+            (patches / 'short.xpatch').write_bytes(by_hand(short, b'\0\0middle\0\0'))
+            (patches / 'bad.xpatch').write_bytes(b'XPAT' + bytes(40))   # made from no copy of anything
             (patches / 'blocked.xpatch').write_bytes(file_patch.make(game0, b'mod!' + game0))   # its result can't be written
             (patches / 'loose.xpatch').write_bytes(file_patch.make(game0, b'mod!' + game0))   # a file the archive lacks
             run = subprocess.run([str(exe), str(tmp / 'profile'), str(patches)], capture_output=True, text=True,

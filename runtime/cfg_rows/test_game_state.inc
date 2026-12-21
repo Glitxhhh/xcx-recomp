@@ -1,7 +1,8 @@
 // Test hooks: the game state (runtime/dev_grant.c, runtime/save_meta.c, docs/testing.md): grants through the game's
 // own functions, and the game data object read out. Any of these keys set turns the test hooks on.
 // Rows: runtime/cfg_rows/README.md.
-CFG_KEY("DEV_GRANT")            // a file of grants (a Skell, flight, items, named settings, ride) once the field is up
+CFG_KEY("DEV_GRANT")            // a file of grants (Skells, flight, items, settings, gear, scenes) once the field is up
+CFG_KEY("DEV_GRANT_LOADS")      // N: the grants the N-th time the field comes up (default 1)
 CFG_KEY("SAVE_META")            // 1: dump the game data object and a JSON of its known fields (world, commit, plan)
 CFG_KEY("SAVE_META_BYTES")      // bytes of the object a dump holds (default 720896, the whole object)
 CFG_KEY("SAVE_META_DIR")        // the dumps' folder (default <profile>/save-meta)

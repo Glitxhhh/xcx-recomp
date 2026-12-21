@@ -1,0 +1,28 @@
+// The built-in co-op add-on (docs/sim-online/addon.md): it registers with the Online routing table as a native
+// add-on, and makes or joins a co-op room when the player uses the Create Private Squad or Play in Private Squad card,
+// or when the settings ask for a room at start. In a room the game runs its own play session
+// with the other members (coop_game.h); nothing of the game's world is shared yet.
+#ifndef COOP_ADDON_H
+#define COOP_ADDON_H
+
+#include <stddef.h>
+
+// Once, after the mods loaded and before rt_boot (main.c): registers when the setting coop_addon is 1 and no other
+// add-on did.
+void coop_addon_init(void);
+// Every controller read (ov_input.c npad_states): the session's poll. Returns at once unless a room is wanted or up.
+void coop_addon_poll(void);
+// After rt_boot returned (main.c): leaves the room, which ends it for everyone when this game created it.
+void coop_addon_close(void);
+// The same from the exit hook (main.c exit_hook), which is how a game run really ends: from any thread, also in a
+// crash's exit or a signal handler. Returns when the others were told, or after half a second.
+void coop_addon_exit(void);
+// Back at the title (sim_online.c): leaves the room, since the world it was for is gone.
+void coop_addon_title(void);
+
+// For the game adapter (coop_game.c), from its thread. `station` is a member's game station.
+int coop_addon_send(unsigned station, unsigned kind, const void *bytes, size_t size);   // 1: handed to the transport
+unsigned coop_addon_budget(unsigned station);       // coop_session_budget for that member
+void coop_addon_give_up(const char *why);           // the play session cannot go on: leaves the room, and says so
+
+#endif

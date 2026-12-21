@@ -7,11 +7,15 @@
 extern "C" {
 #include "mods.h"
 #include "mod_settings.h"
+#include "mod_page.h"
+#include "mod_data_pages.h"
 #include "mod_library.h"
 #include "romfs_mods.h"
+#include "mod_whole.h"
 #include "bdat_merge.h"
 #include "mod_ids.h"
 #include "map_overlay.h"
+#include "mod_status.h"
 #include "ui_text.h"
 // host.h is C only: the one the page needs, as declared there
 int rt_restart_game(void);
@@ -20,12 +24,13 @@ void rt_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 }
 #include "test_hooks.h"
 #include "imgui_internal.h"   // SetFocusID, NavMoveRequestCancel
+#include "ui/option_rows.h"   // opt_section: the menu's section heading
 #ifdef XCX_MOD_UI_TESTING
-struct ModsWidget {ImGuiID id;ImGuiWindow *window;ImVec2 low,high;char mod[65],field[65];};
+struct ModsWidget {ImGuiID id;ImGuiWindow *window;ImVec2 low,high;char mod[65],field[65];bool disabled;};
 static ModsWidget mods_widgets[128];static int mods_widget_count;
 static ImVec2 mods_row_low[MOD_UI_MAX],mods_row_high[MOD_UI_MAX];
-static ImGuiID mods_button_id[4];static ImGuiWindow *mods_button_window[4];
-static ImVec2 mods_button_low[4],mods_button_high[4];static int mods_button_count;
+static ImGuiID mods_button_id[MOD_BUTTON_MAX];static ImGuiWindow *mods_button_window[MOD_BUTTON_MAX];
+static ImVec2 mods_button_low[MOD_BUTTON_MAX],mods_button_high[MOD_BUTTON_MAX];static int mods_button_count;
 static ImVec2 mods_retry_low,mods_retry_high;static bool mods_retry_visible;
 // the library list as drawn (tests/mods_library_check.cpp): its rows' labels, its entries with parts (label, parts on
 // text, rect), the height of its scroll box and the most the box may take
@@ -34,12 +39,13 @@ static char lib_groups[16][100],lib_group_state[16][64];static ImVec2 lib_group_
 static float lib_box_height,lib_box_max;
 static ImGuiID lib_on_id;   // the picked mod's On box
 static char lib_pane_mod[65];static int lib_wrapped;   // the mod the pane shows; rows whose title takes two lines
+static char lib_status[16][MOD_STATUS_TEXT],lib_status_row[16][65],lib_pane_status[MOD_STATUS_TEXT],lua_page_status[MOD_STATUS_TEXT];static int lib_status_count;   // status lines drawn (mod_status.h): rows, pane, Lua page
 static float lib_focus_line_bottom,lib_box_bottom;   // the focused row's line under its name; the list box's view
 // the Mod priority section as drawn (tests/mods_priority_check.cpp): each line and how it looks (P a priority row,
 // H the merges' heading, R the restart line, O left out, Y caveat, G grey, N a summary; M the Merge now button, W
 // merging, X the next start's heading, then its lines as above, Z none to merge, S the start-up lines' heading, A the
 // merge-automatically box, D a mod's own lines under its row, E none for it, U Revert to the start-up list, Q Restart
-// now), and the rows' Up buttons
+// now, L a row's unmet requirement), and the rows' Up buttons
 static char prio_lines[64][340],prio_tag[64];static int prio_count;static ImVec2 prio_up_low[32],prio_up_high[32];
 static ImVec2 prio_off_low[32],prio_off_high[32];static bool prio_off_shown[32];   // Turn off buttons; T lines: tags
 static ImVec2 prio_merge_low,prio_merge_high,prio_auto_low,prio_auto_high,prio_undo_low,prio_undo_high,prio_restart_low,prio_restart_high;
@@ -82,6 +88,10 @@ static bool detail_focus,list_focus;
 static char row_focused[65];static int row_focused_frame=-9,pane_focused_frame=-9;
 static ImGuiID list_rows[256],list_rows_last[256],list_focused,want_focus;   // this frame's rows, the last frame's
 static int nlist,nlist_last,list_focused_frame=-9;
+// The pane's items of this frame and the last, top to bottom: Up and Down go between them (nav_switch), as ImGui's own
+// move from the On box would end on a list row in the next column, which lies nearer than the settings rows below.
+static ImGuiID pane_rows[64],pane_rows_last[64],want_pane;static float pane_top[64],pane_bottom[64],pane_top_last[64],pane_bottom_last[64];
+static int npane,npane_last,pane_any_frame=-9;static ImGuiID pane_focused;
 static bool nav_pressed(bool right) {
     return right?ImGui::IsKeyPressed(ImGuiKey_RightArrow,false)||ImGui::IsKeyPressed(ImGuiKey_GamepadDpadRight,false)||
                  ImGui::IsKeyPressed(ImGuiKey_GamepadLStickRight,false)
@@ -99,7 +109,18 @@ static bool nav_vertical(bool down,bool repeat=true) {   // held, it repeats as 
 static void nav_switch(char *picked,size_t cap) {
     int last=ImGui::GetFrameCount()-1;
     memcpy(list_rows_last,list_rows,sizeof list_rows);nlist_last=nlist;nlist=0;
+    memcpy(pane_rows_last,pane_rows,sizeof pane_rows);memcpy(pane_top_last,pane_top,sizeof pane_top);
+    memcpy(pane_bottom_last,pane_bottom,sizeof pane_bottom);npane_last=npane;npane=0;
     bool down=nav_vertical(true),up=!down&&nav_vertical(false);
+    if(pane_any_frame==last&&(down||up)){   // in the pane: the nearest item below (or above) the focused one, in the pane
+        int k=0;while(k<npane_last&&pane_rows_last[k]!=pane_focused)k++;
+        int to=-1;
+        for(int i=0;k<npane_last&&i<npane_last;i++){
+            if(down&&pane_top_last[i]>=pane_bottom_last[k]&&(to<0||pane_top_last[i]<pane_top_last[to]))to=i;
+            if(up&&pane_bottom_last[i]<=pane_top_last[k]&&(to<0||pane_bottom_last[i]>pane_bottom_last[to]))to=i;
+        }
+        if(to>=0){ImGui::NavMoveRequestCancel();want_pane=pane_rows_last[to];return;}
+    }
     if(row_focused_frame==last&&nav_pressed(true)){
         ImGui::NavMoveRequestCancel();snprintf(picked,cap,"%s",row_focused);detail_focus=true;
     }else if(pane_focused_frame==last&&nav_pressed(false)){
@@ -114,10 +135,14 @@ static void focus_here() {   // the last item drawn, set straight away and highl
     ImGui::SetFocusID(ImGui::GetItemID(),ImGui::GetCurrentWindow());   // highlighted item) works on it
     ImGui::ScrollToItem(ImGuiScrollFlags_KeepVisibleEdgeY);ImGui::SetNavCursorVisible(true);
 }
-// After each of the pane's buttons: the first one drawn takes the focus Right asked for; a focused one is remembered.
-static void pane_item() {
+// After each of the pane's items: the first one drawn takes the focus Right asked for; a focused one is remembered.
+// lr: Left from it goes back to the list (not from a slider, whose Left and Right change its value).
+static void pane_item(bool lr=true) {
+    ImGuiID id=ImGui::GetItemID();
+    if(npane<64){pane_rows[npane]=id;pane_top[npane]=ImGui::GetItemRectMin().y;pane_bottom[npane++]=ImGui::GetItemRectMax().y;}
     if(detail_focus){focus_here();detail_focus=false;}
-    if(ImGui::IsItemFocused())pane_focused_frame=ImGui::GetFrameCount();
+    if(want_pane==id){focus_here();want_pane=0;}
+    if(ImGui::IsItemFocused()){pane_focused=id;pane_any_frame=ImGui::GetFrameCount();if(lr)pane_focused_frame=pane_any_frame;}
 }
 static void focus_last() { focus_here();list_focus=false; }   // back in the list, on the picked row
 // After each of the list's rows (a mod's, or an entry's): kept in the drawn order, focused when Up or Down asked for
@@ -157,6 +182,30 @@ static bool row_title(const char *label,bool selected) {
     return pressed;
 }
 
+// An enabled game-file mod left out (romfs_mods_unmet: as the file map decided), for its requirements or for a
+// number or key it gives something it adds: the line to show greyed, or NULL. Asked again when the mods change (a capability
+// switched, a mod updated or turned on) and once a second.
+// *red: a mod that is all or nothing, or made for other game versions (runtime/mod_whole.c): the player's switch is
+// on and the mod does nothing, which a game update can bring about with no change of theirs, so it stands out.
+static const char *needs_of(const char *id,bool *red) {
+    static char ids[128][65],line[128][ROMFS_MOD_WHY+400];static bool reds[128];static int n;static double next;static uint32_t gen;
+    double now=ImGui::GetTime();uint32_t g=romfs_mods_generation();
+    if(now>=next||g!=gen||n>=128){n=0;next=now+1.0;gen=g;}   // full: read again (more mods than rows shown at once)
+    for(int i=0;i<n;++i)if(!strcmp(ids[i],id)){*red=reds[i];return line[i][0]?line[i]:nullptr;}
+    char why[ROMFS_MOD_WHY];int unmet=romfs_mods_unmet(id,why,sizeof why);
+    snprintf(ids[n],sizeof ids[n],"%s",id);
+    reds[n]=romfs_mods_not_applied(unmet);*red=reds[n];
+    if(unmet==2)snprintf(line[n],sizeof line[n],"%s",menu_text(UI_MODS_NEEDS_BAD));
+    else if(unmet==ROMFS_MOD_UNFIT)snprintf(line[n],sizeof line[n],menu_text(UI_MODS_NOT_APPLIED),why);
+    else if(unmet==ROMFS_MOD_VARIANTS)snprintf(line[n],sizeof line[n],menu_text(UI_MODS_VARIANTS_BAD),why);
+    else if(unmet==ROMFS_MOD_VERSION&&why[0])snprintf(line[n],sizeof line[n],menu_text(UI_MODS_WRONG_VERSION),why,mod_whole_game_version());
+    else if(unmet==ROMFS_MOD_VERSION)snprintf(line[n],sizeof line[n],"%s",menu_text(UI_MODS_VERSIONS_BAD));
+    else if(unmet==ROMFS_MOD_NUMBERED)snprintf(line[n],sizeof line[n],menu_text(UI_MODS_NUMBERED),why);
+    else if(unmet)snprintf(line[n],sizeof line[n],menu_text(UI_MODS_NEEDS),why);
+    else line[n][0]=0;
+    return line[n++][0]?line[n-1]:nullptr;
+}
+
 static void library_row(const ModLibRow &r,int i,int &index,char *picked,size_t cap,bool focus,const char *label) {
     ImGui::PushID(r.id);
     if(row_title(label,i==index)){snprintf(picked,cap,"%s",r.id);index=i;}
@@ -172,7 +221,26 @@ static void library_row(const ModLibRow &r,int i,int &index,char *picked,size_t 
     if(lib_row_count<128)snprintf(lib_rows[lib_row_count++],sizeof lib_rows[0],"%s",label);
 #endif
     UiTextId state=!r.installed?UI_MODS_STATE_AVAILABLE:r.update&&r.in_library?UI_MODS_STATE_UPDATE:r.enabled?UI_MODS_STATE_ON:UI_MODS_STATE_OFF;
-    ImGui::TextDisabled("%s",menu_text(state));keep_row_in_view(id,top,back);ImGui::Spacing();ImGui::PopID();
+    bool red=false;
+    const char *needs=r.installed&&r.enabled&&!strcmp(r.kind,"romfs")?needs_of(r.id,&red):nullptr;
+    if(needs){   // on, but left out: the reason, and an update pending under it (it may drop the requirement)
+        ImGui::PushTextWrapPos(0);   // the column is narrow
+        if(red)ImGui::TextColored(ImVec4(1.0f,0.55f,0.5f,1),"%s",needs);else ImGui::TextDisabled("%s",needs);
+        ImGui::PopTextWrapPos();
+        if(state==UI_MODS_STATE_UPDATE)ImGui::TextDisabled("%s",menu_text(state));
+    }else if(r.over_limit){   // on, but past the MOD_LIMIT Lua mods the game runs: the tab's red, as a mod left out
+        ImGui::PushTextWrapPos(0);ImGui::TextColored(ImVec4(1.0f,0.55f,0.5f,1),"%s",menu_text(UI_MODS_STATE_LUA_LIMIT));ImGui::PopTextWrapPos();
+    }else{
+        ImGui::TextDisabled("%s",menu_text(state));
+    }
+    char status[MOD_STATUS_TEXT];   // a feature's line about the save held (mod_status.h), while the mod is on
+    if(r.installed&&r.enabled&&mod_status_line(r.id,status,sizeof status)){
+        ImGui::PushTextWrapPos(0);ImGui::TextDisabled("%s",status);ImGui::PopTextWrapPos();
+#ifdef XCX_MOD_UI_TESTING
+        if(lib_status_count<16){snprintf(lib_status[lib_status_count],sizeof lib_status[0],"%s",status);snprintf(lib_status_row[lib_status_count++],sizeof lib_status_row[0],"%s",r.id);}
+#endif
+    }
+    keep_row_in_view(id,top,back);ImGui::Spacing();ImGui::PopID();
 }
 
 static char requested_owner[65],requested_page[65];
@@ -217,7 +285,7 @@ static void map_pieces() {
     char line[400];
     int out=0;
     if(state!=1&&!stale&&!map_overlay_line(0,line,sizeof line,&out))return;
-    ImGui::Spacing();ImGui::SeparatorText(menu_text(UI_MODS_MAP_PIECES));
+    ImGui::Spacing();opt_section(menu_text(UI_MODS_MAP_PIECES));
     ImGui::PushTextWrapPos(0);
     if(stale){ImGui::PushStyleColor(ImGuiCol_Text,ImVec4(1.0f,0.82f,0.1f,1));ImGui::TextUnformatted(menu_text(UI_MODS_MAP_STALE));ImGui::PopStyleColor();}
     for(int i=0;map_overlay_line(i,line,sizeof line,&out);++i){
@@ -266,7 +334,7 @@ static void mod_priority(const ModLibView &v,bool idle) {
     bool tags_now=!stale||ahead==2;   // tags of the list as it is: this run's, or those merged ahead for it
     char line[320];int kind=0;bool merges=bdat_merge_status(0,line,sizeof line,&kind)!=0;
     if(n<1&&!merges&&!stale)return;   // one mod on stays listed, for its Turn off
-    ImGui::Spacing();ImGui::SeparatorText(menu_text(UI_MODS_PRIORITY));
+    ImGui::Spacing();opt_section(menu_text(UI_MODS_PRIORITY));
     bool autom=romfs_mods_auto_merge()!=0;
     if(ImGui::Checkbox(menu_text(UI_MODS_MERGE_AUTO),&autom)){romfs_mods_set_auto_merge(autom);next=0;}
     PRIO_LINE('A',menu_text(UI_MODS_MERGE_AUTO));
@@ -292,7 +360,15 @@ static void mod_priority(const ModLibView &v,bool idle) {
 #ifdef XCX_MOD_UI_TESTING
             if(i<32){prio_off_low[i]=ImGui::GetItemRectMin();prio_off_high[i]=ImGui::GetItemRectMax();prio_off_shown[i]=true;}
 #endif
-            ImGui::SameLine();ImGui::Text("%d. %s",i+1,name);PRIO_LINE('P',name);
+            bool red=false;
+            const char *needs=needs_of(ids[i],&red);
+            ImGui::SameLine();
+            if(needs){   // listed and on, but not loaded: greyed, with what it needs
+                ImGui::TextDisabled("%d. %s",i+1,name);PRIO_LINE('P',name);
+                ImGui::SameLine();ImGui::PushTextWrapPos(0);   // a file and its fix: longer than the row
+                if(red)ImGui::TextColored(ImVec4(1.0f,0.55f,0.5f,1),"%s",needs);else ImGui::TextDisabled("%s",needs);
+                ImGui::PopTextWrapPos();PRIO_LINE('L',needs);
+            }else{ImGui::Text("%d. %s",i+1,name);PRIO_LINE('P',name);}
             // the mods behind the restart line: updated, or turned on, since the game read its tables
             if(changed[i]){
                 const char *what=menu_text(changed[i]==1?UI_MODS_CHANGED_UPDATED:UI_MODS_CHANGED_ON);
@@ -422,16 +498,107 @@ static void mod_priority(const ModLibView &v,bool idle) {
     }
 }
 
+// ---- a mod's settings page (docs/mod-settings.md), a Lua mod's or a data mod's: version 1 as it always looked, version
+// 2 with its sections, descriptions (a greyed line under the row and its tooltip), texts in the menu language, the rows
+// "shown_when" hides left out, and "Applies at the next start of the game" under a next-start row.
+// The page's text for key in the menu language, else English (labels: the view's own text, en).
+static const char *page_text(const ModView &page,const char *key,const char *en,char *buf,size_t cap) {
+    const char *lang=menu_lang();
+    if(strcmp(lang,"en")&&mod_ui_text(page.id,lang,key,buf,cap))return buf;
+    if(en)return en;
+    return mod_ui_text(page.id,"en",key,buf,cap)?buf:nullptr;
+}
+static void page_desc(const char *d) {   // a description: a greyed line, and the tooltip of the row above
+    if(!d||!d[0])return;
+    if(ImGui::IsItemHovered())ImGui::SetTooltip("%s",d);
+    ImGui::PushTextWrapPos(0);ImGui::TextDisabled("%s",d);ImGui::PopTextWrapPos();
+}
+// How a row changed: PAGE_MOVING a slider still held, PAGE_DONE a finished change (a box ticked, an option picked, a
+// slider moved by the d-pad), PAGE_LET_GO a held slider let go (its value came with the last PAGE_MOVING).
+enum PageChange{PAGE_MOVING,PAGE_DONE,PAGE_LET_GO};
+typedef void (*PageSet)(const ModView &page,const ModField &f,int value,PageChange how);
+// lua: the Lua section's page (its widgets are the ones the Lua tests click); pane: drawn in the library's pane, whose
+// Left/Right go between the list and the pane (pane_item): every row but a slider, which takes Left/Right itself.
+static void settings_rows(const ModView &page,bool off,PageSet set,bool pane) {
+    char a[MOD_PAGE_DESC_TR],b[MOD_PAGE_DESC_TR],key[160];
+    if(page.title[0]){
+        ImGui::Separator();ImGui::TextUnformatted(page_text(page,"title",page.title,a,sizeof a));
+        page_desc(page_text(page,"desc",nullptr,b,sizeof b));
+    }
+    ImGui::BeginDisabled(off);
+    int section=0;
+    for(int i=0;i<page.field_count;++i) {
+        const ModField &f=page.fields[i];
+        if(f.section&&f.section!=section&&f.section<=page.section_count){   // a section's heading, once
+            section=f.section;const char *id=page.section_id[section-1];
+            ImGui::Spacing();ImGui::SeparatorText(page_text(page,id,page.section_title[section-1],a,sizeof a));
+            snprintf(key,sizeof key,"%s.desc",id);page_desc(page_text(page,key,nullptr,b,sizeof b));
+        }
+        if(f.shown_field>0&&f.shown_field<=page.field_count&&page.fields[f.shown_field-1].value!=f.shown_value)continue;
+        ImGui::PushID(f.id);ImGui::TextUnformatted(page_text(page,f.id,f.label,a,sizeof a));
+        bool changed=false;int value=f.value;
+        ImGui::SetNextItemWidth(-1);
+        if(f.type==MOD_BOOL) {bool checked=value!=0;changed=ImGui::Checkbox("##value",&checked);value=checked;}
+        else if(f.type==MOD_INTEGER)changed=ImGui::SliderInt("##value",&value,f.minimum,f.maximum,"%d",ImGuiSliderFlags_AlwaysClamp|ImGuiSliderFlags_NoInput);
+        else if(f.type==MOD_ENUM){
+            snprintf(key,sizeof key,"%s.%s",f.id,f.options[value].id);
+            if(ImGui::BeginCombo("##value",page_text(page,key,f.options[value].label,a,sizeof a))) {
+                for(int j=0;j<f.option_count;++j) {
+                    snprintf(key,sizeof key,"%s.%s",f.id,f.options[j].id);
+                    ImGui::PushID(f.options[j].id);if(ImGui::Selectable(page_text(page,key,f.options[j].label,a,sizeof a),j==value)){value=j;changed=true;}
+                    snprintf(key,sizeof key,"%s.%s.desc",f.id,f.options[j].id);
+                    const char *d=page_text(page,key,nullptr,b,sizeof b);if(d&&ImGui::IsItemHovered())ImGui::SetTooltip("%s",d);
+                    if(j==value)ImGui::SetItemDefaultFocus();ImGui::PopID();
+                }
+                ImGui::EndCombo();
+            }
+        }
+        // the slider's state, read while it is still the last item
+        bool released=f.type==MOD_INTEGER&&ImGui::IsItemDeactivatedAfterEdit(),held=f.type==MOD_INTEGER&&ImGui::IsItemActive();
+#ifdef XCX_MOD_UI_TESTING
+        if(mods_widget_count<128) {ModsWidget &w=mods_widgets[mods_widget_count++];w.id=GImGui->LastItemData.ID;w.window=ImGui::GetCurrentWindow();w.low=ImGui::GetItemRectMin();w.high=ImGui::GetItemRectMax();snprintf(w.mod,sizeof w.mod,"%s",page.id);snprintf(w.field,sizeof w.field,"%s",f.id);w.disabled=(GImGui->LastItemData.ItemFlags&ImGuiItemFlags_Disabled)!=0;}
+#endif
+        if(pane)pane_item(f.type!=MOD_INTEGER);
+        snprintf(key,sizeof key,"%s.desc",f.id);page_desc(page_text(page,key,nullptr,b,sizeof b));
+        if(f.type==MOD_ENUM){snprintf(key,sizeof key,"%s.%s.desc",f.id,f.options[f.value].id);const char *d=page_text(page,key,nullptr,b,sizeof b);if(d){ImGui::PushTextWrapPos(0);ImGui::TextDisabled("%s",d);ImGui::PopTextWrapPos();}}
+        // a next-start field: greyed, until its value differs from the one this run started with (what the mod, its
+        // variants and its "@setting:" table values read): then said in the restart color the Mods tab uses
+        if(f.next_start&&f.value!=f.start_value){ImGui::PushStyleColor(ImGuiCol_Text,ImVec4(1.0f,0.82f,0.1f,1));ImGui::PushTextWrapPos(0);ImGui::TextUnformatted(menu_text(UI_MODS_SETTINGS_CHANGED));ImGui::PopTextWrapPos();ImGui::PopStyleColor();}
+        else if(f.next_start){ImGui::PushTextWrapPos(0);ImGui::TextDisabled("%s",menu_text(UI_MODS_SETTINGS_NEXT_START));ImGui::PopTextWrapPos();}
+        if(changed)set(page,f,value,held?PAGE_MOVING:PAGE_DONE);
+        else if(released)set(page,f,value,PAGE_LET_GO);
+        ImGui::PopID();
+    }
+    ImGui::EndDisabled();
+}
+// Saved when the change is finished: a slider dragged across its range writes mod-settings/<mod>.ini once.
+static void data_page_set(const ModView &page,const ModField &f,int value,PageChange how){mod_data_page_set(page.id,f.id,value,how!=PAGE_MOVING);}
+// A data mod's page from its mod.json, under its On box: greyed while the mod is off, its values kept.
+static void data_page(const ModLibRow &r) {
+    static ModView page;
+    int st=mod_data_page(r.id,&page);
+    if(!st)return;
+    ImGui::Spacing();ImGui::SeparatorText(menu_text(UI_MODS_SETTINGS));
+    if(st<0){
+        ImGui::PushStyleColor(ImGuiCol_Text,ImVec4(1.0f,0.55f,0.5f,1));ImGui::PushTextWrapPos(0);
+        ImGui::TextUnformatted(menu_text(UI_MODS_SETTINGS_REFUSED));ImGui::TextUnformatted(page.diagnostic);
+        ImGui::PopTextWrapPos();ImGui::PopStyleColor();return;
+    }
+    if(!r.enabled){ImGui::PushTextWrapPos(0);ImGui::TextDisabled(menu_text(UI_MODS_SETTINGS_OFF),r.name[0]?r.name:r.id);ImGui::PopTextWrapPos();}
+    settings_rows(page,!r.enabled,data_page_set,true);
+    if(page.save_note[0]&&strcmp(page.save_note,"Saved")){ImGui::PushTextWrapPos(0);ImGui::TextDisabled("%s",page.save_note);ImGui::PopTextWrapPos();}
+}
+
+static bool lib_focusable;   // the library drew something the tab's first focus can take: a row, or Refresh enabled
+static bool library_focusable() { return lib_focusable; }
 // The mod library (runtime/mod_library.c): its mods and the installed ones on the left, the picked one's text and
 // buttons on the right. Jobs run on the library's thread; this only reads its view and asks. Returns whether a row
 // took the first focus.
-static bool lib_focusable;   // the library drew something the tab's first focus can take: a row, or Refresh enabled
-static bool library_focusable() { return lib_focusable; }
 static bool library(float scale,bool focus_first) {
     static ModLibView v;modlib_snapshot(&v);
     lib_focusable=v.count>0||v.state==MODLIB_IDLE;
     static char picked[65],confirm_remove[65];
-    ImGui::SeparatorText(menu_text(UI_MODS_LIBRARY));
+    opt_section(menu_text(UI_MODS_LIBRARY));
     bool idle=v.state==MODLIB_IDLE;
     if(v.state==MODLIB_LOADING)ImGui::TextDisabled("%s",menu_text(UI_MODS_LOADING));
     else if(v.state==MODLIB_WORKING&&v.total)ImGui::TextDisabled(menu_text(UI_MODS_DOWNLOADING),v.job,v.done/1048576.0,v.total/1048576.0);
@@ -519,8 +686,22 @@ static bool library(float scale,bool focus_first) {
         snprintf(lib_pane_mod,sizeof lib_pane_mod,"%s",r.id);
 #endif
         ImGui::TextUnformatted(r.name[0]?r.name:r.id);
+        {   // the row's status line again, at the top of its pane, under its name (mod_status.h)
+            char status[MOD_STATUS_TEXT];
+            if(r.installed&&r.enabled&&mod_status_line(r.id,status,sizeof status)){
+                ImGui::PushTextWrapPos(0);ImGui::TextDisabled("%s",status);ImGui::PopTextWrapPos();
+#ifdef XCX_MOD_UI_TESTING
+                snprintf(lib_pane_status,sizeof lib_pane_status,"%s",status);
+#endif
+            }
+        }
         if(r.author[0])ImGui::TextDisabled(menu_text(UI_MODS_BY),r.author);
-        if(r.description[0])ImGui::TextWrapped("%s",r.description);
+        {   // the mod's description in the menu language when its library.ini has one (built-in mods carry all three)
+            const char *lang=menu_lang(),*d=r.description;
+            if(!strcmp(lang,"ru")&&r.description_ru[0])d=r.description_ru;
+            else if(!strcmp(lang,"zh-Hans")&&r.description_zh_hans[0])d=r.description_zh_hans;
+            if(d[0])ImGui::TextWrapped("%s",d);
+        }
         if(r.notes[0]){ImGui::PushTextWrapPos(0);ImGui::TextDisabled("%s",r.notes);ImGui::PopTextWrapPos();}
         ImGui::PushTextWrapPos(0);ImGui::TextDisabled("%s",menu_text(strcmp(r.kind,"lua")?UI_MODS_KIND_ROMFS:UI_MODS_KIND_LUA));ImGui::PopTextWrapPos();
         if(r.installed&&r.enabled&&!strcmp(r.kind,"romfs")){   // its place in the Mod priority list below
@@ -557,12 +738,16 @@ static bool library(float scale,bool focus_first) {
             pane_item();
             ImGui::SameLine(0,24*scale);
             bool sure=!strcmp(confirm_remove,r.id);
+            ImGui::BeginDisabled(r.builtin!=0);   // shipped with the build: turned off, never removed
             if(ImGui::Button(menu_text(sure?UI_MODS_REMOVE_CONFIRM:UI_MODS_REMOVE))){
                 if(sure){modlib_remove(r.id);confirm_remove[0]=0;}else snprintf(confirm_remove,sizeof confirm_remove,"%s",r.id);
             }
+            ImGui::EndDisabled();
             pane_item();
+            if(r.builtin){ImGui::PushTextWrapPos(0);ImGui::TextDisabled("%s",menu_text(UI_MODS_BUILTIN));ImGui::PopTextWrapPos();}
         }
         ImGui::EndDisabled();
+        if(r.installed)data_page(r);   // a Lua mod may carry a mod.json page too (its register is then refused)
         detail_focus=false;   // nothing to focus (busy, or no button): dropped
         if(strcmp(confirm_remove,r.id))confirm_remove[0]=0;   // another mod picked: the second press starts over
         ImGui::PopID();ImGui::EndTable();
@@ -596,13 +781,19 @@ static void nav_trace(const char *where,bool first) {
            r.Min.x,r.Min.y,r.Max.x,r.Max.y,in.Min.x,in.Min.y,in.Max.x,in.Max.y,list_focused,list_focused_frame,want_focus);
 }
 
+static ModSnapshot *lua_snapshot;   // the snapshot mods_page draws (lua_page_set's action names its generation)
+static void lua_page_set(const ModView &page,const ModField &f,int value,PageChange how){
+    if(how==PAGE_LET_GO)return;   // the Lua mod has the value from the last move (its runtime saves each change)
+    ModAction a={};a.generation=lua_snapshot->generation;a.session=lua_snapshot->session;a.type=f.type;a.value=value;
+    snprintf(a.mod,sizeof a.mod,"%s",page.id);snprintf(a.field,sizeof a.field,"%s",f.id);rt_mods_ui_submit(&a);
+}
 void mods_page(float scale,float bottom,bool focus_first) {
     if(TEST_HOOKS_ON())nav_trace("start",focus_first);
 #ifdef XCX_MOD_UI_TESTING
-    mods_widget_count=0;mods_retry_visible=false;mods_button_count=0;prio_count=0;memset(prio_off_shown,0,sizeof prio_off_shown);lib_row_count=0;lib_group_count=0;lib_wrapped=0;
+    mods_widget_count=0;mods_retry_visible=false;mods_button_count=0;prio_count=0;memset(prio_off_shown,0,sizeof prio_off_shown);lib_row_count=0;lib_group_count=0;lib_wrapped=0;lib_status_count=0;lib_pane_status[0]=0;lua_page_status[0]=0;
 #endif
     mod_ui_interaction(1);
-    static ModSnapshot snapshot;mod_ui_snapshot(&snapshot);
+    static ModSnapshot snapshot;mod_ui_snapshot_since(&snapshot);lua_snapshot=&snapshot;
     static char selected[65];
     if(requested_owner[0]){for(int i=0;i<snapshot.count;++i)if(!strcmp(snapshot.mods[i].id,requested_owner)&&!strcmp(snapshot.mods[i].page_id,requested_page))snprintf(selected,sizeof selected,"%s",requested_owner);requested_owner[0]=0;}
     // Down from the menu's tabs (above this page, in the menu's own window) goes to the library's picked row, as a tab
@@ -632,8 +823,10 @@ void mods_page(float scale,float bottom,bool focus_first) {
     bool first_try=focus_first;
     if(ImGui::BeginChild("##mods_page",ImVec2(0,ImGui::GetContentRegionAvail().y-bottom),ImGuiChildFlags_NavFlattened)) {
         if(focus_first)ImGui::SetScrollY(0);   // the page's top, as the other tabs
+        // Lua mod author mode (docs/lua-mods.md): said at the top, where nobody misses it
+        if(rt_mods_author_on()){ImGui::PushTextWrapPos(0);ImGui::TextColored(ImVec4(1.0f,0.85f,0.4f,1),"%s",menu_text(UI_MODS_AUTHOR_MODE));ImGui::PopTextWrapPos();}
         if(library(scale,focus_first))focus_first=false;
-        ImGui::Spacing();ImGui::SeparatorText(menu_text(UI_MODS_LUA));
+        ImGui::Spacing();opt_section(menu_text(UI_MODS_LUA));
         if(!snapshot.count)ImGui::TextWrapped("%s",menu_text(UI_MODS_NO_LUA));
     }
     int index=0;for(int i=0;i<snapshot.count;++i)if(!strcmp(selected,snapshot.mods[i].id))index=i;
@@ -646,41 +839,33 @@ void mods_page(float scale,float bottom,bool focus_first) {
             for(int i=0;i<snapshot.count;++i) {
                 const ModView &mod=snapshot.mods[i];ImGui::PushID(mod.id);
                 if(ImGui::Selectable(mod.name[0]?mod.name:mod.id,i==index)) {
-                    if(index!=i){mod_ui_interaction(0);mod_ui_interaction(1);mod_ui_snapshot(&snapshot);}
+                    if(index!=i){mod_ui_interaction(0);mod_ui_interaction(1);mod_ui_snapshot_since(&snapshot);}
                     index=i;snprintf(selected,sizeof selected,"%s",mod.id);
                 }
                 if(focus_first && i==index)focus_here();   // the tab's first focus, as the other tabs' first row
 #ifdef XCX_MOD_UI_TESTING
                 mods_row_low[i]=ImGui::GetItemRectMin();mods_row_high[i]=ImGui::GetItemRectMax();
 #endif
-                ImGui::TextDisabled("%s",status_name(mod.status));ImGui::Spacing();ImGui::PopID();
+                // a running mod with a note (it missed events for the shared step budget, or crowded others out:
+                // mod_runtime.c, budget_cut) stands out in the list; the note itself shows when it is selected
+                if(mod.status==MOD_LOADED&&mod.diagnostic[0])ImGui::TextColored(ImVec4(1.0f,0.82f,0.1f,1),"%s",status_name(mod.status));
+                else ImGui::TextDisabled("%s",status_name(mod.status));
+                ImGui::Spacing();ImGui::PopID();
             }
             ImGui::TableNextColumn();const ModView &mod=snapshot.mods[index];ImGui::PushID(mod.id);
             ImGui::TextUnformatted(mod.name[0]?mod.name:mod.id);ImGui::TextDisabled("%s  %s",mod.id,mod.version);
+            {   // its status line (mod_status.h), as the library row's: only while the mod runs
+                char status[MOD_STATUS_TEXT];
+                if(mod.status==MOD_LOADED&&mod_status_line(mod.id,status,sizeof status)){
+                    ImGui::PushTextWrapPos(0);ImGui::TextDisabled("%s",status);ImGui::PopTextWrapPos();
+#ifdef XCX_MOD_UI_TESTING
+                    snprintf(lua_page_status,sizeof lua_page_status,"%s",status);
+#endif
+                }
+            }
             ImGui::Text("Status: %s",status_name(mod.status));
             if(mod.diagnostic[0])ImGui::TextWrapped("%s",mod.diagnostic);
-            if(mod.title[0]) {ImGui::Separator();ImGui::TextUnformatted(mod.title);}
-            ImGui::BeginDisabled(mod.status!=MOD_LOADED);
-            for(int i=0;i<mod.field_count;++i) {
-                const ModField &f=mod.fields[i];ImGui::PushID(f.id);ImGui::TextUnformatted(f.label);
-                bool changed=false;int value=f.value;
-                ImGui::SetNextItemWidth(-1);
-                if(f.type==MOD_BOOL) {bool checked=value!=0;changed=ImGui::Checkbox("##value",&checked);value=checked;}
-                else if(f.type==MOD_INTEGER)changed=ImGui::SliderInt("##value",&value,f.minimum,f.maximum,"%d",ImGuiSliderFlags_AlwaysClamp|ImGuiSliderFlags_NoInput);
-                else if(f.type==MOD_ENUM && ImGui::BeginCombo("##value",f.options[value].label)) {
-                    for(int j=0;j<f.option_count;++j) {ImGui::PushID(f.options[j].id);if(ImGui::Selectable(f.options[j].label,j==value)){value=j;changed=true;}if(j==value)ImGui::SetItemDefaultFocus();ImGui::PopID();}
-                    ImGui::EndCombo();
-                }
-#ifdef XCX_MOD_UI_TESTING
-                if(mods_widget_count<128) {ModsWidget &w=mods_widgets[mods_widget_count++];w.id=GImGui->LastItemData.ID;w.window=ImGui::GetCurrentWindow();w.low=ImGui::GetItemRectMin();w.high=ImGui::GetItemRectMax();snprintf(w.mod,sizeof w.mod,"%s",mod.id);snprintf(w.field,sizeof w.field,"%s",f.id);}
-#endif
-                if(changed) {
-                    ModAction a={};a.generation=snapshot.generation;a.session=snapshot.session;a.type=f.type;a.value=value;
-                    snprintf(a.mod,sizeof a.mod,"%s",mod.id);snprintf(a.field,sizeof a.field,"%s",f.id);rt_mods_ui_submit(&a);
-                }
-                ImGui::PopID();
-            }
-            ImGui::EndDisabled();
+            settings_rows(mod,mod.status!=MOD_LOADED,lua_page_set,false);
             if(mod.save_note[0])ImGui::TextWrapped("%s",mod.save_note);
             if(mod.persistence_dirty && mod.field_count) {
                 ImGui::BeginDisabled(mod.status!=MOD_LOADED);
@@ -700,7 +885,7 @@ void mods_page(float scale,float bottom,bool focus_first) {
                     ImGui::BeginDisabled(mod.status!=MOD_LOADED||!button.enabled||(button.provider&&(!mod.provider_available||mod.provider_pending)));
                     if(ImGui::Button(button.label)){ModIntent a={};a.generation=snapshot.generation;a.session=snapshot.session;snprintf(a.mod,sizeof a.mod,"%s",mod.id);snprintf(a.action,sizeof a.action,"%s",button.id);rt_mods_ui_intent(&a);}
 #ifdef XCX_MOD_UI_TESTING
-                    if(mods_button_count<4){mods_button_id[mods_button_count]=GImGui->LastItemData.ID;mods_button_window[mods_button_count]=ImGui::GetCurrentWindow();mods_button_low[mods_button_count]=ImGui::GetItemRectMin();mods_button_high[mods_button_count++]=ImGui::GetItemRectMax();}
+                    if(mods_button_count<MOD_BUTTON_MAX){mods_button_id[mods_button_count]=GImGui->LastItemData.ID;mods_button_window[mods_button_count]=ImGui::GetCurrentWindow();mods_button_low[mods_button_count]=ImGui::GetItemRectMin();mods_button_high[mods_button_count++]=ImGui::GetItemRectMax();}
 #endif
                     ImGui::EndDisabled();ImGui::PopID();
                 }

@@ -7,6 +7,7 @@ These tests need no game files: a stand-in module answers each listed word, and 
 is asked for hook code; each address that gets some must be in the module's WORDS (for an entry hook: the function's
 first instruction).
 """
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -15,15 +16,26 @@ from types import ModuleType, SimpleNamespace
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'recomp'))
 
+import avatar_beard  # noqa: E402
+import avatar_hair  # noqa: E402
 import battle_results  # noqa: E402
+import battle_spoils  # noqa: E402
+import dev_warp  # noqa: E402
+import field  # noqa: E402
 import battle_music  # noqa: E402
+import file_cancel  # noqa: E402
+import grass_empty  # noqa: E402
 import hook_checks  # noqa: E402
 import render_lists  # noqa: E402
 import mod_state  # noqa: E402
+import enemy_index  # noqa: E402
+import layout_files  # noqa: E402
 import native_ui  # noqa: E402
 import regions  # noqa: E402
 import romfs_mods  # noqa: E402
+import coop_hooks  # noqa: E402
 import session_test  # noqa: E402
+import tutorials  # noqa: E402
 
 BASE = 0x7000000000
 
@@ -73,7 +85,8 @@ class HookSites(unittest.TestCase):
         self.assertTrue(hooks.verified(mod))
         hooked = set()
         for a in addresses(hooks):
-            if hooks.entry(mod, BASE + a) or (hasattr(hooks, 'after') and hooks.after(mod, BASE + a)):
+            entry_hook = hasattr(hooks, 'entry') and hooks.entry(mod, BASE + a)
+            if entry_hook or (hasattr(hooks, 'after') and hooks.after(mod, BASE + a)):
                 hooked.add(a)
             if hasattr(hooks, 'call'):
                 w = hooks.WORDS.get(a)
@@ -101,13 +114,79 @@ class HookSites(unittest.TestCase):
         self.assertFalse(hooks.verified(other))
         self.assertFalse(hooks.verified(FakeModule(hooks, name='subsdk0')))
 
+    def test_avatar_hair(self):
+        self.check(avatar_hair)
+        self.mismatch(avatar_hair)
+        self.refuses(avatar_hair, avatar_hair.WORDS)
+        for site in (avatar_hair.AVT_READER, avatar_hair.ITEMS_DONE, avatar_hair.IBIND):   # an entry and two after sites
+            self.assertIn(f'{site:#x}', hook_checks.refusal({site}))
+
+    def test_avatar_beard(self):
+        self.check(avatar_beard)
+        self.mismatch(avatar_beard)
+        self.refuses(avatar_beard, avatar_beard.WORDS)
+        self.assertIn(f'{avatar_beard.LOADED:#x}', hook_checks.refusal({avatar_beard.LOADED}))
+
+    def test_grass_empty(self):
+        self.check(grass_empty)
+        self.mismatch(grass_empty)
+        self.refuses(grass_empty, {*grass_empty.WORDS, *(a for r in grass_empty.COPIED for a in r)})
+        self.assertIn(f'{grass_empty.MISS:#x}', hook_checks.refusal({grass_empty.MISS}))
+        mod = FakeModule(grass_empty)
+        entry, end = BASE + grass_empty.ENTRY, BASE + grass_empty.MISS + 0x200
+        self.assertEqual(grass_empty.edges(mod, entry, end),
+                         tuple((BASE + a, BASE + b) for a, b in grass_empty.JUMPS))
+        self.assertEqual(grass_empty.edges(mod, entry + 4, end), ())   # another function
+        with self.assertRaises(ValueError):   # the loader cut short: a jump would leave the function
+            grass_empty.edges(mod, entry, BASE + grass_empty.LOOP)
+        for site in (grass_empty.BOUNDS, grass_empty.MISS):   # an empty block's slots, the probing one too: no marker
+            hook = grass_empty.after(mod, BASE + site)
+            self.assertIn(grass_empty.NEXT_RELOAD, hook)
+            self.assertIn(f'goto L_{BASE + grass_empty.NEXT:x};', hook)
+        self.assertIn(f'goto L_{BASE + grass_empty.LOOP:x};', grass_empty.after(mod, BASE + grass_empty.HIT))
+
     def test_battle_results(self):
         self.check(battle_results)
         self.mismatch(battle_results)
 
+    def test_battle_spoils(self):
+        self.check(battle_spoils)
+        self.mismatch(battle_spoils)
+
+    def test_field(self):
+        self.check(field)
+        self.mismatch(field)
+
+    def test_dev_warp(self):
+        self.check(dev_warp)
+        self.mismatch(dev_warp)
+        self.refuses(dev_warp, dev_warp.HOOKS)
+        mod = FakeModule(dev_warp)
+        self.assertEqual(dev_warp.entry(mod, BASE + dev_warp.FRAME), 'rt_dev_warp_frame(c);')
+        self.assertEqual(dev_warp.entry(mod, BASE + dev_warp.CONSOLE), 'rt_dev_console_command(c);')
+        self.assertEqual(dev_warp.entry(mod, BASE + dev_warp.CONSOLE + 4), '')
+
+    def test_dev_warp_hooks_are_defined_and_the_console_line_is_a_test_line(self):
+        """Each function the hooks call is defined in runtime/ (a typo would only fail at link time, in a full build), and
+        the console's log line sits behind TEST_HOOKS_ON(), says the same thing a plan waits on, and has no game text."""
+        text = (ROOT / 'runtime' / 'dev_warp.c').read_text(encoding='utf-8')
+        header = (ROOT / 'runtime' / 'cpu.h').read_text(encoding='utf-8')
+        for hook in dev_warp.HOOKS.values():
+            name = re.match(r'(\w+)\(c\);', hook).group(1)
+            self.assertRegex(text, rf'(?m)^void {name}\(Cpu \*c\) \{{', name)
+            self.assertIn(f'void {name}(Cpu *c);', header, name)
+        body = text.split('void rt_dev_console_command(Cpu *c) {')[1].split('\n}\n')[0]
+        self.assertRegex(body, r'^\s*if \(!TEST_HOOKS_ON\(\)\) return;')   # first: nothing else runs while the hooks are off
+        self.assertEqual(re.findall(r'rt_log\("([^"]*)"', body), ['screen: barracks console opened'])
+        self.assertIn('LD16(c->x[0] + 0x66) != 0) return;', body)   # one line per open: the command's first call only
+
     def test_battle_music(self):
         self.check(battle_music)
         self.mismatch(battle_music)
+
+    def test_file_cancel(self):
+        self.check(file_cancel)
+        self.mismatch(file_cancel)
 
     def test_mod_state(self):
         self.check(mod_state)
@@ -121,6 +200,12 @@ class HookSites(unittest.TestCase):
         self.check(session_test)
         self.mismatch(session_test)
 
+    def test_tutorials(self):
+        self.check(tutorials)
+        self.mismatch(tutorials)
+        self.refuses(tutorials, tutorials.WORDS)
+        self.assertIn(f'{tutorials.OPEN_LIST:#x}', hook_checks.refusal({tutorials.OPEN_LIST}))
+
     def test_session_test_patch_guard(self):
         # a patch on the session test's first instruction would drop the hook; one elsewhere is fine
         table = SimpleNamespace(sites={'main': {session_test.SESSION_TEST: None}})
@@ -128,6 +213,30 @@ class HookSites(unittest.TestCase):
             session_test.validate_patches(table)
         self.assertIsNotNone(hook_checks.refusal([session_test.SESSION_TEST]))
         session_test.validate_patches(SimpleNamespace(sites={'main': {session_test.SESSION_TEST + 4: None}}))
+
+    def test_coop_hooks(self):
+        self.check(coop_hooks)
+        self.mismatch(coop_hooks)
+
+    def test_coop_hooks_patch_guard(self):
+        for site in [*coop_hooks.HOOKS, *coop_hooks.CALLS]:
+            with self.assertRaises(ValueError):
+                coop_hooks.validate_patches(SimpleNamespace(sites={'main': {site: None}}))
+            self.assertIsNotNone(hook_checks.refusal([site]))
+        coop_hooks.validate_patches(SimpleNamespace(sites={'main': {coop_hooks.UPDATE_CALL + 4: None}}))
+
+    def test_coop_hooks_call(self):
+        mod = SimpleNamespace(base=0x7000000000)
+        site, target = mod.base + coop_hooks.UPDATE_CALL, mod.base + coop_hooks.UPDATE_TARGET
+        self.assertEqual(coop_hooks.call(mod, site, target),
+                         f'f_{target:x}(c); rt_coop_controller_update(c, c->x[19]);')
+        self.assertIsNone(coop_hooks.call(mod, site + 4, target))
+        for off, to in coop_hooks.LEFT_CALLS.items():
+            self.assertEqual(coop_hooks.call(mod, mod.base + off, mod.base + to),
+                             f'rt_coop_start_left(c); f_{mod.base + to:x}(c);')
+        over = mod.base + coop_hooks.OVER_TARGET
+        self.assertEqual(coop_hooks.call(mod, mod.base + coop_hooks.OVER_CALL, over),
+                         f'if (!rt_coop_start_over(c)) f_{over:x}(c);')
 
     def test_regions_patch_guard(self):
         # a patch on any hooked site (a checked word, an entry, an after site, a hooked call) stops the generation
@@ -137,6 +246,7 @@ class HookSites(unittest.TestCase):
         for off in (regions.SITE, regions.SEG_INIT, sorted(regions.SLOT_SITES)[0], sorted(regions.LOOP_SKIPS)[0],
                     sorted(regions.INTEL_COUNT_STORES)[0], regions.INTEL_FILL_CALL, regions.SET_LOAD,
                     regions.SET_ENTRIES[0], regions.SET_CURRENT_CALLS[0], regions.SET_ROW_CALLS[0], regions.BOOK_LIST,
+                    regions.PANE_UI2_CALLS[0], regions.PANE_INDEX_CALLS[0],
                     regions.BOOK_MATCH, regions.BOOK_ZONE, regions.BOOK_LABEL):
             with self.assertRaises(ValueError, msg=hex(off)):
                 regions.validate_patches(Table(off))
@@ -201,11 +311,30 @@ class HookSites(unittest.TestCase):
         for _, _, entry, caller in native_ui.HOOKS:
             self.assertIn(entry, native_ui.WORDS)
             self.assertIn(caller - 4, native_ui.WORDS)
+        self.assertIn(native_ui.SQUAD_INPUT_ONLINE - 4, native_ui.WORDS)
+        # the busy window's on and off, called by the squad state hook. Their first word is the same as the next accessor's, so each
+        # is checked with its tail branch too, and the branch must go where that function's method is (not the other one's)
+        def branch(at, target):
+            return 0x14000000 | (((target - at) >> 2) & 0x3ffffff)
+        for fn, tail, method in ((0x40f1dc, 0x40f1e8, 0x9291e4), (0x40f1ec, 0x40f1f8, 0x929340)):
+            self.assertIn(fn, native_ui.WORDS)
+            self.assertEqual(native_ui.WORDS[tail], branch(tail, method), f'main+{tail:#x}')
+        self.assertNotEqual(native_ui.WORDS[0x40f1e8], native_ui.WORDS[0x40f1f8])
         self.refuses(native_ui, native_ui.WORDS)
 
     def test_render_lists(self):
         self.check(render_lists)
         self.mismatch(render_lists)
+
+    def test_layout_files(self):
+        self.check(layout_files)
+        self.mismatch(layout_files)
+        self.refuses(layout_files, layout_files.HOOKS)
+
+    def test_enemy_index(self):
+        self.check(enemy_index)
+        self.mismatch(enemy_index)
+        self.refuses(enemy_index, enemy_index.WORDS)
 
 
 if __name__ == '__main__':

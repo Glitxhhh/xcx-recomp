@@ -1,5 +1,9 @@
 # Controls
 
+In **F1 → Controls**, choose an unused **Walk key** and hold it while moving with the keyboard.
+**Walking speed** scales left-stick movement from 0.20 to 0.90 (default 0.51). It leaves the camera,
+gamepad and existing bindings alone. The modifier starts off. Choose Off to restore full speed.
+
 Input comes from the first SDL3 gamepad, the keyboard and the mouse, merged into one Switch controller (`runtime/input_win.c`). Buttons are ORed; each stick takes the source with the larger deflection. Keys and mouse buttons count only while the game window is in the foreground. `XCX_INPUT=none` disables both (automated runs). `XCX_*` settings can also be set in `xcx.ini` next to `xcx.exe` (`input = none`, `motion = 0`, `rumble = 0`); the environment overrides the file. `XCX_RUMBLE_STRENGTH` is the rumble strength in percent (0 to 300, default 130; 0 is the same as `rumble = 0`). `XCX_RUMBLE_CURVE` is the exponent applied to the amplitude before the strength (0.2 to 1.5, default 0.6; lower makes weak pulses stronger, 1 is linear). `XCX_RUMBLE_TRIGGERS=1` also drives the impulse triggers of an Xbox pad.
 
 `XCX_PAD_LAYOUT` (`pad_layout`, the *Confirm button* row on the Controls tab, live; options Automatic, Right and Bottom) picks which face button is Switch A, the game's confirm button:
@@ -45,6 +49,8 @@ The Minus+Plus combo never reaches the game. Nor do L, R, ZL and ZR once all fou
 
 A setting row with a list of values shows it as `< value >`: left and right step through the values, A or a click on the row takes the next one, and a click on an arrow steps that way. The value sits in a column of fixed width, the same on every row of a page (`value_column` in `runtime/ui/option_rows.cpp`: 32 % of the row, at least six font heights), so the arrows line up down the page and stay where they are while the value changes. On/off rows put On or Off in the same column, without arrows. A value or a label too long for its room is drawn smaller, down to 75 % of the font size, and is cut with "..." only if it still doesn't fit; the description pane then shows the whole text while the row is selected or under the mouse.
 
+On Linux, Ctrl+V in the recomp's own text entry pastes the text of the system clipboard, up to 4095 bytes. The clipboard is read on the window thread; if that thread does not answer within a quarter of a second the paste is empty. Windows' text entries are native, so they use the system clipboard themselves.
+
 ## Remapping
 
 The *Controls* tab of the settings menu lists, under the button layout, every Switch button and the eight stick directions the keys drive (movement and camera), each with two key cells and a controller cell. Select a cell, press A or Enter, then press the new key, mouse button or controller button; Esc or five seconds without a press cancel, and a controller button cancels a key cell. Delete, Backspace or X clears the selected cell. A key another action has moves to the new one (the description names the action it left); a controller button swaps with the one it replaces. A remapped controller button is physical: from then on the face buttons (A B X Y) stay where they are in both layouts, until the buttons are put back as the layout in use has them or *Reset all buttons* is chosen. F1, F8, F10, F11 and Esc cannot be bound (the menu, the flight recorder and the window keep them). F2 steps the performance overlay only while no button is bound to it. Punctuation keys are named by their place on a US keyboard; the menu shows the character the keyboard layout in use puts there.
@@ -88,7 +94,9 @@ The Controls tab has a row for each deadzone, *Deadzone shape* (both sticks), *C
 
 ## Scripted input
 
-`XCX_INPUT_SCRIPT=<file>` replays presses. It is ORed with real input and still applies under `XCX_INPUT=none`. One event per line, `#` starts a comment:
+`XCX_INPUT_SCRIPT=<file>` replays presses. It is ORed with real input and still applies under `XCX_INPUT=none`; with
+the test hooks' `XCX_FAKE_PAD` it presses the virtual gamepad instead ([testing.md](testing.md#turning-them-on)). One
+event per line, `#` starts a comment:
 
 ```
 <frame> <button> [hold_frames]            # A B X Y L R ZL ZR PLUS MINUS LEFT UP RIGHT DOWN LCLICK RCLICK; hold defaults to 4

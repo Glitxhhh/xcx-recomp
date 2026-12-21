@@ -1,5 +1,6 @@
-// Temporal upscaling: the shared layer under every temporal upscaler (upscaler = dlss: vk_dlss.c). Ported from TotK
-// Recomp's runtime/vk_dlaa.c, which this fork shares its Vulkan back end with; the frame analysis below is XCX's own.
+// Temporal upscaling: the shared layer under every temporal upscaler (upscaler = dlss: vk_dlss.c; upscaler = fsr4:
+// vk_ffx.c). Ported from TotK Recomp's runtime/vk_dlaa.c, which this fork shares its Vulkan back end with; the frame
+// analysis below is XCX's own.
 //
 // This file finds the scene in XCX's frame, jitters its draws, builds the camera and per-object motion vectors and the
 // bias mask, keeps the work images per scene and output size, and puts the upscaler's picture in place of the game's
@@ -21,7 +22,7 @@
 #include "dlss_rgb_spv.h"
 #include "dlss_mv_spv.h"
 
-static const VkUpscaler *const backends[] = {&vk_upscaler_dlss};
+static const VkUpscaler *const backends[] = {&vk_upscaler_dlss, &vk_upscaler_fsr4};
 
 static const VkUpscaler *backend_named(const char *v) {
     for (size_t i = 0; i < sizeof backends / sizeof *backends; i++)
@@ -89,9 +90,9 @@ static struct {
     uint32_t up_pass;            // pass_serial of the scaling pass the upscaler wrote
     struct Size {                // a backend feature and its work images per scene and output size
         uint32_t w, h, ow, oh;
-        VkImage out, mv, cam, mask, keep;   // cam: the camera's vectors, mask: the bias mask (mask_pass), keep: put_output's
-        VmaAllocation out_mem, mv_mem, cam_mem, mask_mem, keep_mem;
-        VkImageView out_view, mv_view, cam_view, mask_view, keep_view;
+        VkImage out, mv, cam, mask, keep, depth_r32;   // cam: camera's vectors, mask: bias mask, keep: put_output, depth_r32: R32F depth
+        VmaAllocation out_mem, mv_mem, cam_mem, mask_mem, keep_mem, depth_r32_mem;
+        VkImageView out_view, mv_view, cam_view, mask_view, keep_view, depth_r32_view;
         void *feat;              // the backend's (VkUpscaler create)
         uint64_t used;
     } sizes[3], *last;
@@ -101,7 +102,8 @@ static struct {
     // jitter
     float jx, jy, ux, uy;        // the offset the next scene draws take / this frame's took (render pixels)
     uint32_t jframe;
-    int jit_ok, jit_used, want, hold;
+    int jit_ok, jit_used, want;
+    uint64_t hold_until_ns;      // wall-clock expiry of a missed-upscaler jitter hold (1 s)
     // camera
     double cam[16], cam_prev[16];   // this and last frame's view-projection, rows
     float znear, zfar, fovy;     // from this frame's projection (with cam_ok), for VkUpscaleEval
@@ -168,11 +170,13 @@ static void free_size(struct Size *e) {
     if (e->cam_view) vkDestroyImageView(c->device, e->cam_view, NULL);
     if (e->mask_view) vkDestroyImageView(c->device, e->mask_view, NULL);
     if (e->keep_view) vkDestroyImageView(c->device, e->keep_view, NULL);
+    if (e->depth_r32_view) vkDestroyImageView(c->device, e->depth_r32_view, NULL);
     if (e->out) vmaDestroyImage(c->vma, e->out, e->out_mem);
     if (e->mv) vmaDestroyImage(c->vma, e->mv, e->mv_mem);
     if (e->cam) vmaDestroyImage(c->vma, e->cam, e->cam_mem);
     if (e->mask) vmaDestroyImage(c->vma, e->mask, e->mask_mem);
     if (e->keep) vmaDestroyImage(c->vma, e->keep, e->keep_mem);
+    if (e->depth_r32) vmaDestroyImage(c->vma, e->depth_r32, e->depth_r32_mem);
     if (e->feat) B->release(e->feat);
     memset(e, 0, sizeof *e);
 }
@@ -203,18 +207,20 @@ static struct Size *size_for(VkCommandBuffer cb, uint32_t w, uint32_t h, uint32_
     }
     VkImageUsageFlags u = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
                           VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    uint32_t dw = B->wants_r32_depth ? w : 1, dh = B->wants_r32_depth ? h : 1;
     if (!image2d(ow, oh, VK_FORMAT_R16G16B16A16_SFLOAT, u, &e->out, &e->out_mem, &e->out_view) ||
         // the per-object motion pass (vk_exec_draw.c vk_mvobj_execute) renders into mv
         !image2d(w, h, VK_FORMAT_R16G16_SFLOAT, u | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT, &e->mv, &e->mv_mem, &e->mv_view) ||
         !image2d(w, h, VK_FORMAT_R16G16_SFLOAT, u, &e->cam, &e->cam_mem, &e->cam_view) ||
         !image2d(w, h, VK_FORMAT_R8_UNORM, u, &e->mask, &e->mask_mem, &e->mask_view) ||
-        !image2d(ow, oh, VK_FORMAT_R8G8B8A8_UNORM, u, &e->keep, &e->keep_mem, &e->keep_view)) {
+        !image2d(ow, oh, VK_FORMAT_R8G8B8A8_UNORM, u, &e->keep, &e->keep_mem, &e->keep_view) ||
+        !image2d(dw, dh, VK_FORMAT_R32_SFLOAT, u, &e->depth_r32, &e->depth_r32_mem, &e->depth_r32_view)) {
         free_size(e);
         return NULL;
     }
-    VkImageMemoryBarrier2 ib[5];
-    VkImage im[5] = {e->out, e->mv, e->cam, e->mask, e->keep};
-    for (int i = 0; i < 5; i++)
+    VkImageMemoryBarrier2 ib[6];
+    VkImage im[6] = {e->out, e->mv, e->cam, e->mask, e->keep, e->depth_r32};
+    for (uint32_t i = 0; i < 6; i++)
         ib[i] = (VkImageMemoryBarrier2){.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
                                         .srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
                                         .dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
@@ -223,7 +229,7 @@ static struct Size *size_for(VkCommandBuffer cb, uint32_t w, uint32_t h, uint32_
                                         .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
                                         .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .image = im[i],
                                         .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
-    VkDependencyInfo di = {.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO, .imageMemoryBarrierCount = 5,
+    VkDependencyInfo di = {.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO, .imageMemoryBarrierCount = 6,
                            .pImageMemoryBarriers = ib};
     vkCmdPipelineBarrier2(cb, &di);
     e->w = w, e->h = h, e->ow = ow, e->oh = oh;
@@ -240,12 +246,13 @@ static int mv_init(void) {
     if (D.mv_ok >= 0) return D.mv_ok;
     D.mv_ok = 0;
     const VkCtx *c = vk_ctx();
-    VkDescriptorSetLayoutBinding b[2] = {{0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL},
-                                         {1, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL}};
+    VkDescriptorSetLayoutBinding b[3] = {{0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL},
+                                         {1, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL},
+                                         {2, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL}};
     VkDescriptorSetLayoutCreateInfo dci = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
                                            .flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR,
-                                           .bindingCount = 2, .pBindings = b};
-    VkPushConstantRange pr = {VK_SHADER_STAGE_COMPUTE_BIT, 0, 80};
+                                           .bindingCount = 3, .pBindings = b};
+    VkPushConstantRange pr = {VK_SHADER_STAGE_COMPUTE_BIT, 0, 84};
     VkSamplerCreateInfo si = {.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO, .magFilter = VK_FILTER_NEAREST,
                               .minFilter = VK_FILTER_NEAREST, .mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST,
                               .addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
@@ -275,7 +282,7 @@ fail:
 }
 
 // ---------------------------------------------------------------- bias mask
-// XCX_DLSS_MASK (default 1): the per-object pass's vectors only mark where something moved on its own
+// XCX_DLSS_MASK (default 0). 1: the per-object pass's vectors only mark where something moved on its own
 // (shaders/dlss_mask.comp), the upscaler keeps the camera's vectors and takes the current frame's colour at the marked
 // pixels and where they were last frame, so a walking character leaves no trail. 2: the mask and the per-object
 // vectors. 0: no mask, the per-object vectors as they come.
@@ -379,16 +386,18 @@ static int inv4(const double m[16], double o[16]) {
     return 1;
 }
 
-// 0: no motion this frame (no camera, or none last frame): the caller clears the vectors and the upscaler starts a
-// new history.
+// 0: no motion this frame (no camera, or none last frame; when wants_r32_depth is set, mv_pass still runs to zero
+// motion and export R32F depth so the caller skips the clear).
 static void camera_history(VkCommandBuffer cb);
-static int mv_pass(VkExec *ex, struct Size *e, VkImageView zv, float jx, float jy) {
+static int mv_pass(VkExec *ex, struct Size *e, VkImageView zv, float jx, float jy, int no_mv, int *wrote_r32) {
+    *wrote_r32 = 0;
     camera_history(ex->cb);
     D.mask_frame = 0;
     int had_prev = D.prev_ok;
     D.prev_ok = D.cam_ok;
     double ci[16], m[16];
-    int have = D.cam_ok && had_prev && inv4(D.cam, ci);
+    memset(m, 0, sizeof m);
+    int have = !no_mv && D.cam_ok && had_prev && inv4(D.cam, ci);
     if (have)
         for (int r = 0; r < 4; r++)
             for (int k = 0; k < 4; k++) {
@@ -398,24 +407,31 @@ static int mv_pass(VkExec *ex, struct Size *e, VkImageView zv, float jx, float j
             }
     if (D.cam_ok) memcpy(D.cam_prev, D.cam, sizeof D.cam);
     else D.no_cam++;
-    if (!have || !mv_init()) return 0;
+    int want_z = B->wants_r32_depth != 0;
+    if ((!have && !want_z) || !mv_init()) return 0;
     VkCommandBuffer cb = ex->cb;
     VkDescriptorImageInfo zi = {D.mv_samp, zv, VK_IMAGE_LAYOUT_GENERAL};
     VkDescriptorImageInfo oi = {VK_NULL_HANDLE, e->mv_view, VK_IMAGE_LAYOUT_GENERAL};
-    VkWriteDescriptorSet wr[2] = {
+    VkDescriptorImageInfo di = {VK_NULL_HANDLE, e->depth_r32_view, VK_IMAGE_LAYOUT_GENERAL};
+    VkWriteDescriptorSet wr[3] = {
         {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstBinding = 0, .descriptorCount = 1,
          .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .pImageInfo = &zi},
         {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstBinding = 1, .descriptorCount = 1,
-         .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, .pImageInfo = &oi}};
+         .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, .pImageInfo = &oi},
+        {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstBinding = 2, .descriptorCount = 1,
+         .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, .pImageInfo = &di}};
     vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, D.mv_pipe);
-    rec_push(vk_pipeline_push_fn(), cb, VK_PIPELINE_BIND_POINT_COMPUTE, D.mv_layout, 0, 2, wr);
-    float pc[20];
-    for (int i = 0; i < 16; i++) pc[i] = (float)m[i];
-    pc[16] = (float)e->w, pc[17] = (float)e->h, pc[18] = jx, pc[19] = jy;
-    vkCmdPushConstants(cb, D.mv_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof pc, pc);
+    rec_push(vk_pipeline_push_fn(), cb, VK_PIPELINE_BIND_POINT_COMPUTE, D.mv_layout, 0, 3, wr);
+    struct { float m[16], w, h, jx, jy; uint32_t flags; } pc;
+    for (int i = 0; i < 16; i++) pc.m[i] = (float)m[i];
+    pc.w = (float)e->w, pc.h = (float)e->h, pc.jx = jx, pc.jy = jy;
+    pc.flags = (have ? 1u : 0u) | (want_z ? 2u : 0u);
+    vkCmdPushConstants(cb, D.mv_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof pc, &pc);
     vkCmdDispatch(cb, (e->w + 7) / 8, (e->h + 7) / 8, 1);
     full_barrier(cb);
     ex->recorded += 5;
+    *wrote_r32 = want_z;
+    if (!have) return 0;   // wrote zero motion and depth_r32; caller still resets history when !no_mv
     vk_mvcheck_camera(cb, e->mv, e->w, e->h, jx, jy);   // XCX_MV_CHECK (test)
     int mask = mask_mode() && mk_init();
     if (mask) mask_begin(cb, e);
@@ -484,7 +500,7 @@ static void next_jitter(uint32_t w, uint32_t ow) {
     if (phases > 72) phases = 72;
     uint32_t i = D.jframe++ % phases + 1;
     D.jx = halton(i, 2) - 0.5f, D.jy = halton(i, 3) - 0.5f;
-    D.jit_ok = !D.hold && !nj;
+    D.jit_ok = (!D.hold_until_ns || plat_now_ns() >= D.hold_until_ns) && !nj;
 }
 
 void vk_upscale_viewport(VkViewport *v) {
@@ -629,11 +645,14 @@ static void evaluate(VkExec *ex, const VkExecTarget *dst) {
     float jx = D.jit_used ? D.ux : 0.0f, jy = D.jit_used ? D.uy : 0.0f;
     static int no_mv = -1;
     if (no_mv < 0) no_mv = !rt_knob("DLSS_MV", "1");   // XCX_DLSS_MV=0: zero motion (test)
-    if (!mv_pass(ex, e, zv, jx, jy) || no_mv) {
-        VkClearColorValue zero = {{0, 0, 0, 0}};
-        VkImageSubresourceRange all = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-        vkCmdClearColorImage(cb, e->mv, VK_IMAGE_LAYOUT_GENERAL, &zero, 1, &all);
-        full_barrier(cb);
+    int wrote_r32 = 0;
+    if (!mv_pass(ex, e, zv, jx, jy, no_mv, &wrote_r32)) {
+        if (!wrote_r32) {
+            VkClearColorValue zero = {{0, 0, 0, 0}};
+            VkImageSubresourceRange all = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+            vkCmdClearColorImage(cb, e->mv, VK_IMAGE_LAYOUT_GENERAL, &zero, 1, &all);
+            full_barrier(cb);
+        }
         if (!no_mv) D.reset = 1;
     }
     VkImageView cv = vk_exec_target_view(t->img, t->format, VK_IMAGE_VIEW_TYPE_2D, VK_IMAGE_ASPECT_COLOR_BIT, t->level,
@@ -645,12 +664,13 @@ static void evaluate(VkExec *ex, const VkExecTarget *dst) {
         D.reset = 1;
     }
     if (D.last_color != t->image) D.reset = 1, D.last_color = t->image;
-    VkUpscaleEval in = {.color = {t->image, cv, t->format, w, h},
-                        .depth = {z->image, zv, z->format, w, h},
+    VkUpscaleEval in = {.color = {t->image, cv, t->format, w, h, t->level, t->base_layer},
+                        .depth = {z->image, zv, z->format, w, h, z->level, z->base_layer},
                         .motion = {e->mv, e->mv_view, VK_FORMAT_R16G16_SFLOAT, w, h},
                         .output = {e->out, e->out_view, VK_FORMAT_R16G16B16A16_SFLOAT, ow, oh},
                         .jitter = {jx, jy},
                         .reset = D.reset};
+    if (wrote_r32) in.depth_r32 = (VkUpscaleImage){e->depth_r32, e->depth_r32_view, VK_FORMAT_R32_SFLOAT, w, h};
     if (D.mask_frame && !no_mv) in.mask = (VkUpscaleImage){e->mask, e->mask_view, VK_FORMAT_R8_UNORM, w, h};
     if (D.cam_ok) in.cam_near = D.znear, in.cam_far = D.zfar, in.cam_fov_y = D.fovy;
     uint64_t now = plat_now_ns();
@@ -744,7 +764,7 @@ void vk_upscale_frame(void) {
     if (on != D.on) {
         rt_log("%s: %s", B->name, on ? "on" : "off");
         D.on = on;
-        D.reset = 1, D.prev_ok = D.cam_ok = D.cam_hist = 0, D.jit_ok = D.jit_used = D.want = 0, D.hold = 0;
+        D.reset = 1, D.prev_ok = D.cam_ok = D.cam_hist = 0, D.jit_ok = D.jit_used = D.want = 0, D.hold_until_ns = 0;
         D.gbuf = D.post = D.done = D.up = 0;
         return;
     }
@@ -763,8 +783,8 @@ void vk_upscale_frame(void) {
     }
     if (!dl_active()) return;
     if (!D.done) D.frames_missed++, D.prev_ok = 0;
-    if (D.jit_used && !D.done) D.hold = 60, D.holds++;   // jittered but not resolved: that frame shook
-    else if (D.hold) D.hold--;
+    if (D.jit_used && !D.done) D.hold_until_ns = plat_now_ns() + 1000000000ull, D.holds++;   // jittered but not resolved: that frame shook
+    else if (D.hold_until_ns && plat_now_ns() >= D.hold_until_ns) D.hold_until_ns = 0;
     if (!D.done) D.jit_ok = 0, D.cam_hist = 0;   // no camera copy this frame: the next has no last frame's
     D.gbuf = D.post = D.done = D.up = D.jit_used = D.cam_ok = 0;
     D.cam_addr = 0;

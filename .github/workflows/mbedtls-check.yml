@@ -1,0 +1,105 @@
+# Once a week: when Mbed TLS has published a 3.6.x release newer than the one deps/mbedtls/pins.json pins, open an
+# issue for it (or bring this check's open issue up to date), so a security release becomes a same-day update
+# (tools/mbedtls_units.py --update). When the pin has caught up, the check closes its issue. Only GITHUB_TOKEN and
+# actions/checkout. The check finds its own issues by author (the Actions bot) and title, so it never edits or closes
+# an issue a person opened, and a release whose issue was closed is not raised again.
+name: Mbed TLS check
+
+on:
+  schedule:
+    - cron: "17 6 * * 1"   # Mondays, 06:17 UTC
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Print what the check would do instead of opening, changing or closing an issue"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  issues: write
+
+# One run at a time.
+concurrency:
+  group: mbedtls-check
+
+jobs:
+  check:
+    # A fork's schedule would open issues on the fork; it can still run the check by hand.
+    if: github.event_name != 'schedule' || github.repository == 'jmars125/xcx-recomp'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Newest Mbed TLS 3.6.x against the pin
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          DRY_RUN: ${{ inputs.dry_run && '1' || '' }}
+        run: |
+          set -euo pipefail
+          python3 --version
+          gh --version
+          prefix="Mbed TLS update:"
+          # This check's issues: the Actions bot's, with the prefix in the title. $prefix and $title are built here
+          # from checked version numbers only, so they are safe inside the jq strings.
+          ours() {
+            gh issue list --state "$1" --author app/github-actions --limit 100 --search "\"$prefix\" in:title" \
+              --json number,title --jq "[.[] | select(.title | $2)][0].number // empty"
+          }
+          open=$(ours open "startswith(\"$prefix\")")
+          versions=$(python3 tools/mbedtls_units.py --newer)
+          pinned=${versions% *}
+          newer=${versions#* }
+          if [ -z "$versions" ]; then
+            echo "the pin is on the newest Mbed TLS 3.6.x release"
+            if [ -n "$open" ] && [ -n "${DRY_RUN:-}" ]; then
+              echo "DRY RUN: would close #$open"
+            elif [ -n "$open" ]; then
+              gh issue close "$open" --comment "deps/mbedtls is on the newest Mbed TLS 3.6.x release now."
+            fi
+            exit 0
+          fi
+          title="$prefix $newer is out (pinned: $pinned)"
+          if [ -n "$(ours all ". == \"$title\"")" ]; then
+            echo "an issue for $newer is already open or was closed on purpose: $title"
+            exit 0
+          fi
+          notes="https://github.com/Mbed-TLS/mbedtls/releases/tag/mbedtls-$newer"
+          security=""
+          release_body=$(gh api "repos/Mbed-TLS/mbedtls/releases/tags/mbedtls-$newer" --jq .body)
+          if grep -qiE '^#+ *security' <<< "$release_body"; then
+            security="Its release notes list security advisories: the co-op link takes datagrams from other players through this code."
+          fi
+          body=$(cat <<EOF
+          Mbed TLS $newer is out. \`deps/mbedtls\` is pinned to $pinned.
+
+          Release notes: $notes
+          $security
+
+          To move to it:
+
+          \`\`\`
+          python tools/mbedtls_units.py --update $newer
+          python tests/coop_link_test.py -v
+          \`\`\`
+
+          The update checks the archive against the release's own sha256sum file, copies the same files into \`deps/mbedtls/pristine/\`, rewrites \`pins.json\` and moves the version in \`deps/mbedtls/README.md\` and \`THIRD_PARTY_NOTICES.md\`. It names any file the new release no longer has, and what to check by hand.
+
+          Opened by the weekly Mbed TLS check (\`.github/workflows/mbedtls-check.yml\`). It updates this issue when a newer release follows and closes it once the pin has caught up.
+          EOF
+          )
+          # Labels that exist here (a fork may have neither).
+          labels=$(gh label list --limit 200 --json name --jq '[.[].name | select(. == "dev" or . == "online")] | join(",")')
+          if [ -n "${DRY_RUN:-}" ]; then
+            if [ -n "$open" ]; then echo "DRY RUN: would update #$open to: $title"; else echo "DRY RUN: would open: $title (labels: $labels)"; fi
+            printf '%s\n' "$body"
+          elif [ -n "$open" ]; then
+            gh issue edit "$open" --title "$title" --body "$body"
+            gh issue comment "$open" --body "Updated: $title"
+            echo "updated #$open: $title"
+          else
+            gh issue create --title "$title" --body "$body" ${labels:+--label "$labels"}
+          fi

@@ -97,8 +97,6 @@ void save_meta_flush(void);   // ... and at the run's end (boot.c), behind TEST_
 // entry here while a plan's fnrec window has g_fnprof set (cpu.h FN_ENTER tests that flag at every function entry).
 void test_fnrec_hit(uint64_t addr, uint64_t lr, uint64_t x0);
 void test_romfs_trace(const char *key);   // romfs_mods.c romfs_mod_declines: a path the game looks up (XCX_ROMFS_TRACE)
-// world_probe.c, behind TEST_HOOKS_ON(): every draw's vertex c3 binding (vk_exec_draw.c, the camera)
-void world_probe_note_draw(uint64_t addr, uint64_t size, uint64_t frame);
 
 // What a draw is (test_draw.c): XCX_DRAW_HIDE, XCX_DRAW_CALLERS and the plan line framedump (the frame dump's captures
 // on demand, vk_dump.c). test_draw_init reads the keys at start-up and sets the flags; each site tests TEST_HOOKS_ON()

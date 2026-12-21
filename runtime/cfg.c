@@ -12,6 +12,7 @@
 #include <string.h>
 
 #include "cfg.h"
+#include "low_memory.h"
 #include "host.h"
 #include "platform/platform.h"
 
@@ -48,6 +49,9 @@ static int save_ok = 1;                         // the last cfg_save_to wrote (o
 // empty default has no fixed value (it depends on the machine); its consumer reads cfg_get and keeps an "unset" branch.
 #define LIVE 1
 #define RESTART 0
+// Credit lines (who built a row, runtime/credits.c) share the row files; the tables here skip them.
+#define CFG_CREDIT(k, v, b, o)
+#define CFG_CREDIT_PARTS(k, v, p)
 
 #define CFG_KEY(k) k,
 #define CFG_INI(k, s) k,
@@ -78,6 +82,8 @@ static const CfgMeta metas[] = {
 #undef CFG_KEY
 #undef CFG_INI
 #undef CFG_ROW
+#undef CFG_CREDIT
+#undef CFG_CREDIT_PARTS
 
 static int is_known(const char *key) {
     for (size_t i = 0; i < sizeof known / sizeof *known; i++)
@@ -248,7 +254,7 @@ static int read_line(const char *path, char *out, size_t n) {
 }
 
 // The Steam Deck: Valve's board, product Jupiter or Galileo (/sys/class/dmi/id); SteamDeck=1, which Steam sets on it.
-static int on_steam_deck(void) {
+int cfg_on_steam_deck(void) {
     const char *env = getenv("SteamDeck");
     if (env && !strcmp(env, "1")) return 1;
     char vendor[64], product[64];
@@ -265,7 +271,7 @@ static int profile_of(void) {
     const char *set = raw_get(PREFIX "DEVICE_PROFILE");
     if (set && !strcmp(set, "deck")) p = 1;
     else if (set && *set && strcmp(set, "auto")) p = 0;
-    else p = on_steam_deck();
+    else p = cfg_on_steam_deck();
     __atomic_store_n(&profile, p, __ATOMIC_RELEASE);
     return p;
 }
@@ -281,9 +287,23 @@ static const char *raw_get(const char *name) {
     return NULL;
 }
 
+static int low_memory;
+
+int cfg_low_memory(void) { return low_memory; }
+
 const char *cfg_get(const char *name) {
     const char *v = raw_get(name);
-    if (v || strncmp(name, PREFIX, PREFIX_LEN) || !profile_of()) return v;
+    if (v || strncmp(name, PREFIX, PREFIX_LEN)) return v;
+    if (low_memory) {
+        const char *key = name + PREFIX_LEN;
+        if (!strcasecmp(key, "VMA_BLOCK_MIB")) return "16";
+        if (!strcasecmp(key, "TEX_RELEASED_MIB")) return "16";
+        if (!strcasecmp(key, "TEX_VRAM_PRESSURE")) return "75";
+        if (!strcasecmp(key, "VRAM_HEADROOM")) return "0";
+        if (!strcasecmp(key, "XLATE_PROCS") || !strcasecmp(key, "PREWARM_XLATE") ||
+            !strcasecmp(key, "LIB_PREBUILD_THREADS") || !strcasecmp(key, "SHADER_PREPARE_THREADS")) return "1";
+    }
+    if (!profile_of()) return NULL;
     for (size_t i = 0; i < sizeof DECK / sizeof *DECK; i++)
         if (!strcasecmp(DECK[i].key, name + PREFIX_LEN)) return DECK[i].value;
     return NULL;
@@ -361,6 +381,22 @@ void cfg_each_active(void (*cb)(const char *key, const char *value, int from_env
         const char *e = getenv(var);
         if (e) cb(known[i], e, 1, ctx);
     }
+}
+
+static int private_key(const char *key) {
+    return !strcasecmp(key, "COOP_SECRET") || !strcasecmp(key, "COOP_ADDRESS") || !strcasecmp(key, "COOP_START");
+}
+
+typedef struct { void (*cb)(const char *key, const char *value, int from_env, void *ctx); void *ctx; } Shown;
+
+static void shown(const char *key, const char *value, int from_env, void *ctx) {
+    const Shown *s = ctx;
+    s->cb(key, *value && private_key(key) ? "(set)" : value, from_env, s->ctx);
+}
+
+void cfg_each_shown(void (*cb)(const char *key, const char *value, int from_env, void *ctx), void *ctx) {
+    Shown s = {cb, ctx};
+    cfg_each_active(shown, &s);
 }
 
 const CfgMeta *cfg_meta(const char *key) {
@@ -682,6 +718,9 @@ static void load_ini(void) {
 void cfg_init(void) {
     for (int i = 0; i < n_cmdline; i++) rt_log("cfg: %s from the command line (environment priority)", cmdline_names[i]);
     load_ini();
+    low_memory = !strcmp(cfg_value("XCX_LOW_MEMORY"), "1");
+    if (low_memory) rt_log("cfg: low memory: %llu MiB heap blocks, %llu MiB upload blocks, %llu MiB released textures",
+                           LOW_HEAP_BLOCK >> 20, LOW_UPLOAD_BLOCK >> 20, LOW_RELEASED_BYTES >> 20);
     if (profile_of())
         rt_log("cfg: device profile Steam Deck: defaults for the keys xcx.ini does not set (XCX_DEVICE_PROFILE=desktop "
                "turns it off)");

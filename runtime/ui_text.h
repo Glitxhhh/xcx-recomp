@@ -11,14 +11,16 @@ typedef enum {
     UI_SWKBD_CANCEL,
     UI_SWKBD_PAD_HINT,       // how a controller answers
 
-    // Menu: window, tabs, bottom row. UI_MENU_FIRST..UI_MENU_LAST_ID carry English, Russian and Simplified Chinese
-    // texts, and so does every other text English has (probe_menu_text and tests/menu_text_test.py check both).
+    // Menu, tabs and bottom row. Each menu catalog covers every English ID.
     UI_MENU_FIRST,
     UI_MENU_TITLE = UI_MENU_FIRST,
     UI_MENU_TAB_DISPLAY, UI_MENU_TAB_GRAPHICS, UI_MENU_TAB_GAME, UI_MENU_TAB_SOUND, UI_MENU_TAB_CONTROLS,
     UI_MENU_TAB_ADVANCED,
     UI_MENU_CONTINUE, UI_MENU_QUIT,
+    UI_MENU_STYLE, UI_MENU_STYLE_DESC, UI_MENU_STYLE_GAME, UI_MENU_STYLE_CLASSIC,   // Menu style (Game tab)
+    UI_MENU_HINT_CHANGE, UI_MENU_HINT_BACK, UI_MENU_HINT_TABS,   // the F1 menu's button hints, after the game's
     UI_QUIT_CONFIRM, UI_QUIT_YES, UI_QUIT_NO,   // the Quit Game prompt (L+R+ZL+ZR held)
+    UI_DECK_DESKTOP_KEYS,   // the Steam Deck Desktop Layout tip (runtime/deck_keys.h)
     UI_MENU_ON, UI_MENU_OFF, UI_MENU_AUTO, UI_MENU_DEFAULT_MARK,      // "default" beside the default value
     UI_MENU_AFTER_RESTART,    // note on a setting that is read at start
     UI_MENU_SET_BY_ENV,       // note on a setting an environment variable fixes
@@ -43,11 +45,12 @@ typedef enum {
     UI_MENU_ANISO, UI_MENU_ANISO_DESC, UI_MENU_ANISO_GAME, UI_MENU_ANISO_2X, UI_MENU_ANISO_4X, UI_MENU_ANISO_8X,
     UI_MENU_ANISO_16X,
     UI_MENU_UPSCALER, UI_MENU_UPSCALER_DESC, UI_MENU_UPSCALER_FSR, UI_MENU_UPSCALER_BILINEAR, UI_MENU_UPSCALER_DLSS,
+    UI_MENU_UPSCALER_FSR4, UI_MENU_UPSCALER_RCAS,
     UI_MENU_PICTURE_FIT, UI_MENU_PICTURE_FIT_DESC, UI_MENU_PICTURE_FIT_KEEP, UI_MENU_PICTURE_FIT_STRETCH,
     UI_MENU_WORLD_GROUP,      // group heading over the world detail rows of the Graphics tab
     UI_MENU_EFFECTS_GROUP,    // group heading over the effect rows of the Graphics tab
     UI_MENU_RAIN_DROPLETS, UI_MENU_RAIN_DROPLETS_DESC,
-    UI_MENU_AO, UI_MENU_AO_DESC, UI_MENU_AO_ORIGINAL, UI_MENU_AO_LIGHT, UI_MENU_AO_MEDIUM, UI_MENU_AO_STRONG,   // Effects: Ambient occlusion (Original / Light / Medium / Strong)
+    UI_MENU_AO, UI_MENU_AO_DESC, UI_MENU_AO_ORIGINAL, UI_MENU_AO_LIGHT, UI_MENU_AO_MEDIUM, UI_MENU_AO_STRONG, UI_MENU_AO_RAY,   // Effects: Ambient occlusion (Original / Light / Medium / Strong / Screen-space rays)
     UI_MENU_BLOOM, UI_MENU_BLOOM_DESC, UI_MENU_BLOOM_ORIGINAL, UI_MENU_BLOOM_SOFT, UI_MENU_BLOOM_STRONG, UI_MENU_BLOOM_INTENSE,   // Effects: Bloom (Off / Soft / Original / Strong / Intense)
     UI_MENU_BOKEH, UI_MENU_BOKEH_DESC, UI_MENU_BOKEH_HORIZON, UI_MENU_BOKEH_VISTA, UI_MENU_BOKEH_PORTRAIT,
     UI_MENU_BOKEH_SKY, UI_MENU_BOKEH_SKY_DESC, UI_MENU_BOKEH_SKY_SHARP, UI_MENU_BOKEH_SKY_SOFT,
@@ -55,14 +58,18 @@ typedef enum {
     UI_MENU_SIM_ONLINE_GROUP,  // group heading over the Game tab's simulated online rows
     UI_MENU_SIM_ONLINE, UI_MENU_SIM_ONLINE_DESC,   // the Online mode row
     UI_MENU_ONLINE_OFF, UI_MENU_ONLINE_SIMULATED, UI_MENU_ONLINE_COOP, UI_MENU_ONLINE_HYBRID, UI_MENU_ONLINE_SOON,
+    UI_MENU_SIM_ACTIVITY, UI_MENU_SIM_ACTIVITY_DESC, UI_MENU_SIM_ACTIVITY_QUIET, UI_MENU_SIM_ACTIVITY_STEADY,
+    UI_MENU_SIM_ACTIVITY_LIVELY, UI_MENU_SIM_ACTIVITY_OFF, UI_MENU_SIM_COOP_NOTE,
     UI_MENU_GRASS, UI_MENU_GRASS_DESC, UI_MENU_GRASS_ORIGINAL, UI_MENU_GRASS_15, UI_MENU_GRASS_2, UI_MENU_GRASS_3,
+    UI_MENU_GRASS_FAR, UI_MENU_GRASS_FAR_DESC, UI_MENU_GRASS_FAR_FULL, UI_MENU_GRASS_FAR_LIGHTER, UI_MENU_GRASS_FAR_ORIGINAL,
+    UI_MENU_GRASS_BEND, UI_MENU_GRASS_BEND_DESC,
     UI_MENU_OBJECT_LOD, UI_MENU_OBJECT_LOD_DESC, UI_MENU_OBJECT_LOD_ORIGINAL,
     UI_MENU_OBJECT_LOD_STEP,   // "+%s m": one step of the object detail range, %s the metres
     UI_MENU_OBJECT_LOD_MODE, UI_MENU_OBJECT_LOD_MODE_DESC, UI_MENU_OBJECT_LOD_AUTO, UI_MENU_OBJECT_LOD_FIXED,
     UI_MENU_OBJECT_LOD_NOW,    // "now +%.0f m": the range Auto has in effect
     UI_MENU_CROWD, UI_MENU_CROWD_DESC, UI_MENU_CROWD_ORIGINAL,
     UI_MENU_CROWD_STEP,        // "%sx": one step of the crowd distance, %s the multiplier
-    UI_MENU_SHARPNESS, UI_MENU_SHARPNESS_DESC,
+    UI_MENU_SHARPNESS, UI_MENU_SHARPNESS_DESC, UI_MENU_SHARPNESS_BILINEAR,
     UI_MENU_BRIGHTNESS, UI_MENU_BRIGHTNESS_DESC,
     UI_MENU_HDR_GROUP,        // group heading over the HDR rows
     UI_MENU_HDR, UI_MENU_HDR_DESC, UI_MENU_HDR_PEAK, UI_MENU_HDR_PEAK_DESC, UI_MENU_HDR_GAME, UI_MENU_HDR_GAME_DESC,
@@ -70,6 +77,7 @@ typedef enum {
     UI_MENU_HDR_GAMMA, UI_MENU_HDR_GAMMA_DESC, UI_MENU_HDR_GAMMA_22, UI_MENU_HDR_GAMMA_SRGB,
 
     // Game
+    UI_MENU_FRAME_QUEUE, UI_MENU_FRAME_QUEUE_DESC,
     UI_MENU_FPS_LIMIT, UI_MENU_FPS_LIMIT_DESC, UI_MENU_FPS_30, UI_MENU_FPS_40, UI_MENU_FPS_45, UI_MENU_FPS_60, UI_MENU_FPS_90,
     UI_MENU_FPS_120, UI_MENU_FPS_144,
     UI_MENU_FPS_DISPLAY, UI_MENU_FPS_DISPLAY_HZ,
@@ -86,9 +94,13 @@ typedef enum {
     UI_MENU_DAWN_DUSK, UI_MENU_DAWN_DUSK_DESC, UI_MENU_DAWN_DUSK_SMOOTHED, UI_MENU_DAWN_DUSK_EXTENDED,
     UI_MENU_DARK_NIGHTS, UI_MENU_DARK_NIGHTS_DESC, UI_MENU_DARK_NIGHTS_DARKER, UI_MENU_DARK_NIGHTS_DARKEST,
     UI_MENU_BATTLE_GROUP, UI_MENU_BATTLE_RESULTS, UI_MENU_BATTLE_RESULTS_DESC, UI_MENU_BATTLE_RESULTS_STREAMLINED,
+    UI_MENU_BATTLE_SPOILS, UI_MENU_BATTLE_SPOILS_DESC, UI_MENU_BATTLE_SPOILS_STREAMLINED,
+    UI_MENU_TARGET_LINES, UI_MENU_TARGET_LINES_DESC, UI_MENU_TARGET_LINES_ON_YOU, UI_MENU_TARGET_LINES_ENEMIES,
+    UI_MENU_TARGET_LINES_ALL,
 
     // Sound
     UI_MENU_VOLUME, UI_MENU_VOLUME_DESC,
+    UI_MENU_SPEAKER_SETUP, UI_MENU_SPEAKER_SETUP_DESC, UI_MENU_SPEAKER_STEREO, UI_MENU_SPEAKER_51,
 
     // Controls
     UI_MENU_MOTION, UI_MENU_MOTION_DESC,
@@ -101,6 +113,7 @@ typedef enum {
     UI_MENU_PAD_LAYOUT, UI_MENU_PAD_LAYOUT_DESC, UI_MENU_PAD_LAYOUT_AUTO, UI_MENU_PAD_LAYOUT_NINTENDO,
     UI_MENU_PAD_LAYOUT_XBOX,
     UI_MENU_PAD_LAYOUT_IN_USE,   // "in use: %s": the button Automatic picked for the connected pad
+    UI_MENU_WALK_KEY, UI_MENU_WALK_KEY_DESC, UI_MENU_WALK_SCALE, UI_MENU_WALK_SCALE_DESC,
     UI_MENU_MOUSE_SENS, UI_MENU_MOUSE_SENS_DESC,
     UI_MENU_STICK_GROUP,      // group heading over the stick rows of the Controls tab
     UI_MENU_STICK_DEAD_L, UI_MENU_STICK_DEAD_L_DESC, UI_MENU_STICK_DEAD_R, UI_MENU_STICK_DEAD_R_DESC,
@@ -144,15 +157,17 @@ typedef enum {
 
     // Language names, each in its own language and the same in every row (game language and menu language lists)
     UI_MENU_LANGNAME_EN, UI_MENU_LANGNAME_JA, UI_MENU_LANGNAME_FR, UI_MENU_LANGNAME_DE, UI_MENU_LANGNAME_IT,
-    UI_MENU_LANGNAME_ES, UI_MENU_LANGNAME_NL, UI_MENU_LANGNAME_RU, UI_MENU_LANGNAME_ZH_HANS,
+    UI_MENU_LANGNAME_ES, UI_MENU_LANGNAME_NL, UI_MENU_LANGNAME_PT, UI_MENU_LANGNAME_RU, UI_MENU_LANGNAME_ZH_HANS,
     UI_MENU_LANGNAME_ZH_HANT, UI_MENU_LANGNAME_KO,
 
     // Advanced
     UI_MENU_ADV_WARNING,
     UI_MENU_GROUP_SCHED, UI_MENU_GROUP_SHADERS, UI_MENU_GROUP_TEXMEM, UI_MENU_GROUP_FIXES, UI_MENU_GROUP_VULKAN,
     UI_MENU_GROUP_DIAG,
+    UI_MENU_AP_FIRST, UI_MENU_AP_FIRST_DESC,
     UI_MENU_ASYNC_PREEMPT, UI_MENU_ASYNC_PREEMPT_DESC, UI_MENU_PREEMPT_OFF, UI_MENU_PREEMPT_ON,
     UI_MENU_PREEMPT_INHERIT,
+    UI_MENU_LOW_MEMORY, UI_MENU_LOW_MEMORY_DESC,
     UI_MENU_REPLAY_ASYNC, UI_MENU_REPLAY_ASYNC_DESC, UI_MENU_VK_RECORDER, UI_MENU_VK_RECORDER_DESC,
     UI_MENU_MIRROR_COW, UI_MENU_MIRROR_COW_DESC, UI_MENU_MIRROR_COW_NO_MIRROR,
     UI_MENU_FREE_CORES, UI_MENU_FREE_CORES_DESC,
@@ -175,6 +190,7 @@ typedef enum {
     UI_MENU_ASTC, UI_MENU_ASTC_DESC, UI_MENU_ASTC_AUTO, UI_MENU_ASTC_GPU, UI_MENU_ASTC_NATIVE, UI_MENU_ASTC_CPU,
     UI_MENU_MEMORY, UI_MENU_MEMORY_DESC, UI_MENU_MEMORY_AUTO, UI_MENU_MEMORY_IMPORT, UI_MENU_MEMORY_MIRROR,
     UI_MENU_MEMORY_VERIFY,
+    UI_MENU_TEX_VRAM_PRESSURE, UI_MENU_TEX_VRAM_PRESSURE_DESC,
     UI_MENU_TEX_ALIAS, UI_MENU_TEX_ALIAS_DESC,
     UI_MENU_LOD_GUARD, UI_MENU_LOD_GUARD_DESC,
     UI_MENU_FIX_C0, UI_MENU_FIX_C0_DESC,
@@ -195,6 +211,7 @@ typedef enum {
     UI_MENU_FLIGHT, UI_MENU_FLIGHT_DESC,
     UI_MENU_FLIGHT_SPIKE_MS, UI_MENU_FLIGHT_SPIKE_MS_DESC,
     UI_MENU_FREEZE_REPORT, UI_MENU_FREEZE_REPORT_DESC,
+    UI_MENU_MOD_AUTHOR, UI_MENU_MOD_AUTHOR_DESC,
     UI_MENU_INPUT_RECORD, UI_MENU_INPUT_RECORD_DESC,
     UI_MENU_OPEN_LOG, UI_MENU_OPEN_LOG_DESC,
     UI_MENU_COPY_INFO, UI_MENU_COPY_INFO_DESC, UI_MENU_COPY_INFO_DONE,
@@ -221,8 +238,9 @@ typedef enum {
     UI_MENU_OV_FMT_SIZE,      // "%ux%u"
     UI_MENU_OV_FMT_SCENE,     // "%ux%u, %.0f%%": the scene and its share of the game image's width
     UI_MENU_OV_FMT_FSR,       // "AMD FSR 1, sharpness %d%%"
+    UI_MENU_OV_FMT_RCAS,      // "Bilinear + sharpen, sharpness %d%%"
     UI_MENU_OV_SCALE_NONE, UI_MENU_OV_SCALE_BILINEAR,
-    // the Upscaler line: DLAA (DLSS at the game resolution), no temporal upscaler, and DLSS waiting for a restart
+    // the Upscaler line: DLAA (DLSS at the game resolution), no temporal upscaler, and DLSS or FSR 4 waiting for a restart
     UI_MENU_OV_UPSCALER, UI_MENU_OV_TUP_DLAA, UI_MENU_OV_TUP_OFF,
     UI_MENU_OV_FMT_TUP_PENDING,   // "%s (%s after restart)": the one running, then the one chosen
     UI_MENU_LAST_ID = UI_MENU_OV_FMT_TUP_PENDING,
@@ -230,10 +248,27 @@ typedef enum {
     UI_SWKBD_GRID_HINT, UI_SWKBD_PALETTE, UI_SWKBD_SPACE, UI_SWKBD_BACKSPACE, UI_SWKBD_UNBOUND, UI_SWKBD_SHIFT, UI_SWKBD_MOMENTARY_SHIFT,
     UI_MENU_TAB_MODS,
     // The Mods tab's game-file mods (runtime/ui/mods_page.cpp)
+    UI_MODS_STATUS_NO_SAVE,   // a status line's text at the title (runtime/mod_status.h)
+    UI_MODS_STATUS_RULES_LEFT_OUT,        // a mod.json's "logic" has an error (runtime/mod_rules.c, left_out_lines)
+    UI_MODS_STATUS_RULES_LEFT_OUT_RULE,   // the same, in its rule %d
     UI_MODS_LIBRARY, UI_MODS_LOADING, UI_MODS_DOWNLOADING, UI_MODS_WORKING, UI_MODS_REFRESH, UI_MODS_INSTALL,
-    UI_MODS_UPDATE, UI_MODS_REMOVE, UI_MODS_REMOVE_CONFIRM, UI_MODS_ON, UI_MODS_STATE_AVAILABLE, UI_MODS_STATE_ON,
-    UI_MODS_STATE_OFF, UI_MODS_STATE_UPDATE, UI_MODS_BY, UI_MODS_SOURCE, UI_MODS_KIND_ROMFS, UI_MODS_KIND_LUA,
+    UI_MODS_UPDATE, UI_MODS_REMOVE, UI_MODS_REMOVE_CONFIRM, UI_MODS_BUILTIN, UI_MODS_ON, UI_MODS_STATE_AVAILABLE, UI_MODS_STATE_ON, UI_MODS_STATE_LUA_LIMIT,
+    UI_MODS_STATE_OFF, UI_MODS_STATE_UPDATE, UI_MODS_NEEDS, UI_MODS_NEEDS_BAD, UI_MODS_NUMBERED,
+    UI_MODS_NOT_APPLIED, UI_MODS_WRONG_VERSION, UI_MODS_VERSIONS_BAD, UI_MODS_VARIANTS_BAD, UI_MODS_NOTICE_ONE, UI_MODS_NOTICE_MANY,
+    UI_MODS_NOTICE_MOVED, UI_MODS_BY,
+    UI_MODS_SOURCE, UI_MODS_KIND_ROMFS, UI_MODS_KIND_LUA,
     UI_MODS_EMPTY, UI_MODS_LUA, UI_MODS_NO_LUA, UI_MODS_STATE_PARTS, UI_MODS_HIDDEN,
+    // A mod's settings page (docs/mod-settings.md)
+    UI_MODS_SETTINGS, UI_MODS_SETTINGS_OFF, UI_MODS_SETTINGS_NEXT_START, UI_MODS_SETTINGS_CHANGED, UI_MODS_SETTINGS_REFUSED,
+    // Credits (credits.h): the line under a setting's description (ui/option_rows.cpp) and the Credits tab
+    UI_MENU_TAB_CREDITS,
+    UI_CREDIT_ADDED,          // "Added by %s": the row's credit (the names)
+    UI_CREDIT_PART,           // "%s by %s": a value's own credit (the value's name, the names)
+    UI_CREDIT_BASED,          // " · based on %s": after either, the project the code came from
+    UI_CREDIT_AND,            // " and " before the last name
+    UI_CREDIT_SEP,            // ", " between the other names
+    UI_CREDITS_INTRO, UI_CREDITS_COLLABORATORS, UI_CREDITS_CONTRIBUTORS, UI_CREDITS_MOD_AUTHORS, UI_CREDITS_MODS_NOTE,
+    UI_CREDITS_MODS_UNREACHABLE, UI_CREDITS_BUILT_ON, UI_CREDITS_THANKS,
     // The Cheats tab (runtime/ui/menu.cpp tab_cheats, runtime/cheats.c)
     UI_MENU_TAB_CHEATS, UI_MENU_CHEATS, UI_MENU_CHEATS_DESC, UI_CHEATS_CREDITS, UI_CHEATS_WARN, UI_CHEATS_NONE, UI_CHEATS_DESC, UI_CHEATS_BUILTIN, UI_CHEATS_MASTER,
     UI_CHEATS_REFUSED, UI_CHEATS_CODE, UI_CHEATS_BAD, UI_CHEATS_NOTE_CODE, UI_CHEATS_NOTE_BAD, UI_CHEATS_NOTE_MASTER,
@@ -244,19 +279,85 @@ typedef enum {
     UI_MODS_MERGE_NOW, UI_MODS_MERGE_NOW_DESC, UI_MODS_MERGING, UI_MODS_MERGES_NEXT, UI_MODS_MERGES_NEXT_NONE,
     UI_MODS_MERGES_START, UI_MODS_MERGE_AUTO, UI_MODS_MERGE_AUTO_DESC,
     UI_MODS_PRIORITY_OF, UI_MODS_DETAILS_HINT, UI_MODS_DETAILS_NONE, UI_MODS_UNDO, UI_MODS_UNDO_DESC, UI_MODS_RESTART,
-    UI_MODS_RESTART_CONFIRM, UI_MODS_RESTART_YES, UI_MODS_RESTART_NO, UI_MODS_RESTART_FAILED, UI_MODS_LIST_WRITE_FAILED,
+    UI_MODS_RESTART_CONFIRM, UI_MODS_RESTART_YES, UI_MODS_RESTART_NO, UI_MODS_RESTART_FAILED, UI_MODS_LIST_WRITE_FAILED, UI_MODS_AUTHOR_MODE,
     UI_MODS_CHANGED_UPDATED, UI_MODS_CHANGED_ON,
     UI_CHEATS_LIST, UI_CHEATS_LIST_DESC, UI_CHEATS_LIST_BUILTIN, UI_CHEATS_LIST_FILES,
     UI_CHEATS_CHEST_NOTE,
     UI_CHEATS_CLASH_NOTE, UI_CHEATS_CLASH_MORE, UI_CHEATS_GROUP_CLASH,
     // The Cheats tab's rows for a group of built-in cheats (runtime/ui/menu.cpp kCheatGroups)
-    UI_CHEATS_GROUP_NOTE, UI_CHEATS_GROUP_NOW, UI_CHEATS_GROUP_SPEED, UI_CHEATS_GROUP_SOUL_VOICE, UI_CHEATS_GROUP_AFFINITY,
+    UI_CHEATS_GROUP_NOTE, UI_CHEATS_GROUP_NOW, UI_CHEATS_GROUP_SPEED, UI_CHEATS_GROUP_HOVER,
+    UI_CHEATS_GROUP_SOUL_VOICE, UI_CHEATS_GROUP_AFFINITY,
     UI_CHEATS_GROUP_CLASS_EXP, UI_CHEATS_GROUP_EXP, UI_CHEATS_GROUP_DAMAGE, UI_CHEATS_GROUP_ENEMY_STATS,
     UI_CHEATS_GROUP_CHESTS, UI_CHEATS_GROUP_DROPS, UI_CHEATS_GROUP_WEAPON_TYPE,
     UI_MODS_MAP_PIECES, UI_MODS_MAP_STALE,
     // The Cheats tab: a cheat on until the next start only, and Turn all off (runtime/ui/menu.cpp tab_cheats)
     UI_CHEATS_SESSION_MARK, UI_CHEATS_MARK_PAD, UI_CHEATS_MARK_MOUSE, UI_CHEATS_SESSION_HINT, UI_CHEATS_GROUP_SESSION_HINT, UI_CHEATS_ALL_OFF,
     UI_CHEATS_ALL_OFF_DESC, UI_CHEATS_ALL_OFF_COUNT, UI_CHEATS_ALL_OFF_NONE, UI_CHEATS_ALL_OFF_AGAIN,
+    // The text entry the native squad screens open for the join code (runtime/native_ui_adapter.c): its prompt
+    UI_NATIVE_JOIN_CODE_PROMPT,
+    // The in-squad details screen's timer label when the add-on sends none (it must fit the label's 13 bytes)
+    UI_NATIVE_IN_SQUAD_LABEL,
+    UI_MENU_UI_FIT, UI_MENU_UI_FIT_DESC,
+    // In-game updates (runtime/ui/update_ui.cpp). Menu text: the title strip's version plate, the update window, the
+    // Game tab's row.
+    UI_UPD_PLATE_AVAILABLE,   // "%s available": the newer version, after the installed one in the title strip
+    UI_UPD_PLATE_IMPORTANT,   // the same for a release marked critical
+    UI_UPD_LAUNCHER,          // "RecompLauncher" after the version when the launcher started the game
+    UI_UPD_HINT_SEE,          // "See %s": the footer hint that opens the update window
+    UI_UPD_TITLE,             // "Update to %s": the window's title tab
+    UI_UPD_YOU_HAVE, UI_UPD_NEW, UI_UPD_SIZE_MB,   // the window's version rows; "%s · %.0f MB"
+    UI_UPD_SKIP, UI_UPD_RELEASE_PAGE,
+    UI_UPD_NOTES_FOR,         // "What's new in %s": the newest release's notes
+    UI_UPD_ALSO_SINCE,        // heading over the notes of the releases between the installed one and the newest
+    UI_UPD_NO_NOTES,
+    UI_UPD_IMPORTANT_NOTE,    // "%s fixes an important problem": %s the newest release since yours marked critical
+    UI_UPD_HINT_SELECT, UI_UPD_HINT_CLOSE, UI_UPD_HINT_SCROLL,
+    UI_UPD_GROUP, UI_UPD_CHECK, UI_UPD_CHECK_DESC, UI_UPD_DAILY, UI_UPD_LAUNCHER_NOTE,
+    // the update window's download and switch (runtime/update_get.c)
+    UI_UPD_GET, UI_UPD_GET_AGAIN,   // the Update button; after a failure
+    UI_UPD_DOWNLOADING,       // "Downloading: %.0f of %.0f MB"
+    UI_UPD_VERIFYING, UI_UPD_UNPACKING, UI_UPD_CANCEL,
+    UI_UPD_READY,             // "%s is ready: it installs when you quit."
+    UI_UPD_RESTART, UI_UPD_DROP, UI_UPD_SAVES_NOTE, UI_UPD_STOPPED,
+    UI_UPD_ERR_OFFLINE, UI_UPD_ERR_DOWNLOAD, UI_UPD_ERR_CHECKSUM,
+    UI_UPD_ERR_DISK,          // "%.1f GB" the room needed
+    UI_UPD_ERR_WRITE, UI_UPD_ERR_DAMAGED,
+    UI_UPD_LAST_FAILED, UI_UPD_LAST_NEEDS_FILES,   // "%s" the version the last update was for
+    // the background build and going back (runtime/update_get.c upg_stage_*, upg_rollback_*)
+    UI_UPD_BUILDING,          // "Building %s: %.0f%%": the bar while it builds
+    UI_UPD_BUILD_PAUSES, UI_UPD_BUILD_WAITING,   // at the title; "%s ... (%.0f%% done)" paused in the world
+    UI_UPD_BUILD_KEEP, UI_UPD_BUILD_KEEP_NOTE, UI_UPD_BUILD_PAUSE,
+    UI_UPD_STAGED,            // "%s is built: ..."
+    UI_UPD_BUILD_FAILED, UI_UPD_SWAP_NOTE,
+    UI_UPD_ROLLBACK,          // "Go back to %s"
+    UI_UPD_ROLLBACK_NOTE, UI_UPD_KEPT,
+    UI_UPD_PLATE_KEPT,        // "%s kept": the plate after an update that kept the old version
+    UI_UPD_TITLE_KEPT,        // the window's title when only going back is offered
+    UI_UPD_KEPT_ABOUT,        // its text: "%s" the installed version, "%s" the kept one
+    // The status window (nothing newer): its title, the status lines, the failure reasons, Check now, "5 min ago"
+    UI_UPD_ST_TITLE,
+    UI_UPD_ST_CURRENT,        // "Up to date · checked %s": %s is a UI_UPD_AGO_* text
+    UI_UPD_ST_CHECKING, UI_UPD_ST_NEVER,
+    UI_UPD_ST_FAILED,         // "The last check failed (%s)": %s when (UI_UPD_AGO_*)
+    UI_UPD_ST_LAST_GOOD,      // "Last successful check: %s"
+    UI_UPD_ST_SKIPPED,        // "You skipped %s": the newer release's version, under "Up to date"
+    UI_UPD_ST_OFF,
+    UI_UPD_ST_OFF_HINT,       // "Turn it on in the %s tab: %s.": the Game tab's name, then the row's (UI_UPD_CHECK)
+    UI_UPD_WHY_OFFLINE, UI_UPD_WHY_GITHUB, UI_UPD_WHY_RATE, UI_UPD_WHY_LIST, UI_UPD_WHY_LOCAL,
+    UI_UPD_CHECK_NOW,
+    UI_UPD_CHECK_NOW_WAIT,    // "Check now (%d s)": the seconds until it can be pressed again
+    UI_UPD_AGO_NOW, UI_UPD_AGO_MIN, UI_UPD_AGO_HOURS, UI_UPD_AGO_DAY, UI_UPD_AGO_DAYS,   // %d: minutes, hours, days
+    // The title screen's card: drawn in the game, so in the game's language (ui_text), every game language.
+    UI_UPD_CARD_KIND,         // the kind label at the card's top right
+    UI_UPD_CARD_TITLE,        // "XCX Recomp %s is out"
+    UI_UPD_CARD_PRESS,        // "Press %s to see what's new": %s is where the F1 cap (a pad: Minus and Plus) is drawn
+    UI_UPD_CARD_IMPORTANT,    // the second line for a release marked critical
+    UI_UPD_CARD_READY, UI_UPD_CARD_READY_LINE, UI_UPD_CARD_READY_PRESS,   // the card when the background build is done
+    // What's new (runtime/ui/update_ui.cpp upd_ui_whats_new): menu text, the window over F1 and the Game tab's row
+    UI_WN_TITLE,              // "What's new in %s": the window's title tab
+    UI_WN_TRY,                // a highlight's button and the footer hint: opens F1 on the setting it adds
+    UI_WN_THANKS,             // "Thanks to the people who made %s": over the release's contributors
+    UI_WN_ROW, UI_WN_ROW_DESC,
     UI_TEXT_COUNT
 } UiTextId;
 
@@ -270,8 +371,7 @@ int ui_text_defined(const char *lang, UiTextId id);
 // The catalog language for a Switch language code ("en-GB" -> "en", "zh-CN" -> "zh-Hans", ...).
 const char *ui_text_lang(const char *switch_code);
 
-// Menu text: ui_text_in(menu language, id). The menu language is XCX_MENU_LANG ("en" / "ru" / "zh-Hans"); unset,
-// the system UI language: Russian for "ru", Simplified Chinese for "zh", else English. Follows a live change.
+// Menu text follows XCX_MENU_LANG live, or the system UI locale when unset.
 const char *menu_text(UiTextId id);
 // menu language in effect, for the probe.
 const char *menu_lang(void);

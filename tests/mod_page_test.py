@@ -1,0 +1,328 @@
+"""Settings pages, version 1 and 2 (docs/mod-settings.md): runtime/mod_page.c's validator and JSON reader, and
+runtime/mod_data_pages.c's pages of data mods (values, saving, next-start, mod.json read again).
+
+    python tests/mod_page_test.py -v      (needs clang: MSYS2 UCRT64, or XCX_CLANG=<path to clang>)
+
+Builds tests/mod_page_check.c (which includes the two files and runtime/mod_settings.c) with the platform layer.
+Lua's version 2 pages go through the same validator; tests/mods/test_settings.py checks that side.
+"""
+import copy
+import json
+import os
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def clang():
+    found = os.environ.get('XCX_CLANG') or shutil.which('clang') or \
+        ('C:/msys64/ucrt64/bin/clang.exe' if os.name == 'nt' else None)
+    return found if found and (Path(found).is_file() or shutil.which(found)) else None
+
+
+PAGE = {
+    'version': 2, 'id': 'options', 'title': 'Classic ending', 'description': 'How the story ends.',
+    'x-note': 'free for authors',
+    'sections': [
+        {'id': 'story', 'title': 'Story', 'description': 'What the ending changes.', 'fields': [
+            {'id': 'al', 'type': 'enum', 'default': 'meets', 'label': 'Al', 'description': 'Whether Al joins.',
+             'options': [{'id': 'meets', 'label': 'Meets you after chapter 12', 'description': 'As on the Wii U.'},
+                         {'id': 'absent', 'label': 'Not in the game', 'x-why': 'note'}]},
+            {'id': 'scene', 'type': 'bool', 'default': True, 'label': 'Wii U scene', 'shown_when': 'al=meets',
+             'applies': 'next-start'},
+        ]},
+        {'id': 'pace', 'title': 'Pace', 'fields': [
+            {'id': 'speed', 'type': 'integer', 'min': 1, 'max': 5, 'default': 3, 'label': 'Speed', 'applies': 'live'},
+            {'id': 'extra', 'type': 'bool', 'default': False, 'label': 'Extra', 'shown_when': 'scene=false'},
+        ]},
+    ],
+    'text': {
+        'ru': {'title': 'Классическая концовка', 'al': 'Ал', 'al.desc': 'Присоединится ли Ал.',
+               'al.meets': 'Встретит вас после 12-й главы', 'story': 'Сюжет', 'story.desc': 'Что меняется.'},
+        'zh-Hans': {'al': '阿尔', 'al.absent.desc': '不在游戏中'},
+    },
+}
+
+
+@unittest.skipUnless(clang(), 'needs clang (MSYS2 UCRT64, or XCX_CLANG)')
+class ModPageTest(unittest.TestCase):
+    exe = None
+
+    @classmethod
+    def setUpClass(cls):
+        cls.build = tempfile.TemporaryDirectory()
+        rt = ROOT / 'runtime'
+        plat = 'win32' if os.name == 'nt' else 'linux'
+        libs = ['-lwinmm', '-lbcrypt'] if os.name == 'nt' else ['-lpthread', '-lm', '-ldl']
+        cls.exe = Path(cls.build.name) / ('mod_page_check' + ('.exe' if os.name == 'nt' else ''))
+        subprocess.run([clang(), '-O1', '-Wall', '-Wextra', '-Werror=implicit-function-declaration', f'-I{rt}',
+                        f'-I{rt / "platform"}', str(ROOT / 'tests/mod_page_check.c'),
+                        str(rt / f'platform/{plat}.c'), str(rt / 'platform/common.c'), *libs, '-o', str(cls.exe)],
+                       check=True)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.build.cleanup()
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.dir = Path(self.tmp.name)
+
+    def run_check(self, *args):
+        r = subprocess.run([str(self.exe), *map(str, args)], capture_output=True, text=True, encoding='utf-8',
+                           timeout=30)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        return r.stdout
+
+    def page(self, settings, *texts, raw=None):
+        f = self.dir / 'mod.json'
+        if raw is not None:
+            f.write_bytes(raw.encode('utf-8'))
+        else:
+            doc = {'id': 'x', 'version': '1', 'features': ['a.b']}
+            if settings is not None:
+                doc['settings'] = settings
+            f.write_text(json.dumps(doc, ensure_ascii=False), encoding='utf-8')
+        return self.run_check('page', f, *texts)
+
+    def refused(self, settings, part, raw=None):
+        out = self.page(settings, raw=raw)
+        self.assertIn('page -1', out)
+        self.assertIn(part, out)
+        return out
+
+    def variant(self, edit):
+        p = copy.deepcopy(PAGE)
+        edit(p)
+        return p
+
+    # ---- the validator
+    def test_full_version_2_page(self):
+        out = self.page(PAGE, 'en:desc', 'en:al.desc', 'en:al.meets.desc', 'en:story.desc', 'ru:title', 'ru:al',
+                        'ru:al.meets', 'zh-Hans:al.absent.desc', 'ru:scene', 'en:al.absent.desc')
+        lines = out.splitlines()
+        self.assertEqual(lines[0], 'page 1')
+        self.assertEqual(lines[1], 'version 2 id options title Classic ending sections 2 fields 4 buttons 0')
+        self.assertIn('section story Story', lines)
+        self.assertIn('field al Al 3 0 1 0 section 1 next 0 shown 0 0 options meets absent', lines)
+        self.assertIn('field scene Wii U scene 1 0 1 1 section 1 next 1 shown 1 0 options', lines)
+        self.assertIn('field speed Speed 2 1 5 3 section 2 next 0 shown 0 0 options', lines)
+        self.assertIn('field extra Extra 1 0 1 0 section 2 next 0 shown 2 0 options', lines)
+        texts = [l[5:] for l in lines if l.startswith('text ')]
+        self.assertEqual(texts, ['How the story ends.', 'Whether Al joins.', 'As on the Wii U.',
+                                 'What the ending changes.', 'Классическая концовка', 'Ал',
+                                 'Встретит вас после 12-й главы', '不在游戏中', '-', '-'])
+
+    def test_plain_fields_and_no_settings(self):
+        out = self.page({'version': 2, 'id': 'p', 'title': 'T', 'fields': [
+            {'id': 'on', 'type': 'bool', 'default': True, 'label': 'On'}]})
+        self.assertIn('field on On 1 0 1 1 section 0', out)
+        self.assertEqual(self.page(None).strip(), 'page 0')
+
+    def test_version_1_ignores_unknown_keys_and_v2_keys(self):
+        out = self.page({'version': 1, 'id': 'p', 'title': 'T', 'colour': 'red', 'actions': [{'id': 'go'}],
+                         'fields': [{'id': 'on', 'type': 'bool', 'default': False, 'label': 'On',
+                                     'description': 'ignored', 'applies': 'next-start', 'shown_when': 'x=y'}]},
+                        'en:on.desc')
+        self.assertIn('version 1 id p title T sections 0 fields 1 buttons 0', out)
+        self.assertIn('field on On 1 0 1 0 section 0 next 0 shown 0 0', out)
+        self.assertIn('text -', out)
+
+    def test_strict_unknown_keys(self):
+        self.refused(self.variant(lambda p: p.update(colour='red')), 'unknown key "colour"')
+        self.refused(self.variant(lambda p: p['sections'][0]['fields'][0].update(colour=1)),
+                     'sections[0].fields[0]: unknown key "colour"')
+        self.refused(self.variant(lambda p: p['sections'][0]['fields'][0]['options'][1].update(colour=1)),
+                     'sections[0].fields[0].options[1]: unknown key "colour"')
+        self.refused(self.variant(lambda p: p['sections'][1].update(colour=1)), 'sections[1]: unknown key "colour"')
+
+    def test_versions(self):
+        self.refused(self.variant(lambda p: p.update(version=3)), 'page version 3 needs a newer build')
+        self.refused(self.variant(lambda p: p.update(version=1.5)), '"version" is not 1 or 2')
+        self.refused(self.variant(lambda p: p.pop('version')), '"version" missing')
+
+    def test_shape_limits(self):
+        self.refused(self.variant(lambda p: p.update(fields=[])), 'not both')
+        many = [{'id': f's{i}', 'title': 'S', 'fields': [{'id': f'f{i}', 'type': 'bool', 'default': True,
+                                                          'label': 'F'}]} for i in range(5)]
+        self.refused(self.variant(lambda p: p.update(sections=many)), '1 to 4 sections')
+        nine = [{'id': 'a', 'title': 'A', 'fields': [{'id': f'f{i}', 'type': 'bool', 'default': True, 'label': 'F'}
+                                                     for i in range(9)]}]
+        self.refused(self.variant(lambda p: p.update(sections=nine)), '8 fields at most')
+        self.refused(self.variant(lambda p: p['sections'][1].update(fields=[])), 'at least one field')
+        self.refused(self.variant(lambda p: p.update(actions=[{'id': 'go', 'label': 'Go'}])),
+                     'a mod.json page has none')
+
+    def test_ids(self):
+        self.refused(self.variant(lambda p: p['sections'][1]['fields'][0].update(id='al')), 'used twice')
+        self.refused(self.variant(lambda p: p['sections'][1]['fields'][0].update(id='story')), "is a section's id")
+        self.refused(self.variant(lambda p: p['sections'][1]['fields'][0].update(id='title')), 'kept for the page')
+        self.refused(self.variant(lambda p: p['sections'][0]['fields'][0]['options'][0].update(id='desc')),
+                     'kept for the page')
+        self.refused(self.variant(lambda p: p['sections'][1].update(id='story')), 'section id "story" is used twice')
+        self.refused(self.variant(lambda p: p['sections'][1]['fields'][0].update(id='Speed')), 'is not an id')
+
+    def test_values(self):
+        self.refused(self.variant(lambda p: p['sections'][1]['fields'][0].update(default=9)), 'range holding')
+        self.refused(self.variant(lambda p: p['sections'][1]['fields'][0].update(default=2.5)), 'not a whole number')
+        self.refused(self.variant(lambda p: p['sections'][0]['fields'][0].update(default='gone')),
+                     '"default" "gone" is not one of its option ids')
+        self.refused(self.variant(lambda p: p['sections'][0]['fields'][1].update(default=1)), 'not true or false')
+        self.refused(self.variant(lambda p: p['sections'][0]['fields'][1].update(applies='later')),
+                     'not live or next-start')
+        self.refused(self.variant(lambda p: p['sections'][0]['fields'][0].update(type='slider')), 'not bool, integer')
+        self.refused(self.variant(lambda p: p['sections'][0]['fields'][0].update(options=[{'id': 'a', 'label': 'A'}])),
+                     '(2 to 8)')
+        self.refused(self.variant(lambda p: p['sections'][0]['fields'][0].update(label='x' * 97)), '96 bytes at most')
+        self.refused(self.variant(lambda p: p['sections'][0]['fields'][0].update(label='two\nlines')), 'one line')
+
+    def test_shown_when(self):
+        self.refused(self.variant(lambda p: p['sections'][0]['fields'][0].update(shown_when='scene=true')),
+                     'names no field before this one')
+        self.refused(self.variant(lambda p: p['sections'][1]['fields'][1].update(shown_when='speed=3')),
+                     'integer field')
+        self.refused(self.variant(lambda p: p['sections'][0]['fields'][1].update(shown_when='al=gone')),
+                     'one of that field')
+        self.refused(self.variant(lambda p: p['sections'][1]['fields'][1].update(shown_when='scene=yes')),
+                     'true or false')
+        self.refused(self.variant(lambda p: p['sections'][1]['fields'][1].update(shown_when='scene')), '<field>=<option>')
+
+    def test_text_map(self):
+        self.refused(self.variant(lambda p: p['text']['ru'].update(nope='x')), 'text.ru.nope: no such text')
+        self.refused(self.variant(lambda p: p['text'].update(en={'al': 'x'})), 'English is the page')
+        self.refused(self.variant(lambda p: p['text'].update({'Ru!': {'al': 'x'}})), 'not a language code')
+        self.refused(self.variant(lambda p: p['text']['ru'].update(al='я' * 97)), '192 bytes at most')
+        self.page(self.variant(lambda p: p['text']['ru'].update({'al.desc': 'я' * 400})))  # 800 bytes: fits
+        self.refused(self.variant(lambda p: p['text']['ru'].update({'al.desc': 'я' * 401})), '800 bytes at most')
+        self.refused(self.variant(lambda p: p['text']['ru'].update(al=3)), 'not a string')
+        self.refused(self.variant(lambda p: p['text']['ru'].update({'title.desc': 'x'})), 'no such text')
+
+    def test_json_errors(self):
+        self.refused(None, 'not JSON', raw='{"settings": {"version": 2,}}')
+        self.refused(None, 'lone surrogate', raw='{"settings": "\\ud800"}')
+        self.refused(None, 'control character', raw='{"settings": 1, "a": "x\ty"}')
+        self.refused(None, '"settings" twice', raw='{"settings": 1, "settings": 2}')
+        self.refused(None, 'text after the end', raw='{"settings": 1} {}')
+        self.assertIn('page 0', self.page(None, raw='{"a": "x\ty"} {}'))   # no page, so nothing to refuse
+        self.refused(None, 'not an object', raw='{"settings": [1]}')
+        # escapes decode: a label written as \u escapes reads as its UTF-8 text
+        out = self.page(None, raw='{"settings": {"version": 2, "id": "p", "title": "\\u0422\\ud83d\\ude00", '
+                                   '"fields": [{"id": "on", "type": "bool", "default": true, "label": "\\"On\\""}]}}')
+        self.assertIn('title Т😀 sections', out)
+        self.assertIn('field on "On" 1', out)
+
+    # ---- data mods' pages
+    def mod(self, folder, settings):
+        d = self.dir / 'mods' / folder
+        d.mkdir(parents=True, exist_ok=True)
+        (d / 'mod.json').write_text(json.dumps({'id': folder, 'settings': settings}, ensure_ascii=False),
+                                    encoding='utf-8')
+
+    def pages(self, *cmds):
+        (self.dir / 'mods').mkdir(exist_ok=True)
+        return self.run_check('pages', self.dir / 'mods', self.dir / 'mod-settings', *cmds).splitlines()
+
+    def test_data_page_values_and_saving(self):
+        self.mod('ending', PAGE)
+        out = self.pages('get:ending', 'set:ending:al:1', 'set:ending:speed:9', 'set:ending:speed:5', 'get:ending',
+                         'value:ending:al', 'value:ending:speed', 'value:ending:nope', 'declared:ending',
+                         'text:ending:ru:al', 'text:ending:en:al.desc', 'text:ending:ru:nope')
+        self.assertEqual(out, ['get 1 al=0 scene=1 speed=3 extra=0', 'set 1', 'set 0', 'set 1',
+                               'get 1 al=1 scene=1 speed=5 extra=0', 'value 1 3 1 absent', 'value 1 2 5 -',
+                               'value 0 0 0 -', 'declared 1', 'text Ал', 'text Whether Al joins.', 'text -'])
+        ini = (self.dir / 'mod-settings' / 'ending.ini').read_text()
+        self.assertEqual(ini, 'version=1\nal=e:absent\nscene=b:1\nspeed=i:5\nextra=b:0\n')
+        # the next start reads them back
+        self.assertEqual(self.pages('get:ending'), ['get 1 al=1 scene=1 speed=5 extra=0'])
+
+    def test_a_moving_slider_saves_once(self):
+        # changes still moving are kept, not written; a finished change writes them; one left unfinished is written by
+        # the Mods tab's next look a second later
+        self.mod('ending', PAGE)
+        out = self.pages('set:ending:speed:4:0', 'set:ending:speed:2:0', 'ini:ending', 'value:ending:speed',
+                         'set:ending:speed:2:1', 'ini:ending', 'set:ending:speed:5:0', 'get:ending', 'ini:ending',
+                         'wait', 'get:ending', 'ini:ending')
+        self.assertEqual(out, ['set 1', 'set 1', 'ini -', 'value 1 2 2 -',
+                               'set 1', 'ini version=1|al=e:meets|scene=b:1|speed=i:2|extra=b:0|',
+                               'set 1', 'get 1 al=0 scene=1 speed=5 extra=0',
+                               'ini version=1|al=e:meets|scene=b:1|speed=i:2|extra=b:0|',
+                               'get 1 al=0 scene=1 speed=5 extra=0',
+                               'ini version=1|al=e:meets|scene=b:1|speed=i:5|extra=b:0|'])
+
+    def test_next_start_keeps_the_start_value(self):
+        self.mod('ending', PAGE)
+        out = self.pages('value:ending:scene', 'set:ending:scene:0', 'value:ending:scene', 'get:ending')
+        self.assertEqual(out, ['value 1 1 1 -', 'set 1', 'value 1 1 1 -', 'get 1 al=0 scene=0 speed=3 extra=0'])
+        self.assertEqual(self.pages('value:ending:scene'), ['value 1 1 0 -'])   # the next start
+
+    def test_mod_json_read_again(self):
+        self.mod('ending', PAGE)
+        edited = self.variant(lambda p: p['sections'][1]['fields'][0].update(max=9, default=8))
+        edited['sections'][0]['fields'][0]['options'].append({'id': 'later', 'label': 'Later'})
+        (self.dir / 'mods' / 'ending' / 'mod.json.next').write_text(
+            json.dumps({'id': 'ending', 'settings': edited}, ensure_ascii=False), encoding='utf-8')
+        # read again a second after the last look: values stay (speed's 3 still fits), the next-start field keeps its
+        # start value, and the new option is there
+        out = self.pages('get:ending', 'set:ending:scene:0', 'swap:ending', 'get:ending', 'wait', 'get:ending',
+                         'value:ending:scene', 'set:ending:al:2', 'value:ending:al')
+        self.assertEqual(out, ['get 1 al=0 scene=1 speed=3 extra=0', 'set 1', 'swap 1',
+                               'get 1 al=0 scene=0 speed=3 extra=0', 'get 1 al=0 scene=0 speed=3 extra=0',
+                               'value 1 1 1 -', 'set 1', 'value 1 3 2 later'])
+        # a page that breaks a rule after an edit: refused from then on, its values file kept
+        (self.dir / 'mods' / 'ending' / 'mod.json.next').write_text('{"settings": {"version": 9}}', encoding='utf-8')
+        out = self.pages('get:ending', 'swap:ending', 'wait', 'get:ending')
+        self.assertEqual(out[:2], ['get 1 al=2 scene=0 speed=3 extra=0', 'swap 1'])
+        self.assertIn('page version 9 needs a newer build', out[-1])
+        self.assertTrue(out[-1].startswith('get -1'))
+        self.assertIn('al=e:later', (self.dir / 'mod-settings' / 'ending.ini').read_text())
+
+    def test_refused_and_missing_pages(self):
+        self.mod('broken', self.variant(lambda p: p.update(colour='red')))
+        out = self.pages('get:broken', 'declared:broken', 'value:broken:al', 'get:none', 'declared:none',
+                         'get:..', 'get:Bad')
+        self.assertTrue(out[0].startswith('log mods: broken/mod.json: settings page refused: settings: unknown key'))
+        self.assertTrue(out[1].startswith('get -1 settings: unknown key "colour"'), out[1])
+        self.assertEqual(out[2:], ['declared 1', 'value 0 0 0 -', 'get 0', 'declared 0', 'get 0', 'get 0'])
+
+    def test_mod_json_without_a_page_is_never_refused(self):
+        # what the mod list reads (a BOM) or leaves to its own reader (JSON this one can't follow, over 1 MB) only
+        # refuses a page the file has
+        def raw(folder, data):
+            d = self.dir / 'mods' / folder
+            d.mkdir(parents=True, exist_ok=True)
+            (d / 'mod.json').write_bytes(data)
+        page = json.dumps({'id': 'bom', 'settings': PAGE}, ensure_ascii=False).encode()
+        raw('plain', b'\xef\xbb\xbf{"id": "plain"}')
+        raw('bom', b'\xef\xbb\xbf' + page)
+        raw('odd', b'{"id": "odd", "parts": [1, 2,')
+        raw('oddpage', b'{"id": "oddpage", "parts": [1, 2,, "settings": {}}')
+        raw('big', b'{"id": "big", "x": "' + b'a' * (1024 * 1024) + b'"}')
+        out = self.pages('get:plain', 'declared:plain', 'get:bom', 'get:odd', 'declared:odd', 'get:big')
+        self.assertEqual(out, ['get 0', 'declared 0', 'get 1 al=0 scene=1 speed=3 extra=0', 'get 0', 'declared 0',
+                               'get 0'])
+        out = self.pages('get:oddpage')
+        self.assertTrue(out[-1].startswith('get -1'), out)
+
+    def test_pages_past_the_limit_are_refused(self):
+        for i in range(65):
+            self.mod(f'm{i:02}', PAGE)
+        out = [x for x in self.pages(*[f'get:m{i:02}' for i in range(65)]) if not x.startswith('log ')]
+        self.assertTrue(all(x.startswith('get 1') for x in out[:64]), out[:64])
+        self.assertEqual(out[64], 'get -1 this build shows the pages of 64 mods at most')
+
+    def test_stored_values_checked(self):
+        self.mod('ending', PAGE)
+        (self.dir / 'mod-settings').mkdir()
+        (self.dir / 'mod-settings' / 'ending.ini').write_text('version=1\nspeed=i:99\n')
+        self.assertEqual(self.pages('get:ending'), ['get 1 al=0 scene=1 speed=3 extra=0'])
+        (self.dir / 'mod-settings' / 'ending.ini').write_text('version=1\nal=e:absent\nremoved=b:1\n')
+        self.assertEqual(self.pages('get:ending'), ['get 1 al=1 scene=1 speed=3 extra=0'])
+
+
+if __name__ == '__main__':
+    unittest.main()

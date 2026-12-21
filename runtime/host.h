@@ -159,6 +159,13 @@ uint32_t mem_unmap(uint64_t dst, uint64_t src, uint64_t n);                     
 uint32_t mem_query(uint64_t a, RtMemoryInfo *out);                              // 0x06
 uint32_t mem_map_physical(uint64_t a, uint64_t n);                              // 0x2C
 uint32_t mem_unmap_physical(uint64_t a, uint64_t n);                            // 0x2D
+// The mapped pages of the alias region in [lo, hi), as runs: fn(ctx, start, bytes) is called with the memory lock held,
+// so no page of a run is unmapped or decommitted until fn returns. The lock is let go between runs of at most a few
+// thousand pages, so the game's MapPhysicalMemory and UnmapPhysicalMemory wait for one run at most; fn must not call
+// any mem_* function and should only read. Moved thread stacks are left out.
+void mem_alias_runs(uint64_t lo, uint64_t hi, void (*fn)(void *ctx, uint64_t a, uint64_t n), void *ctx);
+// Copies n bytes at a when every page of them is mapped in the alias region (not a moved thread stack); 0 otherwise.
+int mem_alias_read(uint64_t a, void *out, size_t n);
 int mem_info(uint32_t id, uint64_t *out);                  // GetInfo memory ids 2-7, 12-17, 21, 22, 28; 0 if not a memory id
 void *mem_kernel_alloc(uint64_t size, uint64_t align);     // zeroed, guest-visible, in the kernel region; align <= 64 KiB
 uint64_t mem_written_pages(uint64_t addr, uint64_t size, uint64_t *pages, uint64_t max);
@@ -262,6 +269,7 @@ void kern_hang_dump(void);                                 // XCX_HANG_DUMP: eve
 int kern_freeze_dump(void (*out)(const char *line));        // the freeze report's guest threads; 0: lock held
 void rt_freeze_report(unsigned secs);                       // main.c: crash.txt of kind freeze, game left running
 void rt_freeze_recovered(unsigned secs);                    // main.c: frames came back after a freeze report
+void rt_freeze_watch_hold(int on);                         // boot.c: 1/0 around a wait for the player (not a freeze)
 uint32_t kern_handle_new(int kind, void *obj);             // kind: KERN_SESSION or KERN_TMEM (ipc.c)
 void *kern_handle_get(uint32_t h, int kind);
 void kern_handle_close(uint32_t h);                        // CloseHandle from the host side, any thread; fatal on a
@@ -275,8 +283,13 @@ void kern_signal_system_event(uint64_t ev);                // any thread
 int kern_svc(Cpu *c, uint32_t imm);                        // thread/sync SVCs; 1 if handled
 uint64_t kern_now_ns(void);
 int oe_suspended(void);              // ov_system.c: the game is out of focus (suspended, as under the console's HOME menu)
+void oe_clock_init(void);            // ov_system.c: capture process start for GetProgramTotalActiveTime()
 uint64_t oe_clock_ns(void);          // ov_system.c: kern_now_ns less the time spent out of focus
+uint64_t oe_suspended_ns(void);      // ov_system.c: cumulative ns spent suspended out of focus
+void oe_wait_resumed(void);          // ov_system.c: block a frame boundary while out of focus (caller must release core)
+void oe_wait_focus(void);            // ov_system.c: block a background/audio thread while out of focus (releases core while waiting)
 void audio_out_suspend(int on);      // ov_audio_out.c: pause every started AudioOut stream while out of focus
+int audio_out_device_channels(void);   // ov_audio_out.c: 2 or 6, what the output device reports (speaker_setup)
 extern uint64_t rt_guest_start_ns;   // kern_now_ns when the guest started (boot.c), 0 before
 typedef struct { uint64_t svcs, threads, host_calls; } RtStats;
 RtStats rt_stats(void);                                    // host_calls: hostfn_calls()
@@ -322,6 +335,8 @@ void *rt_patch_page(void);                                 // the page the patch
 void rt_grass_init(void);                                  // after rt_patches_init: XCX_GRASS_DISTANCE (grass.c)
 void rt_grass_update(void);                                // at every present: applies a changed grass distance
 int rt_grass_available(void);                              // the grass patch set exists (the 2.0.0 update)
+float rt_grass_scale(void);                                // Grass distance as applied (1 before the first update)
+int rt_grass_bend_available(void);                         // XCX_GRASS_BEND works on this game version (grass_bend.c)
 void rt_objlod_update(void);                               // at every present: XCX_OBJECT_LOD_RANGE (objlod.c)
 int rt_objlod_available(void);                             // the 2.0.0 update's map object settings were found
 // the automatic object detail range (objlod.c): its state for the menu; 0 when Auto is not in effect
@@ -340,7 +355,8 @@ int sim_online_joined(void);                                // the player is in 
 int sim_online_connected(void);                             // logged in (Connect to Server) or in a squad
 int sim_online_available(void);                             // this build has the sim_online patch set (2.0.0)
 int sim_online_active(void);                                // the set is on this run (Online mode)
-void sim_online_poll(void);                                 // every controller read: leaving, the test keys
+void sim_online_poll(void);                                 // sim_online_on_input: the members, leaving, the test keys
+void sim_online_on_input(Cpu *c);                          // every controller read (ov_input.c npad_states)
 // Who owns each Online option: the Online mode row fills a table of owners; the game's own code, us (the
 // simulation), or an external add-on such as co-op.
 enum { ONLINE_OFF, ONLINE_SIMULATED, ONLINE_COOP, ONLINE_HYBRID };
@@ -351,24 +367,70 @@ int online_mode(void);                                      // the mode in effec
 int online_owner(int opt);                                  // OWN_* of an OPT_* option
 int sim_owns(int opt);                                      // we answer that option this run
 int online_coop_available(void);                            // a co-op add-on registered (online_route.c)
+int online_addon_serves_squad(void);                        // it serves Quick Assignment and squad tasks (online_route.c)
 // A co-op add-on (docs/sim-online/coop.md): one call at start, before the Online mode applies (from its mod's load, or
 // native code before rt_boot); a later call is logged and ignored. The mode then routes to the add-on only the options
 // it registered; the squad screen's card hooks (jmars125/xcx-recomp#420) reach its handlers through online_addon().
 // Play with Friends, Create Private Squad and Play in Private Squad need friends, create and join: an option whose
 // handler is NULL is left out (logged) and stays with the mode's other owner. name must outlive the run. create and
-// join answer 2 (pending) while they are still setting up or connecting: the add-on then calls online_ext_session(1)
-// once the squad is up, and a failure goes through the card hooks' own report call.
+// join answer 2 (pending) while they are still setting up or connecting. The card hooks then wait for the add-on's answer:
+// online_addon_report(wait, ONLINE_ADDON_OK, NULL) once the squad is up, or online_addon_report(wait, ONLINE_ADDON_FAILED, text) when it
+// is not. Only that report ends the wait. An add-on that only starts its session (online_ext_session(1)) and reports nothing
+// gets the game's failure window after 20 seconds. online_ext_session tells the game about the squad; it is not the answer.
+// create, join, friends and leave run on the game's UI thread, inside the squad screen hook: return at once and hand slow work to
+// your own thread.
 typedef struct {
     unsigned size;                                     // sizeof(OnlineAddon) as the add-on built it, so the struct can grow
     const char *name;                                  // for the log
     unsigned options;                                  // 1u << OPT_* for each Online option served
-    int  (*create)(char *passcode, int passcode_cap);  // Create Private Squad: 1 = created, 0 = failed, 2 = pending
-    int  (*join)(const char *passcode);                // Play in Private Squad: 1 = joined, 0 = failed, 2 = pending
+    int  (*create)(char *passcode, int passcode_cap);  // the create card: 1 = created, 0 = failed, 2 = pending; the buffer holds ONLINE_ADDON_PASSCODE_MAX characters and a NUL
+    int  (*join)(const char *passcode);                // the join card: 1 = joined, 0 = failed, 2 = pending; the passcode the player typed, or "" when the add-on's session is already up (online_ext_on): then it is no passcode to look up, answer 1 (that session) or 0
     int  (*friends)(void);                             // Play with Friends: 1 = session started
-    void (*leave)(void);                               // the player left the add-on's squad
+    void (*leave)(void);                               // drop the pending create or join: called once when its wait times out, and by the details screen's Leave button
+    const char *credit;                                // who built it, for Online mode Co-op's credit line in the F1
+                                                       // menu: GitHub names joined by "|", the lead first; copied,
+                                                       // under 128 bytes (credits.h credit_set). NULL: the row file's
+                                                       // line stands
+    unsigned flags;                                    // ONLINE_ADDON_* bits; read only when size covers it, 0 for an add-on built without it
+    void (*start)(void);                               // the Start button of the details screen; read only when size covers it and ONLINE_ADDON_DETAILS is set
 } OnlineAddon;
+// flags: the add-on has a details screen. After its create or join answered OK, the game's own details screen opens (when the Online mode
+// routes the card to the add-on); its Start button calls `start` and its Leave button calls `leave`. Bits this build does not know are
+// dropped at registration. Like create, join, friends and leave, `start` runs on the game's UI thread, inside the details screen hook: return at once.
+// The screen shows what the add-on answered with (online_addon_report_details below); create's passcode buffer and join's typed text are
+// shown when the handler returns 1 and the add-on reports nothing more.
+enum { ONLINE_ADDON_DETAILS = 1 };
+// The longest passcode: what the player may type for join (letters, digits and hyphens, entered with the recomp's own text entry, not the
+// game's keyboard) and what create's buffer holds. One cap for both.
+enum { ONLINE_ADDON_PASSCODE_MAX = 64 };
 int online_addon_register(const OnlineAddon *addon);        // 1 = accepted; reads only the fields that fit in size
 const OnlineAddon *online_addon(void);                      // the registered add-on (fields it lacked are zero), or NULL
+// A toast with the add-on's own words (1 to 46 printable ASCII characters, one line), shown by the game's own toast while the
+// squad screen is open (mod_native_ui.c). 1 when accepted; 0 when no add-on is registered or the text is not valid. The latest
+// request wins while one has not been shown yet.
+int online_addon_toast(const char *text);
+// The add-on's answer to a pending create or join (mod_native_ui.c): ONLINE_ADDON_OK when the squad is up, ONLINE_ADDON_FAILED when it
+// is not. Every create or join opens a wait with a number. online_addon_wait() is the number of the open wait, 0 when none is open; read it
+// inside create or join, which run right after the wait opens, on the same thread, and pass it back to online_addon_report. Only a wait
+// that is open and has no answer yet takes one, once, so a late answer of an attempt that timed out cannot settle a retry. text, only
+// with ONLINE_ADDON_FAILED, may be NULL: the words of the failure window (1 to 75 printable ASCII characters, a newline is allowed);
+// without it the game's own failure text is shown. 1 when accepted; 0 when no add-on is registered, wait is 0, the text is not valid
+// for the answer, or when no wait is open or it already has its answer.
+enum { ONLINE_ADDON_FAILED = 0, ONLINE_ADDON_OK = 1 };
+unsigned online_addon_wait(void);
+int online_addon_report(unsigned wait, int ok, const char *text);
+// The answer with what the details screen shows (an add-on with ONLINE_ADDON_DETAILS; its create or join returned 2): the same numbered wait as
+// online_addon_report, once, and it is the OK answer. 1 when accepted; 0 when the add-on has no details screen, wait is 0, closed or answered, or a
+// field is not valid. passcode: 1 to ONLINE_ADDON_PASSCODE_MAX letters, digits or hyphens, or NULL for none (the field is then empty or shows `field`).
+// A passcode longer than ONLINE_ADDON_FIELD_MAX does not fit the screen's passcode field: the field shows `field` (or stays empty) and the whole
+// passcode is copied to the clipboard for the player. mode: ONLINE_ADDON_MODE_*, DEFAULT for the mode the card implies (created, joined).
+// field: ONLINE_ADDON_FIELD_MAX printable ASCII characters at most. label replaces the label of the timer and status its countdown, both
+// printable ASCII (ONLINE_ADDON_LABEL_MAX and ONLINE_ADDON_STATUS_MAX characters at most); NULL leaves the screen's own.
+enum { ONLINE_ADDON_MODE_DEFAULT = -1, ONLINE_ADDON_MODE_CREATED = 0, ONLINE_ADDON_MODE_JOINED = 1, ONLINE_ADDON_MODE_IN_SQUAD = 2 };
+enum { ONLINE_ADDON_FIELD_MAX = 6, ONLINE_ADDON_LABEL_MAX = 13, ONLINE_ADDON_STATUS_MAX = 8 };
+typedef struct { const char *passcode; int mode; const char *field, *label, *status; } OnlineAddonDetails;
+int online_addon_report_details(unsigned wait, const OnlineAddonDetails *details);
+int online_addon_details_status(const char *status);        // changes the countdown text while the screen is open; 1 when accepted, 0 when no screen is open (or the text is not valid)
 int online_mode_setting(void);                              // online_route.c: the Online mode as set (ONLINE_*), for the menu row
 void online_route_close(void);                             // online_route.c: no patch set on this game build: Off
 int online_route_apply(void);                               // online_route.c, once at start: fill the table; 1 = an option is ours
@@ -376,6 +438,7 @@ enum { SESSION_NONE, SESSION_SIM, SESSION_EXT };
 int online_session(void);                                   // who holds the squad session now (SESSION_*)
 void online_ext_session(int on);                            // an external owner's session began (1) or ended (0)
 int online_ext_on(void);                                    // an external owner's session is on, whatever online_session says
+unsigned online_ext_generation(void);                       // which session of the add-on this is: one more each time one begins; a value kept for a session is the same only while that session is the one on
 // The answer table for the game's online checks (session_answers.c, docs/sim-online/coop.md): while online_ext_on,
 // owners' rows answer a check (the main offset of the function asked) per caller (the return address as a main
 // offset); no row = the game's own answer. The session test main+0x45e710 is asked through it by its entry hook.
@@ -390,6 +453,8 @@ int session_answer_for(Cpu *c, uint32_t check, uint32_t site, const char **who);
 // A hook on check asks here, at its entry: the answer for this call (its caller from x30), logged once per caller,
 // owner and answer; SESSION_KEEP while no add-on's session is on, or when no row applies.
 int session_answer_call(Cpu *c, uint32_t check);
+void session_answers_hold(int on);                          // the game's own play session is up (1) or has ended (0): the
+                                                            // rows answer until then, also after online_ext_session(0)
 void session_answers_log(void);                             // the rows, in the log
 // Party entries held by a co-op add-on (party_slots.c): entries 0..PARTY_SLOTS-1 of the party at game data +0x1b5dc.
 enum { PARTY_SLOTS = 4 };
@@ -399,8 +464,30 @@ int party_slot_reserved(int slot);                          // entry slot is hel
 unsigned party_slots_reserved(void);                        // the held set, bit s for entry s
 int party_slot_listen(void (*fn)(int slot, int reserved));  // told of each entry held (1) or freed (0); 0 = no room
 void party_slots_reset(void);                               // back at the title: every entry released
-int sim_text_wanted(const char *key);                       // sim_text.c: key is the text file our lines go in (NULL: any)
+int sim_text_wanted(const char *key);                       // sim_text.c: key is a text file our lines go in (NULL: any)
+#define SIM_TEXT_LANGS 9                                    // sim_text.c: the game's language folders, one text file each
+int sim_text_language(const char *key);                     // sim_text.c: 0..SIM_TEXT_LANGS-1 for a file ours, else -1
 int sim_text_serve(const char *key, const char *mount, const char *base, char *out, size_t cap);
+const char *sim_text_mount(void);                           // sim_text.c: the RomFS mount its text file came from
+// The squad's BLADEs (sim_roster.c the pool and the squad, sim_build.c what each has played to, sim_looks.c looks)
+int sim_roster_squad(const char **names, int *divs, int *ids, int cap);   // sim_roster.c: the squad now
+void sim_roster_look_key(int id, uint64_t *key, int *sex_hint);   // sim_roster.c: a BLADE's look seed, name hint
+double sim_roster_days(void);                               // sim_roster.c: days since the roster was made (levels grow)
+void sim_build_name_traits(int id, unsigned *lv, int *quote);   // sim_build.c: what a BLADE's name follows
+int sim_build_level(int id);                                // sim_build.c: a BLADE's level
+int sim_build_arrived(int id);                              // sim_build.c: 1 once a BLADE is on Mira (latecomers)
+void sim_build_init(Cpu *c);                                // sim_build.c: read class, gear, arts, comment tables (once)
+void sim_build_put(uint8_t *block, uint64_t key);           // sim_build.c: level, class, gear, arts, profile into a record
+int sim_build_ready(void);                                  // sim_build.c: the tables were read and look right
+int sim_looks_ready(void);                                  // sim_looks.c: the creator's lists were read
+void sim_looks_init(Cpu *c);                                // sim_looks.c: read the creator's lists (once, in the world)
+void sim_look_put(uint8_t *avatar, uint64_t key, int sex_hint);   // sim_looks.c: a BLADE's look into its avatar block
+unsigned sim_table_cell(Cpu *c, unsigned table, const char *col, unsigned id);   // sim_tables.c: a game table cell
+unsigned sim_table_number(uint32_t hash);                   // sim_tables.c: a table's list number by name hash, or ~0u
+void squad_local_poll(Cpu *c);                              // squad_local.c: the squad tasks, every controller read
+// sim_roster.c: the squad mates' part of the running squad task (squad_local.c)
+int sim_roster_contribute(double dt, uint64_t task, const unsigned left[5], const int kind[5], const unsigned tough[5],
+                          unsigned add[5]);
 void frame_step_init(void);                                // after rt_patches_init: the real-time step's first value
 int frame_step_realtime(void);                             // the real-time step is on: presents ignore the interval
 int frame_rate_paced(void);                                // XCX: the game runs at the frame limit (frame_rate.c)
@@ -412,6 +499,10 @@ double frame_step_limit_hz(void);                         // the frame rate the 
 int rt_restart_game(void);
 // 1 once rt_restart_game has started the copy (the Restart buttons are disabled from then on).
 int rt_restart_started(void);
+// 1 when nothing has started a copy yet, and from now on nothing will (the Restart buttons are disabled): the in-game
+// update takes the quit for Setup's helper, which starts the game again itself. 0 when a restart is under way.
+int rt_restart_claim(void);
+void rt_restart_release(void);   // gives a claim back (what took it started nothing)
 int64_t frame_step_world_us(void);                         // game time since the loaded save's first frame, -1 before
                                                            // (XCX_FPS_LIMIT, live)
 uint64_t frame_step_ticks(void);                           // game time since the first present in 60 Hz ticks (input scripts)
@@ -425,13 +516,19 @@ int rt_ab(void);
 int rt_knob(const char *name, const char *def);
 int rt_knob_n(const char *name, int def);
 #define RT_KNOB_ON(mode) ((mode) == 2 ? rt_ab() : (mode))
+void frame_step_game_tick(void);                           // main simulation thread: advance the shared 30 Hz pulse at page[+0x90]
 void frame_step_present(uint64_t display_ns, int interval); // nvnQueuePresentTexture: the frame's display time and
                                                            // present interval (60 Hz ticks)
 // ---- Battle results (battle_results.c): XCX_BATTLE_RESULTS
 void rt_battle_results_update(void);                       // every present
 int rt_battle_results_available(void);                     // this game build has the hooks (the 2.0.0 update)
+// ---- Battle spoils (battle_spoils.c): XCX_BATTLE_SPOILS
+void rt_battle_spoils_update(void);                        // every present
+int rt_battle_spoils_available(void);                      // this game build has the hooks (the 2.0.0 update)
+int rt_battle_spoils_on(void);                             // Streamlined, on a build with the hooks
 // ---- battle music (battle_music.c): XCX_BATTLE_MUSIC
 void rt_battle_music_update(void);                         // every present
+void rt_field_update(void);                                // game_field.c: every present, the field's HUD state
 int rt_battle_music_available(void);                       // this game build has the hook (the 2.0.0 update)
 // ---- day length (day_length.c): XCX_DAY_LENGTH, the game clock's speed
 void rt_day_length_update(void);                           // every present

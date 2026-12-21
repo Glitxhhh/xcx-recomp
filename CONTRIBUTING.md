@@ -28,17 +28,59 @@ GPL projects (yuzu, suyu, OpenSmash-Ultimate, Unicorn inside the game binary) ca
 
 Use the issue form. Include the port version and game update from the title line of the settings menu (F1), your GPU and driver (Copy system info in the menu's Advanced tab copies them), the log (`logs\xcx.log` next to `xcx.exe`; after a crash, copy it before you start the game again), and the steps to reproduce. Screenshots are fine; recordings of long gameplay are not needed.
 
+Anyone can comment on an issue, so be careful with a fix offered in one. In a comment we may ask you for a log, a bug
+report zip, a changed setting or a run of `xcx.exe` with an option, but never to run a command that downloads something.
+A build with a fix comes only from the [Releases](https://github.com/jmars125/xcx-recomp/releases) page or from a link
+posted by someone with the Owner or Collaborator label next to their name. The Actions page also has builds of pull
+requests by anyone, so a link to it is not proof by itself. When you help someone, point them to Releases.
+
+## Suggesting features
+
+Ideas and feature requests go to [Discussions > Ideas](https://github.com/jmars125/xcx-recomp/discussions/categories/ideas),
+not to issues. Search there first and add a 👍 to an idea you want; votes help decide what gets built. Start with the
+why: what's missing today, and what it would be like to have it.
+
+When someone builds a big idea, the discussion stays open for everyone's thoughts, and the plan and its progress go in a
+design issue. [docs/ideas-and-designs.md](docs/ideas-and-designs.md) explains how the two work together.
+
+## Hidden comments
+
+Fake fixes with malware behind them are posted on bug reports, often within a minute. So some comments are hidden
+automatically, on issues, in discussions and in a pull request's conversation, unless GitHub lists the author as a
+collaborator or contributor here ([tools/hide_malware_comments.py](tools/hide_malware_comments.py)):
+
+- a comment with a command that downloads and runs code
+- a comment by an account under 30 days old in a thread somebody else opened, when it comes within the thread's first
+  hour or has a file or a link in it (links to this project's issues, pull requests, discussions,
+  releases and files on master are fine, and so are uploaded pictures)
+
+Nothing is deleted and nobody is banned; a note tells the author. Editing the comment doesn't bring it back, but anyone
+with write access can (its `...` menu > Unhide). After that it stays, unless it is edited and has such a command. Leave
+the note in place when you do: it is how the check knows that the comment was looked at.
+
 ## Pull requests
 
 - One topic per pull request: it does one thing you can say in a sentence, and it can be tried or tested without the
   pieces that come after it (a test is enough for a piece with nothing to see).
 - A new feature is optional: for players who don't turn it on, the game stays as it was.
-- Split larger work. For a large feature, first agree on the pieces and their order in an issue or a Discussion. Open
-  the first piece before you build the later ones; draft pull requests are welcome.
+- A fix and a new setting go in separate pull requests, so the fix can be copied into a patch of the last release
+  while the setting waits for the next minor ([docs/releasing.md](docs/releasing.md)).
+- Agree on the shape of a big feature before you build it. If it changes how the game plays (not just how one thing is
+  set), takes several people, has other features building on it, or could cost you weeks if the shape is wrong, open a
+  design issue first ([docs/ideas-and-designs.md](docs/ideas-and-designs.md)). Whoever opens it keeps it current.
+- Split larger work. Open the first piece before you build the later ones; draft pull requests are welcome.
 - Describe the problem, then what changed.
 - Say how you tested it: which version, which scene, how long.
+- Show what changed when it can be seen in the game. Put screenshots in the description: for a graphics change, a
+  before and after from the same spot and time of day; for a UI change, the new screen, menu row or notice. For
+  something that moves (pop-in, animation, camera, timing), use a short clip, under 30 seconds, instead. Attach them to
+  the pull request only; they never go in the repository. Pictures of the running port are fine; game files and
+  extracted assets still are not (the hard rule above). Crop out anything personal, such as your character's name, file
+  paths or overlays. A change with nothing to see needs no pictures.
 - Add `changelog/<pull request number>.md` with an area and one or two lines for the release notes
-  ([changelog/README.md](changelog/README.md)).
+  ([changelog/README.md](changelog/README.md)); a change players should notice can propose itself as a highlight there.
+- A new setting has a credit line under its row, and a new contributor a line in `runtime/credits.inc`
+  ([runtime/cfg_rows/README.md](runtime/cfg_rows/README.md), "Credits").
 - A change to the lifter (`recomp/`) or the CPU headers passes the differential tests in [docs/building.md](docs/building.md), "Checks".
 - Commit messages are plain sentences, without `feat:` or other prefixes.
 - AI-assisted code is welcome. You are responsible for having read and run it.

@@ -28,10 +28,13 @@
 #include "map_overlay.h"
 #include "mod_state.h"
 #include "minimap_tiles.h"
+#include "collect_sheets.h"
+#include "tutorials.h"
 #include "region_layout.h"
 #include "platform/platform.h"
 #include "romfs_mods.h"
 #include "romfs_path.h"
+#include "save_pages.h"
 #include "state_log.h"
 #include "test_hooks.h"
 
@@ -694,6 +697,11 @@ void fs_host_set_profile(const char *dir) {
     need(dir && snprintf(profile, sizeof profile, "%s", dir) < (int)sizeof profile, "profile path");
 }
 
+int fs_host_profile_file(const char *name, char *out, size_t cap) {
+    if (!plat_cas32(&storage_ready, 0, 0) || !*profile) return 0;
+    return snprintf(out, cap, "%s/%s", profile, name) < (int)cap;
+}
+
 // ---- mounts and paths
 static uint32_t mount_add(const char *name, int kind, const char *root) {
     if (!name || !*name || strlen(name) >= 32 || strchr(name, ':') || strchr(name, '/')) return FS_R_INVALID_ARGUMENT;
@@ -746,6 +754,8 @@ static uint32_t host_path_kind(const char *path, char *out, size_t cap, int *kin
     if (k == M_FREE) return FS_R_PATH_NOT_FOUND;
     if (kind) *kind = k;
     const char *rest = colon + 1;
+    char slot_rest[96];
+    if (k == M_SAVE && save_pages_remap_path(rest, slot_rest, sizeof slot_rest)) rest = slot_rest;   // save_pages.h
     for (const char *q = rest + 1; *q;) {
         const char *e = strchr(q, '/');
         size_t len = e ? (size_t)(e - q) : strlen(q);
@@ -982,12 +992,16 @@ static uint32_t open_file(uint64_t *out, const char *path, int mode) {
             return 0;
         }
         // An enabled loose mod's file comes before the RomFS image (runtime/romfs_mods.c), read-only like the RomFS; a
-        // panel layout while mod regions exist is served with a row for each (runtime/region_layout.c), the field
-        // minimap's grid and the mods' tiles while a mod has tiles (runtime/minimap_tiles.c), and the creator's list
-        // layout, when no mod has it, with room for 8 rows once that copy was made this run (claimed while the 8-row
-        // list was wanted: runtime/creator_layout.c)
+        // panel layout while mod regions exist is served with a row for each (runtime/region_layout.c), the minimap's
+        // or map screen's grid and the mods' tiles while a mod has tiles (runtime/minimap_tiles.c), and the creator's
+        // list layout, when no mod has it, with room for 8 rows once that copy was made this run (claimed while the
+        // 8-row list was wanted: runtime/creator_layout.c); the Collectopedia's banner sheet while mod regions exist,
+        // and the collectibles' picture sheet while an enabled mod has pictures for it, are served grown with them
+        // (runtime/collect_sheets.c), built on a mod's own copy when there is one
         if (mode == FS_OPEN_READ && region_layout_file(path, p, sizeof p)) fs_trace("regions", path);
-        else if (mode == FS_OPEN_READ && minimap_tiles_file(path, p, sizeof p)) fs_trace("minimap", path);
+        else if (mode == FS_OPEN_READ && minimap_tiles_file(path, p, sizeof p)) fs_trace("tiles", path);
+        else if (mode == FS_OPEN_READ && collect_sheets_file(path, p, sizeof p)) fs_trace("collect", path);
+        else if (mode == FS_OPEN_READ && tutorials_file(path, p, sizeof p)) fs_trace("tutorials", path);
         else if (mode == FS_OPEN_READ && romfs_mod_file(path, p, sizeof p)) fs_trace("mod", path);
         else if (mode == FS_OPEN_READ && creator_layout_file(path, p, sizeof p)) fs_trace("creator", path);
         else return romfs_open(out, path, mode);
@@ -1001,6 +1015,7 @@ static uint32_t open_file(uint64_t *out, const char *path, int mode) {
     if (plat_fs_kind(p) != PLAT_FS_FILE) return FS_R_PATH_NOT_FOUND;
     if ((kind == M_SAVE_RO || kind == M_AOC) && (mode & FS_OPEN_WRITE)) return FS_R_UNSUPPORTED_OPEN;
     int save_writer = kind == M_SAVE && (mode & FS_OPEN_WRITE);
+    if (save_writer) save_pages_note_save(path);   // save_pages.h
     // A save slot's data file (gamedata01, ..., gamedataa): its mod state goes with it (runtime/mod_state.c)
     const char *base = strrchr(p, '/');
     base = base ? base + 1 : p;
@@ -1169,10 +1184,12 @@ static uint32_t rename_file(const char *from, const char *to) {
 static uint32_t entry_type(int *out, const char *path) {
     if (romfs_owns(path)) {
         // a served map file (runtime/map_overlay.c), a loose mod's file (runtime/romfs_mods.c), a panel layout
-        // served with rows for mod regions, the minimap's grid and tiles for mods' tiles, or the creator's 8-row list
-        // layout
+        // served with rows for mod regions, the minimap's or map screen's grid and tiles for mods' tiles, or the
+        // creator's 8-row list layout, or a Collectopedia picture sheet grown with mods' pictures
+        // (runtime/collect_sheets.c), or a tutorial's picture (runtime/tutorials.c)
         if (out && (map_overlay_serves(path) || romfs_mod_file(path, NULL, 0) || region_layout_file(path, NULL, 0) ||
-                    minimap_tiles_file(path, NULL, 0) || creator_layout_file(path, NULL, 0))) {
+                    minimap_tiles_file(path, NULL, 0) || creator_layout_file(path, NULL, 0) ||
+                    collect_sheets_file(path, NULL, 0) || tutorials_file(path, NULL, 0))) {
             *out = FS_ENTRY_FILE;
             return 0;
         }
@@ -1945,6 +1962,7 @@ int probe_fs(void) {
     pcpu = plat_aligned_alloc(sizeof(Cpu), 64);
     need(pcpu != NULL, "probe Cpu");
     memset(pcpu, 0, sizeof *pcpu);
+    rt_fpcr_threshold(pcpu);
     uint8_t *stack = mem_kernel_alloc(0x10000, 16);
     pcpu->sp = (uint64_t)(uintptr_t)stack + 0x10000;
     pcpu->excl_addr = ~0ull;

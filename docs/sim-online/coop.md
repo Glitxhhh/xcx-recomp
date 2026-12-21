@@ -2,7 +2,7 @@
 
 Simulated online and co-op serve two kinds of players. Simulated online is for someone playing alone who wants Mira to
 feel lived in. Co-op is for people who want to play together. One setting, **Online mode**, gives each player the
-experience they want, and the two can share one session (Hybrid): your division's squad simulated while friends and
+experience they want, and the two can share one session (Hybrid): the Quick Assignment squad simulated while friends and
 private squads are real players. This page is for the author of a co-op add-on and anyone else building real-player
 online for the recomp: how the two plug in side by side, which files belong to whom, and how to check that they never
 collide.
@@ -15,14 +15,14 @@ One row in the F1 menu, **Game > Online > Online mode**, read at start:
 |---|---|
 | Off (default) | the game's online as shipped (it can't connect offline) |
 | Simulated | the Online options simulated online answers, served by it |
-| Co-op | the options the co-op add-on registered served by it, the rest the game's |
-| Hybrid | the options the add-on registered served by it, Connect to Server and Join Your Division simulated, the rest the game's |
+| Co-op | the options the co-op add-on registered served by it, the rest simulated online's where it answers them, else the game's |
+| Hybrid | the options the add-on registered served by it, Connect to Server, Quick Assignment and the squad's records simulated, the rest the game's |
 
 In Co-op and Hybrid the connect entry of the Online menu can be chosen before the story allows it. The entry hook in
 `recomp/native_ui.py` answers the story question of the entry's enabled check with yes, from that one call site and
 only in a run started in Co-op or Hybrid. In Off and Simulated, and in Co-op or Hybrid without an add-on
-(`online_mode()` is Simulated then), the game keeps its story gate. Nothing is written to the save. In Hybrid that
-also opens the `connect` option, which stays simulated online's.
+(`online_mode()` is Simulated then), the game keeps its story gate. Nothing is written to the save. That also opens
+the `connect` option, which is simulated online's in Hybrid, and in Co-op while the add-on doesn't serve it.
 
 To pick a mode for testing:
 
@@ -39,7 +39,7 @@ values; Co-op and Hybrid show "Coming soon" under the value while no add-on has 
 At every start the log prints the mode in effect and who serves each option, for example:
 
 ```text
-sim online: online mode simulated: connect=sim quick=sim friends=game create=game passcode=game members=game ...
+sim online: online mode simulated: connect=sim quick=sim friends=game create=game passcode=game members=sim ...
 ```
 
 ## The routing table
@@ -50,19 +50,25 @@ online) or `ext` (an add-on such as co-op). The code calls it the owner table (`
 `runtime/sim_online.c`; the options `OPT_*` in `runtime/host.h`).
 
 `ext` in the Co-op and Hybrid columns means: when the add-on registered that option. An option it didn't register
-goes to `game` in Co-op, and in Hybrid to `sim` if simulated online serves it, else to `game`.
+goes to `sim` if simulated online serves it, else to `game`, in both. So in Co-op Connect to Server and the cards the
+add-on doesn't build yet still work, and each moves to the add-on once it registers it. The one difference is the
+squad: Hybrid keeps Connect to Server, Quick Assignment and the squad's records simulated even when the add-on
+registers them, Co-op hands them over.
 
 | Option | What it covers | Off | Simulated | Co-op | Hybrid |
 |---|---|---|---|---|---|
-| `connect` | Connect to Server, the "logged in" answer | game | sim | ext | sim |
-| `quick` | card 1, Join Your Division (Quick Assignment) | game | sim | ext | sim |
+| `connect` | Connect to Server, the "logged in" answer | game | sim | ext, else sim | sim |
+| `quick` | card 1, Quick Assignment | game | sim | ext, else sim | sim |
 | `friends` | card 2, Play with Friends | game | game | ext | ext |
 | `create` | card 3, Create Private Squad | game | game | ext | ext |
 | `passcode` | card 4, Play in Private Squad | game | game | ext | ext |
-| `members`, `social`, `feed`, `tasks`, `nemesis`, `scout` | the squad's records, following, the notices, squad tasks, Global Nemesis, the Scout Console | game | game | ext | ext |
+| `members` | the squad's records in the Player List | game | sim | ext, else sim | sim |
+| `tasks` | squad tasks, their counts and rewards | game | sim | ext, else sim | sim, or ext when the add-on serves it |
+| `social`, `feed`, `nemesis`, `scout` | following, the notices, Global Nemesis, the Scout Console | game | game | ext | ext |
 
-Simulated online answers only `connect` and `quick` in this part (the list `answered` in `runtime/online_route.c`).
-An option it doesn't answer stays `game` in Simulated and in Hybrid unless the add-on registered it; each later part
+Simulated online answers `connect`, `quick`, `members` and `tasks` so far (the list `answered` in
+`runtime/online_route.c`).
+An option it doesn't answer stays `game` in Simulated, Co-op and Hybrid unless the add-on registered it; each later part
 of simulated online adds its options to that list.
 
 - **Each of our answers checks first.** A host function that answers an option starts with `sim_owns(option)`. When the
@@ -71,7 +77,8 @@ of simulated online adds its options to that list.
   shipped and can step in. Three sites serve no single option and apply while the patch set is on, whoever holds the
   squad: "is the online manager up?", Accept and Recruit's not-connected path, and the stand-in sessions a feature opens
   once it is connected. - **The patch set follows the table.** The `sim_online` patch set is on only while some option
-  is routed to `sim`, so in Off and Co-op the game's online code runs exactly as shipped. - **Testing a single option.**
+  is routed to `sim`, so in Off, and in Co-op with an add-on that serves all four of simulated online's options, the
+  game's online code runs exactly as shipped. - **Testing a single option.**
   The test key `XCX_ONLINE_OWNERS` (environment only, not read from `xcx.ini`) overrides options one by one, as
   `option:route` pairs: `XCX_ONLINE_OWNERS=quick:game,friends:ext`. An option set to `sim` that simulated online doesn't
   answer still ends up `game`.
@@ -84,29 +91,40 @@ with `online_ext_session(1)` / `online_ext_session(0)`; the log shows `sim onlin
 `... ended`. A simulated squad lasts until you go back to the title or load a save from the menu; an add-on's session
 ends when it says so.
 
-Both can be on at once (Hybrid: Join Your Division, then the add-on's squad), and `online_session()` then reports the
+Both can be on at once (Co-op or Hybrid: Quick Assignment, then the add-on's squad), and `online_session()` then reports the
 simulated one: `SESSION_SIM`. So an add-on asks `online_ext_on()` for "is my session on" (1 from
 `online_ext_session(1)` to `online_ext_session(0)`), and doesn't test for `SESSION_EXT`.
 
 Three of the game's answers read `online_session()` (`sim_connected`, `sim_user_ok`, `sim_squad_seconds_left` in
 `runtime/sim_online.c`): the online manager's "connected" and "same user" queries and the squad's time left. They say
-yes for either side's squad, so in Hybrid the game sees "in a squad" whichever side holds it, and doesn't post "squad
+yes for either side's squad, so in Co-op and Hybrid the game sees "in a squad" whichever side holds it, and doesn't post "squad
 will be disbanded" notices to an add-on's squad.
+
+Two callers of "connected" hear no from `sim_connected` in every squad, an add-on's too. One is the barracks' room
+check, the per-frame update at `main+0x1197ac` of a global state object (its call returns to `main+0x1197c8`). A yes
+there sets the object's online bits, and with them set the BLADE Barracks shows the room's defaults instead of the
+player's own room, and changes made at the Customization Center's console don't show. The other is the Mode condition
+of the game's condition sets (`FLD_GameCondition` type 12, checked in `main+0xc89f0`; its call returns to
+`main+0xc8e40`). A yes there hides the mission objects that ask for "not connected", such as the Skell wreckage of the
+normal mission Data Miner. `sim_connected` matches both callers by their return address; "same user" and the time left
+have no such exceptions. While the patch set is off (Off, or Co-op with an add-on serving all four of simulated online's
+options) the game's own code answers these callers like any other.
 
 **The add-on's side of the contract.** Call `online_ext_session(1)` when your session starts (once players can see each
 other, after a pending `join`) and `online_ext_session(0)` when it ends, whichever way it ends. `online_ext_on()` then
 says whether your session is on, whatever `online_session()` reports (it reports a simulated squad first, which in
-Hybrid can last until the title). Gate your own hooks on `online_ext_on()`, not on `online_session() == SESSION_EXT`.
+Co-op and Hybrid can last until the title). Gate your own hooks on `online_ext_on()`, not on `online_session() == SESSION_EXT`.
 
-In Simulated and Hybrid, simulated online's patch set answers two of the game's online questions in place of the
+While simulated online's patch set is on (Simulated, Hybrid, and Co-op unless the add-on serves all four of its
+options), it answers two of the game's online questions in place of the
 game's own code, so a provider of yours is not asked them:
 
 | Question | Where | Our answer while your session is on |
 |---|---|---|
-| "Connected?" | `main+0x4dd310` (`sim_connected`) | yes. It also feeds `main+0x45ea58` (through the one-line wrapper `main+0x4dfacc`), "connected, and the online object's 64-bit field at `+0x92b0` is non-zero", which five places ask (`main+0x1576e0`, `0x1579f8`, `0x163360`, `0x395ad8`, `0x92906c`). That field is not ours: your session has to make it non-zero. |
-| "Logged in?" | `main+0x4e3ae4`, our patch on its second instruction `main+0x4e3ae8` (`sim_logged_in`) | yes, with or without your session: Connect to Server is simulated online's in both modes (the routing table above). |
+| "Connected?" | `main+0x4dd310` (`sim_connected`) | yes, except to the barracks' room check (the caller returning to `main+0x1197c8`) and the Mode condition (returning to `main+0xc8e40`), which always hear no ("The session: who holds the squad" above). The function also feeds `main+0x45ea58` (through the one-line wrapper `main+0x4dfacc`), "connected, and the online object's 64-bit field at `+0x92b0` is non-zero", which five places ask (`main+0x1576e0`, `0x1579f8`, `0x163360`, `0x395ad8`, `0x92906c`). That field is not ours: your session has to make it non-zero. |
+| "Logged in?" | `main+0x4e3ae4`, our patch on its second instruction `main+0x4e3ae8` (`sim_logged_in`) | yes, with or without your session, while Connect to Server is simulated online's (the routing table above). |
 
-In Co-op the patch set is off and the game's own code asks your provider.
+While the patch set is off the game's own code asks your provider.
 
 ## The answer table for the game's online checks
 
@@ -123,7 +141,9 @@ table, the same clash rules and the same log once something hooks them.
 - **The hook.** An entry hook at `main+0x45e710` (`recomp/session_test.py`, in `recomp/hook_checks.py` `MODULES`, so
   a code patch on that instruction is refused). While `online_ext_on()` is false it returns at once: the game answers
   as shipped. While it is true, the call's answer comes from the table (`runtime/session_answers.c`). This is the only
-  hook on the function: an add-on adds rows and never hooks it itself. With no add-on's session on, the hook costs two
+  hook on the function: an add-on adds rows and never hooks it itself. An add-on whose room can end before the game's
+  own play session has ended calls `session_answers_hold(1)` when it starts that session and `session_answers_hold(0)`
+  when it is over; the rows answer until then. With no add-on's session on, the hook costs two
   function calls and one flag read per call.
 - **Other checks.** A hook on another check asks the table the same way, at its entry: `session_answer_call(c, check)`
   gives `SESSION_UP`, `SESSION_DOWN`, or `SESSION_KEEP` for the game's own answer (always while no add-on's session is
@@ -165,7 +185,12 @@ table, the same clash rules and the same log once something hooks them.
   session's run shows which callers came up and who answered. Call it from your own thread: the table can be a few
   hundred lines.
 
-No rows are registered yet, and nothing turns an add-on's session on, so the game's answer stands. Simulated online's
+The native screen hooks use the table: while an add-on's session is on in Online mode Co-op or Hybrid with an add-on
+owning a card, hook 7 (`main+0xc8960`, "in an online squad?", outside the details screen) and hook 10
+(`main+0xc8908`, "online state ready?") ask it. The owner `native ui` has one row per named caller: the enabled checks
+of four rows of the main menu's Online submenu (`main+0x838360`, `0x838440`, `0x838448`, `0x838558`, `0x838560`,
+`0x838640`, `0x838648`), each answering yes, each with its reason in the log. Hook 7's yes replaces a tail call to
+`main+0x4dd310`, so only callers that read no online object have a row; no other caller gets a yes. Simulated online's
 own rows (offline growth, its own buffs' follow-ups) come with the features that need them, and an add-on's rows with
 the add-on. A deny list and an allow list both fit: rows for the callers you name, and the game's
 answer (your provider's) for the rest; or rows that answer up for the callers you name and down for the others you know
@@ -208,14 +233,25 @@ int party_slot_listen(void (*fn)(int slot, int reserved));   // told of each ent
 
 ## Wording
 
-Our wording applies only to what simulated online serves (`runtime/sim_text.c`). Five lines of the game's text are
-ours: three in the tips table (the Intro to Squads title and page, and the membership line) and two squad screen
-messages. The rule: a line is left as the game has it when any option it speaks for (`card_options`) is served by
-an add-on (`OWN_EXT`). So the
-"join a squad from Connect to Server" message follows `connect`, and "your squad and its members are simulated" is
-written only while none of the four squad cards is an add-on's; the tutorial lines speak for no card and are always
-ours while simulated online is on. A card routed to co-op never says "simulated". The log line at start says how many
-lines were left as the game has them.
+Our wording applies only to what simulated online serves (`runtime/sim_text.c`), in all nine of the game's languages.
+While simulated online's patch set is off, the game's own online wording stays everywhere. In Simulated, Co-op and
+Hybrid, a line follows who serves the cards it talks about:
+
+- **Lines about a squad being simulated** (the squad screen's "your squad and its members are simulated, nothing is
+  uploaded" message, and the "simulated on this system, no internet connection is needed" lines in Intro to Squads and
+  on the Online Mode and Offline Mode page) speak for the four ways into a squad (`card_options`). While an add-on
+  serves any of them, the message keeps the game's words, and the two tutorial lines change to their hybrid lines:
+  Quick Assignment's squad is simulated on this system, other ways to join a squad come from the co-op add-on
+  (written only while Quick Assignment is simulated online's, as it always is in Hybrid and in Co-op until the add-on
+  serves it).
+- **"Join a squad from Connect to Server"** follows `connect`.
+- **A card's own line, or a squad tasks line** (Quick Assignment's description; the Intro to Squads line about the
+  squad's tasks and rewards; Squad Tasks pages 1 and 3) is written only while that card or squad tasks are simulated
+  online's (`card_ours`).
+- The Intro to Squads title is always ours.
+
+A card routed to co-op never says "simulated", and no line says "no internet connection is needed" while an add-on
+serves a squad. The log line at start says how many lines were left as the game has them.
 
 ## The registration call
 
@@ -228,9 +264,12 @@ typedef struct {
     const char *name;                                  // for the log and the Online mode row
     unsigned options;                                  // 1u << OPT_* for each Online option served
     int  (*create)(char *passcode, int passcode_cap);  // Create Private Squad: 1 = created, passcode filled in
-    int  (*join)(const char *passcode);                // Play in Private Squad: 1 = joined, 0 = failed, 2 = pending
+    int  (*join)(const char *passcode);                // the join card: 1 = joined, 0 = failed, 2 = pending; "" when the session is already up
     int  (*friends)(void);                             // Play with Friends: 1 = session started
     void (*leave)(void);                               // the player left the add-on's squad
+    const char *credit;                                // who built it, for the F1 menu: GitHub names joined by "|"
+    unsigned flags;                                    // ONLINE_ADDON_DETAILS: the add-on has a details screen
+    void (*start)(void);                               // the Start button of the details screen
 } OnlineAddon;
 
 int  online_addon_register(const OnlineAddon *addon);  // at start, before the Online mode applies; 1 = accepted
@@ -249,23 +288,40 @@ What it does:
    returns 0.
 2. **What is kept.** A copy of the struct, read up to `size`: an add-on built with a shorter struct gets the fields it
    lacks as zero (NULL handlers), one built with a longer struct (a later version) is read up to the fields this build
-   knows. `size` must cover `options`, or the call is refused. `name` is kept as a pointer, so it must outlive the run.
+   knows. `size` must cover `options`, or the call is refused. A field is read only when `size` covers it: `flags` and
+   `start` come after `leave`, so an add-on built without them has no details screen. `flags` bits this build doesn't
+   have are left out with a log line, and `start` without `ONLINE_ADDON_DETAILS` is dropped. `name` is kept as a pointer, so it must outlive the run.
    Option bits this build doesn't have are left out, with a log line. So are Play with Friends, Create Private Squad
    and Play in Private Squad when their handler (`friends`, `create`, `join`) is NULL: the card hooks would have
    nothing to call, so such an option stays with the mode's other owner, and the log says which bits went. One add-on
-   at a time: a second call is logged and returns 0.
+   at a time: a second call is logged and returns 0. `credit`, when set, is the credit the F1 menu shows for Online
+   mode's Co-op (and the co-op part of Hybrid) in place of the row file's: the add-on's authors name themselves, as
+   GitHub names joined by `|`, the lead first ([runtime/cfg_rows/README.md](../../runtime/cfg_rows/README.md),
+   "Credits"). It is copied (under 128 bytes; a longer one is logged and not used); a `size` that doesn't cover all of
+   `credit` gives none.
 3. **Then.** `online_coop_available()` says yes, so Co-op and Hybrid apply. The table routes to `ext` only the options
    the add-on registered, and only in Co-op and Hybrid; in Simulated and Off the add-on serves nothing. The log line at
    start shows the routes, and `online: add-on <name> registered, serving friends create passcode` shows what it
    registered.
-4. **The handlers.** The squad screen's card hooks (#420) read `online_addon()` and call `create`, `join`, `friends`
-   or `leave` for a card routed to `ext`; the hooks and the Lua side are #420's. `create` writes the squad's passcode
-   into the card hook's buffer, `passcode_cap` bytes long (the buffer's size, not a player count: the party size stays
-   the add-on's own). `create` answers 1 (created), 0 (failed) or 2 (pending: still setting up), and `join` 1 (joined),
-   0 (failed) or 2 (pending: still connecting to the host). After a 2, the add-on calls `online_ext_session(1)` once its
-   squad is up, so the game sees the squad from that moment, and reports a failure through the card hooks' own report
-   call; nothing on our side waits for a second answer. Only the card hooks call the handlers, so the routing doesn't
-   change with this.
+4. **The handlers.** The squad screen's card hooks (#420) read `online_addon()` and call `create`, `join` or `friends`
+   for a card routed to `ext`; the hooks and the Lua side are #420's. `leave` is called when a pending create or join
+   times out (below); the details screen's Leave button calls it too; nothing calls it when the player leaves the squad any other way yet. `create` is given a
+   buffer for the squad's passcode, `passcode_cap` bytes long (the buffer's size, not a player count: the party size
+   stays the add-on's own). `join` gets the passcode the player typed in the recomp's own text entry (1 to
+   `ONLINE_ADDON_PASSCODE_MAX` = 64 letters, digits or hyphens), or `""` while the add-on's session is already up (`online_ext_on()`, Online mode
+   Co-op or Hybrid): that is no passcode, so the add-on must not look it up as one; it answers 1 (the player is in that session) or 0. `create`'s buffer holds the same length and is shown by the details screen
+   when the add-on has one. `create` answers 1 (created), 0 (failed) or 2 (pending: still setting up), and `join` 1 (joined),
+   0 (failed) or 2 (pending: still connecting to the host). After a 2, the add-on answers with
+   `online_addon_report(wait, ok, text)` (`runtime/host.h`; `wait` is the number `online_addon_wait()` returns inside
+   `create` or `join`, and `text` is the optional words of a failure window) and shows its own toast with
+   `online_addon_toast(text)`. The report is what ends the wait, and each wait takes one answer: a report with wait 0,
+   with a wait that is closed, or a second one for the same wait, is refused. `online_ext_session(1)` is separate: it tells the game the
+   squad is up, and an add-on that only calls it gets the failure window after 20 seconds. A pending answer that does not
+   come ends after 20 seconds as a failure, and the card hooks then call `leave` once, so the add-on drops the attempt
+   and does not host a squad the game called failed. While a pending answer is awaited the squad screen shows the game's
+   own busy window, and it closes when the wait ends: by the answer, the timeout or the player leaving the screen. Two cases leave
+   it up: a forced return to the title that skips the squad hooks, and a restart of the mods (it stays up until the 20 seconds
+   are over). Only the card hooks call the handlers, so the routing doesn't change with this.
 
 ## Who works on which files
 
@@ -278,7 +334,7 @@ So the two never step on each other:
 | The routing table | `runtime/online_route.c` (the table, `online_addon_register`, `online_addon`, `online_coop_available`), `runtime/sim_online.c` (`online_owners_init`, `online_session`, `online_ext_session`, `online_ext_on`), the `OnlineAddon` struct and the `OPT_*` / `OWN_*` / `SESSION_*` enums in `runtime/host.h` | shared: changed together |
 | The overlap check | `tests/sim_online_hooks_test.py` | simulated online; reads co-op's catalog |
 | Native screen hooks (#419-#422) | their pull requests' files | co-op |
-| Co-op's add-on | its own folder, its native provider and Lua mod | co-op |
+| Co-op's add-on | `runtime/coop_addon.c` ([addon.md](addon.md)) and the layers under it, `runtime/coop_*.c` | co-op |
 
 Before changing the other side's files, ask first. That goes for:
 - adding an option to the table (both sides read the enum);
@@ -302,9 +358,9 @@ The connect entry's story check is not one of them: simulated online patches not
 them. The built-in list stays until every hook of the later pieces is in `native_ui.py`, so the sites of hooks that are
 not in the tree yet stay guarded. It fails when a `sim_online` site is a hooked entry or a checked word of either list.
 
-It also checks the text rows, one owner per row. The card hooks (#420, `runtime/message_text.h`) borrow five rows of the
-game's text in memory: the main message table (`0xD4EE20D2`) rows `0x12ea`-`0x12ec` and `0x12f1`, and the notice table
-(`0x65CE551F`) row `0x23e`. Simulated online rewrites five rows at start (`runtime/sim_text.c`). The test fails when a
+It also checks the text rows, one owner per row. The card hooks (#420, `runtime/message_text.h`) borrow four rows of the
+game's text in memory: the main message table (`0xD4EE20D2`) rows `0x12ea`-`0x12ec`, and the notice table
+(`0x65CE551F`) row `0x23e`; the details screen (#421) borrows a fifth, main table row `0x12f1`. Simulated online rewrites a few rows at start (`runtime/sim_text.c`). The test fails when a
 `sim_text.c` line lands on a borrowed row. `sim_text.c` keys rows by their id hash and the card hooks by row id, so the
 test records the id of each of our lines (in `ROW_IDS`, read once from the game's English text file); a line it has no
 id for fails until its id is added. No game files needed:
@@ -315,7 +371,7 @@ python tests/sim_online_hooks_test.py
 
 ## Limits
 
-- `members`, `social`, `feed`, `tasks`, `nemesis` and `scout` are routed in the table, but nothing in this part serves
-  them in simulated online; in Hybrid an add-on that registers one of them gets it.
+- `social`, `feed`, `nemesis` and `scout` are routed in the table, but simulated online doesn't serve them
+  yet; in Hybrid an add-on that registers one of them gets it.
 - `online_ext_session` changes the game's "connected", "same user" and time-left answers only while the patch set is
-  on (Hybrid). In Co-op the game's own code answers them.
+  on (Hybrid, and Co-op while simulated online serves one of its options). Otherwise the game's own code answers them.

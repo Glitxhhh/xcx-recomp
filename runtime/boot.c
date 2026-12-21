@@ -14,14 +14,23 @@
 #include <string.h>
 
 #include "achievements.h"
+#include "avatar_beard.h"
+#include "avatar_hair.h"
 #include "cfg.h"
 #include "cheats.h"
 #include "dev_state.h"
 #include "state_log.h"
 #include "dev_warp.h"
 #include "fs.h"
+#include "romfs_mods.h"
+#include "builtin_mods.h"
+#include "collect_sheets.h"
 #include "gfx.h"
 #include "minimap_tiles.h"
+#include "tutorials.h"
+#include "game_watch.h"
+#include "mod_events.h"
+#include "mod_rules.h"
 #include "mod_state.h"
 #include "nvn_api.h"
 #include "test_hooks.h"
@@ -354,7 +363,17 @@ static void hang_watch(void *arg) {
 // the freeze lasted. Once per run. A player who waits that long before opening Task Manager (which takes the focus)
 // then still has a report. Out of focus or minimized the count starts over: a game in the background may well not
 // present. Costs nothing per frame: it reads the present time hang_note_present keeps anyway.
+// A wait for the player is not a freeze either: while the host's text entry (swkbd_sdl.c, swkbd_win.c text_entry_run)
+// waits on a guest thread, the game presents nothing of its own, and the entry is in the game's own window or process,
+// so it keeps the focus. rt_freeze_watch_hold counts such waits; while one is open the count starts over, as out of
+// focus.
 static volatile int32_t g_freeze_test;   // the crash test's freeze (crash_test): counted out of focus too
+static volatile int32_t g_freeze_hold;   // waits for the player now open (rt_freeze_watch_hold)
+
+void rt_freeze_watch_hold(int on) {
+    if (on) plat_inc32(&g_freeze_hold);
+    else plat_dec32(&g_freeze_hold);
+}
 
 static void freeze_watch(void *arg) {
     int64_t limit = (int64_t)(uintptr_t)arg * 1000, seen = plat_cas64(&g_last_present_ms, 0, 0), stalled = 0,
@@ -374,7 +393,7 @@ static void freeze_watch(void *arg) {
             continue;
         }
         if (reported) continue;
-        if (!g_freeze_test && (!gfx_window_focused() || gfx_window_minimized())) {
+        if (!g_freeze_test && (!gfx_window_focused() || gfx_window_minimized() || g_freeze_hold > 0)) {
             stalled = 0;
             continue;
         }
@@ -457,8 +476,16 @@ void rt_frame_presented(const tex_t *t, uint64_t n) {
     rt_day_length_update();
     rt_dawn_dusk_update();
     rt_battle_results_update();
+    rt_battle_spoils_update();
     rt_battle_music_update();
+    rt_field_update();   // the field's HUD, while a mod's toast card waits (runtime/game_field.c)
+    game_watch_update();   // fast travels, wipes, zone moves, New LA, while a mod listens (runtime/game_watch.c)
     mod_state_update();   // a save the game loaded: its mods' state (runtime/mod_state.c)
+    collect_box_update();   // the mods' collectibles in the item box (runtime/collect_box.c)
+    mod_rules_update();   // the enabled mods' rules, read again when the mods change (runtime/mod_rules.c)
+    mod_events_update();   // save.loaded, zone.entered and the mods' toasts (runtime/mod_events.c)
+    avatar_beard_present();   // the creator closed: its Mustache and Beard picks to their file (runtime/avatar_beard.c)
+    avatar_hair_present();   // a kept copy of the player's avatar asked about again (runtime/avatar_hair.c)
     int quit = 0;
     if (TEST_HOOKS_ON()) {
         quit = test_hooks_frame(n);   // a test plan that ended asks the run to end here
@@ -479,6 +506,7 @@ void rt_frame_presented(const tex_t *t, uint64_t n) {
     fflush(stdout);
     fflush(stderr);
     fs_save_flush();
+    avatar_beard_flush();
     if (TEST_HOOKS_ON()) save_meta_flush();   // XCX_SAVE_META: the dumps still being written
     vk_pipeline_save();   // no-op without the Vulkan back end
     prof_write();
@@ -521,7 +549,9 @@ void rt_boot(void) {
     ldr_load(rt_config()->exefs);
     rt_patches_init();
     rt_dawn_dusk_init();
+    builtin_mods_install();   // the mods that come with the build into the mods folder, before any game-file mod is read
     sim_online_init();   // host functions on the patch page before the seal below (sim_online.c)
+    rt_native_ui_route_fixed();   // the Online mode is applied: who owns the squad screen cards is fixed (native_ui_adapter.c)
     rt_aniso_init();
     frame_step_init();
     res_init();
@@ -538,9 +568,18 @@ void rt_boot(void) {
         test_perf_init();          // the perf stepper, plan lines "perf" and "perfstep"
     }
     voice_lang_init();
-    minimap_tiles_init();   // the field minimap's grid and tiles for mods' tiles (runtime/minimap_tiles.c)
+    tutorials_init();   // tutorials of our features in the game's tip window (runtime/tutorials.c)
+    minimap_tiles_init();   // the minimap's and map screen's grids and tiles for mods' tiles (runtime/minimap_tiles.c)
+    romfs_mods_claim_also(collect_sheets_claims);   // the Collectopedia's picture sheets (runtime/collect_sheets.c)
     cheats_start();
     achievements_start();
+    mod_capabilities_builtin();   // the build's own capabilities (runtime/mod_state.c)
+    // game events and actions for Lua mods: the 2.0.0 game, the build with the frame hook (docs/mod-logic.md)
+    mod_capability_set("game-events", dev_warp_available());
+    // rules in a mod.json's "logic" (runtime/mod_rules.c): they run on the same events
+    mod_capability_set("mod-rules", dev_warp_available());
+    // the capabilities registered so far (mod_capability_set), for XCX Setup's Mods window (mods/capabilities.txt)
+    mod_capabilities_publish();
     dev_state_start();
     state_log_start();
     dev_warp_start();

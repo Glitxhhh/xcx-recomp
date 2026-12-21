@@ -19,12 +19,28 @@ holds only the game; the installer and its tools stay outside it.
    a Play screen while the folder holds a finished build of its release ([command-line.md](command-line.md),
    "XCX-Setup"). The source NSP or XCI can be deleted.
 
+On Linux, after a successful install or on the Play screen, **Create desktop shortcut** and **Add to applications menu**
+each create a launcher for the installed `xcx` in its game folder. Neither runs automatically. The first uses
+the desktop folder reported by `xdg-user-dir` (or an existing `~/Desktop` if the tool is missing). Some desktops
+also require you to allow launching the new file. The second uses `$XDG_DATA_HOME/applications` (by default
+`~/.local/share/applications`). Setup copies its icon beside the game so it stays available after Setup closes.
+Existing files are left alone. If you move the game, remove the old
+`xcx-recomp.desktop` entry before creating its replacement.
+
+![The Setup window working through its steps with a progress bar.](images/installer-run.webp)
+*Setup running its steps*
+
 The install folder (`main.c` `portable_paths()` reads this layout; it stays portable):
 
 ```
 <install folder>/
   xcx.exe, SDL3.dll, libopus-0.dll, xcx_xlate.exe
   nvngx_dlss.dll                 NVIDIA DLSS, downloaded by the setup's DLSS step when the player keeps it ticked
+  amd_fidelityfx_loader_vk.dll, amd_fidelityfx_upscaler_vk.dll   AMD FidelityFX (FSR 4) for upscaler = fsr4,
+                                 downloaded by the setup's FidelityFX step on an AMD GPU (Linux:
+                                 amd_fidelityfx_upscaler_vk.so, fsr4up-vk built there by that step)
+  licenses/                      AMD-FidelityFX-SDK-license.md, with them; on Linux also fsr4up-vk-LICENSE and
+                                 fsr4up-vk-THIRD_PARTY_NOTICES.md
   xcx.ini                       language; the other keys as commented defaults (xcx.ini.example)
   exefs/, romfs/                 extracted from the player's files
   profile/                       saves; xcx.exe takes the profile/ next to it before the path baked in at
@@ -32,6 +48,8 @@ The install folder (`main.c` `portable_paths()` reads this layout; it stays port
   logs/                          xcx.log of the last run, xcx.1.log to xcx.4.log of the runs before it
   shader and pipeline caches     prepared by the setup
   xcx-install.json              what built this folder: release version, input hashes, finished steps
+  whats-new.json                 the "What's new" data of this version, only when the package carried notes for it;
+                                 every setup run rewrites or removes it ("Making a release")
 ```
 
 ## Updating the port
@@ -65,6 +83,9 @@ keeps `profile/`. Saves carry over both ways: 1.4.3 converts a 1.2.1 save on loa
 
 ## Mods
 
+![Setup's Mods window listing library mods and installed mods.](images/installer-mods.webp)
+*Setup's Mods window*
+
 **Mods** (on the first screen and the finish screen) opens the mod manager for the install folder in the form
 (`installer/gui_mods.py` over `installer/mods.py`; `python -m installer.mods --dest DIR ...` is the same from a
 console). It lists the mod library, [jmars125/xcx-recomp-mods](https://github.com/jmars125/xcx-recomp-mods), next to
@@ -73,7 +94,8 @@ what is in `mods/`:
 - The library publishes two lists. `index.json` (format 2) holds only what every released manager can install: Lua
   mods and zips downloaded from their link; the game's F1 Mods tab and Setup 0.1.21 read it. `index-3.json` (format 3)
   holds every entry, also those below that only this manager installs (downloaded from their page, in parts, or RAR);
-  Setup reads it, and `index.json` when the library has no `index-3.json` yet. An entry or part with a field of the
+  Setup reads it, and `index.json` when the library has no `index-3.json` yet. The game reads only its authors and mod
+  names from it, for the F1 menu's Credits tab (`runtime/mod_library.c`, `modlib_authors`). An entry or part with a field of the
   wrong type, or an id another entry already has, is left out.
 - Lua mods are hosted in the library; each file is checked against the size and SHA-256 in the index. They
   are on when listed in `mods/enabled.txt` and apply when the game starts.
@@ -85,13 +107,15 @@ what is in `mods/`:
 - What the game reads from a mod's own folder rather than from its `romfs/` goes to `mods/<id>/` with it, from beside
   the archive's `romfs/` folder (or from the top folder, for an archive without one): the mod's `mod.json`, which
   names its regions, flags, rewards and rows ([mod-state.md](mod-state.md)), its `cheats/` for the Cheats tab (a
-  cheat that changes code is built in at the next Setup run, like any cheat file put in `mods/`) and its `minimap/`
-  tiles for the field minimap ([regions.md](regions.md), "The minimap's picture"). The names match in
-  any case and are installed as the game spells them. An archive with two `romfs/` folders has no one folder of the
-  mod, so nothing is taken from beside them. The game's F1 Mods tab does the same for the zips it installs. Releases
-  up to 0.1.23, Setup and game alike, unpack only `romfs/`, so a mod installed with them loses these files; the
-  library's lists do not tell such zips apart. The list is `MOD_ROOT` in `installer/mod_layout.py` and in
-  `runtime/mod_zip.h`; a new file the game reads there is one entry in each.
+  cheat that changes code is built in at the next Setup run, like any cheat file put in `mods/`), its `minimap/`
+  tiles for the field minimap and `mapscreen/` tiles for the map screen ([regions.md](regions.md), "The minimap's
+  picture") and its `collectopedia/` pictures for its collectibles
+  ([collectopedia-pictures.md](collectopedia-pictures.md)). The names match in any case and are installed as the game
+  spells them. An archive with two `romfs/` folders has no one folder of the mod, so nothing is taken from beside them.
+  The game's F1 Mods tab does the same for the zips it installs. Releases up to 0.1.23, Setup and game alike, unpack
+  only `romfs/`, so a mod installed with them loses these files; the library's lists do not tell such zips apart. The
+  list is `MOD_ROOT` in `installer/mod_layout.py` and in `runtime/mod_zip.h`; a new file the game reads there is one
+  entry in each.
 - Some sites let people download only from the mod's own page (Nexus Mods). The library lists such a mod with
   `"download": "manual"`, the file's page, its name, size and SHA-256. **Install** then explains that, opens the page
   in the browser on request and asks for the downloaded file; the manager checks it against the library like a
@@ -112,7 +136,8 @@ what is in `mods/`:
   `map/ma9990.wismhd` is a game file, so they are named as map pieces, not as files the game lacks.
 - A region mod's paint files, `zone/zone0001/<name>.json` ([region-paint.md](region-paint.md)), are installed as they
   come and painted onto the game's region map by the game at start-up. The layout check counts them as the game's
-  when `zone/zone0001.atr` is a game file, so they are named as paint files, not as files the game lacks.
+  when `zone/zone0001.atr` is a game file, so they are named as paint files, not as files the game lacks. A chart
+  past the region map, `zone/chart.json` and its paint files `zone/chart/<name>.json`, is counted the same way.
 - A zone's placement records as JSON, `gimmick/<zone>/arrangement_<x>/<name>.json`
   ([placement-files.md](placement-files.md)), are installed as they come and combined into the game's
   `gimmick/<zone>/arrangement_<x>.gimk` by the game when the zone loads. The layout check counts them as the game's
@@ -145,17 +170,24 @@ what is in `mods/`:
   before installing whenever the archive is not a plain `romfs/` one. `python -m installer.mods --dest DIR add FILE`
   prints the same lines and needs `--yes` (and `--top FOLDER` for a pick) in those cases.
 - A game-file mod unpacked into `mods/` by hand, as its download comes, is moved to `mods/<id>/romfs/` the next time
-  either manager lists the mods: a folder named after the mod (`Unburger Patch` becomes `unburger-patch`), the Switch
-  SD card layout (`atmosphere/contents/0100453019AA8000/romfs`, `contents/<title id>/romfs`, `<title id>/romfs`), a
-  bare `romfs/` (those three become `romfs-mod`, `romfs-mod-2` ...) and `romfs/mod/`. It starts off. What sat beside
-  the `romfs` folder from `MOD_ROOT` (`mod.json`, `cheats/`, `minimap/`, in any case) moves to `mods/<id>/` first, never
-  over a name already there; when that fails, the `romfs` folder stays where it was (a folder named after the mod also
-  keeps its name), the line says so, and the next listing tries again. A mod already in `mods/<id>/romfs/` is left as it
-  is, so there the names must be spelled as the game opens them on Linux; a mod an older Setup or game moved keeps its
-  `mod.json` where that left it (`mods/<id>/<folder>/mod.json`): move it up by hand. A folder neither manager can use
-  (no `romfs` folder, two of them, another game's title ID, a Lua mod with a folder name that is not an id, a zip) gets
-  a line saying why, in the F1 Mods tab and in Setup's Mods window. `installer/mods.py` and `runtime/mod_library.c` both
-  carry these rules (`normalise`); `tests/mods_manager_test.py` checks they agree.
+  either manager lists the mods: a folder named after the mod (`Unburger Patch` becomes `unburger-patch`), the Switch SD
+  card layout (`atmosphere/contents/0100453019AA8000/romfs`, `contents/<title id>/romfs`, `<title id>/romfs`), a bare
+  `romfs/` (those three become `romfs-mod`, `romfs-mod-2` ...) and `romfs/mod/`. It starts off. What sat beside the
+  `romfs` folder from `MOD_ROOT` (`mod.json`, `cheats/`, `minimap/`, `mapscreen/`, `collectopedia/`, in any case) moves
+  to `mods/<id>/` first, never over a name already there; when that fails, the `romfs` folder stays where it was (a
+  folder named after the mod also keeps its name), the line says so, and the next listing tries again. A mod already in
+  `mods/<id>/romfs/` is left as it is, so there the names must be spelled as the game opens them on Linux; a mod an
+  older Setup or game moved keeps its `mod.json` where that left it (`mods/<id>/<folder>/mod.json`): move it up by hand.
+  A folder neither manager can use (no `romfs` folder, two of them, another game's title ID, a Lua mod with a folder
+  name that is not an id, a zip) gets a line saying why, in the F1 Mods tab and in Setup's Mods window.
+  `installer/mods.py` and `runtime/mod_library.c` both carry these rules (`normalise`); `tests/mods_manager_test.py`
+  checks they agree.
+- An enabled game-file mod whose `mod.json` requires a capability the build lacks or has off is not loaded; the Mods
+  window's State column says so in the F1 Mods tab's words, from what the game wrote at its last start
+  (`mods/capabilities.txt`), or says what the mod needs when that file is missing or older than the game: [mod-state.md](mod-state.md),
+  "Mods that need a capability".
+- An enabled mod that is all or nothing and doesn't fit the game, or is made for another game version, shows "On, not
+  applied at the last start" with the game's reason, from `mods/mod-status.txt`: [mod-all-or-nothing.md](mod-all-or-nothing.md).
 - When two game-file mods have the same file, the one higher in `mods/romfs-enabled.txt` wins; a mod turned on goes
   to the top, and the F1 Mods tab's **Mod priority** list moves mods up and down. Data tables (`bdat/*.bdat`) that several
   of them have are merged instead (`runtime/bdat_merge.c`), table by table and row by row against the game's own
@@ -185,7 +217,9 @@ curl on Linux, `runtime/mod_zip.c` unpacks), with the same checks and folder lay
 that it reads every name as UTF-8 and refuses one that is not (Setup reads a name without the zip's UTF-8 flag as
 CP437), refuses a path of 1024 bytes or more than 128 parts, and compares case in ASCII only. Both write
 `mods/<id>/library.ini` (name, author, version, kind; a part also group and group_name), so each sees the other's
-installs and updates. Its list holds 64 mods; past that, the tab says how many are not listed.
+installs and updates. Both also read a mod's own descriptions there (`description`, `description.ru`,
+`description.zh-Hans`), and neither removes a mod the build ships, which the game lists in `mods/builtin-mods.txt`
+([builtin-mods.md](builtin-mods.md)). Its list holds 64 mods; past that, the tab says how many are not listed.
 
 Setup's look (`installer/theme.py`) takes the colors of the F1 menu (`runtime/ui/menu.cpp`, `style_init`).
 
@@ -241,9 +275,117 @@ Setup's look (`installer/theme.py`) takes the colors of the F1 menu (`runtime/ui
    the library; NGX loads it from the folder of xcx.exe for `upscaler = dlss`. A DLSS library already in the folder (a
    newer one the player put there) is kept. Without an RTX GPU the step only logs and does nothing; a failed download
    warns, the game runs without DLSS, and the next run of the setup tries again.
-7. **Clean up** the temp folder (generated C and objects, about 1.3 GB).
+7. **FidelityFX** (the window's tick box "Get AMD FSR 4 for AMD Radeon graphics cards", on by default, or `--fsr4`;
+   `steps.py`, `Ffx`): the library the game loads for `upscaler = fsr4`, into the install folder. The release carries
+   nothing from AMD; the step fetches it as the DLSS step fetches NVIDIA's. It runs only when the name of one of the
+   Vulkan devices the check found contains "AMD" or "Radeon" (which of them FSR 4 runs on, the game learns from the
+   library); otherwise it writes one log line and does nothing, and checks again on every setup run, so a GPU added
+   later gets it. `--fsr4-any-gpu` (command line only) runs it on any GPU, to test the game with the library on a GPU
+   without FSR 4.
+   - Windows: download AMD's signed `amd_fidelityfx_loader_vk.dll` and `amd_fidelityfx_upscaler_vk.dll` from the
+     FidelityFX SDK repository at tag v2.4.0 (`Kits/FidelityFX/signedbin`, about 36 MB) and check each one's size
+     and SHA-256; one already there with the pinned hash is not downloaded again.
+   - Linux: AMD ships no Linux library, so the step builds one: fsr4up-vk's `amd_fidelityfx_upscaler_vk.so`, an
+     implementation of the same API that carries AMD's FSR 4 shaders and network data. fsr4up-vk's source is in the
+     release (`third_party/fsr4up-vk`, unmodified at a pinned commit; the build checks one SHA-256 over its files). The
+     step downloads AMD's upscaler DLL (as on Windows, checked by size and SHA-256), reads it as data with fsr4up-vk's
+     `tools/setup.py` (the setup's own Python, `-I`: nothing in the DLL runs) and compiles the library with the setup's
+     clang against its sniper sysroot (`installer/fsr4up.py`). On a Ryzen 5 7600X the build takes about 10 s, plus the
+     download (about 36 MB), and needs about 200 MB of temporary space. A release uses nothing from the system for it; a dev layout on Linux (a repository)
+     builds with the system's clang, against `/` as the sysroot and `/usr/include`'s Vulkan headers.
+   The SDK's licence (both DLLs are under its MIT terms), downloaded first, goes to the folder's `licenses/` as
+   `AMD-FidelityFX-SDK-license.md`; on Linux fsr4up-vk's `LICENSE` and `THIRD_PARTY_NOTICES.md` (its notices for the
+   AMD code and data it carries) go there as `fsr4up-vk-LICENSE` and `fsr4up-vk-THIRD_PARTY_NOTICES.md`, and the build
+   does not start when the source lacks them. The libraries are put in place last, so a failed download or build leaves
+   the old ones. A library in the folder that is neither the pinned one nor what the last run installed is the player's:
+   it is kept, with a warning, and the other DLL is still fetched. A failed download or build warns: the game runs
+   without FSR 4 (the upscaler setting keeps the game's FXAA and the log says why), and the next run of the setup
+   tries again. The step's key is the option and the pins, so a release with new ones fetches again; a library
+   deleted from the folder comes back on the next run. To remove the libraries, untick the box (or leave out `--fsr4`)
+   and run the setup, then delete them (`amd_fidelityfx_*` in the install folder): with the step off, the setup leaves
+   them where they are and fetches nothing. An install made by RecompLauncher cannot do this: the launcher always
+   passes `--fsr4`, so on a PC with an AMD GPU deleted libraries come back at the next setup run it starts.
+8. **Clean up** the temp folder (generated C and objects, about 1.3 GB).
 
 A canceled or failed setup resumes from the last finished step (`xcx-install.json`).
+
+## Updating from the game
+
+The game can update itself ([in-game-updates.md](in-game-updates.md)): it downloads the newer release into
+`<game>/update/setup-<version>/` (unpacked on Windows, the AppImage on Linux) and, after it quits, runs that release's
+CLI on its own folder (`installer/update.py`).
+The player's game files are not needed while the new release expects the same ones (the extraction's key is
+unchanged); when it does need them, the helper stops in the check, before any step changes the folder, and the player
+runs Setup by hand. RecompLauncher updates its games itself, so under it (`RECOMPLAUNCHER` set) every one of these
+options refuses, with exit code 2, and writes nothing.
+
+```
+python -m installer --apply-update --dest GAME [--wait-pid PID] [--relaunch] [--progress-lines]
+python -m installer --stage DIR --dest GAME [--watch-pid PID] [--jobs N] [--progress-lines]
+python -m installer --apply-staged DIR --dest GAME [--wait-pid PID] [--relaunch]
+python -m installer --rollback --dest GAME [--wait-pid PID] [--relaunch]
+```
+
+- `--apply-update`, `--apply-staged` and `--rollback` first wait for the game: for `--wait-pid` to end (up to ten
+  minutes), then for the folder's exe to be released (up to a minute more). Every check comes after that wait, so even a
+  quick refusal never relaunches the game while the old one is still closing. Then they copy `profile/` to
+  `update/save-backups/<old version>-<UTC stamp>/`, keeping the newest three; a rerun of the same release on a profile
+  with the same contents makes no new one.
+- `--apply-update`: the update in place. Runs the steps as an update with the options the folder's last run used (DLSS,
+  FSR 4, the shader choice; the language from `xcx.ini`). Once it succeeds, a build kept by an earlier
+  `--apply-staged` is dropped, and so is `update/staged` when it was staged for this folder: both were made from the
+  build it replaced.
+- `--stage DIR`: builds the release into `DIR` while the game may still run, at the lowest scheduling priority. `DIR`
+  is on the install disk, outside the install's inputs and the helper's own folders; `GAME/update/staged` is the usual
+  place. It links to the install's `romfs/`, `exefs/`, `aoc/`, `mods/` and `profile/` (junctions on Windows, symlinks
+  elsewhere) instead of copying them; the build bakes their real paths into the exe. It starts from copies of
+  `xcx-install.json`, `xcx.ini` and the downloaded DLSS and FidelityFX libraries, so nothing is fetched again, and
+  prepares the shaders as "background" (the game translates them at its next start; the player's own choice is kept in
+  `xcx-stage.json` and goes back into the record at the swap). Nothing outside `GAME/update/` changes (an empty
+  `profile/` is made when there is none, for its path). A disk without folder links (FAT32, exFAT) is refused before
+  anything is made (`update.stage_no_links`); `--apply-update` still works there. A staging run that stopped resumes
+  where it stopped, and one whose preparation was cut short starts over. `xcx-stage.json` in `DIR` names the install,
+  the release it was staged from and, once the build finished, the release it holds. A staging run stops, as canceled
+  (exit 5) and ready to resume, when `GAME/update/stage.stop` appears (the game writes it when the player loads a save)
+  or, with `--watch-pid`, when that process ends: it ends the tools it runs at once (so their memory goes back) and
+  leaves the stop file for the game to remove. On Linux the tools are ended by session, compiles included, and each
+  tool's session gets the lowest autogroup weight as well as nice 19. `--jobs N` caps the lift's and the compile's
+  parallel jobs below each tool's own choice by cores and memory (`gen.py` and `build_game.py --max-jobs`; the game
+  passes a quarter of the processor's threads while the player plays). A staging run sizes the lift and the compile by
+  the physical memory free as each starts (`gen.py` and `build_game.py --free-memory`), since the game holds part of
+  it; other runs size the lift by the memory the system can still commit and the compile by the installed RAM.
+- `--apply-staged DIR`: swaps the staged build in by renames, a matter of seconds. Each top-level entry the staged
+  build made (`xcx.exe`, its DLLs, `romfs-index.bin`, the translator, the shader seed, `licenses/`, `build-cache/`,
+  `xcx-install.json` last, ...) replaces `GAME`'s; the replaced ones go to `update/previous/`, whose `manifest.json`
+  lists the names. `xcx.ini`, the inputs and everything the player made stay; `xcx.ini`'s language is the one it holds
+  at the swap. When the staging did not finish, was staged from another build than the one in place, read other game
+  files than the install holds now (the extraction's or add-on content's key differs), or sits on another disk, the
+  release is installed in place instead, as `--apply-update` does: the game asked for it as it closed.
+- `--rollback`: swaps `update/previous/` back in the same way; the build it replaces becomes `update/previous/`, so a
+  second rollback undoes the first. One build back only, and refused when that build was made for other game files
+  (`update.previous_stale`), or was not kept by the swap that brought in the build now in place.
+- A swap writes each rename to `update/swap.json` before it makes it. A rename that fails, or a cancel, puts back the
+  ones done before it at once (every one is tried). A swap cut short by a crash or power loss is undone by the next run
+  of an action that waits for the game, or finished when only storing `previous/` was left; `--stage` refuses until
+  then (`update.swap_pending`). When the install's record changed since (the swap got as far as the new record, or
+  Setup rebuilt the folder by hand), the journal is dropped instead, since the folder holds a whole build.
+- Each run writes `GAME/update/result.json`: `ok`, `action`, `from` and `to` (releases), `error` (a message id of
+  `installer/text/en.json`, empty on success), `params` (the message's parameters, when it has any), `intact` (the
+  build that was there is still in place), `exit`, `finished`. Builds also write the launcher's progress lines
+  (`--progress-lines`' format) to `GAME/update/progress.txt`; stdout carries the usual events. `--relaunch` starts the
+  game, detached, after a success and after a failure that left the old build intact, never after a refusal or a
+  cancel that came while it waited for the game.
+- One helper runs per install at a time: `update/helper.lock` is locked by the operating system for the helper's life
+  (the lock goes with the process, also when it is killed), and a second helper exits 2 without writing a result. The
+  actions that wait for the game first wait for the lock while the `--wait-pid` process still runs (up to ten minutes)
+  and a minute after, so the helper the game starts as it quits goes on once its own background build has stopped,
+  also one that stops only with the game. On a file system without such locks the helper runs unlocked,
+  with a warning.
+  `--stage` takes neither `--wait-pid` nor `--relaunch`, and only `--stage` takes `--watch-pid` and `--jobs`; under
+  `--play` `--wait-pid` and `--relaunch` still go to the game. None of the four
+  takes `--lang`, `--prepare-shaders` or `--dlss-file`: an update keeps the folder's own choices.
+- Exit codes: 0 done, 2 refused (RecompLauncher, the game still running, another helper running, a swap to undo
+  first), 3 needs the game files (run Setup by hand), 4 failed (see `intact`), 5 canceled.
 
 ## Command line
 
@@ -259,7 +401,8 @@ python -m installer --base FILE --update FILE --keys FILE --lang CODE --dest DIR
   a folder holding the base game, the update and the add-on content in place of `--base`, `--update` and `--dlc`,
   and sorts the files by content (`installer/game_files.py`); `--lang auto` keeps the language already in `xcx.ini`;
   `--dlss-file PATH` copies a DLSS library, only NVIDIA's release the download takes (`DLSS_SHA256`), instead of
-  downloading one; `--progress-lines` prints `progress 0.4 Text` lines instead of JSON events. Empty values
+  downloading one; `--fsr4` runs the FidelityFX step (step 7) as the window's box does, ticked by default there;
+  `--progress-lines` prints `progress 0.4 Text` lines instead of JSON events. Empty values
   (`--dlc=`, `--update=`, a launcher's optional input left empty) count as not given.
 - `--play` (`installer/play.py`): once the folder holds a finished build of this release, start the game and wait for
   it; the exit code is then the game's. A folder that already holds one, given no game files, starts at once without
@@ -283,8 +426,8 @@ python -m installer --base FILE --update FILE --keys FILE --lang CODE --dest DIR
 - stdout: one JSON event per line, types `start`, `plan`, `step` (started, done, skipped), `progress` (step, phase,
   done/total/unit), `space` (bytes needed and free on the install disk and the temp disk), `warning`, `error`, `end` (`installer/events.py`). Messages are ids with parameters;
   `installer/text/en.json` holds their English text. The human-readable log goes to `<temp>/logs/`.
-- Exit codes: 0 done, 1 failed, 2 bad command line, 3 canceled. The window cancels with Ctrl+Break to the
-  installer's process group.
+- Exit codes: 0 done, 1 failed, 2 bad command line, 3 canceled (the update options have their own, "Updating from
+  the game"). The window cancels with Ctrl+Break to the installer's process group.
 - Each step records a key over its inputs (runner.py). A step with the recorded key and intact output is skipped, so
   resume and update are one rule; output kept from another release is re-hashed first.
 - Peak space on the install disk is about 36 GiB, not 22: the extraction copies both Program NCAs (16.3 GiB) next to
@@ -306,6 +449,8 @@ python -m installer --base FILE --update FILE --keys FILE --lang CODE --dest DIR
   a fake game started from the window's and the CLI's `--play`.
 - `tests/installer_test.py`: bookkeeping with fake steps. `tests/installer_e2e.py`: a dev-mode run with the files of
   `config.local.toml`.
+- `tests/installer_update_test.py`: updating from the game ("Updating from the game"), every option with fake steps,
+  and the swap's failure paths.
 
 ## Release layout
 
@@ -323,6 +468,7 @@ bin/                  xcx_xlate.exe, hactool.exe, SDL3.dll, libopus-0.dll, ninja
 data/                 expected hashes; no shader list (XCX's seed is the census, tools/shader_census.py)
 THIRD_PARTY_NOTICES.md
 xcx.ini.example, VERSION  the default ini; the release string (the repository's VERSION plus the commit)
+release-notes.json   the "What's new" data, only in a package built from the tag v<VERSION> ("Making a release")
 ```
 
 - SDL3 comes from the upstream release, not MSYS2: MSYS2's DLL imports the LGPL libiconv.
@@ -350,10 +496,12 @@ AppRun                starts python/bin/python3 -m installer.gui (no bytecode wr
 xcx-setup             the tarball's start script: AppRun with the same arguments
 xcx-setup.desktop, xcx-setup.png
 installer/, recomp/, tools/, data/, licenses/, THIRD_PARTY_NOTICES.md, xcx.ini.example, VERSION   as on Windows
+third_party/fsr4up-vk/   fsr4up-vk's source, which the FidelityFX step builds (Linux only)
 python/               python-build-standalone 3.14 (with tkinter) + the installer's packages; a .pth puts the folder,
                       tools/ and recomp/ on sys.path
 llvm/                 LLVM 23 (clang, lld, llvm-ar) and llvm/sysroot: the files of the Steam Runtime 3 "sniper" SDK the
-                      game's compile and link read (about 130 files)
+                      game's compile and link read, and libstdc++'s headers (815 files, 12.6 MB) for the FidelityFX
+                      step's C++ build of fsr4up-vk
 runtime/              libxcxrt.a, libxcxrt-v2.a, headers, the install-side sources, xcx.png; deps/ with
                       the Vulkan headers, VMA and a static zstd
 bin/                  xcx_xlate, hactool, ninja, libSDL3.so.0, xcx-unpack (RAR mods)
@@ -394,7 +542,7 @@ Each run builds `XCX-Setup-<version>-windows.zip` on Windows and `XCX-Setup-<ver
 `check_content`, the check-only installer pass and the window's `--selftest` inside `tools/make_release.py` and
 `tools/make_release_linux.py`. Runners have no GPU, so the host check runs on Mesa's CPU Vulkan driver
 (`.github/actions/software-vulkan`). A second runner then unpacks each package and repeats those checks
-(`tools/check_release.py`), and on Linux also starts a fake build with `--play` through `AppRun` and `xcx-setup`. Downloads are cached from `toolchain/release-dl/`.
+(`tools/check_release.py`), and on Linux also starts a fake build with `--play` through `AppRun` and `xcx-setup`. Downloads are kept in `toolchain/release-dl/`, each checked against its pin. A release run restores the PR checks' download cache from `master` (`tools/ci_cache_keys.py`) and saves none; everything in the packages is unpacked and built from those checked downloads in the run. In a local run and in the PR checks, the Linux hactool, `xcx_xlate` and Tcl/Tk builds in `toolchain/release-work/` are reused while their sources, the LLVM and the sysroot are unchanged (each tree's `.built` stamp); delete a tree to build it again.
 
 For a test build, push a tag `test-<name>` on the commit to try (`git tag test-issue123 && git push origin
 test-issue123`), or start the Release workflow on a branch from the Actions tab (`gh workflow run release.yml --ref
@@ -403,11 +551,18 @@ test-issue123`), or start the Release workflow on a branch from the Actions tab 
 started by hand); link the run in the issue for the reporter. `python tools/gather_changelog.py --since <previous
 test tag>` prints what the build adds since that tag, for its "New since" notes; it changes no files.
 
-For a release:
+For a release (which branch, and what goes into a patch: [releasing.md](releasing.md)):
 
-1. On the release branch, bump `VERSION`, run `python tools/gather_changelog.py --release <VERSION>`, commit and push.
+1. On the release branch (`release-X.Y`), bump `VERSION`, run `python tools/gather_changelog.py --release <VERSION>`
+   (with `--highlights <PR>,<PR>` for the What's new highlights: a run without `--release` lists the proposals),
+   commit and push.
    The script prints the release notes from the `changelog/<PR>.md` files (grouped by area, in the release notes'
-   order), adds them to the top of `CHANGELOG.md` and deletes the gathered files ([changelog/README.md](../changelog/README.md)).
+   order), adds them to the top of `CHANGELOG.md`, writes `release-notes.json` (the "What's new" data) and deletes the
+   gathered files ([changelog/README.md](../changelog/README.md)). Commit `release-notes.json` with the rest: the
+   packages built from the tag carry it, and Setup's cleanup step writes `whats-new.json` into the game folder from it
+   (`installer/whats_new.py`). A release without the file, or with an older release's file, still builds and installs
+   as before: Setup writes no `whats-new.json` for a version the notes do not match. Test builds (`test-*` tags) carry
+   no notes.
 2. Tag that commit `v<VERSION>` and push the tag. A tag that differs from `VERSION` stops the run. A passing run
    creates a draft release with the three packages and generated notes; put the printed notes above them and edit.
 3. Prove the packages locally. `--prove` reads `generated/upd`, `build/extracted/upd` and `build/upd/shaders`, which are
@@ -426,7 +581,7 @@ For a release:
 
 4. Install from both packages with real game files and play the build.
 5. Publish the draft (a person, on the release page or with `gh release edit v<VERSION> --draft=false --latest`), then
-   merge the release branch.
+   merge the release branch into `master` through a pull request ([releasing.md](releasing.md)).
 
 Without Actions, the same two scripts build the packages locally; on Windows run `tools/build_hactool.py` and
 `tools/build_xlate.py` first (`tools/make_release.py` copies their output).

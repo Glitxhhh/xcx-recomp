@@ -16,6 +16,7 @@
 //
 // Mod files come from anywhere, so every offset is checked before it is read.
 #include "bdat_merge.h"
+#include "mod_ids.h"
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -491,12 +492,12 @@ typedef struct {
 
 static void event(Events *ev, int kind, int mod, const char *fmt, ...) __attribute__((format(printf, 4, 5)));
 static void event(Events *ev, int kind, int mod, const char *fmt, ...) {
-    static const char *const names[] = {"priority", "left out", "caveat", "adds nothing", "partly alike"};
+    static const char *const names[] = {"priority", "left out", "caveat", "adds nothing", "partly alike", "patched"};
     if (kind == 0) ev->s->priority++;
     else if (kind == 1) ev->s->left_out++;
     else if (kind == 2) ev->s->caveats++;
     else if (kind == 3) ev->s->adds_nothing++;
-    else ev->s->partly_alike++;
+    else if (kind == 4) ev->s->partly_alike++;   // a "patched" line is no event (docs/bdat-merge.md, "The report")
     if (!ev->note) return;
     char line[700];
     int n = snprintf(line, sizeof line, "%s: ", names[kind]);
@@ -507,9 +508,11 @@ static void event(Events *ev, int kind, int mod, const char *fmt, ...) {
     va_start(ap, fmt);
     vsnprintf(line + n, sizeof line - (size_t)n, fmt, ap);
     va_end(ap);
+    for (char *c = line; *c; c++)   // a name or label of the mod's can't start a line of its own in the report
+        if ((unsigned char)*c < 0x20) *c = ' ';
     ev->note(ev->ctx, line);
 }
-enum { PRIORITY, LEFT_OUT, CAVEAT, ADDS_NOTHING, PARTLY_ALIKE };
+enum { PRIORITY, LEFT_OUT, CAVEAT, ADDS_NOTHING, PARTLY_ALIKE, PATCHED };
 
 static void rowname(const Tab *t, uint32_t r, char *out, size_t cap) {
     if (ctype(t, 0) == 9) snprintf(out, cap, "row %u (key %08X)", t->base + r, key(t, r));
@@ -851,6 +854,17 @@ static uint32_t hashname(const char *s, size_t n) {
 
 uint32_t bdat_merge_name_hash(const char *s, size_t n) { return hashname(s, n); }
 
+uint32_t bdat_row_key(const char *mod, const char *name, size_t n) {
+    char b[64 + 1 + 96];   // a mod's id has at most 63 bytes, a name 95 (docs/mod-state.md)
+    size_t m = strlen(mod);
+    if (m > 63) m = 63;
+    if (n > 95) n = 95;
+    memcpy(b, mod, m);
+    b[m] = '/';
+    memcpy(b + m + 1, name, n);
+    return mm3((const uint8_t *)b, m + 1 + n);
+}
+
 enum { J_NULL, J_FALSE, J_TRUE, J_NUM, J_STR, J_ARR, J_OBJ };
 
 typedef struct JNode JNode;
@@ -1146,12 +1160,103 @@ static const JNode *jget(const JNode *o, const char *key, size_t klen) {
 
 static int resolve(const BdatInput *in, const char *s, size_t n, uint32_t *out, char *why, size_t cap);
 static int fits(uint8_t ty, int64_t v);
+static void set_ival(uint8_t *p, uint8_t ty, int64_t v);
 
-// A JSON value v as a cell of type ty at d; strings go to st (their offset in st at d). 1 when it fits, 0 when it is
+#define LABEL_AT "@label:"
+#define H_NAME 0xDBAF43F0u   // murmur3 of "name"
+static int is_label(const JNode *v) {
+    return v && v->type == J_STR && v->len >= sizeof LABEL_AT - 1 && !memcmp(v->s, LABEL_AT, sizeof LABEL_AT - 1);
+}
+
+// "@label:<name>" in v: the mod's location of that name, whose label its BdatId has; NULL with the reason in why.
+static const BdatId *label_id(const JNode *v, const BdatId *ids, int nids, char *why, size_t cap) {
+    const char *name = v->s + sizeof LABEL_AT - 1;
+    size_t n = v->len - (sizeof LABEL_AT - 1);
+    int shown = (int)(v->len > 120 ? 120 : v->len);
+    for (int i = 0; i < nids; i++) {
+        const BdatId *e = &ids[i];
+        if (!e->label[0] || strlen(e->name) != n || memcmp(e->name, name, n)) continue;
+        if (!e->label_taken) return e;
+        snprintf(why, cap, "%.*s: its label's key is another mod's location's too; give it another name", shown, v->s);
+        return NULL;
+    }
+    snprintf(why, cap, "it names %.*s, which is not a location (a row of FLD_Location) its mod.json declares or which "
+             "got no number", shown, v->s);
+    return NULL;
+}
+
+#define SETTING_AT "@setting:"
+// "@setting:..." for its value at this start; not when a flag the mod.json declares has that text as its "answer":
+// the cell is then that flag's number (resolve; docs/mod-settings.md, "Conditions that follow a setting").
+static int is_setting(const BdatInput *in, const JNode *v) {
+    if (!v || v->type != J_STR || v->len <= sizeof SETTING_AT - 1 || memcmp(v->s, SETTING_AT, sizeof SETTING_AT - 1))
+        return 0;
+    for (int i = 0; in && i < in->nids; i++) {
+        const BdatId *e = &in->ids[i];
+        if (e->kind == BDAT_ID_FLAG && e->answer && strlen(e->answer) == v->len && !memcmp(e->answer, v->s, v->len))
+            return 0;
+    }
+    return 1;
+}
+// The setting "@setting:<name>" (v) names among in's, when it can stand in a cell of type ty: a number column (a
+// string, a hash or a label's can't hold one), and every value the setting can hold fits it, so another choice on the
+// mod's page never makes the cell refuse. NULL with the reason in why.
+static const BdatSetting *setting_of(const BdatInput *in, const JNode *v, uint8_t ty, char *why, size_t cap) {
+    const char *name = v->s + sizeof SETTING_AT - 1;
+    size_t n = v->len - (sizeof SETTING_AT - 1);
+    int shown = n > 120 ? 120 : (int)n;
+    if (IS_STR(ty) || ty == 9) {
+        snprintf(why, cap, "\"@setting:%.*s\" stands in a column of text or hashes; a setting gives a number", shown, name);
+        return NULL;
+    }
+    for (int i = 0; in && i < in->nsettings; i++) {
+        const BdatSetting *e = &in->settings[i];
+        if (strlen(e->name) != n || memcmp(e->name, name, n)) continue;
+        if (ty != 8 && (!fits(ty, e->lo) || !fits(ty, e->hi))) {
+            snprintf(why, cap, "\"@setting:%.*s\" can hold %d to %d, which its column can't", shown, name, e->lo, e->hi);
+            return NULL;
+        }
+        return e;
+    }
+    // either a field's value or a declared flag's number (resolve) was meant: the reason gives both fixes
+    snprintf(why, cap, "it names @setting:%.*s, but no flag its mod.json declares has that answer (\"answer\": "
+             "\"@setting:%.*s\"), and no next-start field of its page has that name", shown, name, shown, name);
+    return NULL;
+}
+
+// A JSON value v as a cell of type ty at d, in a row put on the table of that name hash (0: a whole table of the mod's,
+// which takes no "@label:"); strings go to st (their offset in st at d). 1 when it fits, 0 when it is
 // not a value of the type, 2 with the reason in why ('@kind:name' that can't be resolved), -1 out of memory.
-static int json_cell(const JNode *v, uint8_t ty, const BdatInput *in, uint8_t *d, Buf *st, char *why, size_t cap) {
+static int json_cell(const JNode *v, uint8_t ty, uint32_t table, const BdatInput *in, uint8_t *d, Buf *st, char *why,
+                     size_t cap) {
     int good = 1;
-    if (IS_STR(ty)) {
+    if (is_label(v) && (IS_STR(ty) || ty == 9)) {   // a location's label: its text, or the key made of it
+        if (table != BDAT_LOCATIONS) {
+            snprintf(why, cap, "\"" LABEL_AT "\" is for rows put on FLD_Location (\"patch\": true)");
+            return 2;
+        }
+        const BdatId *e = label_id(v, in ? in->ids : NULL, in ? in->nids : 0, why, cap);
+        if (!e) return 2;
+        size_t n = strlen(e->label);
+        if (ty == 9) {
+            wr32(d, mm3((const uint8_t *)e->label, n));
+        } else {
+            if (st->n + n + 1 > 0xffffffffu) return 0;
+            wr32(d, (uint32_t)st->n);
+            if (!put(st, e->label, n + 1)) return -1;
+        }
+    } else if (is_setting(in, v)) {
+        // a setting of the mod's page: its value at this start (docs/mod-settings.md); before the text branch, so a text
+        // column refuses it too
+        const BdatSetting *e = setting_of(in, v, ty, why, cap);
+        if (!e) return 2;
+        if (ty == 8) {
+            float f = (float)e->value;
+            memcpy(d, &f, 4);
+        } else {
+            set_ival(d, ty, e->value);
+        }
+    } else if (IS_STR(ty)) {
         good = v->type == J_STR && !memchr(v->s, 0, v->len);
         if (good) {
             if (st->n + v->len + 1 > 0xffffffffu) good = 0;
@@ -1186,16 +1291,23 @@ static int json_cell(const JNode *v, uint8_t ty, const BdatInput *in, uint8_t *d
     return good;
 }
 
-// The table of f a JSON table's file name stands for (the hash its 8 hex digits spell when f has a table of that
-// hash, else its plain name's hash), or NULL.
-static const Tab *table_of(const File *f, const char *stem) {
-    uint32_t name = hashname(stem, strlen(stem)), h = 0;
+// 1 with the number 8 hex digits spell in *h; 0 for any other text.
+static int stem_hash(const char *stem, uint32_t *h) {
     int hex8 = strlen(stem) == 8;
+    *h = 0;
     for (int i = 0; hex8 && i < 8; i++) {
         int v = hexval((unsigned char)stem[i]);
         hex8 = v >= 0;
-        h = h << 4 | (uint32_t)(v & 15);
+        *h = *h << 4 | (uint32_t)(v & 15);
     }
+    return hex8;
+}
+
+// The table of f a JSON table's file name stands for (the hash its 8 hex digits spell when f has a table of that
+// hash, else its plain name's hash), or NULL.
+static const Tab *table_of(const File *f, const char *stem) {
+    uint32_t name = hashname(stem, strlen(stem)), h;
+    int hex8 = stem_hash(stem, &h);
     for (uint32_t i = 0; hex8 && i < f->count; i++)
         if (f->t[i].name == h) return &f->t[i];
     for (uint32_t i = 0; i < f->count; i++)
@@ -1203,16 +1315,323 @@ static const Tab *table_of(const File *f, const char *stem) {
     return NULL;
 }
 
+// A row a JSON table of only some rows adds by name ("$name"; docs/mod-ids.md, "Names in place of numbers"): the
+// entry of the mod's numbers (BdatInput.ids) it is, its table, and the row id it has in the mod's copy. place_rows
+// puts it at the number the entry was given.
+typedef struct { int id; uint32_t table, row; } Named;
+typedef struct { Named *v; int n, cap; } Nameds;
+static int nameds_put(Nameds *a, Named x) {
+    if (a->n == a->cap) {
+        int cap = a->cap ? a->cap * 2 : 8;
+        Named *v = realloc(a->v, (size_t)cap * sizeof *v);
+        if (!v) return 0;
+        a->v = v;
+        a->cap = cap;
+    }
+    a->v[a->n++] = x;
+    return 1;
+}
+static int named_entry(const BdatInput *in, uint32_t table, const char *s, size_t n);
+
+// ---- the keys of rows a mod adds by name (docs/mod-ids.md, "Row keys")
+//
+// Nothing is known to point at a row by its key but for the tables below, so a row's key only has to be one no other
+// row of its table has: a row with "$name", or with "$key" when nothing points at it, gets one made of the mod's id and
+// that name. In the tables of labels (a placement record's, LABEL_TABLES) it is the hash of the row's own label cell.
+
+// The keys made of names, per mod: two mods' can meet (settle_keys).
+typedef struct { uint32_t table, key; } MadeKey;
+typedef struct { MadeKey *v; int n, cap; } MadeKeys;
+static int made_put(MadeKeys *a, MadeKey x) {
+    if (a->n == a->cap) {
+        int cap = a->cap ? a->cap * 2 : 16;
+        MadeKey *v = realloc(a->v, (size_t)cap * sizeof *v);
+        if (!v) return 0;
+        a->v = v;
+        a->cap = cap;
+    }
+    a->v[a->n++] = x;
+    return 1;
+}
+
+// ---- rows of another mod ("$of"; docs/mod-ids.md, "Rows of another mod")
+//
+// A mod's rows have no number or key another mod could know, so a patch or a translation names them as their mod does:
+// "$of": "<mod id>/<name>". Such a row adds nothing to its own mod's copy; patch_others puts its cells in the copy of
+// the mod that adds the row, before the copies are compared.
+typedef struct { uint32_t table, row; const char *name; size_t len; int english; } Given;   // a "$name"/"$key" row
+typedef struct { uint32_t col, val; uint8_t type; const char *text; } OfCell;   // text: a string cell's
+typedef struct {
+    uint32_t table, hash;   // hash: of "<mod id>/<name>", as bdat_row_key's
+    const char *mod, *name;
+    const OfCell *cell;
+    uint32_t ncells;
+    int english;   // of an English table standing in for another language's (BdatJson.english)
+} OfRow;
+typedef struct {
+    Given *given;   // the rows it adds by name: where each is in its copy of the table
+    OfRow *of;
+    int ngiven, capgiven, nof, capof;
+    int english;    // the table being read is an English one standing in
+    Arena a;        // the names and cells
+} ByName;
+
+static void by_name_free(ByName *n) {
+    free(n->given);
+    free(n->of);
+    afree(&n->a);
+    *n = (ByName){0};
+}
+
+static int given_put(ByName *n, uint32_t table, uint32_t row, const JNode *name) {
+    if (n->ngiven == n->capgiven) {
+        int cap = n->capgiven ? n->capgiven * 2 : 16;
+        Given *v = realloc(n->given, (size_t)cap * sizeof *v);
+        if (!v) return 0;
+        n->given = v;
+        n->capgiven = cap;
+    }
+    char *s = aget(&n->a, name->len + 1);
+    if (!s) return 0;
+    memcpy(s, name->s, name->len);
+    s[name->len] = 0;
+    n->given[n->ngiven++] = (Given){table, row, s, name->len, n->english};
+    return 1;
+}
+
+#define H_UNION_ID 0x539B57F0u   // "unionID", npc_union's label column (the others' is H_NAME)
+#define NPC_UNION 0x9850FB7Cu
+// The tables of bdat/common.bdat whose rows stand for a label: the texts in their label column are the labels of the
+// game's placement records (npc_union's: the start of an NPC's label). In 36 of them the key of every such row is its
+// text's hash; in the others (most of the MOB_ and MC_ lists, the treasure boxes, some NPCs) some or all are not, so a
+// row is told by its text.
+// tests/row_keys_test.py checks the list on the game's file when it is given.
+static const uint32_t LABEL_TABLES[] = {
+    BDAT_LOCATIONS,
+    NPC_UNION,
+    0x2E8DE0E1u,   // FLD_AreaLockPopList
+    0x12054C9Du,   // FLD_BladeGuidePopList
+    0x775D5D76u,   // FLD_BuffDebuffPopList
+    0x9429B9DEu,   // FLD_EffectPopList
+    0x7A3579DCu,   // FLD_ElvPopList
+    0x8BE24393u,   // FLD_EventPopList
+    0xD023D3CBu,   // FLD_MapObjPopList
+    0x474C64BEu,   // FLD_ProgressPopList
+    0x726FD73Fu,   // FLD_SePopList
+    0x44CE541Du,   // FLD_WarpPopList
+    0x473B1E10u,   // FLD_WtrChangerPopList
+    // FLD_NpcPopGimmick0003, 1001, 1101, 1201, 1301, 1401, 1501, 1601, 1701, 2001, 2201, 4000, 5000, 5001, 6000, 8000
+    0x33024F8Fu, 0xA35DA79Eu, 0x95591775u, 0x536E53BEu, 0xBEDBCFB8u, 0xC6BA27CDu, 0x07EFAC3Fu, 0x75C9EB11u,
+    0xE8AFE340u, 0x0A27748Cu, 0x34245202u, 0x0E3A1B4Au, 0x3DABA936u, 0x5973C541u, 0xA58D10C0u, 0xDCD12722u,
+    // Litemlist0000 to Litemlist0005, 1101, 1501, 1601, 1701, 2001, 2201 and 6000: the collection points
+    0x7EF36BC8u, 0xC202A9C7u, 0x28CA4893u, 0xC90A35D0u, 0xA3CA5C30u, 0xBC3F0FE7u, 0xD5E41674u, 0xA4A49C0Cu,
+    0xEEAE858Cu, 0xB0289D8Eu, 0xAB3622B4u, 0xA8747BDCu, 0x39D606B1u,
+    // one per zone, of labels that start with MOB_ or MC_ (names not known from here on)
+    0x33357E0Eu, 0x4C4F961Cu, 0xC7B1313Fu, 0x8155860Du, 0xA10F294Eu, 0x88A287D8u, 0x023B43D2u, 0xED3EE535u,
+    0xB3532C97u, 0x4E5FED27u, 0xCCA44231u, 0x770B3768u, 0x7A5483DCu, 0x0889B9D6u,
+    0xCEBFF88Du,   // the treasure boxes
+    0xCB293E09u, 0x7BB2D54Du, 0x5B8319BFu, 0x877E499Eu, 0x4E47909Du, 0xF6CAC3FAu,
+};
+
+// Tables whose key is the name of something outside the data tables: an NPC's look, a model a cutscene names.
+static const uint32_t KEY_TABLES[] = {
+    0x7FF89852u,   // MNU_GuestNpc
+    0x6A0F45E0u,   // EVT_sevwpn
+    0xF66BBC0Fu,   // EVT_cswpn
+};
+
+// What finds the rows of a table: FOUND_BY_KEY, the column that holds their label, or 0 (nothing known: any key does).
+// own: the "table" a mod's new table gives (NULL for a table of the game's, which is looked up by name); a set's item
+// list ("Litemlist@set:<name>") is found by its points' labels, as the game's are.
+#define FOUND_BY_KEY 1u
+static uint32_t found_by(uint32_t name, const JNode *own) {
+    if (own) return own->type == J_STR && own->len > 9 && !memcmp(own->s, "Litemlist", 9) ? H_NAME : 0;
+    for (size_t i = 0; i < sizeof LABEL_TABLES / sizeof LABEL_TABLES[0]; i++)
+        if (LABEL_TABLES[i] == name) return name == NPC_UNION ? H_UNION_ID : H_NAME;
+    for (size_t i = 0; i < sizeof KEY_TABLES / sizeof KEY_TABLES[0]; i++)
+        if (KEY_TABLES[i] == name) return FOUND_BY_KEY;
+    return 0;
+}
+
+// The value row gives column h, or NULL; the last one when it gives two (by name and by hash), as that one is written.
+static const JNode *cell_of(const JNode *row, uint32_t h) {
+    for (size_t i = row->len; i-- > 0;)
+        if (row->keys[i][0] != '$' && hashname(row->keys[i], row->klen[i]) == h) return row->items[i];
+    return NULL;
+}
+
+// The key of a new row with "$name" nv and "$key" kn (NULL: it has none) of a table whose first column is col0 of type
+// type0 and whose rows are found by by (found_by). *from is the row's key cell, or set to its label's when it gives no
+// key (it is then read as the key cell would be); without either the key is made of nv's or kn's name (*k). KEY_CELL,
+// KEY_LABEL or KEY_NAME says which; KEY_NONE: it has nothing a key is made of; KEY_BAD: the reason is in why.
+enum { KEY_NONE, KEY_CELL, KEY_LABEL, KEY_NAME, KEY_BAD };
+static int row_key(const JNode *row, uint32_t col0, uint8_t type0, uint32_t by, const JNode *nv, const JNode *kn,
+                   const BdatInput *in, const JNode **from, uint32_t *k, char *why, size_t cap) {
+    *from = cell_of(row, col0);
+    if (kn && (nv || type0 != 9 || *from)) {
+        snprintf(why, cap, "%s", nv ? "$key beside $name; its $name is enough" :
+                 type0 != 9 ? "$key in a table without keys (its first column is not a hash)" :
+                 "$key beside the table's key (its first column); give one of them");
+        return KEY_BAD;
+    }
+    if (*from) return KEY_CELL;
+    if (type0 != 9) return KEY_NONE;
+    if (kn && (kn->type != J_STR || !kn->len || kn->len > 95 || memchr(kn->s, 0, kn->len))) {
+        snprintf(why, cap, "$key is not a name of 1 to 95 bytes");
+        return KEY_BAD;
+    }
+    if (by == FOUND_BY_KEY && (nv || kn)) {
+        snprintf(why, cap, "the game finds this table's rows by their key; write it (its first column)");
+        return KEY_BAD;
+    }
+    if (by && by != FOUND_BY_KEY) {
+        const JNode *l = cell_of(row, by);
+        const char *col = by == H_NAME ? "name" : "unionID";
+        if (kn) {
+            snprintf(why, cap, "$key in a table whose rows are found by their label; leave it out, the key is made of "
+                     "the row's %s", col);
+            return KEY_BAD;
+        }
+        if (l && l->type == J_STR && l->len) {
+            *from = l;
+            return KEY_LABEL;
+        }
+        snprintf(why, cap, "no %s; an added row of this table is found by it", col);
+        return KEY_BAD;
+    }
+    const JNode *n = kn ? kn : nv;
+    if (!n) return KEY_NONE;
+    if (!in || !in->id || !in->id[0]) {
+        snprintf(why, cap, "a key is made of the mod's id, and it has no mod.json with one");
+        return KEY_BAD;
+    }
+    *k = bdat_row_key(in->id, n->s, n->len);
+    return KEY_NAME;
+}
+
+// The first row of b whose label, the text in column by, is l's, or NONE: not every one has its label's hash for a key.
+static uint32_t labeled(const Tab *b, uint32_t by, const JNode *l) {
+    uint32_t c = 0;
+    while (c < b->cc && cname(b, c) != by) c++;
+    for (uint32_t r = 0; c < b->cc && IS_STR(ctype(b, c)) && r < b->rc; r++) {
+        size_t n;
+        const char *s = cstr(b, r, c, &n);
+        if (n == l->len && !memcmp(s, l->s, n)) return r;
+    }
+    return NONE;
+}
+
+// Columns that hold a row's own number (a site's number, a location's id): a "$name" row gets its number there, as a
+// numbered row's local number is moved there (place_rows' moves) and a gap row gets its own (GAP_SET).
+static const uint32_t OWN_NUMBER[][2] = {{BDAT_VEIN, 0xBF16FE7Du}, {0xD12FB959u, 0x9759C6FAu}};
+
+// A row with "$of" (ov) of a table of only some rows on b, whose rows are found by by (found_by), into *bn. 1, 0 with
+// the reason in why, -1 out of memory.
+static int of_row(const JNode *row, const JNode *ov, const Tab *b, uint32_t by, const BdatInput *in, ByName *bn,
+                  char *why, size_t cap) {
+    const char *slash = ov->type == J_STR ? memchr(ov->s, '/', ov->len) : NULL;
+    size_t idn = slash ? (size_t)(slash - ov->s) : 0, nn = slash ? ov->len - idn - 1 : 0;
+    int plain = idn <= 64;   // an id is short ASCII text (the lines print it)
+    for (size_t i = 0; i < idn && plain; i++) plain = ov->s[i] > 0x20 && ov->s[i] < 0x7F;
+    if (!idn || !plain || !nn || nn > 95 || memchr(ov->s, 0, ov->len)) {
+        snprintf(why, cap, "$of is not \"<mod id>/<name>\", the name of a row another mod adds");
+        return 0;
+    }
+    if (jget(row, "$id", 3) || jget(row, "$name", 5) || jget(row, "$key", 4)) {
+        snprintf(why, cap, "a row with $of is another mod's row (no $id, $name or $key)");
+        return 0;
+    }
+    if (in && in->id && strlen(in->id) == idn && !memcmp(in->id, ov->s, idn)) {
+        snprintf(why, cap, "$of names a row of this mod; give the row its cells where it is added");
+        return 0;
+    }
+    OfCell *cells = aget(&bn->a, (row->len + 1) * sizeof *cells);
+    char *text = aget(&bn->a, ov->len + 1);
+    if (!cells || !text) return -1;
+    memcpy(text, ov->s, ov->len);
+    text[idn] = text[ov->len] = 0;
+    Buf st = {0};
+    uint32_t n = 0;
+    int ok = -1;
+    for (size_t i = 0; i < row->len; i++) {
+        if (row->klen[i] == 3 && !memcmp(row->keys[i], "$of", 3)) continue;
+        uint32_t h = hashname(row->keys[i], row->klen[i]), c = 0;
+        int nl = (int)(row->klen[i] > 80 ? 80 : row->klen[i]), number = 0;
+        while (c < b->cc && cname(b, c) != h) c++;
+        for (size_t q = 0; q < sizeof OWN_NUMBER / sizeof OWN_NUMBER[0]; q++)
+            number |= OWN_NUMBER[q][0] == b->name && OWN_NUMBER[q][1] == h;
+        const char *no = c == b->cc ? "the table has no column of that name" :
+                         !c && ctype(b, 0) == 9 ? "the row's key is its mod's to give" :
+                         by > FOUND_BY_KEY && h == by ? "the row's label is its mod's to give" :
+                         number ? "it holds the row's own number" : NULL;
+        char r[200];
+        uint8_t d[8] = {0};
+        st.n = 0;
+        int good = no ? 2 : json_cell(row->items[i], ctype(b, c), b->name, in, d, &st, r, sizeof r);
+        if (good < 0) goto done;
+        if (good != 1) {
+            snprintf(why, cap, "column %.*s: %s", nl, row->keys[i], no ? no : good == 2 ? r : "not a value of its type");
+            ok = 0;
+            goto done;
+        }
+        OfCell *e = &cells[n++];
+        *e = (OfCell){h, rd32(d), ctype(b, c), NULL};
+        if (IS_STR(e->type)) {
+            char *s = aget(&bn->a, st.n);
+            if (!s) goto done;
+            memcpy(s, st.p, st.n);
+            e->text = s;
+        }
+    }
+    if (!n) {
+        snprintf(why, cap, "a row with $of changes no column");
+        ok = 0;
+        goto done;
+    }
+    if (bn->nof == bn->capof) {
+        int more = bn->capof ? bn->capof * 2 : 16;
+        OfRow *v = realloc(bn->of, (size_t)more * sizeof *v);
+        if (!v) goto done;
+        bn->of = v;
+        bn->capof = more;
+    }
+    bn->of[bn->nof++] = (OfRow){b->name, mm3((const uint8_t *)ov->s, ov->len), text, text + idn + 1, cells, n,
+                                bn->english};
+    ok = 1;
+done:
+    free(st.p);
+    return ok;
+}
+
+// The name a key written by hand as "<the mod's id>/<name>" spells, in *of: 1 when it is one.
+static int spelled_name(const BdatInput *in, const JNode *kv, JNode *of) {
+    size_t idn = in && in->id ? strlen(in->id) : 0;
+    if (!idn || kv->type != J_STR || kv->len <= idn + 1 || kv->len - idn > 96 || memcmp(kv->s, in->id, idn) ||
+        kv->s[idn] != '/' || memchr(kv->s, 0, kv->len))
+        return 0;
+    *of = (JNode){.type = J_STR, .s = kv->s + idn + 1, .len = kv->len - idn - 1};
+    return 1;
+}
+
 // A JSON table of only some rows ({"patch": true, "rows": [...]}; docs/bdat-merge.md, "Tables of only some rows") put
-// on table b: a row with "$id" edits that row; a row without one edits the row whose key (the first column, a hash)
-// it names, or else is added at the end. Cells a row doesn't name keep b's value (an added row's: 0, or the empty
-// string). The whole table as BDAT bytes in out, or 0 with the reason in why.
-static int patch_rows(const JNode *root, const Tab *b, const BdatInput *in, Buf *out, char *why, size_t cap) {
+// on table b: a row with "$id" edits that row; a row with "$name" is added at the end as the row its mod.json names
+// so (its row id in *nm); a row without either edits the row whose key (the first column, a hash) it names, or else
+// is added at the end. Cells a row doesn't name keep b's value (an added row's: 0, or the empty string). The whole
+// table as BDAT bytes in out, or 0 with the reason in why.
+// A row with "$key" is a new row too, one nothing points at. The keys made of names go to *mk, the rows added by name
+// and the rows of other mods ("$of", no row here) to *bn.
+static int patch_rows(const JNode *root, const Tab *b, const BdatInput *in, Nameds *nm, MadeKeys *mk, ByName *bn,
+                      Buf *out, char *why, size_t cap) {
     const JNode *rows = jget(root, "rows", 4), *schema = jget(root, "schema", 6);
     uint32_t cc = b->cc, rl = b->rl;
     Buf st = {0}, rb = {0}, raw = {0};
     Pair *keys = NULL;
+    Set akeys = {0};   // the added rows' keys
+    Set names = {0};   // the hashes of their names, and where this table's start in bn
+    int first = bn->ngiven;
     uint32_t *slot = NULL, *added = NULL, nt = 0, nadd = 0;
+    uint8_t *made = NULL;   // per added row: its key is made of its name
+    JNode *by_hand = NULL;   // per added row: the name its key written by hand spells (spelled_name), or zeros
     Src *from = NULL;
     Tab t = {0};
     int ok = 0, unique = 0;
@@ -1229,8 +1648,11 @@ static int patch_rows(const JNode *root, const Tab *b, const BdatInput *in, Buf 
         return 0;
     }
     uint32_t n = (uint32_t)rows->len;
-    if (!(slot = malloc((b->rc ? b->rc : 1) * sizeof *slot)) || !(added = malloc(n * sizeof *added))) goto oom;
+    if (!(slot = malloc((b->rc ? b->rc : 1) * sizeof *slot)) || !(added = malloc(n * sizeof *added)) ||
+        !(made = calloc(n, 1)) || !(by_hand = calloc(n, sizeof *by_hand)))
+        goto oom;
     for (uint32_t r = 0; r < b->rc; r++) slot[r] = NONE;
+    uint32_t by = found_by(b->name, NULL);
     int keyed = ctype(b, 0) == 9;
     if (keyed && !(keys = sorted_keys(b, &unique))) goto oom;
     keyed = keyed && unique;
@@ -1250,7 +1672,40 @@ static int patch_rows(const JNode *root, const Tab *b, const BdatInput *in, Buf 
             snprintf(why, cap, "row %u is not an object", p);
             goto done;
         }
+        const JNode *ov = jget(row, "$of", 3);
+        if (ov) {
+            char r[300];
+            int good = of_row(row, ov, b, by, in, bn, r, sizeof r);
+            if (good < 0) goto oom;
+            if (!good) {
+                snprintf(why, cap, "row %u: %s", p, r);
+                goto done;
+            }
+            continue;
+        }
         uint32_t target = NONE;   // b's row this one edits
+        const JNode *nv = jget(row, "$name", 5);
+        int named = -1;   // the entry of the mod's numbers a "$name" row is
+        if (nv) {
+            int nl = (int)(nv->type == J_STR && nv->len < 96 ? nv->len : 0);
+            if (!nl || id) {
+                snprintf(why, cap, "row %u: %s", p,
+                         id ? "a row with $name is a new row (no $id)" :
+                         nv->type == J_STR && nv->len ? "$name is longer than 95 bytes" : "$name is not a name");
+                goto done;
+            }
+            if ((named = named_entry(in, b->name, nv->s, nv->len)) < 0) {
+                snprintf(why, cap, "row %u: $name %.*s is no %s of this table its mod.json names without an id (or it "
+                         "got no number)", p, nl, nv->s, b->name == BDAT_FIELD_NAMES ? "region" : b->name == BDAT_VEIN ?
+                         "site" : "row");
+                goto done;
+            }
+            for (int q = 0; q < nm->n; q++)
+                if (nm->v[q].id == named) {
+                    snprintf(why, cap, "row %u: a second row with $name %.*s", p, nl, nv->s);
+                    goto done;
+                }
+        }
         if (id) {
             if (id->type != J_NUM || id->isint != 1 || id->i < b->base || id->i >= (int64_t)b->base + b->rc) {
                 snprintf(why, cap, "row %u: $id is not one of the table's rows (an added row has no $id)", p);
@@ -1259,24 +1714,80 @@ static int patch_rows(const JNode *root, const Tab *b, const BdatInput *in, Buf 
             target = (uint32_t)(id->i - b->base);
         }
         uint32_t k = 0;
-        const JNode *kv = NULL;
-        for (size_t i = 0; i < row->len; i++)
-            if (hashname(row->keys[i], row->klen[i]) == cname(b, 0)) kv = row->items[i];
+        const JNode *kv = NULL, *kn = jget(row, "$key", 4);
+        int has = KEY_NONE;
+        if (id) {
+            kv = cell_of(row, cname(b, 0));
+            if (kn) {
+                snprintf(why, cap, "row %u: a row with $key is a new row (no $id)", p);
+                goto done;
+            }
+        } else {
+            char r[200];
+            has = row_key(row, cname(b, 0), ctype(b, 0), by, nv, kn, in, &kv, &k, r, sizeof r);
+            if (has == KEY_BAD) {
+                snprintf(why, cap, "row %u: %s", p, r);
+                goto done;
+            }
+        }
+        if (b->name == BDAT_LOCATIONS) {   // a location's key and text are one label
+            const JNode *text = cell_of(row, H_NAME);
+            if ((is_label(kv) || is_label(text)) && (!kv || !text || text->type != J_STR || kv->type != J_STR ||
+                                                    kv->len != text->len || memcmp(kv->s, text->s, kv->len))) {
+                snprintf(why, cap, "row %u: a location's ID and name are the same \"" LABEL_AT "<name>\"", p);
+                goto done;
+            }
+        }
         if (kv && ctype(b, 0) == 9) {
             uint8_t kd[4];
-            if (json_cell(kv, 9, in, kd, &st, why, cap) != 1) {
-                snprintf(why, cap, "row %u: its key is not a hash", p);
+            int good = json_cell(kv, 9, b->name, in, kd, &st, why, cap);
+            if (good != 1) {
+                char r[200];
+                snprintf(r, sizeof r, "%s", good == 2 ? why : "its key is not a hash");
+                snprintf(why, cap, "row %u: %s", p, r);
                 goto done;
             }
             k = rd32(kd);
+            // a new location whose label has the key of a row the table has (the game's, or one of the mod's with a
+            // label written by hand) would change that row instead of adding one
+            int named = is_label(kv);
+            for (uint32_t r = 0; named && r < b->rc; r++)
+                if (key(b, r) == k) {
+                    snprintf(why, cap, "row %u: %.*s: its label's key is that of a location the table has (row %u); give "
+                             "it another name", p, (int)(kv->len > 100 ? 100 : kv->len), kv->s, b->base + r);
+                    goto done;
+                }
             if (target != NONE && k != key(b, target)) {
                 snprintf(why, cap, "row %u: a row with $id keeps its key", p);
                 goto done;
             }
+            // a label by its text first: a few of the game's rows have the hash of another row's label for their key
+            if (has == KEY_LABEL && (target = labeled(b, by, kv)) == NONE && find_key(keys, b->rc, k) != NONE) {
+                snprintf(why, cap, "row %u: another row has the key made of its label \"%.*s\"; give it another label", p,
+                         (int)(kv->len > 100 ? 100 : kv->len), kv->s);
+                goto done;
+            }
             if (target == NONE && keyed) target = find_key(keys, b->rc, k);
         }
-        if (target == NONE && !kv && ctype(b, 0) == 9) {   // a key of 0 would repeat with every such row
-            snprintf(why, cap, "row %u: an added row gives the table's key (its first column)", p);
+        if (has == KEY_NAME) {   // a key of its own: no row of the table's, and no row this file adds, has it
+            const JNode *of = kn ? kn : nv;
+            if (set_has(&akeys, k) || find_key(keys, b->rc, k) != NONE) {
+                snprintf(why, cap, "row %u: another row has the key made of \"%.*s\"; give it another name", p,
+                         (int)of->len, of->s);
+                goto done;
+            }
+            if (!made_put(mk, (MadeKey){b->name, k})) goto oom;
+        }
+        if (named >= 0 && target != NONE) {
+            if (has == KEY_LABEL)
+                snprintf(why, cap, "row %u: a row with $name is a new row, and its label \"%.*s\" is one the table has; "
+                         "give it another label", p, (int)(kv->len > 100 ? 100 : kv->len), kv->s);
+            else snprintf(why, cap, "row %u: a row with $name is a new row, and its key is one of the table's", p);
+            goto done;
+        }
+        if (target == NONE && has == KEY_NONE && ctype(b, 0) == 9) {   // a key of 0 would repeat with every such row
+            snprintf(why, cap, "row %u: an added row gives the table's key (its first column), or \"$key\", a name it "
+                     "is made of", p);
             goto done;
         }
         uint32_t at;   // its row in t
@@ -1297,13 +1808,58 @@ static int patch_rows(const JNode *root, const Tab *b, const BdatInput *in, Buf 
             }
             at = slot[target];
         } else {
-            uint32_t a = 0;   // an added row with the key of a row added before it edits that row
-            while (kv && keyed && a < nadd && rd32(rb.p + (size_t)added[a] * rl + b->off[0]) != k) a++;
-            if (kv && keyed && a < nadd) at = added[a];
-            else added[nadd++] = at = nt++;
+            uint32_t a = nadd;   // an added row with the key of a row added before it edits that row
+            if (kv && (keyed || has == KEY_LABEL) && set_has(&akeys, k))
+                for (a = 0; rd32(rb.p + (size_t)added[a] * rl + b->off[0]) != k;) a++;
+            if (a < nadd && has == KEY_LABEL) {   // the same label, or another one with its hash
+                uint32_t c = 0;
+                uint8_t own[4] = {0};
+                while (c < cc && cname(b, c) != by) c++;
+                int text = c < cc && IS_STR(ctype(b, c));
+                int good = text ? json_cell(kv, ctype(b, c), b->name, in, own, &st, why, cap) : 0;
+                if (good < 0) goto oom;
+                if (good == 1 && strcmp((char *)st.p + rd32(own),
+                                        (char *)st.p + rd32(rb.p + (size_t)added[a] * rl + b->off[c]))) {
+                    snprintf(why, cap, "row %u: another row has the key made of its label \"%.*s\"; give it another "
+                             "label", p, (int)(kv->len > 100 ? 100 : kv->len), kv->s);
+                    goto done;
+                }
+            }
+            if (a < nadd && (named >= 0 || made[a])) {
+                snprintf(why, cap, "row %u: %s", p,
+                         named >= 0 ? "a row with $name is a new row, and its key is another added row's" :
+                         "its key is the one made of another added row's name");
+                goto done;
+            }
+            if (has == KEY_CELL) spelled_name(in, kv, &by_hand[a]);
+            if (a < nadd) {
+                at = added[a];
+            } else {
+                made[nadd] = has == KEY_NAME;
+                added[nadd++] = at = nt++;
+                if (ctype(b, 0) == 9 && !set_add(&akeys, k)) goto oom;
+            }
+            if (has == KEY_LABEL || has == KEY_NAME) wr32(rb.p + (size_t)at * rl + b->off[0], k);
+            if (named >= 0 && !nameds_put(nm, (Named){named, b->name, b->base + b->rc + nadd - 1})) goto oom;
+            if (nv || kn) {   // a name is one row's, also where a key written by hand keeps the keys apart
+                const JNode *of = nv ? nv : kn;
+                uint32_t h = mm3((const uint8_t *)of->s, of->len);
+                int twice = 0;
+                for (int q = first; set_has(&names, h) && q < bn->ngiven && !twice; q++)
+                    twice = bn->given[q].len == of->len && !memcmp(bn->given[q].name, of->s, of->len);
+                if (twice) {
+                    snprintf(why, cap, "row %u: another row has the name \"%.*s\"; give it another name", p, (int)of->len,
+                             of->s);
+                    goto done;
+                }
+                if (!set_add(&names, h) || !given_put(bn, b->name, b->rc + nadd - 1, of)) goto oom;
+            }
         }
         for (size_t i = 0; i < row->len; i++) {
-            if (row->klen[i] == 3 && !memcmp(row->keys[i], "$id", 3)) continue;
+            if ((row->klen[i] == 3 && !memcmp(row->keys[i], "$id", 3)) ||
+                (row->klen[i] == 4 && !memcmp(row->keys[i], "$key", 4)) ||
+                (row->klen[i] == 5 && !memcmp(row->keys[i], "$name", 5)))
+                continue;
             uint32_t h = hashname(row->keys[i], row->klen[i]), c = 0;
             int nl = (int)(row->klen[i] > 80 ? 80 : row->klen[i]);
             while (c < cc && cname(b, c) != h) c++;
@@ -1311,7 +1867,7 @@ static int patch_rows(const JNode *root, const Tab *b, const BdatInput *in, Buf 
                 snprintf(why, cap, "row %u: the table has no column %.*s", p, nl, row->keys[i]);
                 goto done;
             }
-            int good = json_cell(row->items[i], ctype(b, c), in, rb.p + (size_t)at * rl + b->off[c], &st, why, cap);
+            int good = json_cell(row->items[i], ctype(b, c), b->name, in, rb.p + (size_t)at * rl + b->off[c], &st, why, cap);
             if (good < 0) goto oom;
             if (good != 1) {
                 char r[200];
@@ -1320,6 +1876,24 @@ static int patch_rows(const JNode *root, const Tab *b, const BdatInput *in, Buf 
                 goto done;
             }
         }
+        for (size_t q = 0; named >= 0 && q < sizeof OWN_NUMBER / sizeof OWN_NUMBER[0]; q++) {
+            uint32_t c = 0;
+            while (OWN_NUMBER[q][0] == b->name && c < cc && cname(b, c) != OWN_NUMBER[q][1]) c++;
+            if (OWN_NUMBER[q][0] != b->name || c == cc) continue;
+            if (!fits(ctype(b, c), in->ids[named].number)) {
+                snprintf(why, cap, "row %u: its number %u does not fit the column of its own number", p,
+                         in->ids[named].number);
+                goto done;
+            }
+            set_ival(rb.p + (size_t)at * rl + b->off[c], ctype(b, c), in->ids[named].number);
+        }
+    }
+    // a key by hand that is the one a name makes, "<the mod's id>/<name>", names its row too, unless a row has the
+    // name: such keys may repeat, so this never leaves a file out
+    for (uint32_t a = 0; a < nadd; a++) {
+        const JNode *of = &by_hand[a];
+        uint32_t h = of->len ? mm3((const uint8_t *)of->s, of->len) : 0;
+        if (of->len && !set_has(&names, h) && (!set_add(&names, h) || !given_put(bn, b->name, b->rc + a, of))) goto oom;
     }
     if ((uint64_t)b->rc + nadd > 0xffffffu) {
         snprintf(why, cap, "too many rows");
@@ -1365,18 +1939,98 @@ done:
     free(rb.p);
     free(raw.p);
     free(keys);
+    free(akeys.v);
+    free(names.v);
     free(slot);
     free(added);
+    free(made);
+    free(by_hand);
     free(from);
     free(t.off);
     return ok;
 }
 
+int bdat_json_is_patch(const uint8_t *data, size_t size) {
+    Arena arena = {0};
+    int yes = 0;
+    if (utf8_ok(data, size)) {
+        JParse jp = {(const char *)data, (const char *)data + size, 0, 0, &arena};
+        const JNode *root = jvalue(&jp), *patch = root ? jget(root, "patch", 5) : NULL;
+        yes = patch && patch->type == J_TRUE;
+    }
+    afree(&arena);
+    return yes;
+}
+
+// Rows a mod's own new tables name themselves (docs/mod-ids.md, "Rows of the mod's own tables"): no other mod has the
+// table, so its rows are numbered here, from OWN_FIRST in the order of the file, and "$name" on a row is enough for
+// "@row:<name>" in any JSON table of the same data file; no entry of mod.json, no number handed out.
+#define OWN_FIRST 1u   // the game's hexagon, marker and probe list tables start there
+typedef struct { const char *stem, *name; size_t len; uint32_t row; } Own;
+typedef struct { Own *v; int n, cap; Arena names; } Owns;
+
+// The first row of that name, or NULL.
+static const Own *own_of(const Owns *a, const char *s, size_t n) {
+    for (int i = 0; a && i < a->n; i++)
+        if (a->v[i].len == n && !memcmp(a->v[i].name, s, n)) return &a->v[i];
+    return NULL;
+}
+
+static int has_text(const uint8_t *p, size_t n, const char *s) {
+    size_t k = strlen(s);
+    for (size_t i = 0; i + k <= n; i++)
+        if (p[i] == (uint8_t)s[0] && !memcmp(p + i, s, k)) return 1;
+    return 0;
+}
+
+// Every "$name" row of the JSON tables js that name a table of their own, into *a; a name in's mod.json gives a row is
+// left out (json_table says so). A file that can't be read is json_table's to report. 0 when out of memory.
+static int own_names(const BdatJson *js, int n, const BdatInput *in, Owns *a) {
+    for (int x = 0; x < n; x++) {
+        if (!has_text(js[x].data, js[x].size, "\"$name\"") || !utf8_ok(js[x].data, js[x].size)) continue;
+        Arena arena = {0};
+        JParse jp = {(const char *)js[x].data, (const char *)js[x].data + js[x].size, 0, 0, &arena};
+        const JNode *root = jvalue(&jp), *patch = jget(root, "patch", 5), *rows = jget(root, "rows", 4);
+        int ok = 1, whole = (!patch || patch->type == J_FALSE) && jget(root, "table", 5) && rows && rows->type == J_ARR;
+        for (size_t r = 0; ok && whole && r < rows->len; r++) {
+            const JNode *nv = jget(rows->items[r], "$name", 5);
+            if (!nv || nv->type != J_STR || !nv->len || nv->len > 95 || own_of(a, nv->s, nv->len)) continue;
+            int declared = 0;
+            for (int i = 0; i < in->nids && !declared; i++)
+                declared = in->ids[i].kind == BDAT_ID_ROW && strlen(in->ids[i].name) == nv->len &&
+                           !memcmp(in->ids[i].name, nv->s, nv->len);
+            if (declared) continue;
+            if (a->n == a->cap) {
+                int cap = a->cap ? a->cap * 2 : 32;
+                Own *v = realloc(a->v, (size_t)cap * sizeof *v);
+                if (!v) {
+                    ok = 0;
+                    break;
+                }
+                a->v = v;
+                a->cap = cap;
+            }
+            char *s = aget(&a->names, nv->len + 1);
+            if (!s) {
+                ok = 0;
+                break;
+            }
+            memcpy(s, nv->s, nv->len + 1);
+            a->v[a->n++] = (Own){js[x].stem, s, nv->len, (uint32_t)r};
+        }
+        afree(&arena);
+        if (!ok) return 0;
+    }
+    return 1;
+}
+
 // A JSON table as BDAT table bytes in out (the writer's layout), or 0 with the reason in why. in: the mod, whose
 // numbers a '@kind:name' string in an integer cell stands for (resolve). A "table" string names the table instead of
 // the file name (*named; '@kind:name' in it is resolved too).
-static int json_table(const uint8_t *data, size_t size, const char *stem, const BdatInput *in, const File *file,
-                      Buf *out, int *named, char *why, size_t cap) {
+// own: the rows its new tables name themselves (own_names), which in's numbers hold after the declared ones.
+static int json_table(const uint8_t *data, size_t size, const char *stem, const BdatInput *in, const Owns *own,
+                      const File *file, Nameds *nm, MadeKeys *mk, ByName *bn, Buf *out, int *named, char *why,
+                      size_t cap) {
     JNode *root = NULL;
     Arena arena = {0};   // the parsed JSON, given back at the end
     Buf raw = {0};
@@ -1396,7 +2050,7 @@ static int json_table(const uint8_t *data, size_t size, const char *stem, const 
         if (patch->type != J_TRUE) snprintf(why, cap, "its \"patch\" is not true or false");
         else if (jget(root, "table", 5)) snprintf(why, cap, "a table of only some rows names no table of its own");
         else if (!b) snprintf(why, cap, "the game's file has no such table");
-        else ok = patch_rows(root, b, in, out, why, cap);
+        else ok = patch_rows(root, b, in, nm, mk, bn, out, why, cap);
         goto done;
     }
     const JNode *schema = jget(root, "schema", 6), *rows = jget(root, "rows", 4);
@@ -1425,6 +2079,7 @@ static int json_table(const uint8_t *data, size_t size, const char *stem, const 
         rl += TSIZE[types[c]];
     }
     Buf st = {0}, rb = {0};
+    uint8_t *made = NULL;   // per row: its key is made of its name (NULL: no row's is)
     uint8_t head[9] = {0};
     wr32(head + 1, hashname(stem, strlen(stem)));
     if (!put(&st, head, 9)) goto oom_st;
@@ -1435,42 +2090,108 @@ static int json_table(const uint8_t *data, size_t size, const char *stem, const 
     }
     if (!put(&rb, NULL, (size_t)rl * rc)) goto oom_st;
     int64_t first = 0;
+    int plain = 0;   // no row has a $id: a new table's rows, numbered from OWN_FIRST
+    const JNode *tn = jget(root, "table", 5);
     for (uint32_t r = 0; r < rc; r++) {
-        const JNode *row = rows->items[r], *id = jget(row, "$id", 3);
-        if (!row || row->type != J_OBJ || !id || id->type != J_NUM || id->isint != 1) {
-            snprintf(why, cap, "row %u: no $id", r);
+        const JNode *row = rows->items[r], *id = jget(row, "$id", 3), *nv = jget(row, "$name", 5);
+        if (!r) plain = row && row->type == J_OBJ && !id && tn;
+        if (jget(row, "$of", 3)) {
+            snprintf(why, cap, "row %u: $of is for a table of only some rows (\"patch\": true)", r);
             goto fail_st;
         }
-        if (!r) first = id->i;
-        if (id->i != first + r || id->i < 0 || id->i > 0xffffffffll) {
+        if (nv) {
+            int nl = nv->type == J_STR && nv->len < 96 ? (int)nv->len : 0;
+            const Own *o = nl ? own_of(own, nv->s, nv->len) : NULL;
+            if (!plain || id)
+                snprintf(why, cap, "row %u: $name is for rows of a new table without $id, or of a table of only some rows "
+                         "(\"patch\": true)", r);
+            else if (!nl)
+                snprintf(why, cap, "row %u: $name is not a name of 1 to 95 bytes", r);
+            else if (!o)
+                snprintf(why, cap, "row %u: $name %.*s is a row of another table in its mod.json", r, nl, nv->s);
+            else if (o->stem != stem || o->row != r)
+                snprintf(why, cap, "row %u: a second row with $name %.*s", r, nl, nv->s);
+            else
+                nv = NULL;   // this row's
+            if (nv) goto fail_st;
+        }
+        if (!row || row->type != J_OBJ || plain == !!id || (id && (id->type != J_NUM || id->isint != 1))) {
+            snprintf(why, cap, plain && id ? "row %u: a $id, where the rows before it have none" : "row %u: no $id", r);
+            goto fail_st;
+        }
+        int64_t num = plain ? (int64_t)OWN_FIRST + r : id->i;
+        if (!r) first = num;
+        if (num != first + r || num < 0 || num > 0xffffffffll) {
             snprintf(why, cap, "its rows are not numbered one after another (a table of only some rows says "
                                "\"patch\": true)");
             goto fail_st;
         }
         uint8_t *d = rb.p + (size_t)r * rl;
+        const JNode *kn = jget(row, "$key", 4), *kv = NULL;
+        if (kn && !plain) {
+            snprintf(why, cap, "row %u: $key is for rows of a new table without $id, or of a table of only some rows "
+                     "(\"patch\": true)", r);
+            goto fail_st;
+        }
+        uint32_t k = 0;
+        int has = KEY_NONE;
+        if (plain) {
+            char w[200];
+            has = row_key(row, names[0], types[0], found_by(0, tn), jget(row, "$name", 5), kn, in, &kv, &k, w,
+                          sizeof w);
+            if (has == KEY_BAD) {
+                snprintf(why, cap, "row %u: %s", r, w);
+                goto fail_st;
+            }
+        }
         for (uint32_t c = 0; c < cc; c++) {
             const JNode *nm = jget(schema->items[c], "name", 4), *v = jget(row, nm->s, nm->len);
             uint8_t ty = types[c];
+            if (!c && has == KEY_LABEL) v = kv;
+            if (!c && has == KEY_NAME) {
+                if (!made && !(made = calloc(rc, 1))) goto oom_st;
+                made[r] = 1;
+                wr32(d, k);
+                d += TSIZE[ty];
+                continue;
+            }
             if (!v) {
-                snprintf(why, cap, "row %lld: no value for column %u", (long long)id->i, c);
+                snprintf(why, cap, "row %lld: no value for column %u", (long long)num, c);
                 goto fail_st;
             }
-            int good = json_cell(v, ty, in, d, &st, why, cap);
+            int good = json_cell(v, ty, 0, in, d, &st, why, cap);
             if (good < 0) goto oom_st;
             if (good == 2) {
                 char r[200];
                 snprintf(r, sizeof r, "%s", why);
-                snprintf(why, cap, "row %lld column %u: %s", (long long)id->i, c, r);
+                snprintf(why, cap, "row %lld column %u: %s", (long long)num, c, r);
                 goto fail_st;
             }
             if (!good) {
-                snprintf(why, cap, "row %lld column %u: not a value of its type", (long long)id->i, c);
+                snprintf(why, cap, "row %lld column %u: not a value of its type", (long long)num, c);
                 goto fail_st;
             }
             d += TSIZE[ty];
         }
     }
-    const JNode *tn = jget(root, "table", 5);
+    if (made) {   // a key made of a name is no other row's
+        Pair *at = malloc((size_t)rc * sizeof *at);
+        if (!at) goto oom_st;
+        for (uint32_t r = 0; r < rc; r++) at[r] = (Pair){rd32(rb.p + (size_t)r * rl), r};
+        qsort(at, rc, sizeof *at, by_pair);
+        uint32_t twice = NONE;
+        for (uint32_t x = 0; x + 1 < rc && twice == NONE; x++)
+            if (at[x].key == at[x + 1].key && (made[at[x].row] || made[at[x + 1].row]))
+                twice = made[at[x + 1].row] ? at[x + 1].row : at[x].row;
+        free(at);
+        if (twice != NONE) {
+            const JNode *of = jget(rows->items[twice], "$key", 4);
+            if (!of) of = jget(rows->items[twice], "$name", 5);
+            snprintf(why, cap, "row %u: another row has the key made of \"%.*s\"; give it another name", twice,
+                     (int)of->len, of->s);
+            goto fail_st;
+        }
+    }
     *named = tn != NULL;
     if (tn) {
         if (tn->type != J_STR || !tn->len || memchr(tn->s, 0, tn->len)) {
@@ -1494,6 +2215,12 @@ static int json_table(const uint8_t *data, size_t size, const char *stem, const 
             hash = hashname(tn->s, tn->len);
         }
         wr32(st.p + 1, hash);
+        for (uint32_t j = 0; plain && j < file->count; j++)
+            if (file->t[j].name == hash) {
+                snprintf(why, cap, "rows without $id, in a table the game's file has (a table of only some rows says "
+                                   "\"patch\": true)");
+                goto fail_st;
+            }
     }
     uint32_t co = 48, ro = co + 3 * cc;
     uint64_t so = (uint64_t)ro + (uint64_t)rl * rc;
@@ -1509,6 +2236,7 @@ static int json_table(const uint8_t *data, size_t size, const char *stem, const 
         if (!put(&raw, col, 3)) goto oom_st;
     }
     if (!put(&raw, rb.p, rb.n) || !put(&raw, st.p, st.n)) goto oom_st;
+    free(made);
     free(st.p);
     free(rb.p);
     if (!read_table(raw.p, (uint32_t)raw.n, &t)) {
@@ -1523,10 +2251,12 @@ static int json_table(const uint8_t *data, size_t size, const char *stem, const 
     ok = 1;
     goto done;
 fail_st:
+    free(made);
     free(st.p);
     free(rb.p);
     goto done;
 oom_st:
+    free(made);
     free(st.p);
     free(rb.p);
 oom:
@@ -1588,7 +2318,7 @@ static int by_added_name(const void *a, const void *b) {
 // *out is used, and file_with makes the file when one is needed whole. A JSON table with a "table" name of its own
 // that the file doesn't have goes to *added (a new table).
 static int apply_json(const uint8_t *file, size_t size, const BdatInput *in, int k, Events *ev, File *out,
-                      Buf **tabs_out, Adds *added, char *why, size_t cap) {
+                      Buf **tabs_out, Adds *added, Nameds *nameds, MadeKeys *keys, ByName *bn, char *why, size_t cap) {
     File f;
     char r[300];
     if (!read_file(file, size, &f, r, sizeof r)) {
@@ -1597,16 +2327,37 @@ static int apply_json(const uint8_t *file, size_t size, const BdatInput *in, int
     }
     BdatJson *js = malloc((size_t)in->njson * sizeof *js);
     Buf *tabs = calloc(f.count, sizeof *tabs);
+    Owns own = {0};
+    BdatId *ids = NULL;
+    BdatInput with = *in;   // its numbers, then the rows its own new tables name themselves
     int ok = 0;
     if (!js || !tabs) goto done;
     memcpy(js, in->json, (size_t)in->njson * sizeof *js);
     qsort(js, (size_t)in->njson, sizeof *js, by_stem);
+    if (!own_names(js, in->njson, in, &own)) goto done;
+    if (own.n) {
+        if (!(ids = malloc((size_t)(in->nids + own.n) * sizeof *ids))) goto done;
+        if (in->nids) memcpy(ids, in->ids, (size_t)in->nids * sizeof *ids);
+        for (int i = 0; i < own.n; i++)
+            ids[in->nids + i] = (BdatId){.kind = BDAT_ID_ROW, .name = own.v[i].name, .number = OWN_FIRST + own.v[i].row};
+        with.ids = ids;
+        with.nids = in->nids + own.n;
+    }
     for (int x = 0; x < in->njson; x++) {
         Buf t = {0};
         int named = 0;
-        if (!json_table(js[x].data, js[x].size, js[x].stem, in, &f, &t, &named, r, sizeof r)) {
+        Nameds nm = {0};   // its "$name" rows, kept when the table is used
+        // the keys it makes of names and the rows bn gets, after those there are: kept when the table is used
+        int nkeys = keys->n, ngiven = bn->ngiven, nof = bn->nof;
+        bn->english = js[x].english;
+        if (!json_table(js[x].data, js[x].size, js[x].stem, &with, &own, &f, &nm, keys, bn, &t, &named, r,
+                        sizeof r)) {
             event(ev, LEFT_OUT, k, "its table %s.json is not used (%s)", js[x].stem, r);
+            keys->n = nkeys;
+            bn->ngiven = ngiven;
+            bn->nof = nof;
             free(t.p);
+            free(nm.v);
             continue;
         }
         uint32_t name = rd32(t.p + rd32(t.p + 40) + 1), j = 0;
@@ -1615,6 +2366,7 @@ static int apply_json(const uint8_t *file, size_t size, const BdatInput *in, int
             // a merge that doesn't know "table" would put it in place of that table
             event(ev, LEFT_OUT, k, "its table %s.json is not used (its file name is another table's)", js[x].stem);
             free(t.p);
+            free(nm.v);
             continue;
         }
         while (named && j < f.count && f.t[j].name != name) j++;
@@ -1631,8 +2383,10 @@ static int apply_json(const uint8_t *file, size_t size, const BdatInput *in, int
             } else if (!adds_put(added, a)) {
                 free(a.t.off);
                 free(t.p);
+                free(nm.v);
                 goto done;
             }
+            free(nm.v);
             continue;
         }
         j = 0;
@@ -1644,15 +2398,26 @@ static int apply_json(const uint8_t *file, size_t size, const BdatInput *in, int
         if (j == f.count) {
             event(ev, LEFT_OUT, k, "its table %s.json is not used (the game's file has no such table)", js[x].stem);
             free(t.p);
+            free(nm.v);
             continue;
         }
         if (tabs[j].p) {   // in order of file name: the first one is used
             event(ev, LEFT_OUT, k, "its table %s.json is not used (another of its tables is for that table)",
                   js[x].stem);
+            keys->n = nkeys;
+            bn->ngiven = ngiven;
+            bn->nof = nof;
             free(t.p);
+            free(nm.v);
             continue;
         }
         tabs[j] = t;
+        for (int q = 0; q < nm.n; q++)
+            if (!nameds_put(nameds, nm.v[q])) {
+                free(nm.v);
+                goto done;
+            }
+        free(nm.v);
     }
     uint64_t total = 16 + 4 * (uint64_t)f.count;   // the file it would be must still fit a BDAT file's 32-bit sizes
     for (uint32_t j = 0; j < f.count; j++) total += tabs[j].p ? tabs[j].n : f.t[j].len;
@@ -1679,6 +2444,9 @@ done:
         file_free(&f);
     }
     free(js);
+    free(ids);
+    free(own.v);
+    afree(&own.names);
     return ok;
 }
 
@@ -1721,21 +2489,23 @@ static uint8_t *copy_of(const BdatInput *in, size_t *out_n) {
 #define MAP_ZONE_INFO 0x12E0693Fu   // MNU_MapZoneInfo
 #define MAP_MARKS 0x097D1D32u       // the map's marks, found by location id (name not known)
 #define LOC_MENU 0x06FBB0CFu    // the map's location rows: row for row with the location table
-// The census of where a number of each kind lives (docs/mod-ids.md "Moving a number" lists the same; change both, and
-// the merge's reference). Columns named zone or ZoneID hold a region id in any table; these pairs hold one under
-// other names (the columns' names are not known: hashes as the game's files have them).
+// The census of where a number of each kind lives, for moving one a mod gave its own thing. Columns named zone or
+// ZoneID hold a region id in any table; these pairs hold one under other names (the columns' names are not known:
+// hashes as the game's files have them).
 static const uint32_t REGION_USES[][2] = {
     {WEATHER_REFER, 0x8C44DF98u},
     {ZONE_CONVERT, 0x8C44DF98u},
     {MAP_ZONE_INFO, 0x554A58C8u},
     {LOC_MENU, 0x554A58C8u},   // the map's location rows (one per landmark, camp and FrontierNav site; name not known)
+    {0xF18610CAu, 0x8C44DF98u},   // ITM_CollectList zoneID: a collectible's Collectopedia page
+    {0x8EDE4A54u, 0x8C44DF98u},   // collepediareward zoneID: the page its reward belongs to
 };
 static const char *const REGION_TABLES[] = {"SEG_TerminalZone", "MNU_SegMapInfoZone", "SEG_ProbeListZone",
                                              "FLD_RegionSet"};   // FLD_RegionSet<id>: runtime/regions.c, sets_setup
 #define REWARD_TABLE 0xFA12D19Bu   // SEG_ExploreReward
 #define REWARD_COL 0x91C93FADu     // flag_index
 #define VEIN BDAT_VEIN   // base 0
-#define LOCATIONS 0xD12FB959u   // the location table: a location's id is its row id
+#define LOCATIONS BDAT_LOCATIONS   // the location table: a location's id is its row id
 #define PROBES 0x8B4096AEu      // SEG_ProbeList: a probe hexagon's segment id is its row id
 // Table families (in place of one table's name below): the hexagon tables (SEG_Terminal<zone>), the Segments tab's
 // markers (MNU_SegMapInfo<zone>) and the probe lists (SEG_ProbeList, SEG_ProbeListZone<id>): the bare name, the
@@ -1773,6 +2543,30 @@ static const uint32_t ROW_REFS[][5] = {
 };
 // A row placed in table [0] takes the same row of table [1] with it.
 static const uint32_t PARALLEL[][2] = {{LOCATIONS, LOC_MENU}};
+
+// The entry of in's numbers a "$name" row of table names (s, n bytes): a region in FLD_FieldNameList, a site in
+// FnetVeinList, else a row of that table (or of the table whose rows go with it: PARALLEL), one without a local number
+// of its own (a "$name" row is where its mod's copy has it). -1 when none is.
+static int named_entry(const BdatInput *in, uint32_t table, const char *s, size_t n) {
+    uint8_t kind = table == FIELD_NAMES ? BDAT_ID_REGION : table == VEIN ? BDAT_ID_SITE : BDAT_ID_ROW;
+    uint32_t lead = table;   // a row of a table whose rows go with another's is declared as that one's
+    for (size_t q = 0; q < sizeof PARALLEL / sizeof PARALLEL[0]; q++)
+        if (PARALLEL[q][1] == table) lead = PARALLEL[q][0];
+    for (int i = 0; in && i < in->nids; i++) {
+        const BdatId *e = &in->ids[i];
+        if (e->kind == kind && !e->has_local && (kind != BDAT_ID_ROW || e->table == table || e->table == lead) &&
+            strnlen(e->name, n + 1) == n && !memcmp(e->name, s, n))
+            return i;
+    }
+    return -1;
+}
+
+// The row id entry id's "$name" row has in table of the mod's copy (named: its Nameds), or NONE.
+static uint32_t named_row(const Nameds *named, int id, uint32_t table) {
+    for (int q = 0; q < named->n; q++)
+        if (named->v[q].id == id && named->v[q].table == table) return named->v[q].row;
+    return NONE;
+}
 // The row a gap row is a copy of (a number of a mod that is off), by row index; else the table's last row: for
 // FLD_FieldNameList its row id 20 (index 19), a placeholder region no part of the world raster has; for the site table
 // the game's unused site 47 (with no location and the gap's own number, below); for the location table and its menu
@@ -1879,8 +2673,21 @@ static void set_ival(uint8_t *p, uint8_t ty, int64_t v) {
 }
 
 // '@kind:name' (s, n bytes) -> the number in's entry of that kind and name was given; 0 with the reason in why.
+// "@setting:<field>[=<option>]" is the flag the mod.json declares with that text as its "answer".
 static int resolve(const BdatInput *in, const char *s, size_t n, uint32_t *out, char *why, size_t cap) {
     const char *colon = n > 1 ? memchr(s + 1, ':', n - 1) : NULL;
+    if (n > 9 && !memcmp(s, "@setting:", 9)) {
+        for (int i = 0; in && i < in->nids; i++) {
+            const BdatId *e = &in->ids[i];
+            if (e->kind == BDAT_ID_FLAG && e->answer && strlen(e->answer) == n && !memcmp(e->answer, s, n)) {
+                *out = e->number;
+                return 1;
+            }
+        }
+        snprintf(why, cap, "it names %.*s, but no flag its mod.json declares has that answer (\"answer\": \"%.*s\")",
+                 (int)(n > 100 ? 100 : n), s, (int)(n > 100 ? 100 : n), s);
+        return 0;
+    }
     if (colon) {
         size_t kn = (size_t)(colon - s - 1), nn = n - (size_t)(colon - s) - 1;
         for (int i = 0; in && i < in->nids; i++) {
@@ -2086,6 +2893,9 @@ typedef struct {
     Buf *tabs[MAX_MODS];     // per table: bytes of its own (JSON tables, tables with numbers moved), which mf[k] uses
     uint32_t ntabs[MAX_MODS];
     Adds added[MAX_MODS];    // its new tables
+    Nameds named[MAX_MODS];  // its rows added by name ("$name")
+    MadeKeys keys[MAX_MODS]; // the keys of its added rows that are made of names
+    ByName by_name[MAX_MODS]; // its rows by name, and the rows of other mods it changes ("$of")
     int state[MAX_MODS];
     char why[MAX_MODS][300];
     Kept kept[MAX_MODS];
@@ -2170,7 +2980,7 @@ static int split_added(Prep *p, int k) {
 }
 
 // Mod k's local numbers -> the numbers it was given, in the cells known to hold them, and its new tables named after a
-// region renamed with it (docs/mod-ids.md, "Moving a number"). 0 when out of memory.
+// region renamed with it (docs/mod-ids.md, "Putting the numbers in"). 0 when out of memory.
 static int move_locals(Prep *p, int k, Events *ev) {
     const BdatInput *in = &p->mods[k];
     Moves m = {0};
@@ -2242,6 +3052,93 @@ done:
     return ok;
 }
 
+// A mod region's Collectopedia page (runtime/collect_regions.c) shows a stray cell in a category none of its
+// collectibles has: the rows mod k adds to ITM_CollectList (past the game's 300) for a mod region (zoneID 24 and up),
+// and a caveat for each region (in number order) that misses one of the ten categories. Each mod's rows are counted on
+// their own, so two mods that fill one region's categories between them each get one. Read before mod k's numbers are
+// moved, so the region is the number its author wrote.
+#define COLLECT_LIST 0xF18610CAu
+#define COLLECT_ZONE 0x8C44DF98u        // ITM_CollectList zoneID
+#define COLLECT_CATEGORY 0x574B5FBEu    // ITM_CollectList category (1..10)
+
+static void collect_pages(Prep *p, int k, Events *ev) {
+    const File *f = &p->mf[k];
+    for (uint32_t j = 0; j < f->count && j < p->bf->count; j++) {
+        const Tab *t = &f->t[j], *g = &p->bf->t[j];
+        if (g->name != COLLECT_LIST || t->name != COLLECT_LIST || !same_cols(g, t) || t->rc <= g->rc) continue;
+        uint32_t zc = col_of(t, COLLECT_ZONE), cc = col_of(t, COLLECT_CATEGORY);
+        if (zc == NONE || cc == NONE) return;
+        uint16_t cats[256] = {0};   // by region: a bit per category its rows have
+        uint16_t count[256][10];    // by region and category: its rows
+        memset(count, 0, sizeof count);
+        for (uint32_t r = g->rc; r < t->rc; r++) {
+            int64_t zone = ival(t, r, zc), cat = ival(t, r, cc);
+            if (zone >= 24 && zone <= 255 && cat >= 1 && cat <= 10) {
+                cats[zone] |= (uint16_t)(1u << (cat - 1));
+                count[zone][cat - 1]++;
+            }
+        }
+        for (int zone = 24; zone <= 255; zone++)   // a category's group holds 8 cells (main+0x792590 places no more)
+            for (int c = 1; c <= 10; c++)
+                if (count[zone][c - 1] > 8)
+                    event(ev, CAVEAT, k,
+                          "region %d's Collectopedia page has %u collectibles in category %d: the page shows 8 of them "
+                          "(8 at most a category)", zone, count[zone][c - 1], c);
+        for (int zone = 24; zone <= 255; zone++) {
+            if (!cats[zone] || cats[zone] == 0x3FF) continue;
+            char miss[40] = "";
+            size_t m = 0;
+            for (int c = 1; c <= 10; c++)
+                if (!(cats[zone] & 1u << (c - 1)))
+                    m += (size_t)snprintf(miss + m, sizeof miss - m, "%s%d", m ? ", " : "", c);
+            event(ev, CAVEAT, k, "region %d's Collectopedia page has no collectible in categor%s %s: the page shows a "
+                  "stray cell there (give it one in each of the 10)", zone, strchr(miss, ',') ? "ies" : "y", miss);
+        }
+        return;
+    }
+}
+
+// The rows an older mod (no mod.json) adds to the game's tables, in one caveat: their ids are its own pick, so a row
+// another such mod adds is given the same one, and one of the two moves.
+static void loose_rows(Prep *p, int k, Events *ev) {
+    const File *f = &p->mf[k];
+    const BdatInput *in = &p->mods[k];
+    File own = {0};   // its whole copy as it ships it: rows its tables of only some rows add have no number there
+    int own_read = 0;
+    char list[200] = "";
+    uint32_t rows = 0;
+    int tables = 0;
+    size_t w = 0;
+    for (uint32_t j = 0; j < f->count && j < p->bf->count; j++) {
+        const Tab *t = &f->t[j], *g = &p->bf->t[j];
+        uint64_t end = (uint64_t)t->base + t->rc, from = (uint64_t)g->base + g->rc;
+        if (t->base != g->base || end <= from) continue;
+        for (int x = 0; x < in->njson; x++) {
+            if (table_of(p->bf, in->json[x].stem) != g || !bdat_json_is_patch(in->json[x].data, in->json[x].size)) continue;
+            char r[300];
+            if (!own_read && in->data) read_file(in->data, in->size, &own, r, sizeof r);
+            own_read = 1;
+            const Tab *o = NULL;
+            for (uint32_t i = 0; own.t && i < own.count && !o; i++)
+                if (own.t[i].name == t->name) o = &own.t[i];
+            end = o ? (uint64_t)o->base + o->rc : from;
+            break;
+        }
+        if (end <= from) continue;
+        rows += (uint32_t)(end - from);
+        if (tables++ < 5)
+            w += (size_t)snprintf(list + w, sizeof list - w, "%s%08X %llu", w ? ", " : "", t->name,
+                                  (unsigned long long)from);
+        if (tables <= 5 && end - from > 1)
+            w += (size_t)snprintf(list + w, sizeof list - w, "-%llu", (unsigned long long)end - 1);
+    }
+    if (own.t) file_free(&own);
+    if (rows)
+        event(ev, CAVEAT, k, "adds %u row%s by number, with no mod.json to name %s (table %s%s): another mod may add its "
+              "own under the same numbers", rows, rows == 1 ? "" : "s", rows == 1 ? "it" : "them", list,
+              tables > 5 ? ", ..." : "");
+}
+
 static void prepare(void *ctx, int k) {
     Prep *p = ctx;
     char *r = p->why[k];
@@ -2252,7 +3149,8 @@ static void prepare(void *ctx, int k) {
         // the mod's JSON tables in its full copy, or in the game's when it has none
         r[0] = 0;
         if (!apply_json(m->data ? m->data : p->base->data, m->data ? m->size : p->base->size, m, k, &ev, &p->mf[k],
-                        &p->tabs[k], &p->added[k], r, sizeof p->why[k]))
+                        &p->tabs[k], &p->added[k], &p->named[k], &p->keys[k], &p->by_name[k], r,
+                        sizeof p->why[k]))
             return;
         p->ntabs[k] = p->mf[k].count;
     } else if (!m->data) {
@@ -2271,6 +3169,8 @@ static void prepare(void *ctx, int k) {
         }
         same = s;
     }
+    if (same && m->loose) loose_rows(p, k, &ev);
+    if (same) collect_pages(p, k, &ev);
     if (same && !move_locals(p, k, &ev)) p->kept[k].oom = 1;
     p->state[k] = same ? PREP_SAME_TABLES : PREP_OTHER_TABLES;
 }
@@ -2541,19 +3441,28 @@ static int place_rows(Prep *p, File *bf, Buf *bown, const int *live, int nlive, 
         const BdatInput *in = &p->mods[k];
         for (int i = 0; i < in->nids; i++) {
             const BdatId *e = &in->ids[i];
-            uint32_t h, j = 0;
-            if (e->kind == BDAT_ID_REGION && e->has_local) h = FIELD_NAMES;
-            else if (e->kind == BDAT_ID_SITE && e->has_local) h = VEIN;
-            else if (e->kind == BDAT_ID_ROW && e->has_local) h = e->table;
+            uint32_t h, j = 0, local;
+            if (e->kind == BDAT_ID_REGION) h = FIELD_NAMES;
+            else if (e->kind == BDAT_ID_SITE) h = VEIN;
+            else if (e->kind == BDAT_ID_ROW) h = e->table;
             else continue;
             while (j < bf->count && bf->t[j].name != h) j++;
             if (j == bf->count) continue;   // a table of another file (mod_ids says when no file has it)
             const Tab *g = &bf->t[j], *t = &p->mf[k].t[j];
             uint32_t end = g->base + g->rc;
-            if (e->number < end || e->local < end || !same_cols(t, g) || t->base != g->base ||
-                e->local - t->base >= t->rc) {
+            // its row in the mod's copy: its local number, or for an entry without one the row its "$name" names (a
+            // copy that adds rows to the table and none by that name: said)
+            if (e->has_local) {
+                local = e->local;
+            } else if ((local = named_row(&p->named[k], i, h)) == NONE) {
+                if (t->base + t->rc > end)
+                    event(ev, LEFT_OUT, k, "its %s \"%s\": no row of table %08X says \"$name\": \"%s\"",
+                          bdat_id_kind_name(e->kind), e->name, h, e->name);
+                continue;
+            }
+            if (e->number < end || local < end || !same_cols(t, g) || t->base != g->base || local - t->base >= t->rc) {
                 event(ev, LEFT_OUT, k, "its %s \"%s\" (row %u of table %08X): not a row it adds there",
-                      bdat_id_kind_name(e->kind), e->name, e->local, h);
+                      bdat_id_kind_name(e->kind), e->name, local, h);
                 continue;
             }
             int dup = 0;
@@ -2565,7 +3474,7 @@ static int place_rows(Prep *p, File *bf, Buf *bown, const int *live, int nlive, 
                 if (!q) goto done;
                 all = q;
             }
-            all[nall++] = (Owner){j, e->number, k, e->local - t->base};
+            all[nall++] = (Owner){j, e->number, k, local - t->base};
             // its row of a parallel table, when it has one, goes with it
             for (size_t q = 0; q < NUM_OF(PARALLEL); q++) {
                 if (PARALLEL[q][0] != h) continue;
@@ -2574,14 +3483,18 @@ static int place_rows(Prep *p, File *bf, Buf *bown, const int *live, int nlive, 
                 if (j2 == bf->count) continue;
                 const Tab *g2 = &bf->t[j2], *t2 = &p->mf[k].t[j2];
                 uint32_t end2 = g2->base + g2->rc;
-                if (!same_cols(t2, g2) || t2->base != g2->base || e->local < end2 || e->number < end2 ||
-                    e->local - t2->base >= t2->rc)
+                uint32_t local2 = e->has_local ? local : named_row(&p->named[k], i, PARALLEL[q][1]);
+                if (local2 == NONE && t2->base + t2->rc > end2)   // its copy adds rows there, none by this name
+                    event(ev, LEFT_OUT, k, "its %s \"%s\": no row of table %08X says \"$name\": \"%s\" (it has "
+                          "none there)", bdat_id_kind_name(e->kind), e->name, PARALLEL[q][1], e->name);
+                if (local2 == NONE || !same_cols(t2, g2) || t2->base != g2->base || local2 < end2 || e->number < end2 ||
+                    local2 - t2->base >= t2->rc)
                     continue;
                 int dup2 = 0;
                 for (int w = 0; w < nall && !dup2; w++) dup2 = all[w].j == j2 && all[w].number == e->number;
                 if (dup2) {
                     event(ev, LEFT_OUT, k, "its %s \"%s\": its row %u of table %08X is another mod's number there",
-                          bdat_id_kind_name(e->kind), e->name, e->local, PARALLEL[q][1]);
+                          bdat_id_kind_name(e->kind), e->name, local2, PARALLEL[q][1]);
                     continue;
                 }
                 if (nall == capall) {
@@ -2590,7 +3503,7 @@ static int place_rows(Prep *p, File *bf, Buf *bown, const int *live, int nlive, 
                     if (!w) goto done;
                     all = w;
                 }
-                all[nall++] = (Owner){j2, e->number, k, e->local - t2->base};
+                all[nall++] = (Owner){j2, e->number, k, local2 - t2->base};
             }
         }
     }
@@ -2749,6 +3662,278 @@ done:
     return ok;
 }
 
+// A made key and the mod (its place in the live ones, higher first) whose row has it.
+typedef struct { MadeKey m; int x; } ModKey;
+
+static int by_made_key(const void *a, const void *b) {
+    const ModKey *x = a, *y = b;
+    if (x->m.table != y->m.table) return x->m.table < y->m.table ? -1 : 1;
+    if (x->m.key != y->m.key) return x->m.key < y->m.key ? -1 : 1;
+    return x->x - y->x;
+}
+
+// Two mods' rows can have names whose keys meet (32 bits): the lower mod's row gets another key, so both stay. Nothing
+// finds these rows by their keys (found_by). A key written by hand keeps its place by priority (merge_table), and two
+// folders with one mod id are one mod: their same key goes by priority too (unless both give way to a third mod's). 0 out
+// of memory.
+static int settle_keys(Prep *p, const int *live, int nlive, Events *ev) {
+    size_t n = 0, first = 0;
+    for (int x = 0; x < nlive; x++) n += (size_t)p->keys[live[x]].n;
+    if (n < 2) return 1;
+    ModKey *all = malloc(n * sizeof *all);
+    if (!all) return 0;
+    n = 0;
+    for (int x = 0; x < nlive; x++)
+        for (int i = 0; i < p->keys[live[x]].n; i++) all[n++] = (ModKey){p->keys[live[x]].v[i], x};
+    qsort(all, n, sizeof *all, by_made_key);
+    int done = 0;
+    for (size_t i = 1; i < n; i++) {
+        MadeKey m = all[i].m;
+        if (m.table != all[first].m.table || m.key != all[first].m.key) first = i;
+        // the highest mod's row keeps the key; mods with made keys have an id
+        int k = live[all[i].x], with = live[all[first].x];
+        const char *id = p->mods[k].id;
+        if (i == first || !strcmp(p->mods[with].id, id)) continue;
+        uint32_t j = 0, r = 0, key2 = 0;
+        while (j < p->bf->count && p->bf->t[j].name != m.table) j++;
+        if (j == p->bf->count) continue;
+        const Tab *t = &p->mf[k].t[j];
+        while (r < t->rc && key(t, r) != m.key) r++;
+        if (r == t->rc) continue;
+        for (int again = 1, turn = 1; again; turn++) {   // the first such key no copy of the table has
+            char s[200];
+            int w = snprintf(s, sizeof s, "row-keys %s %08X %08X %d", id, m.table, m.key, turn);
+            key2 = mm3((const uint8_t *)s, (size_t)w);
+            again = 0;
+            for (uint32_t q = 0; q < p->bf->t[j].rc && !again; q++) again = key(&p->bf->t[j], q) == key2;
+            for (int y = 0; y < nlive && !again; y++) {
+                const Tab *o = &p->mf[live[y]].t[j];
+                for (uint32_t q = 0; q < o->rc && !again; q++) again = ctype(o, 0) == 9 && key(o, q) == key2;
+            }
+        }
+        // the table written again, as its key index holds the old one
+        Buf b = {0}, nb = {0};
+        Tab c = *t;
+        Src *from = malloc(((size_t)t->rc * t->cc + 1) * sizeof *from);
+        int ok = from && put(&b, t->p, t->len);
+        if (ok) {
+            c.p = b.p;
+            c.cols = b.p + (t->cols - t->p);
+            wr32(b.p + (cell(t, r, 0) - t->p), key2);
+            for (uint32_t q = 0; q < t->rc; q++)
+                for (uint32_t col = 0; col < t->cc; col++) from[(size_t)q * t->cc + col] = (Src){q, 0};
+            const Tab *src[1] = {&c};
+            ok = write_table(&nb, &c, src, from, t->rc, t->extra);
+        }
+        free(from);
+        free(b.p);
+        if (!ok) {
+            free(nb.p);
+            goto oom;
+        }
+        if (!set_table(p, k, j, nb)) goto oom;
+        event(ev, CAVEAT, k, "table %08X: its added row (key %08X) gets key %08X: a row %s adds has that key",
+              m.table, m.key, key2, p->mods[with].name);
+    }
+    done = 1;
+oom:
+    free(all);
+    return done;
+}
+
+// A row a live mod adds by name, to be looked up by its table and the hash of "<mod id>/<name>".
+typedef struct { uint32_t table, hash; int x; const Given *g; } ByWho;
+
+static int by_who(const void *a, const void *b) {
+    const ByWho *x = a, *y = b;
+    if (x->table != y->table) return x->table < y->table ? -1 : 1;
+    if (x->hash != y->hash) return x->hash < y->hash ? -1 : 1;
+    if (x->x != y->x) return x->x - y->x;
+    return (x->g > y->g) - (x->g < y->g);
+}
+
+// A cell of live mod x's "$of" row for the row of live mod to.
+typedef struct { int to, x, english; uint32_t table, row, seq; const OfCell *c; } Patch;
+
+static int by_patch(const void *a, const void *b) {
+    const Patch *x = a, *y = b;
+    if (x->to != y->to) return x->to - y->to;
+    if (x->table != y->table) return x->table < y->table ? -1 : 1;
+    if (x->row != y->row) return x->row < y->row ? -1 : 1;
+    if (x->c->col != y->c->col) return x->c->col < y->c->col ? -1 : 1;
+    if (x->english != y->english) return x->english - y->english;   // the one that is used first: not a stand-in,
+    if (x->x != y->x) return x->x - y->x;                           // of the higher mod, the later row of its file
+    return (x->seq < y->seq) - (x->seq > y->seq);
+}
+
+// v[0..n), the patches for one table of live mod k's copy, put in. 0 when out of memory.
+static int patch_table(Prep *p, const int *live, int k, const Patch *v, size_t n, Events *ev) {
+    uint32_t j = 0;
+    while (j < p->bf->count && p->bf->t[j].name != v->table) j++;
+    if (j == p->bf->count) return 1;
+    const Tab *t = &p->mf[k].t[j];
+    Buf b = {0}, nb = {0};
+    Tab c = {0};
+    Src *from = NULL;
+    int ok = 0, rows[MAX_MODS] = {0};   // per patching mod: the rows with a cell of its own
+    uint32_t last[MAX_MODS];
+    size_t w = 0;   // the patch whose value the cell gets
+    if (!put(&b, t->p, t->len)) goto done;   // its strings are last: the new ones go after them
+    for (size_t i = 0; i < n; i++) {
+        const OfCell *e = v[i].c;
+        if (i && v[i].row == v[i - 1].row && e->col == v[i - 1].c->col) {   // a cell an earlier one has set
+            const OfCell *u = v[w].c;
+            int alike = u->type == e->type && (u->text ? !strcmp(u->text, e->text) : u->val == e->val);
+            if (v[w].x != v[i].x && v[w].english == v[i].english && !alike)
+                event(ev, PRIORITY, -1, "table %08X %s's row %u column %08X: %s's value, not %s's", v->table,
+                      p->mods[k].name, t->base + v[i].row, e->col, p->mods[live[v[w].x]].name,
+                      p->mods[live[v[i].x]].name);
+            continue;
+        }
+        w = i;
+        uint32_t col = 0;
+        while (col < t->cc && cname(t, col) != e->col) col++;
+        if (col == t->cc || ctype(t, col) != e->type) {   // a whole copy with columns of its own
+            event(ev, LEFT_OUT, live[v[i].x], "table %08X: its value for column %08X of %s's row %u is not used (that "
+                  "copy has other columns)", v->table, e->col, p->mods[k].name, t->base + v[i].row);
+            continue;
+        }
+        size_t at = (size_t)(cell(t, v[i].row, col) - t->p);
+        if (e->text) {
+            size_t off = b.n - t->so;
+            if (off > 0xffffffffu) goto done;
+            if (!put(&b, e->text, strlen(e->text) + 1)) goto done;
+            wr32(b.p + at, (uint32_t)off);
+        } else {
+            memcpy(b.p + at, &e->val, TSIZE[e->type]);
+        }
+        if (!rows[v[i].x] || last[v[i].x] != v[i].row) rows[v[i].x]++;   // v is in order of the rows
+        last[v[i].x] = v[i].row;
+    }
+    for (int x = 0; x < MAX_MODS; x++)
+        if (rows[x])
+            event(ev, PATCHED, live[x], "table %08X: %d row%s of %s", v->table, rows[x], rows[x] == 1 ? "" : "s",
+                  p->mods[k].name);
+    if (b.n > 0xffffffffu) goto done;
+    wr32(b.p + 44, (uint32_t)(b.n - t->so));
+    if (!read_table(b.p, (uint32_t)b.n, &c) || !(from = malloc(((size_t)t->rc * t->cc + 1) * sizeof *from))) goto done;
+    for (uint32_t r = 0; r < t->rc; r++)
+        for (uint32_t col = 0; col < t->cc; col++) from[(size_t)r * t->cc + col] = (Src){r, 0};
+    const Tab *src[1] = {&c};
+    if (!write_table(&nb, &c, src, from, t->rc, t->extra)) goto done;
+    ok = set_table(p, k, j, nb);   // takes nb
+    nb = (Buf){0};
+done:
+    free(from);
+    free(c.off);
+    free(b.p);
+    free(nb.p);
+    return ok;
+}
+
+// The cells of the mods' "$of" rows put in the copies of the mods that add those rows, so they win over them whatever
+// the order of the mods; of two such mods' values for one cell the higher one's is used. English rows standing in for
+// another language's leave a row alone that its own mod has in that language, and give way to another mod's in it. A
+// row nobody adds is left out with a line. Before the copies are compared and the rows moved to their numbers (a row is
+// found by where its own mod's copy has it). 0 out of memory.
+#define LOST_SAY 8   // mods whose rows are missing a table's lines name
+static int patch_others(Prep *p, const int *live, int nlive, Events *ev) {
+    size_t ngiven = 0, nof = 0, np = 0, cap = 0, w = 0;
+    int ok = 0;
+    for (int x = 0; x < nlive; x++) {
+        ngiven += (size_t)p->by_name[live[x]].ngiven;
+        nof += (size_t)p->by_name[live[x]].nof;
+    }
+    if (!nof) return 1;
+    ByWho *who = malloc((ngiven + 1) * sizeof *who);
+    Patch *v = NULL;
+    uint8_t *lost = NULL;   // per "$of" row of a mod: nobody adds the row
+    if (!who) return 0;
+    for (int x = 0; x < nlive; x++) {
+        const ByName *b = &p->by_name[live[x]];
+        const char *id = p->mods[live[x]].id;
+        for (int i = 0; id && id[0] && i < b->ngiven; i++)
+            who[w++] = (ByWho){b->given[i].table, bdat_row_key(id, b->given[i].name, b->given[i].len), x, &b->given[i]};
+    }
+    qsort(who, w, sizeof *who, by_who);
+    for (int x = 0; x < nlive; x++) {
+        const ByName *b = &p->by_name[live[x]];
+        if (!b->nof) continue;
+        free(lost);
+        if (!(lost = calloc((size_t)b->nof, 1))) goto done;
+        int kept[MAX_MODS] = {0};   // per owner: the rows an English one leaves in the owner's own language
+        for (int i = 0; i < b->nof; i++) {
+            const OfRow *o = &b->of[i];
+            size_t lo = 0, hi = w;
+            while (lo < hi) {
+                size_t mid = (lo + hi) / 2;
+                if (who[mid].table < o->table || (who[mid].table == o->table && who[mid].hash < o->hash)) lo = mid + 1;
+                else hi = mid;
+            }
+            lost[i] = 1;
+            for (; lo < w && who[lo].table == o->table && who[lo].hash == o->hash; lo++) {
+                const Given *g = who[lo].g;
+                if (strcmp(p->mods[live[who[lo].x]].id, o->mod) || strcmp(g->name, o->name)) continue;
+                lost[i] = 0;
+                if (o->english && !g->english) {
+                    kept[who[lo].x]++;
+                    continue;
+                }
+                if (np + o->ncells > cap) {
+                    cap = (np + o->ncells) * 2;
+                    Patch *q = realloc(v, cap * sizeof *q);
+                    if (!q) goto done;
+                    v = q;
+                }
+                for (uint32_t c = 0; c < o->ncells; c++, np++)
+                    v[np] = (Patch){who[lo].x, x, o->english, o->table, g->row, (uint32_t)np, &o->cell[c]};
+            }
+            if (i + 1 < b->nof && b->of[i + 1].table == o->table) continue;
+            for (int y = 0; y < nlive; y++) {   // the last row for this table: what became of them
+                if (kept[y])
+                    event(ev, PATCHED, live[x], "table %08X: %d English row%s not used, as %s has %s in this language",
+                          o->table, kept[y], kept[y] == 1 ? "" : "s", p->mods[live[y]].name,
+                          kept[y] == 1 ? "it" : "them");
+                kept[y] = 0;
+            }
+            int first = i, said = 0;
+            while (first && b->of[first - 1].table == o->table) first--;
+            for (int a = first; a <= i; a++) {
+                if (!lost[a]) continue;
+                int n = 0, here = 0;
+                if (said++ == LOST_SAY) {
+                    for (int q = a; q <= i; q++) n += lost[q];
+                    event(ev, LEFT_OUT, live[x], "table %08X: %d more of its rows for other mods are not used", o->table, n);
+                    break;
+                }
+                for (int q = a; q <= i; q++)
+                    if (lost[q] && !strcmp(b->of[q].mod, b->of[a].mod)) {
+                        lost[q] = q == a;
+                        n++;
+                    }
+                for (int y = 0; y < nlive && !here; y++)
+                    here = p->mods[live[y]].id && !strcmp(p->mods[live[y]].id, b->of[a].mod);
+                char more[32] = "";
+                if (n > 1) snprintf(more, sizeof more, " and %d more", n - 1);
+                event(ev, LEFT_OUT, live[x], "table %08X: its row for \"%s/%s\"%s is not used: %s", o->table,
+                      b->of[a].mod, b->of[a].name, more, here ? "no row that mod adds to the table here has that name" :
+                      "that mod is off, or nothing of it is used in this file");
+            }
+        }
+    }
+    if (np) qsort(v, np, sizeof *v, by_patch);
+    for (size_t i = 0, e; i < np; i = e) {
+        for (e = i + 1; e < np && v[e].to == v[i].to && v[e].table == v[i].table;) e++;
+        if (!patch_table(p, live, live[v[i].to], v + i, e - i, ev)) goto done;
+    }
+    ok = 1;
+done:
+    free(lost);
+    free(v);
+    free(who);
+    return ok;
+}
+
 // A live mod's change to every table, and what its changes refer to.
 typedef struct {
     const File *bf, *mf;
@@ -2867,6 +4052,7 @@ uint8_t *bdat_merge(const BdatInput *base, const BdatInput *mods, int n, size_t 
     // a mod with a mod.json's numbers: sites' links joined, spare rows taken, rows put at their ids. Mods without one
     // get the same bytes as before, also when a mod adds a table (the report differs: shared_values' caveats, and
     // found_by_zone's tables give no row-number caveats)
+    if (!settle_keys(prep, live, nlive, &ev) || !patch_others(prep, live, nlive, &ev)) goto oom;
     int ided = 0;
     for (int x = 0; x < nlive; x++) ided |= mods[live[x]].nids > 0;
     if (nlive > 1 && !shared_values(&bf, mf, live, nlive, &ev)) goto oom;
@@ -3013,6 +4199,9 @@ done:
             for (uint32_t j = 0; prep->tabs[k] && j < prep->ntabs[k]; j++) free(prep->tabs[k][j].p);
             free(prep->tabs[k]);
             adds_free(&prep->added[k]);
+            free(prep->named[k].v);
+            free(prep->keys[k].v);
+            by_name_free(&prep->by_name[k]);
         }
     }
     free(prep);
@@ -3025,6 +4214,583 @@ done:
     free(body.p);
     if (sum) *sum = s;
     return result;
+}
+
+// ---- what a mod with a mod.json may not number (runtime/mod_strict.c; docs/mod-ids.md, "Only names for what a mod adds")
+
+// Columns that hold a region id, by name, in any table. The game's own cells there hold regions 0 to 23 and the story
+// versions of its zones (80, 90, 100), so another number from 24 to 255 is a region a mod adds.
+static const uint32_t STRICT_REGION_COLS[] = {
+    H_ZONE, H_ZONE_ID,
+    0x8C44DF98u,   // zoneID
+    0x554A58C8u,   // zone_id
+};
+// Columns that hold a flag's number, by name, in any table. The list, not the cells' size, says what is a flag: a
+// price or a damage value of 50000 is in the mods' flag range too. Made from the names of the columns of the game's
+// tables (the program holds them as text; a column is known by its name's hash): every integer column named after a
+// flag, less those that hold something else: a quest's on/off state (Q_FLG_MIN, Q_FLG_MAX) and how far the story is
+// (S_FLG, S_FLG_MIN, S_FLG_MAX, the last 65535 for "no limit"). No cell of the game's in any of them is in the mods' range.
+static const uint32_t STRICT_FLAG_COLS[] = {
+    0xBC943D14u,   // flg
+    0x0DEC588Cu,   // flag
+    0xD5700453u,   // Flag
+    0x11CD08CDu,   // flg_open
+    0x6F650425u,   // active_flag
+    0x37D8EDFFu,   // flg_evt_stat
+    0x4BA8217Du,   // prc_get_flg
+    0x507E912Bu,   // RefFlag1
+    0x60B6E85Au,   // RefFlag2
+    0x4AB4AB0Fu,   // RefFlag3
+    0x24BD64B4u,   // ClearCheckflg
+    0xE4FB9C1Du,   // ArrivalCheckflg
+    0xB58438C2u,   // count_flg
+    0xEEBD0E95u,   // UnlockFlag
+    0x80AF3CAFu,   // flagname
+};
+#define STRICT_STORY 0x22C7CCA1u          // a table whose "flag" is how far the story is too
+#define STRICT_CLEAR_FLAGS 0xDD32511Du   // SYS_ClearRewriteFlags, whose flag_index (REWARD_COL) is a flag
+#define ENEMIES 0x674672B0u       // CHR_EnList
+#define ENEMY_BOOK 0xEA868BA5u    // BTL_EnBook
+#define PLACE_NAMES 0xF05B0D47u   // the place names, in the text file
+#define ENEMY_NAMES 0x23786F1Bu   // the enemies' names, in the text file
+// Columns a mod's added rows are often named by, besides ROW_REFS: [2] of table [1] holds a row id of table [0], which
+// is in the text file when [3] is 1.
+static const uint32_t STRICT_REFS[][4] = {
+    {PLACE_NAMES, FIELD_NAMES, 0xDBAF43F0u, 1},    // FLD_FieldNameList.name
+    {PLACE_NAMES, ZONE_CONVERT, 0xDBAF43F0u, 1},   // MNU_ZoneNameConvert.name
+    {ENEMY_NAMES, ENEMIES, 0x25EFA387u, 1},        // CHR_EnList.Name
+    {ENEMY_BOOK, ENEMIES, 0xE2C06784u, 0},         // CHR_EnList.BookID
+    {ENEMIES, ENEMY_BOOK, 0x6AD989F7u, 0},         // the enemies of an Enemy Index entry
+    {ENEMIES, ENEMY_BOOK, 0xBEF6C870u, 0},
+};
+
+typedef struct {
+    BdatGameFile game;
+    void *ctx;
+    const char *id;     // the mod's id ("": not known, and its rows' keys are not looked at)
+    char key[3][128];   // the data table files read for this check and their tables (f[i].t NULL: not readable)
+    File f[3];
+    int n;
+    char *why;
+    size_t cap;
+} Strict;
+
+// Table name of the game's data table file key, or NULL (no such table, or the game's file can't be read now).
+static const Tab *game_table(Strict *s, const char *key, uint32_t name) {
+    int i = 0;
+    while (i < s->n && strcmp(s->key[i], key)) i++;
+    if (i == s->n) {
+        if (i == 3 || strlen(key) >= sizeof s->key[0]) return NULL;
+        size_t n = 0;
+        char r[300];
+        const uint8_t *b = s->game ? s->game(s->ctx, key, &n) : NULL;
+        strcpy(s->key[s->n++], key);
+        if (!b || !read_file(b, n, &s->f[i], r, sizeof r)) s->f[i] = (File){0};
+    }
+    for (uint32_t j = 0; s->f[i].t && j < s->f[i].count; j++)
+        if (s->f[i].t[j].name == name) return &s->f[i].t[j];
+    return NULL;
+}
+
+// A table named after a region by number, SEG_TerminalZone24 and its like (the last of REGION_TABLES, the region sets',
+// is set_table_name's): its template, or NULL.
+static const char *numbered_table(uint32_t name) {
+    for (size_t t = 0; t + 1 < NUM_OF(REGION_TABLES); t++)
+        for (uint32_t id = 24; id <= 255; id++)
+            if (bdat_region_is_new(id) && name_with(REGION_TABLES[t], id) == name) return REGION_TABLES[t];
+    return NULL;
+}
+// FLD_RegionSet<id>, which numbers a region's set: a set is named in mod.json, its files in gimmick/@<set>/.
+#define STRICT_SET_TABLE "a region set by number (FLD_RegionSet); " BDAT_STRICT_SET_FIX
+// A set's item list by its number (Litemlist20005): a set's number is one a mod picked or was handed (MOD_SET_FIRST to
+// MOD_SET_LAST), which another start or mod may give another set. Told by the spelled name (not by its hash).
+static int set_list_by_number(const char *s, size_t n) {
+    if (n != 14 || memcmp(s, "Litemlist", 9)) return 0;
+    uint32_t v = 0;
+    for (size_t i = 9; i < n; i++) {
+        if (s[i] < '0' || s[i] > '9') return 0;
+        v = v * 10 + (uint32_t)(s[i] - '0');
+    }
+    return v >= MOD_SET_FIRST && v <= MOD_SET_LAST;
+}
+static int set_table_name(uint32_t name) {
+    for (uint32_t id = 0; id <= 255; id++)
+        if (name_with(REGION_TABLES[NUM_OF(REGION_TABLES) - 1], id) == name) return 1;
+    return 0;
+}
+
+// What column col of table name holds, for the check: a number from lo to hi (what, as a message says it) is one only a
+// thing a mod adds has (region: but for the story versions' numbers), and kind is what to name it by; where cond is
+// set, only in rows whose column cond holds is. what NULL: nothing looked for.
+typedef struct { const char *what, *kind; int64_t lo, hi; uint32_t cond, is; int region; } StrictCol;
+static StrictCol strict_col(Strict *s, uint32_t table, uint32_t col) {
+    if (in_list(STRICT_REGION_COLS, NUM_OF(STRICT_REGION_COLS), col))
+        return (StrictCol){.what = "region", .kind = "region", .hi = 255, .region = 1};
+    if (site_col(table, col)) return (StrictCol){.what = "FrontierNav site", .kind = "site", .lo = BDAT_SITE_NEW, .hi = 255};
+    if (table == REWARD_TABLE && col == REWARD_COL)
+        return (StrictCol){.what = "reward", .kind = "reward", .lo = BDAT_REWARD_NEW, .hi = 0xFFFF};
+    if ((in_list(STRICT_FLAG_COLS, NUM_OF(STRICT_FLAG_COLS), col) && table != STRICT_STORY) ||
+        (table == STRICT_CLEAR_FLAGS && col == REWARD_COL))
+        return (StrictCol){.what = "flag", .kind = "flag", .lo = BDAT_FLAG_NEW, .hi = BDAT_FLAG_NONE - 1};
+    StrictCol k = {.what = "added row", .kind = "row", .hi = 0xFFFFFFFFll};
+    uint32_t to = 0;
+    int text = 0;
+    for (size_t i = 0; i < NUM_OF(ROW_REFS) && !to; i++)
+        if (ROW_REFS[i][2] == col && table_is(ROW_REFS[i][1], table))
+            to = ROW_REFS[i][0], k.cond = ROW_REFS[i][3], k.is = ROW_REFS[i][4];
+    for (size_t i = 0; i < NUM_OF(STRICT_REFS) && !to; i++)
+        if (STRICT_REFS[i][2] == col && STRICT_REFS[i][1] == table) to = STRICT_REFS[i][0], text = (int)STRICT_REFS[i][3];
+    const Tab *t = to ? game_table(s, text ? "bdat/us/common_ms.bdat" : "bdat/common.bdat", to) : NULL;
+    if (!t) return (StrictCol){0};
+    k.lo = (int64_t)t->base + t->rc;
+    return k;
+}
+
+// Whether number v of such a column (as the author calls it: cn, n bytes) is one: 1 with the line in s->why.
+// cell_of(cells, column): another cell of the same row (NONE: it has none).
+typedef uint32_t (*StrictCell)(const void *row, uint32_t col);
+static int strict_number(Strict *s, const StrictCol *k, const char *cn, int n, int64_t v, uint32_t row,
+                         StrictCell cell_of, const void *cells) {
+    if (!k->what || v <= 0 || v < k->lo || v > k->hi) return 0;   // 0 is "none" in every one of these columns
+    if (k->region && !bdat_region_is_new(v)) return 0;
+    if (k->cond && cell_of(cells, k->cond) != k->is) return 0;
+    snprintf(s->why, s->cap, "row %u, %.*s: %s %lld by number; write \"@%s:<name>\"", row, n > 60 ? 60 : n, cn, k->what,
+             (long long)v, k->kind);
+    return 1;
+}
+
+static uint32_t json_cell_of(const void *row, uint32_t col) {
+    const JNode *o = row;
+    for (size_t i = 0; i < o->len; i++)
+        if (hashname(o->keys[i], o->klen[i]) == col && o->items[i]->type == J_NUM && o->items[i]->isint == 1)
+            return (uint32_t)o->items[i]->i;
+    return NONE;
+}
+typedef struct { const Tab *t; uint32_t r; } StrictRow;
+static uint32_t tab_cell_of(const void *row, uint32_t col) {
+    const StrictRow *x = row;
+    uint32_t c = col_of(x->t, col);
+    return c == NONE || !int_type(ctype(x->t, c)) ? NONE : (uint32_t)ival(x->t, x->r, c);
+}
+
+// A new location's label is made of a name, "@label:<name>" (docs/mod-ids.md, "Labels of new locations"): one written
+// by hand may be another mod's too.
+#define STRICT_LABEL "a new location with its label written by hand"
+#define STRICT_LABEL_FIX "write \"@label:<name>\" and declare the row of that name in mod.json's \"rows\""
+#define STRICT_ROW_FIX                                                                                                 \
+    "give the row \"$name\": \"<name>\" and \"@label:<name>\" as its name, leave its key out, and declare that name " \
+    "in mod.json's \"rows\""
+
+// 1 when the location table of the game's table file file has a row with key k, 0 when not, -1 when it can't be told
+// now.
+static int game_location(Strict *s, const char *file, uint32_t k) {
+    const Tab *g = game_table(s, file, BDAT_LOCATIONS);
+    if (!g) return -1;
+    for (uint32_t i = 0; i < g->rc; i++)
+        if (key(g, i) == k) return 1;
+    return 0;
+}
+
+// Row r of a table of only some rows put on the location table (FLD_Location) of the game's table file file: 1 with
+// the line in s->why when it adds a location with a label written by hand. A row with "$id" edits a location; one with
+// "$name" is new; one with neither is new when the game's table has no row with its key (the game's file is read).
+static int strict_location(Strict *s, const char *file, const JNode *row, size_t r) {
+    const JNode *kv = NULL, *nv = NULL;
+    uint32_t id_col = hashname("ID", 2);
+    if (jget(row, "$id", 3) || jget(row, "$of", 3)) return 0;   // no new row: the merge checks an "$of" row's cells
+    for (size_t i = 0; i < row->len; i++) {
+        uint32_t h = hashname(row->keys[i], row->klen[i]);
+        if (h == id_col) kv = row->items[i];
+        else if (h == H_NAME) nv = row->items[i];
+    }
+    if (!kv && nv && nv->type == J_STR && nv->len) kv = nv;   // its key is made of its label (row_key)
+    const JNode *hand = kv && !is_label(kv) ? kv : nv && !is_label(nv) ? nv : NULL;
+    if (!hand) return 0;
+    if (!jget(row, "$name", 5)) {   // found by its key: a game location's is an edit
+        if (!kv) return 0;   // no key: the merge leaves it out
+        // a key of "@label:" with a name by hand is a new location too (the merge wants the two the same)
+        if (hand == kv) {
+            uint32_t k;
+            if (kv->type == J_STR) k = hashname(kv->s, kv->len);
+            else if (kv->type == J_NUM && kv->isint == 1 && kv->i >= 0 && kv->i <= 0xFFFFFFFFll) k = (uint32_t)kv->i;
+            else return 0;   // the merge leaves it out
+            if (game_location(s, file, k)) return 0;   // the game's location, or can't be told now
+        }
+    }
+    if (hand->type == J_STR) {
+        char shown[41];   // printable ASCII, other bytes as '?', at most 40
+        size_t n = hand->len > 40 ? 40 : hand->len;
+        for (size_t i = 0; i < n; i++) shown[i] = hand->s[i] >= 0x20 && hand->s[i] < 0x7F ? hand->s[i] : '?';
+        shown[n] = 0;
+        snprintf(s->why, s->cap, "row %zu: " STRICT_LABEL " (\"%s\"); " STRICT_ROW_FIX, r, shown);
+    } else
+        snprintf(s->why, s->cap, "row %zu: " STRICT_LABEL "; " STRICT_ROW_FIX, r);
+    return 1;
+}
+
+// The first column of the game's tables, the rows' key: "ID", or this one, whose name is not known, in 154 of the 858
+// tables (common.bdat and the English text). No table has another column by either name.
+#define KEY_COL 0xDBEA0DF4u    // "ID"
+#define KEY_COL2 0x8C7DD24Du
+
+// What a row of a table of the game's is told by, for strict_key: the table's keys in order, looked up once per file.
+typedef struct {
+    const char *file;         // the game's data table file
+    uint32_t name, spelled;   // the table's name; the one its file's name spells, when its 8 hex digits are a name too
+    const Tab *t;
+    Pair *keys;
+    int looked, unique;
+    const JNode *rows;        // the file's
+    Pair *labels;             // the hashes of its rows' labels in order, in a table of labels: made when first needed
+    uint32_t nlabels;
+} StrictKeys;
+
+static const Tab *strict_keys(Strict *s, StrictKeys *k) {
+    if (!k->looked++) {
+        if (!(k->t = game_table(s, k->file, k->name))) k->t = game_table(s, k->file, k->spelled);
+        if (k->t && (ctype(k->t, 0) != 9 || !(k->keys = sorted_keys(k->t, &k->unique)))) k->t = NULL;
+    }
+    return k->t;
+}
+
+// Whether other rows point at the rows of table, so a mod's row there needs a number: "$name", not "$key".
+static int pointed_at(uint32_t table) {
+    for (size_t i = 0; i < NUM_OF(ROW_REFS); i++)
+        if (ROW_REFS[i][0] == table) return 1;
+    for (size_t i = 0; i < NUM_OF(STRICT_REFS); i++)
+        if (STRICT_REFS[i][0] == table) return 1;
+    return table == FIELD_NAMES || table == VEIN || table == LOC_MENU;   // the last: its rows go with the locations'
+}
+
+// Row r of a table of only some rows put on the game's table in t: 1 with the line in s->why when it adds a row with a
+// key written by hand, which another mod may pick too. A key is fine that starts with the mod's own id and '/' (the one
+// made of a name), that is the hash of a text of the row (a label) or of the label of another row of the file (that
+// row, edited), that a row of the game's has (an edit), or in a table found by its key (KEY_TABLES) or whose keys
+// repeat (they tell no rows apart there). A row the mod's own whole copy of the file gives another key is not known
+// here. The game's file is read only when the row alone doesn't settle it, so never for a mod that writes names.
+static int strict_key(Strict *s, StrictKeys *t, const JNode *row, size_t r) {
+    if (!s->id[0] || jget(row, "$id", 3) || jget(row, "$of", 3) || in_list(KEY_TABLES, NUM_OF(KEY_TABLES), t->name))
+        return 0;
+    const JNode *kv = cell_of(row, KEY_COL);
+    uint32_t col = KEY_COL, k, by = found_by(t->name, NULL);
+    if (!kv) kv = cell_of(row, col = KEY_COL2);
+    if (!kv) return 0;
+    size_t idn = strlen(s->id);
+    if (kv->type == J_STR) {
+        if (kv->len > idn + 1 && !memcmp(kv->s, s->id, idn) && kv->s[idn] == '/') return 0;
+        k = hashname(kv->s, kv->len);
+    } else if (kv->type == J_NUM && kv->isint == 1 && kv->i >= 0 && kv->i <= 0xFFFFFFFFll) {
+        k = (uint32_t)kv->i;
+    } else {
+        return 0;   // the merge leaves it out
+    }
+    const JNode *l = by ? cell_of(row, by) : NULL;
+    if (l && l->type == J_STR && l->len && hashname(l->s, l->len) == k) return 0;
+    const Tab *g = strict_keys(s, t);
+    if (!g || !t->unique || cname(g, 0) != col || find_key(t->keys, g->rc, k) != NONE) return 0;
+    for (size_t i = 0; i < row->len; i++) {
+        const JNode *v = row->items[i];
+        if (v->type != J_STR || !v->len || row->keys[i][0] == '$' || hashname(v->s, v->len) != k) continue;
+        uint32_t h = hashname(row->keys[i], row->klen[i]), c = col_of(g, h);
+        if (c != NONE && c && IS_STR(ctype(g, c)) && cell_of(row, h) == v) return 0;   // of a column given twice, the last
+    }
+    if (by && !t->labels) {   // in order, not a Set: a file can write labels whose hashes all meet in one
+        if (!(t->labels = malloc(t->rows->len * sizeof *t->labels))) return 0;
+        for (size_t i = 0; i < t->rows->len; i++) {
+            const JNode *v = t->rows->items[i]->type == J_OBJ ? cell_of(t->rows->items[i], by) : NULL;
+            if (v && v->type == J_STR && v->len) t->labels[t->nlabels++] = (Pair){hashname(v->s, v->len), 0};
+        }
+        qsort(t->labels, t->nlabels, sizeof *t->labels, by_pair);
+    }
+    if (by && find_key(t->labels, t->nlabels, k) != NONE) return 0;
+    char shown[41] = "", of[128] = "";   // shown: printable ASCII, other bytes as '?', at most 40
+    size_t n = kv->type != J_STR ? 0 : kv->len > 40 ? 40 : kv->len, idl = 0;
+    int as_is = n && n == kv->len;
+    for (size_t i = 0; i < n; i++) {
+        int ok = kv->s[i] >= 0x20 && kv->s[i] < 0x7F && kv->s[i] != '"' && kv->s[i] != '\\';
+        shown[i] = kv->s[i] >= 0x20 && kv->s[i] < 0x7F ? kv->s[i] : '?';
+        as_is &= ok;
+    }
+    if (kv->type != J_STR) snprintf(shown, sizeof shown, "%u", k);
+    while (idl < n && strchr("abcdefghijklmnopqrstuvwxyz0123456789._-", shown[idl])) idl++;
+    // it reads as the key of a row of another mod's
+    if (as_is && shown[0] >= 'a' && shown[0] <= 'z' && idl + 1 < n && shown[idl] == '/')
+        snprintf(of, sizeof of, ", or \"$of\": \"%s\" for a row the mod %.*s adds", shown, (int)idl, shown);
+    int w = snprintf(s->why, s->cap, "row %zu: a key written by hand (\"%s\"); ", r, shown);
+    if (w < 0 || (size_t)w >= s->cap) return 1;
+    char *to = s->why + w;
+    size_t cap = s->cap - (size_t)w;
+    const char *label = by == H_NAME ? "name" : "unionID";
+    if (jget(row, "$name", 5) && !by) snprintf(to, cap, "leave it out, it is made of the row's \"$name\"");
+    else if (by && l && (l->type != J_STR || l->len))
+        snprintf(to, cap, "leave it out, it is made of the row's %s%s", label, of);
+    else if (by) snprintf(to, cap, "give the row its \"%s\" instead, the key is made of it%s", label, of);
+    else snprintf(to, cap, "write \"%s\": \"<name>\" instead%s", pointed_at(t->name) ? "$name" : "$key", of);
+    return 1;
+}
+
+// A mod's JSON table (stem: its file name without .json) of the game's file key.
+static int strict_json_table(Strict *s, const char *key, const char *stem, const JNode *root, StrictKeys *keys) {
+    *keys = (StrictKeys){0};
+    const JNode *patch = jget(root, "patch", 5), *rows = jget(root, "rows", 4), *tn = jget(root, "table", 5);
+    if (!rows || rows->type != J_ARR || (tn && tn->type != J_STR)) return 0;   // the merge leaves it out
+    int only_some = patch && patch->type == J_TRUE, own = 0;
+    uint32_t name;
+    const char *at = tn ? memchr(tn->s, '@', tn->len) : NULL;
+    if (at) {   // named after a region of its own: any region's number stands for it in the families' names
+        char b[128];
+        int w = snprintf(b, sizeof b, "%.*s24", (int)(at - tn->s > 100 ? 100 : at - tn->s), tn->s);
+        name = hashname(b, (size_t)w);
+        own = 1;
+    } else {
+        name = tn ? hashname(tn->s, tn->len) : hashname(stem, strlen(stem));
+        const char *region = tn ? numbered_table(name) : NULL;
+        if (tn ? set_list_by_number(tn->s, tn->len) : set_list_by_number(stem, strlen(stem))) {
+            snprintf(s->why, s->cap,
+                     "its table is named by a region set's number; write \"table\": \"Litemlist@set:<name>\"");
+            return 1;
+        }
+        if (region) {
+            snprintf(s->why, s->cap, "its table is named by a region's number; write \"table\": \"%s@region:<name>\"", region);
+            return 1;
+        }
+    }
+    const Tab *g = NULL;   // the game's table, looked for only where a row says its number
+    uint32_t hex, spelled = name;
+    int hex8 = stem_hash(stem, &hex) && !tn, numbers = 0;
+    if (hex8) name = hex;   // 8 hex digits are a table's hash (table_of), unless the game has none by it
+    if (set_table_name(name) || set_table_name(spelled)) {   // the game has no such table
+        snprintf(s->why, s->cap, STRICT_SET_TABLE);
+        return 1;
+    }
+    *keys = (StrictKeys){.file = key, .name = name, .spelled = spelled, .rows = rows};
+    // a table of only some rows with a "table" or a "schema" is the merge's to leave out
+    int keyed = only_some && !tn && !jget(root, "schema", 6) && name != BDAT_LOCATIONS;
+    for (size_t r = 0; r < rows->len && !numbers; r++) numbers = jget(rows->items[r], "$id", 3) != NULL;
+    if (numbers && !own) {
+        g = game_table(s, key, name);
+        if (!g && hex8 && (g = game_table(s, key, spelled))) name = spelled;
+        own = !g && tn && s->f[0].t;   // a name the game's file doesn't have: a new table
+    }
+    if (numbers && own) {
+        snprintf(s->why, s->cap, "its rows are numbered (\"$id\"); leave \"$id\" out and give each row others point at a "
+                 "\"$name\"");
+        return 1;
+    }
+    for (size_t r = 0; r < rows->len; r++) {
+        const JNode *row = rows->items[r], *id = jget(row, "$id", 3);
+        if (!row || row->type != J_OBJ) return 0;
+        if (g && id && id->type == J_NUM && id->isint == 1 && id->i >= (int64_t)g->base + g->rc) {
+            snprintf(s->why, s->cap, only_some ? "adds row %lld by number; give the row a \"$name\" instead of \"$id\"" :
+                     "adds row %lld by number; add rows with \"patch\": true and \"$name\"", (long long)id->i);
+            return 1;
+        }
+        if (only_some && name == BDAT_LOCATIONS && strict_location(s, key, row, r)) return 1;
+        for (size_t i = 0; i < row->len; i++) {
+            const JNode *v = row->items[i];
+            if (v->type != J_NUM || v->isint != 1 || v->i <= 0 || row->keys[i][0] == '$') continue;
+            StrictCol k = strict_col(s, name, hashname(row->keys[i], row->klen[i]));
+            if (strict_number(s, &k, row->keys[i], (int)row->klen[i], v->i,
+                              id && id->isint == 1 ? (uint32_t)id->i : (uint32_t)r, json_cell_of, row))
+                return 1;
+        }
+        if (keyed && strict_key(s, keys, row, r)) return 1;
+    }
+    return 0;
+}
+
+// A mod's whole copy of the game's file key.
+static int strict_whole_file(Strict *s, const char *key, const uint8_t *data, size_t size) {
+    File f;
+    char r[300];
+    if (!read_file(data, size, &f, r, sizeof r)) return 0;   // the merge leaves it out
+    int bad = 0;
+    for (uint32_t j = 0; j < f.count && !bad; j++)
+        if (set_table_name(f.t[j].name)) {   // by its name alone: the game has no such table
+            snprintf(s->why, s->cap, STRICT_SET_TABLE " (a whole copy)");
+            bad = 1;
+        }
+    for (uint32_t j = 0; j < f.count && !bad; j++) {
+        const Tab *t = &f.t[j], *g = game_table(s, key, t->name);
+        if (!s->f[0].t) break;   // the game's file can't be read: nothing to tell its rows by
+        if (!g) {
+            snprintf(s->why, s->cap, "adds table %08X in a whole copy; ship the table as JSON", t->name);
+            bad = 1;
+        } else if ((uint64_t)t->base + t->rc > (uint64_t)g->base + g->rc) {
+            snprintf(s->why, s->cap, "adds row %u of table %08X by number; add rows as JSON, with \"patch\": true and "
+                     "\"$name\"", g->base + g->rc, t->name);
+            bad = 1;
+        }
+        for (uint32_t c = 0; c < t->cc && !bad; c++) {
+            if (!int_type(ctype(t, c)) || TSIZE[ctype(t, c)] == 0) continue;
+            StrictCol k = strict_col(s, t->name, cname(t, c));
+            if (!k.what) continue;
+            char cn[12];
+            snprintf(cn, sizeof cn, "<%08X>", cname(t, c));
+            for (uint32_t i = 0; i < t->rc && !bad; i++) {
+                StrictRow x = {t, i};
+                bad = strict_number(s, &k, cn, 10, ival(t, i, c), t->base + i, tab_cell_of, &x);
+            }
+            if (bad) {
+                size_t w = strlen(s->why);
+                snprintf(s->why + w, s->cap - w, " (table %08X)", t->name);
+            }
+        }
+    }
+    file_free(&f);
+    return bad;
+}
+
+
+
+// Records of a location file (gimmick/<zone or @set>/arrangement_locationdata/<any>.json): 1 with the line in s->why
+// for a label written by hand that is no location of the game's, which makes a new location: one the game's file for
+// the zone has is fine, and so is one the game's location table has (a box in another zone or a set for a location of
+// the game's). A region set's file is the mod's own (the game has none); a zone's is read from the game.
+static int strict_location_records(Strict *s, const char *key, const JNode *root) {
+    const JNode *list = jget(root, "records", 7);
+    const char *dir = strstr(key, "/arrangement_locationdata/");
+    const uint8_t *game = NULL;
+    size_t n = 0;
+    int asked = 0;
+    for (size_t i = 0; list && list->type == J_ARR && i < list->len; i++) {
+        const JNode *l = jget(list->items[i], "label", 5);
+        if (!l || l->type != J_STR || !l->len || l->len > 16 || memchr(l->s, 0, l->len) || is_label(l)) continue;
+        char label[17];
+        memcpy(label, l->s, l->len);
+        label[l->len] = 0;
+        if (key[8] != '@') {   // a zone of the game's: its labels are fine
+            if (!asked++) {
+                char gkey[300];
+                if (snprintf(gkey, sizeof gkey, "%.*s/arrangement_locationdata.gimk", (int)(dir - key), key) <
+                    (int)sizeof gkey)
+                    game = s->game ? s->game(s->ctx, gkey, &n) : NULL;
+            }
+            if (!game) return 0;   // can't be told now
+            // the game's label, or a file this can't read
+            if (n && bdat_gimk_has_label(game, n, label) != 0) continue;
+        }
+        if (game_location(s, "bdat/common.bdat", hashname(label, strlen(label)))) continue;   // or can't be told now
+        snprintf(s->why, s->cap, "record %zu: " STRICT_LABEL " (\"%s\"); " STRICT_LABEL_FIX, i + 1, label);
+        return 1;
+    }
+    return 0;
+}
+
+int bdat_strict_file(const char *key, const uint8_t *data, size_t size, const char *id, BdatGameFile game, void *ctx,
+                     char *why, size_t cap) {
+    fam_make();
+    Strict s = {.game = game, .ctx = ctx, .id = id ? id : "", .why = why, .cap = cap};
+    size_t kl = strlen(key);
+    int bad = 0, json = kl > 5 && !strcmp(key + kl - 5, ".json");
+    if (!json) {
+        bad = strict_whole_file(&s, key, data, size);
+    } else if (size <= BDAT_PAINT_MAX && utf8_ok(data, size)) {   // a paint file past it isn't used (bdat_raster_paint)
+        Arena arena = {0};
+        JParse jp = {(const char *)data, (const char *)data + size, 0, 0, &arena};
+        const JNode *root = jvalue(&jp), *list;
+        if (!root || root->type != J_OBJ) {
+            bad = 0;   // the merge leaves it out
+        } else if (!strncmp(key, "bdat/", 5)) {
+            const char *slash = strrchr(key, '/');   // bdat/common/<table>.json: a table of bdat/common.bdat
+            char file[1024], stem[1024];
+            if (slash - key + 6 < (int)sizeof file && kl - (size_t)(slash - key) - 5 < sizeof stem) {
+                snprintf(file, sizeof file, "%.*s.bdat", (int)(slash - key), key);
+                snprintf(stem, sizeof stem, "%.*s", (int)(key + kl - 5 - slash - 1), slash + 1);
+                StrictKeys keys;
+                bad = strict_json_table(&s, file, stem, root, &keys);
+                free(keys.keys);
+                free(keys.labels);
+            }
+        } else if (!strncmp(key, "gimmick/", 8) && strstr(key, "/arrangement_locationdata/")) {
+            bad = strict_location_records(&s, key, root);
+        } else if (!strncmp(key, "gimmick/", 8)) {   // spawn groups: an enemy row past the game's
+            list = jget(root, "groups", 6);
+            for (size_t i = 0; list && list->type == J_ARR && i < list->len && !bad; i++) {
+                const JNode *en = jget(list->items[i], "enemies", 7);
+                for (size_t e = 0; en && en->type == J_ARR && e < en->len && !bad; e++) {
+                    const JNode *p = en->items[e], *v = p->type == J_ARR && p->len ? p->items[0] : NULL;
+                    const Tab *t = v && v->type == J_NUM && v->isint == 1 ? game_table(&s, "bdat/common.bdat", ENEMIES)
+                                                                          : NULL;
+                    if (!t || v->i < (int64_t)t->base + t->rc) continue;
+                    snprintf(why, cap, "group %zu: added enemy row %lld by number; write \"@row:<name>\"", i + 1,
+                             (long long)v->i);
+                    bad = 1;
+                }
+            }
+        } else {   // a paint file of the region map
+            list = jget(root, "runs", 4);
+            for (size_t i = 0; list && list->type == J_ARR && i < list->len && !bad; i++) {
+                const JNode *run = list->items[i], *v = run->type == J_ARR && run->len > 3 ? run->items[3] : NULL;
+                if (!v || v->type != J_NUM || v->isint != 1 || !bdat_region_is_new(v->i)) continue;
+                snprintf(why, cap, "run %zu: region %lld by number; write \"@region:<name>\"", i + 1, (long long)v->i);
+                bad = 1;
+            }
+        }
+        afree(&arena);
+    }
+    for (int i = 0; i < s.n; i++)
+        if (s.f[i].t) file_free(&s.f[i]);
+    return bad;
+}
+
+// ---- where tables' rows end (rows a mod.json names without a number; runtime/bdat_merge_serve.c)
+
+// One past the last row number the hand-out gives a row (runtime/mod_ids.c, ID_RANGE): an end past it is not counted.
+#define ROW_END_MAX 0x10000u
+
+int bdat_merge_row_ends(const BdatInput *base, const BdatInput *mods, int n, const uint32_t *tables, int nt,
+                        const uint8_t *counts, uint32_t *ends) {
+    File bf = {0};
+    char r[300];
+    if (!read_file(base->data, base->size, &bf, r, sizeof r)) return 0;
+    for (int t = 0; t < nt; t++) {
+        ends[t] = 0;
+        for (uint32_t j = 0; j < bf.count; j++)
+            if (bf.t[j].name == tables[t]) ends[t] = bf.t[j].base + bf.t[j].rc;
+    }
+    for (int k = 0; k < n; k++) {
+        int any = 0;
+        for (int t = 0; t < nt; t++) any |= counts[(size_t)k * (size_t)nt + (size_t)t] && ends[t];
+        if (!any) continue;
+        // its copy as the merge makes it (prepare): its JSON tables in its full copy, or in the game's
+        const BdatInput *m = &mods[k];
+        File f = {0};
+        Buf *tabs = NULL;
+        Adds added = {0};
+        Nameds nm = {0};
+        MadeKeys mk = {0};
+        ByName bn = {0};
+        Kept kept = {0};
+        Events ev = {keep_line, &kept, &kept.s, mods};
+        int got = m->njson ? apply_json(m->data ? m->data : base->data, m->data ? m->size : base->size, m, k, &ev, &f,
+                                        &tabs, &added, &nm, &mk, &bn, r, sizeof r)
+                           : m->data && read_file(m->data, m->size, &f, r, sizeof r);
+        for (int t = 0; got && t < nt; t++) {
+            if (!counts[(size_t)k * (size_t)nt + (size_t)t] || !ends[t]) continue;
+            // a copy counts as place_rows takes it (the game's columns and base), and up to the last row number a
+            // row can be handed (ROW_END_MAX): a copy with an odd base never sets an end past every number
+            const Tab *g = NULL;
+            for (uint32_t j = 0; j < bf.count && !g; j++)
+                if (bf.t[j].name == tables[t]) g = &bf.t[j];
+            for (uint32_t j = 0; g && j < f.count; j++) {
+                const Tab *c = &f.t[j];
+                if (c->name != tables[t] || c->base != g->base || !same_cols(c, g)) continue;
+                uint64_t e = (uint64_t)c->base + c->rc;
+                if (e > ends[t] && e <= ROW_END_MAX) ends[t] = (uint32_t)e;
+            }
+        }
+        for (uint32_t j = 0; got && tabs && j < f.count; j++) free(tabs[j].p);
+        free(tabs);
+        if (got) file_free(&f);
+        adds_free(&added);
+        free(nm.v);
+        free(mk.v);
+        by_name_free(&bn);
+        free(kept.lines.p);
+    }
+    file_free(&bf);
+    return 1;
 }
 
 // ---- the ids file of the check command line (tests/bdat_merge_check.c)
@@ -3040,9 +4806,10 @@ BdatId *bdat_merge_ids_from_json(const uint8_t *data, size_t size, const char *m
         // one block: the entries, then the refs, then the names
         size_t refs = 0, names = 0;
         for (size_t i = 0; i < list->len; i++) {
-            const JNode *e = list->items[i], *rf = jget(e, "refs", 4), *nm = jget(e, "name", 4);
+            const JNode *e = list->items[i], *rf = jget(e, "refs", 4), *nm = jget(e, "name", 4), *an = jget(e, "answer", 6);
             refs += rf && rf->type == J_ARR ? rf->len : 0;
             names += nm && nm->type == J_STR ? nm->len + 1 : 1;
+            names += an && an->type == J_STR ? an->len + 1 : 0;
         }
         size_t at_refs = list->len * sizeof *out, at_names = at_refs + 2 * refs * sizeof(uint32_t);
         uint8_t *blk = calloc(1, at_names + names);
@@ -3068,7 +4835,17 @@ BdatId *bdat_merge_ids_from_json(const uint8_t *data, size_t size, const char *m
                     d->local = (uint32_t)v->i;
                 }
                 if ((v = jget(e, "number", 6)) && v->type == J_NUM && v->isint) d->number = (uint32_t)v->i;
+                if ((v = jget(e, "answer", 6)) && v->type == J_STR) {
+                    d->answer = np;
+                    memcpy(np, v->s, v->len);
+                    np += v->len;
+                    *np++ = 0;
+                }
                 if ((v = jget(e, "table", 5)) && v->type == J_STR) d->table = hashname(v->s, v->len);
+                if (bdat_is_location(d->kind, d->table)) {   // as runtime/mod_ids.c gives them
+                    bdat_label_of(mod, d->name, d->label);
+                    d->label_taken = (v = jget(e, "label_taken", 11)) && v->type == J_TRUE;
+                }
                 if ((v = jget(e, "refs", 4)) && v->type == J_ARR) {
                     d->refs = rp;
                     for (size_t q = 0; q < v->len; q++) {
@@ -3139,8 +4916,9 @@ static int gimk_float(const JNode *v, float *f) {
     return 1;
 }
 
-// One record object (a record by label, or with label NULL a group's point) into r.
-static int gimk_rec(const JNode *o, int by_label, BdatGimkRec *r, char *why, size_t cap, const char *what) {
+// One record object (a record by label, or with label NULL a group's point) into r; ids: the mod's, for "@label:".
+static int gimk_rec(const JNode *o, int by_label, const BdatId *ids, int nids, BdatGimkRec *r, char *why, size_t cap,
+                    const char *what) {
     static const char *const FIELDS[6] = {"x", "y", "z", "rx", "ry", "rz"};
     static const char *const KNOWN[] = {"label", "index", "zone", "x",    "y",    "z",   "rx",
                                         "ry",    "rz",    "size", "kind", "type", "like"};
@@ -3154,16 +4932,27 @@ static int gimk_rec(const JNode *o, int by_label, BdatGimkRec *r, char *why, siz
     if (!key_known(o, KNOWN + !by_label * 3, sizeof KNOWN / sizeof *KNOWN - !by_label * 3, why, cap, what)) return 0;
     if (by_label) {
         const JNode *lab = jget(o, "label", 5), *ix = jget(o, "index", 5);
-        if (!lab || lab->type != J_STR || !lab->len || lab->len > 16) {
-            snprintf(why, cap, "%s: no \"label\" of 1 to 16 characters", what);
-            return 0;
-        }
-        for (size_t c = 0; c < lab->len; c++)
-            if ((unsigned char)lab->s[c] < 0x20 || (unsigned char)lab->s[c] >= 0x7f) {
-                snprintf(why, cap, "%s: its label is not printable ASCII", what);
+        if (is_label(lab)) {
+            char w[300];
+            const BdatId *e = label_id(lab, ids, nids, w, sizeof w);
+            if (!e) {
+                snprintf(why, cap, "%s: %s", what, w);
                 return 0;
             }
-        memcpy(r->label, lab->s, lab->len);
+            memcpy(r->label, e->label, sizeof e->label);
+            r->made = 1;
+        } else {
+            if (!lab || lab->type != J_STR || !lab->len || lab->len > 16) {
+                snprintf(why, cap, "%s: no \"label\" of 1 to 16 characters", what);
+                return 0;
+            }
+            for (size_t c = 0; c < lab->len; c++)
+                if ((unsigned char)lab->s[c] < 0x20 || (unsigned char)lab->s[c] >= 0x7f) {
+                    snprintf(why, cap, "%s: its label is not printable ASCII", what);
+                    return 0;
+                }
+            memcpy(r->label, lab->s, lab->len);
+        }
         if (ix) {
             if (!whole_in(ix, 0, 0xFFFF)) {
                 snprintf(why, cap, "%s: \"index\" is not a whole number from 0", what);
@@ -3383,7 +5172,7 @@ int bdat_gimk_records_json(const uint8_t *data, size_t size, const BdatId *ids, 
         ok = 1;
         for (size_t i = 0; ok && i < nr; i++) {
             snprintf(what, sizeof what, "record %zu", i + 1);
-            ok = gimk_rec(recs->items[i], 1, &r[nrec++], why, cap, what);
+            ok = gimk_rec(recs->items[i], 1, ids, nids, &r[nrec++], why, cap, what);
         }
         for (size_t i = 0; ok && i < ng; i++) {
             snprintf(what, sizeof what, "group %zu", i + 1);
@@ -3396,7 +5185,7 @@ int bdat_gimk_records_json(const uint8_t *data, size_t size, const BdatId *ids, 
             }
             for (size_t c = 0; ok && c < p->len; c++) {
                 snprintf(what, sizeof what, "group %zu, point %zu", i + 1, c + 1);
-                if ((ok = gimk_rec(p->items[c], 0, &r[nrec], why, cap, what)) && (r[nrec].set & 7u) != 7u) {
+                if ((ok = gimk_rec(p->items[c], 0, ids, nids, &r[nrec], why, cap, what)) && (r[nrec].set & 7u) != 7u) {
                     snprintf(why, cap, "%s: needs x, y and z", what);
                     ok = 0;
                 }
@@ -3577,6 +5366,54 @@ done:
     return ok;
 }
 
+// A far raster's manifest (zone/chart.json; runtime/far_zone.c, docs/region-paint.md "Past the world map"):
+// {"origin": [x0, z0], "cell": c, "size": [w, h]}, each key once and no other: origin in meters (cell (0, 0)'s corner),
+// c a whole number of meters 1..CHART_CELL_MAX, w and h 1..CHART_SIDE_MAX and at most CHART_CELLS_MAX in all (one byte
+// each).
+int bdat_chart_manifest(const uint8_t *json, size_t size, double origin[2], uint32_t *cell, uint32_t *width,
+                        uint32_t *height, char *why, size_t cap) {
+    Arena arena = {0};
+    int ok = 0;
+    if (size > CHART_MANIFEST_MAX || !utf8_ok(json, size)) {
+        snprintf(why, cap, "it is not a short JSON file");
+        return 0;
+    }
+    JParse jp = {(const char *)json, (const char *)json + size, 0, 0, &arena};
+    const JNode *root = jvalue(&jp);
+    jws(&jp);
+    if (!root || jp.p != jp.end || root->type != J_OBJ || root->len != 3) {
+        snprintf(why, cap, "it is not {\"origin\": [x, z], \"cell\": c, \"size\": [w, h]}");
+        goto done;
+    }
+    const JNode *o = jget(root, "origin", 6), *c = jget(root, "cell", 4), *s = jget(root, "size", 4);
+    uint32_t w = 0, h = 0, cl = 0;
+    if (!o || o->type != J_ARR || o->len != 2 || o->items[0]->type != J_NUM || o->items[1]->type != J_NUM ||
+        !c || !paint_uint(c, &cl) || cl < 1 || cl > CHART_CELL_MAX || !s || s->type != J_ARR || s->len != 2 ||
+        !paint_uint(s->items[0], &w) || !paint_uint(s->items[1], &h) || !w || !h || w > CHART_SIDE_MAX ||
+        h > CHART_SIDE_MAX) {
+        snprintf(why, cap, "it is not {\"origin\": [x, z], \"cell\": 1..%u, \"size\": [1..%u, 1..%u]}", CHART_CELL_MAX,
+                 CHART_SIDE_MAX, CHART_SIDE_MAX);
+        goto done;
+    }
+    if ((uint64_t)w * h > CHART_CELLS_MAX) {
+        snprintf(why, cap, "its %ux%u cells are more than %u", w, h, CHART_CELLS_MAX);
+        goto done;
+    }
+    for (int k = 0; k < 2; k++) {
+        const JNode *v = o->items[k];
+        origin[k] = v->d;   // set for every number; past 1e9 m (or inf) is no place in the world
+        if (!(origin[k] >= -1e9 && origin[k] <= 1e9)) {
+            snprintf(why, cap, "its origin is not a finite number of meters (up to 1e9)");
+            goto done;
+        }
+    }
+    *cell = cl, *width = w, *height = h;
+    ok = 1;
+done:
+    afree(&arena);
+    return ok;
+}
+
 // A mod's paint files in the order of their names, letter case aside (the folder's case differs between systems).
 static int paint_by_stem(const void *a, const void *b) {
     const unsigned char *x = (const unsigned char *)((const BdatJson *const *)a)[0]->stem,
@@ -3595,42 +5432,26 @@ static const char *one_line(char *line) {
     return line;
 }
 
-uint8_t *bdat_raster_combine(const BdatInput *base, const BdatInput *mods, int n, BdatRegionName names, void *nctx,
-                             size_t *out_n, BdatNote note, void *ctx, char *why, size_t cap) {
+int bdat_raster_layers(uint8_t *cells, uint32_t w, uint32_t h, const BdatInput *base, const BdatInput *mods, int n,
+                       BdatRegionName names, void *nctx, const char *what, BdatNote note, void *ctx) {
     const size_t head = BDAT_RASTER_HEAD;
-    uint32_t w = 0, h = 0;
-    if (base->size > head && !memcmp(base->data, "zatr", 4)) {
-        w = (uint32_t)base->data[20] | (uint32_t)base->data[21] << 8;
-        h = (uint32_t)base->data[22] | (uint32_t)base->data[23] << 8;
-    }
-    if (!w || !h || head + (size_t)w * h > base->size) {
-        snprintf(why, cap, "the game's raster is not one this reads");
-        return NULL;
-    }
-    if (n < 1 || n > MAX_MODS) {
-        snprintf(why, cap, "no mods, or more than %d", MAX_MODS);
-        return NULL;
-    }
-    uint8_t *out = malloc(base->size), *owner = calloc((size_t)w * h, 1);
-    if (!out || !owner) {
-        free(out);
-        free(owner);
-        snprintf(why, cap, "out of memory");
-        return NULL;
-    }
-    memcpy(out, base->data, base->size);
-    uint8_t *cells = out + head, *owned = owner;
-    const uint8_t *game = base->data + head;
+    if (n < 0 || n > MAX_MODS) return -1;
+    uint8_t *owned = calloc((size_t)w * h, 1);
+    if (!owned) return -1;
+    const uint8_t *game = base ? base->data + head : NULL;
     uint32_t lost[MAX_MODS] = {0}, outside[MAX_MODS] = {0};
     int used[MAX_MODS] = {0}, nused = 0;
     char line[600];
     for (int k = n - 1; k >= 0; k--) {   // lowest priority first: a higher mod's cell wins
         const BdatInput *m = &mods[k];
         uint8_t mark = (uint8_t)(k + 1);
-        if (m->data) {   // a whole copy: the cells it changes
+        if (m->data && !base) {   // a chart has no whole copies
+            snprintf(line, sizeof line, "left out: %s: a whole copy of a %s; not combined", m->name, what);
+            if (note) note(ctx, one_line(line));
+        } else if (m->data) {   // a whole copy: the cells it changes
             if (m->size != base->size || memcmp(m->data, base->data, head)) {
-                snprintf(line, sizeof line, "left out: %s: its raster is not the game's size or layout; not combined",
-                         m->name);
+                snprintf(line, sizeof line, "left out: %s: its %s is not the game's size or layout; not combined",
+                         m->name, what);
                 if (note) note(ctx, one_line(line));
             } else {
                 used[k] = 1;
@@ -3650,11 +5471,11 @@ uint8_t *bdat_raster_combine(const BdatInput *base, const BdatInput *mods, int n
             }
         }
         // its paint files, in name order (a later one paints over an earlier one of the same mod)
-        const BdatJson *order[256];
+        const BdatJson *order[BDAT_RASTER_PAINT_MAX];
         int no = 0;
-        for (int x = 0; x < m->njson && no < 256; x++) order[no++] = &m->json[x];
-        if (m->njson > 256) {
-            snprintf(line, sizeof line, "left out: %s: paint files past its first 256", m->name);
+        for (int x = 0; x < m->njson && no < BDAT_RASTER_PAINT_MAX; x++) order[no++] = &m->json[x];
+        if (m->njson > BDAT_RASTER_PAINT_MAX) {
+            snprintf(line, sizeof line, "left out: %s: paint files past its first %d", m->name, BDAT_RASTER_PAINT_MAX);
             if (note) note(ctx, one_line(line));
         }
         qsort(order, (size_t)no, sizeof *order, paint_by_stem);
@@ -3677,20 +5498,51 @@ uint8_t *bdat_raster_combine(const BdatInput *base, const BdatInput *mods, int n
         if (owned[i]) won[owned[i] - 1]++;
     for (int k = 0; k < n; k++) {
         if (!used[k]) continue;
-        snprintf(line, sizeof line, "raster: %s: %u cell(s) painted", mods[k].name, won[k]);
+        snprintf(line, sizeof line, "%s: %s: %u cell(s) painted", what, mods[k].name, won[k]);
         if (note) note(ctx, one_line(line));
         if (outside[k]) {
-            snprintf(line, sizeof line, "left out: %s: %u run(s) or parts of runs past the raster's edge", mods[k].name,
-                     outside[k]);
+            snprintf(line, sizeof line, "left out: %s: %u run(s) or parts of runs past the %s's edge", mods[k].name,
+                     outside[k], what);
             if (note) note(ctx, one_line(line));
         }
         if (lost[k]) {
-            snprintf(line, sizeof line, "left out: %s: %u of its raster cells: a mod higher in priority paints them",
-                     mods[k].name, lost[k]);
+            snprintf(line, sizeof line, "left out: %s: %u of its %s cells: a mod higher in priority paints them",
+                     mods[k].name, lost[k], what);
             if (note) note(ctx, one_line(line));
         }
     }
-    free(owner);
+    free(owned);
+    return nused;
+}
+
+uint8_t *bdat_raster_combine(const BdatInput *base, const BdatInput *mods, int n, BdatRegionName names, void *nctx,
+                             size_t *out_n, BdatNote note, void *ctx, char *why, size_t cap) {
+    const size_t head = BDAT_RASTER_HEAD;
+    uint32_t w = 0, h = 0;
+    if (base->size > head && !memcmp(base->data, "zatr", 4)) {
+        w = (uint32_t)base->data[20] | (uint32_t)base->data[21] << 8;
+        h = (uint32_t)base->data[22] | (uint32_t)base->data[23] << 8;
+    }
+    if (!w || !h || head + (size_t)w * h > base->size) {
+        snprintf(why, cap, "the game's raster is not one this reads");
+        return NULL;
+    }
+    if (n < 1 || n > MAX_MODS) {
+        snprintf(why, cap, "no mods, or more than %d", MAX_MODS);
+        return NULL;
+    }
+    uint8_t *out = malloc(base->size);
+    if (!out) {
+        snprintf(why, cap, "out of memory");
+        return NULL;
+    }
+    memcpy(out, base->data, base->size);
+    int nused = bdat_raster_layers(out + head, w, h, base, mods, n, names, nctx, "raster", note, ctx);
+    if (nused < 0) {
+        free(out);
+        snprintf(why, cap, "out of memory");
+        return NULL;
+    }
     if (!nused) {
         free(out);
         snprintf(why, cap, "no mod's raster or paint can be used");

@@ -171,7 +171,10 @@ def coli_add(shapes, extra=None, move=(), reshape=()):
 class Game:
     """The made-up map: map header + data and nav header + data, and the archive holding them."""
 
-    def __init__(self, folder):
+    def __init__(self, folder, coli=None, more_coli=(), env=None, area=False):
+        """coli: the sea-wide collision file (ma00a_grd) when not the made-up one; more_coli: [(name, bytes)] of other
+        collision files; env: the environment model's chunk (without it the map has no entry for one);
+        area: with the map's first area, 10 km each way, and one more."""
         self.dir = folder
         folder.mkdir(parents=True)
         # map data: chunks at 4 KB, then a tail that is not 4 KB long
@@ -180,6 +183,10 @@ class Game:
             da += bytes(-len(da) % 4096)
             self.chunk[name] = (len(da), 1000 + len(name) * 17)
             da += xbc1(name.encode() * 60, name) if not name.startswith('group') else group_chunk(1)
+        if env:
+            da += bytes(-len(da) % 4096)
+            env_at = len(da)
+            da += xbc1(env, 'env')
         da += b'tail' * 25
         self.da = bytes(da)
         h = bytearray(800)
@@ -209,6 +216,13 @@ class Game:
                 h[at + 20 * i:at + 20 * (i + 1)] = tex[i] if k == 0 or i != 2 else struct.pack('<5I', *struct.unpack(
                     '<5I', tex[i])[:4], 33)   # copy 3 differs, as the game's does
         h[780:800] = b'not in any table....'
+        if env:
+            h += struct.pack('<f48xII', 2.5, env_at, len(env))
+            struct.pack_into('<II', h, 4 * 12, 1, 800)
+        if area:
+            struct.pack_into('<II', h, 4 * 10, 2, len(h))
+            for half in (10000.0, 700.0):
+                h += struct.pack('<14f32x', *[half] * 3, *[-half] * 3, *[0.0] * 6, 2 * half, 0.0)
         self.hd = bytes(h)
         # nav: 3 tiles of 2048 bytes, 3 grids, cells
         nd = b''.join(bytes([65 + i]) * 2048 for i in range(3)) + b'navtail'
@@ -230,12 +244,15 @@ class Game:
         files = {'wismhd': self.hd, 'wismda': self.da, 'winvhe': self.vh, 'winvda': self.vd}
         for ext, b in files.items():
             (folder / ('ma9990.' + ext)).write_bytes(b)
-        self.coli = coli_file(coli_data(), COLI_ITEMS, COLI_PATCHES, COLI_ENTRIES)
+        self.coli = coli or coli_file(coli_data(), COLI_ITEMS, COLI_PATCHES, COLI_ENTRIES)
         (folder / 'ma00a_grd.wihkar').write_bytes(self.coli)
+        for name, b in more_coli:
+            (folder / ('%s.wihkar' % name)).write_bytes(b)
         # the archive: an entry nobody asks for first, then the four, then the collision; 16-byte alignment
         entries = [('/other/file.bin', b'x' * 33, 33)] + [('/map/ma9990.' + e, b, len(b) if e.endswith('hd') or
                                                           e.endswith('he') else 0) for e, b in files.items()]
         entries.append(('/map/mapcoli/ma00a_grd.wihkar', self.coli, 0))
+        entries += [('/map/mapcoli/%s.wihkar' % name, b, 0) for name, b in more_coli]
         arh = bytearray(b'arh2' + struct.pack('<III', len(entries), 16, 0))
         ard = bytearray()
         for path, data, un in entries:
@@ -386,6 +403,10 @@ COLI_EDGES = [
     ('coli-many', COLI_BODIES, lambda lo, top: bodies_edit(lo, lambda p: p.update(over=p['over'] * 3)),
      "b.bin: its bodies don't fit this game's mapcoli/ma00a_grd"),
     ('coli-run', COLI_BODIES, lambda lo, top: run_past(lo), 'b.bin: a changed body run outside its record'),
+    # its reason stays the one said though its placement starts a site
+    ('coli-site', "xcx-map-pieces 1\nmade-from mapcoli/ma00a_grd {cn} 0123456789abcdef\nbodies mapcoli/ma00a_grd b.bin {bn}\n"
+     "made-from wismhd {hd_n} {hd_h:016x}\nplace wismhd group 1 0 1 2 3 0 1 origin\n",
+     None, "made for another game version (its mapcoli/ma00a_grd differs from this game's)"),
     ('coli-none', "xcx-map-pieces 1\nmade-from mapcoli/ma09a_grd 1 0123456789abcdef\nbodies mapcoli/ma09a_grd b.bin {bn}\n",
      None, 'this game has no map/mapcoli/ma09a_grd.wihkar it can read'),
 ]
@@ -403,19 +424,15 @@ class MapOverlayTest(unittest.TestCase):
         libs = ['-lwinmm', '-lbcrypt'] if os.name == 'nt' else ['-lpthread', '-lm', '-ldl']
         rt = ROOT / 'runtime'
         stub = cls.tmp / 'stub'
-        (stub / 'SDL3').mkdir(parents=True)
+        stub.mkdir(parents=True)
         (stub / 'zstd.h').write_text('#include <stddef.h>\nsize_t ZSTD_decompress(void *dst, size_t cap, const void '
                                      '*src, size_t n);\nunsigned ZSTD_isError(size_t code);\n')
-        extra = []
-        if os.name != 'nt':
-            (stub / 'SDL3' / 'SDL_clipboard.h').write_text('#include <stdbool.h>\nbool SDL_SetClipboardText(const char '
-                                                           '*text);\n')
-            (stub / 'sdl_stub.c').write_text('#include <stdbool.h>\nbool SDL_SetClipboardText(const char *text) '
-                                             '{ (void)text; return 0; }\n')
-            extra = [str(stub / 'sdl_stub.c')]
         subprocess.run([clang(), '-std=gnu11', '-O1', '-Wall',
-                        f'-I{stub}', f'-I{rt}', f'-I{rt / "platform"}', *extra, str(ROOT / 'tests/map_overlay_check.c'),
-                        str(rt / 'mod_zip.c'), str(rt / f'platform/{plat}.c'), str(rt / 'platform/common.c'), *libs,
+                        f'-I{stub}', f'-I{rt}', f'-I{rt / "platform"}', str(ROOT / 'tests/map_overlay_check.c'),
+                        str(rt / 'map_place.c'), str(rt / 'map_place_coli.c'), str(rt / 'map_ground.c'),
+                        str(rt / 'map_sea.c'),
+                        str(rt / 'mod_zip.c'),
+                        str(rt / f'platform/{plat}.c'), str(rt / 'platform/common.c'), *libs,
                         '-o', str(exe)], check=True)
         cls.exe = exe
         cls.game = Game(cls.tmp / 'game')
@@ -424,9 +441,9 @@ class MapOverlayTest(unittest.TestCase):
     def tearDownClass(cls):
         shutil.rmtree(cls.tmp, ignore_errors=True)
 
-    def run_check(self, mods, out, touch=None, put=None, extra=None, log=False):
+    def run_check(self, mods, out, touch=None, put=None, extra=None, log=False, game=None):
         out.mkdir(parents=True, exist_ok=True)
-        env = dict(os.environ, GAME=str(self.game.dir), MODS=str(mods), **(extra or {}))
+        env = dict(os.environ, GAME=str((game or self.game).dir), MODS=str(mods), **(extra or {}))
         if touch:
             env['TOUCH'] = str(touch)
         if put:
@@ -435,6 +452,28 @@ class MapOverlayTest(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertNotIn('FAIL', r.stdout, r.stdout + r.stderr)
         return r.stdout + r.stderr if log else r.stdout
+
+    def with_first_area(self, g):
+        """Gives the made-up map a first area, 10 km each way from its middle (the header's t10 table, words 10/11), in
+        its header file and in the archive."""
+        h = bytearray(g.hd)
+        struct.pack_into('<II', h, 40, 1, len(h))
+        h += struct.pack('<6f64x', *[10000.0] * 3, *[-10000.0] * 3)
+        arh, ard = (g.dir / 'sts.arh').read_bytes(), (g.dir / 'sts.ard').read_bytes()
+        new_arh, new_ard, at = bytearray(arh[:16]), bytearray(), 0
+        for k in range(16, len(arh), 16):
+            key, n, un = struct.unpack_from('<QII', arh, k)
+            data = ard[at:at + n]
+            at += n + -n % 16
+            if key == mp.xxh64(b'/map/ma9990.wismhd'):
+                data, un = bytes(h), len(h)
+            new_arh += struct.pack('<QII', key, len(data), un)
+            new_ard += data + bytes(-len(data) % 16)
+        (g.dir / 'sts.arh').write_bytes(new_arh)
+        (g.dir / 'sts.ard').write_bytes(new_ard)
+        (g.dir / 'ma9990.wismhd').write_bytes(h)
+        g.hd = bytes(h)
+        return g
 
     def setUp(self):
         if not self.exe and self._testMethodName != 'test_chunk_numbers':
@@ -455,6 +494,69 @@ class MapOverlayTest(unittest.TestCase):
         struct.pack_into('<I', bad, 44, 10 ** 6)
         self.assertNotIn('propvd', [t for _, t, w in mp.chunk_numbers('group', xbc1(bytes(bad)))[1] if w == 4])
         self.assertEqual(mp.chunk_numbers('light', group_chunk(5))[1], [])
+
+    def test_can_load(self):
+        # where a save past the game's own land can load: in the built first area or up to 600 m past it, on a cell of
+        # the built grid 0 with a tile. Grid 0 here: 2 x 2 cells of 300 m from (-300, -300), grown to 5 x 3 with a tile
+        # in cell (4, 2)
+        def area(half):
+            return ''.join('set wismhd t10 0 %d u32 %d\n' % (4 * k, struct.unpack('<I', struct.pack(
+                '<f', half if k < 3 else -half))[0]) for k in range(6))
+        g = self.with_first_area(Game(self.tmp / 'load-game'))
+        made = {f: 'made-from %s %d %016x\n' % (f, len(h), mp.xxh64(h)) for f, h in (('wismhd', g.hd), ('winvhe', g.vh))}
+        box = made['wismhd'] + area(500.0)
+        ground = made['winvhe'] + 'grow winvhe grid 0 5 3\nset winvhe cells0 14 0 u16 1\n'
+        small = made['wismhd'] + area(250.0)
+        taker = made['winvhe'] + 'set winvhe grid 0 0 u32 2\n'
+        spots = '900,300 1099,599 1101,300 899,300 900,299 -301,0 -300,-300'
+        none = '0 0 0 0 0 0 0'
+        whole = self.tmp / 'load-whole'
+        whole.mkdir()
+        for n, (case, lines, files, want) in enumerate((
+                ('land', {'land': box + ground}, 0, '1 1 0 0 0 0 1'),
+                ('two mods', {'a': box, 'b': ground}, 0, '1 1 0 0 0 0 1'),
+                ('box lost to a higher mod', {'small': small, 'land': box + ground}, 0, '0 0 0 0 0 0 1'),
+                ('grid lost to a higher mod', {'taker': taker, 'land': box + ground}, 0, '0 0 0 0 0 0 1'),
+                ('no box', {'ground': ground}, 0, none),
+                ('no ground', {'box': box}, 0, none),
+                ('no mods', {}, 0, none),
+                ('whole copies', {}, 2, '1 1 0 0 0 0 1'),
+                ('whole header, navmesh pieces', {'b': ground}, 1, '1 1 0 0 0 0 1'))):
+            mods = self.tmp / ('load-mods-%d' % n)
+            for name, text in lines.items():
+                d = mods / name / 'romfs' / 'map' / 'ma9990.pieces'
+                d.mkdir(parents=True)
+                (d / 'pieces.txt').write_text('xcx-map-pieces 1\n' + text)
+            mods.mkdir(exist_ok=True)
+            (mods / 'romfs-enabled.txt').write_text(''.join(m + '\n' for m in lines))
+            extra = {'SPOTS': spots}
+            if files:
+                shutil.rmtree(whole)
+                whole.mkdir()
+                for f in ('wismhd', 'winvhe')[:files]:
+                    (whole / ('ma9990.' + f)).write_bytes((self.tmp / 'load-out-0' / ('ma9990.' + f)).read_bytes())
+                extra['WHOLE'] = str(whole)
+            out = self.run_check(mods, self.tmp / ('load-out-%d' % n), game=g, extra=extra)
+            self.assertIn('can-load ' + want + '\n', out, case)
+        # whole copies cut short or with wild tables have no land; packed ones, and ones that can't be read, aren't
+        # looked into
+        hd, vh = ((self.tmp / 'load-out-0' / ('ma9990.' + f)).read_bytes() for f in ('wismhd', 'winvhe'))
+        grid = struct.unpack_from('<I', vh, 16)[0]
+        def put(b, at, v):
+            return b[:at] + struct.pack('<I', v) + b[at + 4:]
+        for n, (h, v, want) in enumerate((
+                (hd[:20], vh, none), (hd, vh[:20], none), (hd, vh[:grid + 30], none), (put(hd, 44, 2 ** 32 - 8), vh, none),
+                (put(hd, 40, 0), vh, none), (hd, put(vh, 16, 2 ** 32 - 8), none), (hd, put(vh, grid, 2 ** 32 - 1), none),
+                (hd, put(vh, grid + 36, 2 ** 32 - 2), none), (hd, put(vh, grid + 8, 0x7fc00000), none),
+                (b'xbc1' + hd, b'xbc1' + vh, '1 1 1 1 1 1 1'))):
+            (whole / 'ma9990.wismhd').write_bytes(h)
+            (whole / 'ma9990.winvhe').write_bytes(v)
+            out = self.run_check(self.tmp / 'load-mods-6', self.tmp / ('load-bad-%d' % n), game=g, extra=extra)
+            self.assertIn('can-load ' + want + '\n', out, n)
+        for f in ('wismhd', 'winvhe'):
+            (whole / ('ma9990.' + f)).unlink()
+        out = self.run_check(self.tmp / 'load-mods-6', self.tmp / 'load-unreadable', game=g, extra=dict(extra, UNREADABLE='1'))
+        self.assertIn('can-load 1 1 1 1 1 1 1\n', out)
 
     def test_no_pieces_leaves_the_map_alone(self):
         mods = self.tmp / 'none'
@@ -555,7 +657,7 @@ class MapOverlayTest(unittest.TestCase):
             d = mods / name / 'romfs' / 'map' / 'ma9990.pieces'
             d.mkdir(parents=True)
             data = own(bodies, top_bodies) if callable(own) else own if own is not None else bodies
-            (d / 'pieces.txt').write_text(text.format(cn=cn, ch=ch, bn=len(data)))
+            (d / 'pieces.txt').write_text(text.format(cn=cn, ch=ch, bn=len(data), hd_n=len(g.hd), hd_h=mp.xxh64(g.hd)))
             (d / 'b.bin').write_bytes(data)
             edges.append(d)
         (top.parent / 'mapcoli').mkdir()   # top ships its whole file beside its pieces, for builds without them
@@ -642,6 +744,406 @@ class MapOverlayTest(unittest.TestCase):
         self.assertIn('changed-after 1', out)
 
 
+    def test_placed_models(self):
+        # game models by reference: a top mod serves group 1 with a chunk the place code reads (the place test's), five
+        # mods place its props at one spot (a site, one added group entry, its log line naming four mods and how many
+        # more) and one of them at a second spot 9 km away (a second site), with a line naming a prop the group has no
+        # instance of (left out alone); a mod places from group 0, whose chunk the place code doesn't read (its site
+        # draws nothing: an empty group made from group 1); a last mod's placements would pass the site cap and leave
+        # it out. The overlay must serve what map_pieces.py combine builds.
+        sys.path.insert(0, str(ROOT / 'tests'))
+        import map_place_test as mpt
+        g = self.game
+        mods = self.tmp / 'placed'
+        head = 'xcx-map-pieces 1\nmade-from wismhd %d %016x\n' % (len(g.hd), mp.xxh64(g.hd))
+        chunk = mpt.group_chunk()
+        folders = []
+
+        def mod(name, lines, files=()):
+            d = mods / name / 'romfs' / 'map' / 'ma9990.pieces'
+            d.mkdir(parents=True)
+            (d / 'pieces.txt').write_text(head + ''.join(x + '\n' for x in lines))
+            for fn, data in files:
+                (d / fn).write_bytes(data)
+            folders.append(d)
+        mod('src', ['chunk wismhd group 1 52 place.xbc1 %d' % len(chunk)], [('place.xbc1', xbc1(chunk))])
+        for i in range(1, 6):
+            mod('p%d' % i, ['place wismhd group 1 0 %d 20 -400 30 1 base' % (1000 + 10 * i),
+                            'place wismhd group 1 1 %d 0 -380 90 2 origin' % (1000 + 10 * i)] +
+                (['place wismhd group 1 0 9000 5 9000 0 1 base', 'place wismhd group 1 2 1000 0 -400 0 1 origin']
+                 if i == 1 else []))
+        mod('bad', ['place wismhd group 0 0 -5000 0 -5000 0 1 origin'])
+        mod('many', ['place wismhd group 1 0 %d 0 20000 0 1 origin' % (20000 + 4000 * k) for k in range(15)])
+        (mods / 'romfs-enabled.txt').write_text(''.join(f.parent.parent.parent.name + '\n' for f in folders))
+        out = self.run_check(mods, self.tmp / 'placed-out')
+        heads, layout, report, gsize, built, _ = mp.combine(str(g.dir), [str(f) for f in folders])
+        self.assertIn('p1, p2, p3, p4 and 1 more: 10 models placed from group 1 at (1010, -400) as group 2', report)
+        self.assertIn('p1: 1 model placed from group 1 at (9000, 9000) as group 3', report)
+        self.assertIn('p1: pieces.txt line 6 left out: prop 2 has no instance in this group to place (group 1)', report)
+        bad = [r for r in report if r.startswith('bad: 1 placement from group 0 left out: ')]
+        self.assertEqual(len(bad), 1, report)
+        self.assertTrue(bad[0].endswith('; group 4 draws nothing'), bad)
+        self.assertIn('the empty group built from group 1 (%d bytes)' % len(mp.place_group(chunk, [])[0]), report)
+        self.assertIn('many: map pieces left out: its placements and grounds would make more than 16 sites '
+                      'with the mods above it', report)
+        for r in report:
+            if 'placed from group' in r or 'left out' in r or 'draws nothing' in r:
+                self.assertIn('line', out)
+                self.assertTrue(any(ln.endswith(r) for ln in out.splitlines()), (r, out))
+        served = self.tmp / 'placed-out'
+        f = 'wismhd'
+        self.assertEqual((served / 'ma9990.wismhd').read_bytes(), heads[f])
+        data = bytearray(mp.readb(mp.game_file(str(g.dir), mp.DATA[f])))
+        for p, n, m, fn, blob, _ in layout[f]:
+            data.extend(bytes(p - len(data)))
+            data[p:p + n] = blob
+        self.assertEqual((served / 'ma9990.wismda').read_bytes(), bytes(data))
+        c, off = mp.table_at(heads[f], 'group')
+        self.assertEqual(c, 5)   # the game's two, then the three sites
+        site = [blob for p, n, m, fn, blob, _ in layout[f] if fn == 'group-2'][0]
+        d = zlib.decompress(site[48:])
+        self.assertEqual(struct.unpack_from('<I', d, mpt.B + 20)[0], 10)   # the ten placements of the five mods
+        empty = [p for p, n, m, fn, blob, _ in layout[f] if fn == 'empty']
+        self.assertEqual(len(empty), 1)
+        e = heads[f][off + 64 * 4:off + 64 * 5]
+        self.assertEqual((e[:36], struct.unpack_from('<I', e, 52)[0]), (bytes(36), empty[0]))
+
+    def test_drawn_ground(self):
+        # a mod's own ground: a top mod serves group 1 and propvd 1 with chunks the ground code reads, adds a vertex data
+        # entry of its own and, through make --place, places a prop and draws two grounds (two sites, whose vertex data
+        # entries come after every mod's own). A second mod draws the same ground file twice: in a material the group
+        # has, and in one it hasn't (that site draws nothing, its entries copies of the first). Mods with a broken
+        # ground file, a missing one, a line short of a number or a group the game lacks are left out whole. The overlay
+        # must serve what map_pieces.py combine builds, and verify must count the sites' entries.
+        sys.path.insert(0, str(ROOT / 'tests'))
+        import map_ground_test as mgt
+        import map_place_test as mpt
+        g = self.game
+        mods = self.tmp / 'ground'
+        head = 'xcx-map-pieces 1\nmade-from wismhd %d %016x\n' % (len(g.hd), mp.xxh64(g.hd))
+        chunk = bytearray(mgt.group())
+        struct.pack_into('<I', chunk, mpt.VL, 1)         # model 0 draws vertex data 1
+        chunk, svd = bytes(chunk), mgt.vertex_data()
+        folders = []
+
+        def mod(name, text, files=()):
+            d = mods / name / 'romfs' / 'map' / 'ma9990.pieces'
+            d.mkdir(parents=True, exist_ok=True)
+            (d / 'pieces.txt').write_text(text)
+            for fn, data in files:
+                (d / fn).write_bytes(data)
+            folders.append(d)
+        small, big = mgt.ground(nt=3), mp.write_ground(
+            [mgt.tile((900.0 * k, 0.0, 0.0), 104, seed=k) for k in range(8)], 20000.0)
+        self.assertEqual(len(mp.ground_chunks(mp.read_ground('big', big)[1])), 2)
+        work = self.tmp / 'ground-work'
+        work.mkdir()
+        (work / 'small.xgm').write_bytes(small)
+        (work / 'big.xgm').write_bytes(big)
+        (work / 'lines.txt').write_text('# ours\nplace wismhd group 1 0 10 0 10 0 1 origin\n'
+                                        'ground  wismhd group 1 0 small.xgm 5000 -80 5000   # near\n'
+                                        'ground wismhd group 1 0 big.xgm 40000.5 -80 -3000.25\n')
+        # make: the lines and the ground files they name, beside an earlier make's ground file it no longer writes
+        made = self.tmp / 'ground-made'
+        made.mkdir()
+        (made / 'pieces.txt').write_text('xcx-map-pieces 1\nground wismhd group 1 0 stale.xgm 0 0 0\n')
+        (made / 'stale.xgm').write_bytes(small)
+        hd, da = work / 'hd', work / 'da'
+        hd.write_bytes(g.hd)
+        da.write_bytes(g.da)
+        tool = [sys.executable, str(ROOT / 'tools/map_pieces.py')]
+        opts = ['--game', str(g.dir), '--map', str(hd), str(da)]
+        r = subprocess.run(tool + ['make', str(made), '--place', str(work / 'lines.txt')] + opts, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(sorted(p.name for p in made.iterdir()), ['big.xgm', 'pieces.txt', 'small.xgm'])
+        self.assertEqual((made / 'big.xgm').read_bytes(), big)
+        r = subprocess.run(tool + ['verify', str(made)] + opts, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn('ok:', r.stdout)
+        (work / 'bad.txt').write_text('ground wismhd group 1 0 hd.xgm 0 0 0\n')
+        for data, why in ((None, 'no ground file hd.xgm beside it'), (b'XGRD', 'hd.xgm: not a ground file')):
+            if data:
+                (work / 'hd.xgm').write_bytes(data)
+            r = subprocess.run(tool + ['make', str(self.tmp / 'nope2'), '--place', str(work / 'bad.txt')] + opts,
+                               capture_output=True, text=True)
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn(why, r.stderr)
+        # the author's ground files are never in the folder a make cleans up
+        (made / 'lines.txt').write_text('ground wismhd group 1 0 small.xgm 0 0 0\n')
+        (work / 'case.txt').write_text('ground wismhd group 1 0 small.xgm 0 0 0\nground wismhd group 1 0 Small.xgm 0 0 0\n')
+        (work / 'many.txt').write_text('ground wismhd group 1 0 small.xgm 0 0 0\n' * 17)
+        for place, why in ((made / 'lines.txt', 'keep the ground files in another folder'),
+                           (work / 'many.txt', 'more than 16 ground lines'),
+                           (work / 'case.txt', 'but for the case of a letter')):
+            r = subprocess.run(tool + ['make', str(made), '--place', str(place)] + opts, capture_output=True, text=True)
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn(why, r.stderr)
+        self.assertEqual((made / 'small.xgm').read_bytes(), small)
+        text = (made / 'pieces.txt').read_text()
+        mod('top', text + 'chunk wismhd group 1 52 group.xbc1 %d\nchunk wismhd propvd 1 0 vd.xbc1 %d\n'
+            'add wismhd propvd own\nchunk wismhd propvd +own 0 vd.xbc1 %d\n' % (len(chunk), len(svd), len(svd)),
+            [('group.xbc1', xbc1(chunk)), ('vd.xbc1', xbc1(svd)), ('small.xgm', small), ('big.xgm', big)])
+        mod('two', head + 'ground wismhd group 1 7 g.xgm 1 2 3\nground wismhd group 1 0 g.xgm 1 2 3\n', [('g.xgm', small)])
+        broken = [('cut', 'ground wismhd group 1 0 g.xgm 1 2 3', small[:-2], "g.xgm: its counts don't add up to its length"),
+                  ('gone', 'ground wismhd group 1 0 g.xgm 1 2 3', None, 'g.xgm is missing or not a file'),
+                  ('short', 'ground wismhd group 1 0 g.xgm 1 2', small,
+                   'pieces.txt line 3: ground wismhd group <entry> <material> <file> <x> <y> <z>'),
+                  ('path', 'ground wismhd group 1 0 ../g.xgm 1 2 3', small, 'pieces.txt line 3: file ../g.xgm: not a plain'),
+                  ('nogroup', 'ground wismhd group 9 0 g.xgm 1 2 3', small,
+                   "pieces.txt line 3: no such entry in this game's group"),
+                  ('crowd', '\n'.join(['ground wismhd group 1 0 g.xgm 1 2 3'] * 12), small,
+                   'its placements and grounds would make more than 16 sites with the mods above it'),
+                  ('lines', '\n'.join(['ground wismhd group 1 0 g.xgm 1 2 3'] * 17), None,
+                   'pieces.txt line 19: more than 16 ground lines')]
+        for name, line, data, _ in broken:
+            mod(name, head + line + '\n', [('g.xgm', data)] if data else [])
+        (mods / 'romfs-enabled.txt').write_text(''.join(f.parent.parent.parent.name + '\n' for f in folders))
+        served = self.tmp / 'ground-out'
+        out = self.run_check(mods, served)
+        sites = []
+        heads, layout, report, gsize, built, _ = mp.combine(str(g.dir), [str(f) for f in folders], sites)
+        for name, _, _, why in broken:
+            self.assertTrue(any(x.startswith('%s: map pieces left out: %s' % (name, why)) for x in report), (name, report))
+        self.assertIn('top: ground big.xgm (8 tiles) drawn at (40000, -3000) with material 0 of group 1 as group 4', report)
+        self.assertIn('two: pieces.txt line 3 left out: the group has no material 7; group 5 draws nothing', report)
+        self.assertIn('two: ground g.xgm (3 tiles) drawn at (1, 3) with material 0 of group 1 as group 6', report)
+        for x in report:
+            if 'drawn at' in x or 'left out' in x or 'placed from' in x:
+                self.assertTrue(any(ln.endswith(x) for ln in out.splitlines()), (x, out))
+        f = 'wismhd'
+        self.assertEqual((served / 'ma9990.wismhd').read_bytes(), heads[f])
+        data = bytearray(mp.readb(mp.game_file(str(g.dir), mp.DATA[f])))
+        for p, n, m, fn, blob, _ in layout[f]:
+            data.extend(bytes(p - len(data)))
+            data[p:p + n] = blob
+        self.assertEqual((served / 'ma9990.wismda').read_bytes(), bytes(data))
+        self.assertEqual([(t['dst'], t['ground'] and (t['ground']['vdi'], t['ground']['nvd'])) for t in sites],
+                         [(2, None), (3, (3, 1)), (4, (4, 2)), (5, (6, 1)), (6, (7, 1))])
+        c, off = mp.table_at(heads[f], 'propvd')
+        self.assertEqual(c, 8)                           # the game's two, top's own, then the sites' five
+        pair = lambda e: struct.unpack_from('<II', heads[f], off + 8 * e)
+        self.assertEqual(pair(6), pair(0))
+        out_g, vds, *_ = mp.ground_group(chunk, svd, big, 0, (40000.5, -80.0, -3000.25), 4)
+        for k, v in enumerate(vds):
+            at, n = pair(4 + k)
+            self.assertEqual((n, zlib.decompress(bytes(data[at + 48:at + 48 + mp.u32(data, at + 12)]))), (len(v), v))
+        c, off = mp.table_at(heads[f], 'group')
+        self.assertEqual(c, 7)
+        reach = lambda e: struct.unpack_from('<f', heads[f], off + 64 * e + 48)[0]   # noqa: E731
+        self.assertEqual([reach(e) for e in (2, 3, 4)], [reach(1), 8000.0, 20000.0])    # the files' draw distances
+        self.assertLess(reach(1), 8000.0)
+        at, n = struct.unpack_from('<II', heads[f], off + 64 * 4 + 52)
+        self.assertEqual((n, zlib.decompress(bytes(data[at + 48:at + 48 + mp.u32(data, at + 12)]))), (len(out_g), out_g))
+        # the ground file changed after the start applies at the next one
+        out = self.run_check(mods, self.tmp / 'ground-out2', touch=folders[1] / 'g.xgm')
+        self.assertIn('changed 0', out)
+        self.assertIn('changed-after 1', out)
+
+    def test_sea(self):
+        # sea of a mod's own. The top mod changes the environment model's entry and, through make --place, adds a
+        # rectangle of sea: it is built on the chunk that mod serves. A second mod's rectangle over the first one's and one
+        # over the game's sea are left out on their own, its third is made. Mods with a bad line are left out whole. The
+        # overlay must serve what map_pieces.py combine builds. Then the same lines on a map whose environment model isn't
+        # one the code reads, and on one without any: no sea, and a line that says so.
+        sys.path.insert(0, str(ROOT / 'tests'))
+        import map_sea_test as mst
+        g = Game(self.tmp / 'sea-game', env=mst.SEA)
+        head = 'xcx-map-pieces 1\nmade-from wismhd %d %016x\n' % (len(g.hd), mp.xxh64(g.hd))
+        ours = mst.put(mst.SEA, 700, '<I', 0x1234)       # the top mod's change: its materials
+        mods, folders = self.tmp / 'sea', []
+
+        def mod(name, text, files=()):
+            d = mods / name / 'romfs' / 'map' / 'ma9990.pieces'
+            d.mkdir(parents=True, exist_ok=True)
+            (d / 'pieces.txt').write_text(text)
+            for fn, data in files:
+                (d / fn).write_bytes(data)
+            folders.append(d)
+        work, made = self.tmp / 'sea-work', self.tmp / 'sea-made'
+        work.mkdir()
+        (work / 'hd').write_bytes(g.hd)
+        (work / 'da').write_bytes(g.da)
+        tool = [sys.executable, str(ROOT / 'tools/map_pieces.py')]
+        opts = ['--game', str(g.dir), '--map', str(work / 'hd'), str(work / 'da')]
+
+        def make(lines, cmd='make'):
+            (work / 'lines.txt').write_text(lines)
+            return subprocess.run(tool + [cmd, str(made)] + (['--place', str(work / 'lines.txt')] if cmd == 'make' else []) +
+                                  opts, capture_output=True, text=True)
+        for lines, why in (('sea wismhd 0 0 50 500\n', 'low corner first'), ('sea wismhd 0 0 500\n', 'sea wismhd <x0>'),
+                           ('sea wismhd 0 0 500 500\n' * 17, 'more than 16 sea lines')):
+            r = make(lines)
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn(why, r.stderr)
+        r = make('# ours\nsea  wismhd 26000 -18600 56000.5 11400   # the far shore\n')
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        r = make('', 'verify')
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn('ok:', r.stdout)
+        typed = (made / 'pieces.txt').read_text()        # a line typed by hand: spaces and a comment
+        (made / 'pieces.txt').write_text(typed.replace('sea wismhd ', 'sea   wismhd  ') + '\n  # ours, caf\u00e9\n', encoding='utf-8')
+        r = make('', 'verify')
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        # verify: the sea built on the edited map's chunk, also when the edit changes it, and not on another one
+        h, at = bytearray(g.hd), len(g.da) + -len(g.da) % 4096
+        struct.pack_into('<II', h, 800 + 52, at, len(ours))
+        (work / 'hd').write_bytes(h)
+        (work / 'da').write_bytes(g.da + bytes(at - len(g.da)) + xbc1(ours))
+        r = make('', 'verify')
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("FAIL wismhd t12 0: the sea isn't built on the edited map's chunk", r.stdout)
+        (work / 'da').write_bytes(g.da + bytes(at - len(g.da)) + xbc1(bytes(len(ours))))    # an edit no sea goes in
+        r = make('', 'verify')
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("FAIL wismhd t12 0: the sea isn't built on the edited map's chunk", r.stdout)
+        (work / 'da').write_bytes(g.da + bytes(at - len(g.da)) + xbc1(ours))
+        for cmd in ('make', 'verify'):
+            r = make('sea wismhd 26000 -18600 56000.5 11400\n', cmd)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn('ok:', r.stdout)
+        (work / 'hd').write_bytes(g.hd)
+        (work / 'da').write_bytes(g.da)
+        r = make('sea wismhd 26000 -18600 56000.5 11400\n')
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        mod('top', (made / 'pieces.txt').read_text() + 'chunk wismhd t12 0 52 env.xbc1 %d\n' % len(ours),
+            [('env.xbc1', xbc1(ours))])
+        self.assertEqual(make('sea wismhd 0 0 500 500\n' * 16, 'make').returncode, 0)    # as many as a mod may have
+        mod('two', head + 'sea wismhd 50000 0 60000 5000\nsea wismhd 0 0 10000 5000\nsea wismhd 60000 0 70000 5000\n')
+        broken = [('short', 'sea wismhd 0 0 5000', 'pieces.txt line 3: sea wismhd <x0> <z0> <x1> <z1>'),
+                  ('nav', 'sea winvhe 0 0 5000 5000', 'pieces.txt line 3: sea wismhd <x0> <z0> <x1> <z1>'),
+                  ('turned', 'sea wismhd 5000 0 0 5000', 'pieces.txt line 3: sea: the low corner first, sides of 100 to'),
+                  ('lines', '\n'.join(['sea wismhd 0 0 500 500'] * 17), 'pieces.txt line 19: more than 16 sea lines')]
+        for name, line, _ in broken:
+            mod(name, head + line + '\n')
+        (mods / 'romfs-enabled.txt').write_text(''.join(f.parent.parent.parent.name + '\n' for f in folders))
+
+        def serve(game, out_dir):
+            out = self.run_check(mods, out_dir, log=True, game=game)
+            heads, layout, report, *_ = mp.combine(str(game.dir), [str(f) for f in folders])
+            for x in report:
+                if 'sea' in x or 'left out' in x:
+                    self.assertTrue(any(ln.endswith(x) for ln in out.splitlines()), (x, out))
+            self.assertEqual((out_dir / 'ma9990.wismhd').read_bytes(), heads['wismhd'])
+            data = bytearray(game.da)
+            for p, n, m, fn, blob, _ in layout['wismhd']:
+                data.extend(bytes(p - len(data)))
+                data[p:p + n] = blob
+            self.assertEqual((out_dir / 'ma9990.wismda').read_bytes(), bytes(data))
+            at, n = struct.unpack_from('<II', heads['wismhd'], mp.table_at(heads['wismhd'], 't12')[1] + 52)
+            return report, zlib.decompress(bytes(data[at + 48:at + 48 + mp.u32(data, at + 12)])), n
+        report, d, n = serve(g, self.tmp / 'sea-out')
+        for name, _, why in broken:
+            self.assertTrue(any(x.startswith('%s: map pieces left out: %s' % (name, why)) for x in report), (name, report))
+        for x in ('top: sea drawn from (26000, -18600) to (56000, 11400)',
+                  'two: pieces.txt line 3 left out: it overlaps the sea of a line before it',
+                  "two: pieces.txt line 4 left out: it overlaps the game's own sea",
+                  'two: sea drawn from (60000, 0) to (70000, 5000)'):
+            self.assertIn(x, report)
+        want, _ = mp.sea_add(ours, [(26000.0, -18600.0, 56000.5, 11400.0), (60000.0, 0.0, 70000.0, 5000.0)])
+        self.assertEqual((n, d), (len(want), want))
+        # no rectangle that can be made: the entry stays the top mod's chunk
+        text = (folders[0] / 'pieces.txt').read_text()
+        (folders[0] / 'pieces.txt').write_text(text.replace('sea wismhd 26000', 'sea wismhd 8000'))
+        (folders[1] / 'pieces.txt').write_text(head + 'sea wismhd 0 0 10000 5000\n')
+        report, d, n = serve(g, self.tmp / 'sea-out2')
+        self.assertEqual((n, d), (len(ours), ours))
+        self.assertFalse(any('sea drawn' in x for x in report), report)
+        # an environment model the code doesn't read, and a map without one
+        for k, env in enumerate((mst.put(mst.SEA, mst.VREC + 48 + 8, '<I', 36), None)):
+            odd = Game(self.tmp / ('sea-odd%d' % k), env=env)
+            head = 'xcx-map-pieces 1\nmade-from wismhd %d %016x\n' % (len(odd.hd), mp.xxh64(odd.hd))
+            why = "the environment model has 0 meshes like the game's sea, not 1" if env else 't12 0 is not in the header'
+            (folders[0] / 'pieces.txt').write_text(head + 'sea wismhd 26000 0 56000 5000\n')
+            (folders[1] / 'pieces.txt').write_text(head + 'sea wismhd 60000 0 70000 5000\n')
+            if env:
+                report, d, n = serve(odd, self.tmp / ('sea-out-odd%d' % k))
+                self.assertEqual(d, env)
+            else:
+                report = mp.combine(str(odd.dir), [str(f) for f in folders])[2]
+                out = self.run_check(mods, self.tmp / 'sea-out-none', game=odd)
+                self.assertIn(report[0], out)
+            for name in ('top', 'two'):
+                self.assertIn('%s: pieces.txt line 3 left out: %s' % (name, why), report)
+
+    def test_placed_collision(self):
+        # game models by reference with their collision: a game whose sea-wide collision file and a region one are the
+        # made-up files of tests/map_place_coli_test.py (bodies at the place test chunk's two instance spots). A top
+        # mod serves group 1 with that chunk; 'outpost' places prop 0 twice (one at twice the size) and prop 1 with
+        # coli lines, prop 0 once without, and prop 2 (no instance: left out, so no collision either); 'bodies' adds a
+        # body of its own to the sea-wide file with a bodies line (in before the placed ones); 'old' names a region file
+        # made for another game version (its models placed without collision); 'noline' names one without a made-from
+        # line (left out whole); 'both' adds bodies to the region file it copies from (the build's own copy is used). The
+        # served collision file must be what map_pieces.py combine builds.
+        sys.path.insert(0, str(ROOT / 'tests'))
+        import map_place_coli_test as mpc
+        import map_place_test as mpt
+        src, dst = mpc.source_file(), mpc.target_file()
+        g = Game(self.tmp / 'game-placed-coli', coli=dst, more_coli=[('ma01a_grd', src)])
+        mods = self.tmp / 'placed-coli'
+        head = 'xcx-map-pieces 1\nmade-from wismhd %d %016x\n' % (len(g.hd), mp.xxh64(g.hd))
+        made = 'made-from mapcoli/ma01a_grd %d %016x\n' % (len(src), mp.xxh64(src))
+        chunk = mpt.group_chunk()
+        folders = []
+
+        def mod(name, lines, files=()):
+            d = mods / name / 'romfs' / 'map' / 'ma9990.pieces'
+            d.mkdir(parents=True)
+            (d / 'pieces.txt').write_text(head + ''.join(x + '\n' for x in lines))
+            for fn, data in files:
+                (d / fn).write_bytes(data)
+            folders.append(d)
+        mod('src', ['chunk wismhd group 1 52 place.xbc1 %d' % len(chunk)], [('place.xbc1', xbc1(chunk))])
+        body = mp.bodies_bytes({'array': 1, 'esize': 176, 'count': 1, 'recs': bytes(176), 'over': [], 'items': [],
+                                'ptrs': [], 'tail': b''})
+        mod('bodies', ['made-from mapcoli/ma00a_grd %d %016x' % (len(dst), mp.xxh64(dst)),
+                       'bodies mapcoli/ma00a_grd b.bin %d' % len(body)], [('b.bin', body)])
+        mod('outpost', [made.strip(),
+                        'place wismhd group 1 0 1000 20 -400 30 1 base coli ma01a_grd',
+                        'place wismhd group 1 0 1100 0 -400 90 2 origin coli ma01a_grd',
+                        'place wismhd group 1 1 1200 0 -400 0 1 origin coli ma01a_grd',
+                        'place wismhd group 1 0 1300 0 -400 0 1 origin',
+                        'place wismhd group 1 2 1400 0 -400 0 1 origin coli ma01a_grd'])
+        mod('old', ['made-from mapcoli/ma01a_grd %d 0123456789abcdef' % len(src),
+                    'place wismhd group 1 1 1500 0 -400 0 1 origin coli ma01a_grd'])
+        mod('noline', ['place wismhd group 1 1 1600 0 -400 0 1 origin coli ma01a_grd'])
+        mod('both', [made.strip(), 'bodies mapcoli/ma01a_grd b.bin %d' % len(body),   # the build's own copy of the file
+                     'place wismhd group 1 1 1700 0 -400 0 1 origin coli ma01a_grd'], [('b.bin', body)])
+        (mods / 'romfs-enabled.txt').write_text(''.join(f.parent.parent.parent.name + '\n' for f in folders))
+        out = self.run_check(mods, self.tmp / 'placed-coli-out', game=g)
+        heads, layout, report, gsize, built, _ = mp.combine(str(g.dir), [str(f) for f in folders])
+        self.assertIn('noline: map pieces left out: pieces.txt has no made-from line for mapcoli/ma01a_grd', report)
+        self.assertIn("old: its placed models' collision from mapcoli/ma01a_grd is left out: made for another game "
+                      "version (its mapcoli/ma01a_grd differs from this game's)", report)
+        self.assertIn('outpost: pieces.txt line 8 left out: prop 2 has no instance in this group to place (group 1)',
+                      report)
+        mine = [r for r in report if r.startswith('outpost: collision for')]
+        self.assertEqual(len(mine), 1, report)
+        self.assertTrue(mine[0].startswith('outpost: collision for 3 placed models: 6 bodies (6 compounds, 4 meshes '
+                                           'copied, '), mine[0])
+        for r in report:
+            if 'collision' in r or 'left out' in r or 'placed from group' in r:
+                self.assertTrue(any(ln.endswith(r) for ln in out.splitlines()), (r, out))
+        self.assertIn('claims-coli 1 0', out)
+        self.assertEqual((self.tmp / 'placed-coli-out' / 'ma00a_grd.wihkar').read_bytes(), built['ma00a_grd'][0])
+        self.assertIn('both: collision for 1 placed model: 2 bodies (2 compounds, 2 meshes copied, ', ' '.join(report))
+        self.assertEqual(built['ma00a_grd'][1:], (1 + 6 + 2, 0, 3))
+        self.assertEqual(built['ma01a_grd'][1:], (1, 0, 1))
+        v = mp.coli_view(built['ma00a_grd'][0])
+        self.assertEqual(v['items'][1][2], 2 + 1 + 6 + 2)   # the game's two bodies, the bodies line's, the placed 6 + 2
+        self.assertIn('line outpost: 0 map entries (0 added), 0 lost to higher mods; 6 collision bodies', out)
+        # make --place writes the made-from line for each collision file the place lines name, once
+        places = self.tmp / 'placed-coli-places.txt'
+        places.write_text('place wismhd group 1 0 1000 20 -400 30 1 base coli ma01a_grd\n'
+                          'place wismhd group 1 1 1200 0 -400 0 1 origin coli ma01a_grd  # a sign\n'
+                          'place wismhd group 1 0 1300 0 -400 0 1 origin\n')
+        made_dir = self.tmp / 'placed-coli-made'
+        r = subprocess.run([sys.executable, str(ROOT / 'tools' / 'map_pieces.py'), 'make', str(made_dir), '--game',
+                            str(g.dir), '--place', str(places)], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        txt = (made_dir / 'pieces.txt').read_text()
+        self.assertEqual(txt.count('made-from mapcoli/'), 1, txt)
+        self.assertIn(made, txt)
+
     def test_collision_only_and_a_mod_left_out_later(self):
         # first: collision bodies for the scene root's array, and a map line this game can't take (plan leaves it
         # out); second: collision only, bodies for the body array. Only used mods decide the body array, so second
@@ -700,6 +1202,104 @@ class MapOverlayTest(unittest.TestCase):
         self.assertIn('line! gone: map pieces left out: p.xbc1 is missing or not a file', out)
         self.assertIn('changed 0', out)
         self.assertIn('changed-put 1', out)
+
+    def test_far_land_area(self):
+        # the first area's lines as tools/ground_builder.py writes them for far land, through make --place (no map data
+        # needed). Two such mods ask for the same box, so either order gives it; of two mods with boxes of two sizes the
+        # higher one's counts, the rest of the lower one stays
+        g = Game(self.tmp / 'area-game', area=True)
+        tool = [sys.executable, str(ROOT / 'tools/map_pieces.py')]
+        work = self.tmp / 'area'
+        work.mkdir()
+        at = struct.unpack_from('<I', g.hd, 44)[0]
+        hds = work / 'hds'          # a game folder with the headers alone
+        hds.mkdir()
+        (hds / 'ma9990.wismhd').write_bytes(g.hd)
+        box = {'east': 65000.0, 'west': 65000.0, 'small': 20000.0}
+        for n, (name, half) in enumerate(box.items()):
+            (work / name).mkdir()
+            (work / (name + '.txt')).write_text('# %s\n' % name + '\n'.join(mp.area_lines(half)) + '\n')
+            r = subprocess.run(tool + ['make', str(work / name), '--game', str(hds), '--place', str(work / (name + '.txt'))],
+                               capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            text = (work / name / 'pieces.txt').read_text()
+            self.assertIn('made-from wismhd %d ' % len(g.hd), text)
+            self.assertEqual(text.count('set wismhd t10 0 '), 6)
+            with open(work / name / 'pieces.txt', 'a') as f:       # something of its own, kept whoever has the box
+                f.write('set wismhd terrain %d 0 u32 %d\n' % (min(n, 1), 7 + n))
+        for order in (('east', 'west'), ('west', 'east'), ('small', 'east'), ('east', 'small')):
+            case = '-'.join(order)
+            mods, dirs = work / ('mods-' + case), []
+            for name in order:
+                d = mods / name / 'romfs' / 'map' / 'ma9990.pieces'
+                d.mkdir(parents=True)
+                (d / 'pieces.txt').write_bytes((work / name / 'pieces.txt').read_bytes())
+                dirs.append(str(d))
+            (mods / 'romfs-enabled.txt').write_text(''.join(n + '\n' for n in order))
+            out = self.run_check(mods, self.tmp / ('area-out-' + case), game=g)
+            self.assertIn('state 1', out)
+            heads, _, report, _, _, _ = mp.combine(str(g.dir), dirs)
+            h = (self.tmp / ('area-out-' + case) / 'ma9990.wismhd').read_bytes()
+            self.assertEqual(h, heads['wismhd'])
+            half = box[order[0]]
+            self.assertEqual(struct.unpack_from('<6f', h, at), (half,) * 3 + (-half,) * 3, case)
+            self.assertEqual(h[at + 24:at + 176], g.hd[at + 24:at + 176])      # the rest of the entry, the other area
+            lost = "%s: t10 0 is %s's (a higher mod); %s's change to it is left out" % (order[1], order[0], order[1])
+            self.assertEqual(report, [lost], case)
+            self.assertIn('line! ' + lost, out)
+            for name in order:
+                n = list(box).index(name)
+                self.assertEqual(struct.unpack_from('<I', h, 256 + 76 * min(n, 1))[0], 7 + n, (case, name))
+            # verify checks the box against the file, without a map edit too
+            for other in order:
+                r = subprocess.run(tool + ['verify', str(work / order[0]), '--game', str(g.dir), '--place',
+                                           str(work / (other + '.txt'))], capture_output=True, text=True)
+                self.assertEqual((r.returncode, 'FAIL wismhd t10 0' in r.stdout),
+                                 (0, False) if box[other] == half else (1, True), r.stdout + r.stderr)
+        # a place file with no box for pieces that have one, and a header with no first area for a box
+        (work / 'empty.txt').write_text('# nothing\n')
+        (work / 'nobox').mkdir()
+        for game, pieces, place, why in ((g, 'east', 'empty', 'has no lines for it'),
+                                         (self.game, 'nobox', 'east', 'has no first area')):
+            r = subprocess.run(tool + ['verify', str(work / pieces), '--game', str(game.dir), '--place',
+                                       str(work / (place + '.txt'))], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn(why, r.stdout)
+        # with an edited map header that has a box of its own, the place file's lines count, in make and in verify
+        edited = bytearray(g.hd)
+        struct.pack_into('<6f', edited, at, *[30000.0] * 3, *[-30000.0] * 3)
+        (work / 'hd').write_bytes(edited)
+        (work / 'none').mkdir()
+        more = ['--game', str(g.dir), '--map', str(work / 'hd'), str(work / 'none'), '--place', str(work / 'east.txt')]
+        for cmd in ('make', 'verify'):
+            r = subprocess.run(tool + [cmd, str(work / 'both')] + more, capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(struct.unpack_from('<6f', mp.combine(str(g.dir), [str(work / 'both')])[0]['wismhd'], at),
+                         (65000.0,) * 3 + (-65000.0,) * 3)
+        # the numbers the docs give are those of the box the builder asks for
+        for x in mp.area_lines(65000.0):
+            self.assertIn('\n%s\n' % x, (ROOT / 'docs/map-mods.md').read_text(encoding='utf-8'))
+        # no other set line is taken, and the box only whole, in float bits and no smaller than the game's
+        full, bits = mp.area_lines(65000.0), lambda v: struct.unpack('<I', struct.pack('<f', v))[0]
+        one = 'set wismhd t10 0 0 u32 %d'
+        for lines, why in ((full[:5], 'all six'), (full[:1], 'all six'), (full + full[:1], 'a second line'),
+                           ([one % 65000] + full[1:], 'the bits of a 32-bit float'),
+                           ([one % bits(float('nan'))] + full[1:], 'the bits of a 32-bit float'),
+                           ([one % bits(float('inf'))] + full[1:], 'the bits of a 32-bit float'),
+                           ([one % bits(-65000.0)] + full[1:], 'the bits of a 32-bit float'),
+                           ([one % bits(9999.0)] + full[1:], 'the bits of a 32-bit float')):
+            self.assertIn(why, mp.area_box(lines)[1] or '', lines)
+        self.assertEqual(mp.area_box(mp.area_lines(10000.0)), (struct.pack('<6f', *[10000.0] * 3, *[-10000.0] * 3), None))
+        self.assertEqual(mp.area_box(['sea wismhd 0 0 1 1']), (None, None))
+        for bad in ('set wismhd t10 1 0 u32 5', 'set wismhd t10 0 24 u32 5', 'set wismhd t10 0 2 u32 5', 'set wismhd t10 0 0 u16 5',
+                    'set wismhd t10 0 0 u32 4294967296', 'set wismhd t10 0 0 u32 @t10:0', 'set wismhd terrain 0 0 u32 5',
+                    'set wismhd t10 0 0 u32', 'set wismhd t10 0 0 u32 5 1'):
+            (work / 'bad.txt').write_text(bad + '\n')
+            r = subprocess.run(tool + ['make', str(work / 'nope'), '--game', str(hds), '--place', str(work / 'bad.txt')],
+                               capture_output=True, text=True)
+            self.assertNotEqual(r.returncode, 0, bad)
+            self.assertIn("the first area's box", r.stderr)
+            self.assertFalse((work / 'nope' / 'pieces.txt').exists())
 
     def test_nav_grid_grows(self):
         # wide (made by make from an edited header): grid 0 grown to 5 x 3, a tile added at (4, 2) and game cell (1, 1)

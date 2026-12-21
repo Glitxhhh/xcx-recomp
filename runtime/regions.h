@@ -137,6 +137,15 @@ int region_mi_row(Cpu *c);
 void region_mi_missions(uint64_t root);
 // At the entry of main+0x1823e8 ("region past 24": not a field region): a far region answers 0 (1 returned).
 int region_field_test(Cpu *c);
+// At the entry of main+0x18108c (the world raster's lookup): a point outside the world raster on a mod's painted chart
+// cell answers that cell's region (1 returned); everything else is the game's (runtime/far_zone.c).
+int region_far_zone(Cpu *c);
+// Builds the chart region_far_zone answers from, once a boot: at the world load, where the far regions are decided
+// (runtime/far_zone.c).
+void far_zone_prepare(void);
+// 1 when the game can take region id this boot: one of its own (below 24), or a far region given a live slot at the
+// world load (runtime/regions.c). A region a mod paints that this boot never set up is no region to answer with.
+int region_known(uint32_t id);
 void region_sets_ready(Cpu *c);   // at a function's entry: decides the mod regions and their sets, once a boot
 // The discovery flag to set on entering region (the game's 6148 + id in vanilla): a far region's FLD_FieldNameList flg.
 uint64_t region_flag(Cpu *c, uint64_t region, uint64_t vanilla);
@@ -151,3 +160,19 @@ uint64_t region_book_list(Cpu *c, uint64_t sp, uint64_t list);
 uint64_t region_book_match(Cpu *c, uint64_t sp, uint64_t book, uint64_t code, uint64_t matched);
 uint64_t region_book_other_zone(uint64_t code, uint64_t zone);
 int region_book_label(Cpu *c);
+
+// The item info window's picture (runtime/collect_sheets.c): ui2 after the item row's UI2 read (table = the table read,
+// row = the item row), sets c->x[0] to a marker for a mod collectible whose picture the grown sheet holds; index before
+// the picture row's index read: 1 = answered (c->x[0] = the row), skip the call.
+void region_collect_pane_ui2(Cpu *c, uint64_t table, uint64_t row);
+int region_collect_pane_index(Cpu *c);
+
+// ---- The Collectopedia's pages for mod regions: runtime/collect_regions.c
+void region_collect_list_begin(void);                          // the page list build's entry (main+0x78ef90)
+#define COLLECT_BY_CATEGORY 2     // listing: By Category's group count read (0: a page read, 1: the page list build)
+#define COLLECT_CATEGORY_FILL 3   // listing: By Category's fill read
+uint64_t region_collect_zone(uint64_t value, int listing, uint64_t row);   // a zoneID the menu read (of that row):
+                                                                         // a mod region's page slot
+void region_collect_zone_call(Cpu *c, int listing, uint64_t row);         // the same on the getter's result in c->x[0]
+void region_collect_entries(Cpu *c, uint64_t menu);            // after the menu's five page entries
+void region_collect_names(Cpu *c, uint64_t list);              // after the banner list's five names

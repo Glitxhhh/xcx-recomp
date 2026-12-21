@@ -2,9 +2,10 @@
 // the mods in the mods folder, and installs, updates, removals and on/off switches, the same operations as XCX
 // Setup's Mods window (installer/mods.py), on a worker thread.
 #pragma once
+#include <stddef.h>
 #include <stdint.h>
 
-#define MODLIB_ROWS 64
+#define MODLIB_ROWS 128   // the 64 Lua mods that may run (MOD_LIMIT), the game-file mods and the library's others
 #define MODLIB_NOTES 16
 
 // A line on a folder of the mods folder put there by hand: moved to the layout the game reads, or not read and why.
@@ -28,6 +29,15 @@ typedef struct {
     // from library.ini. The Mods tab lists an entry's parts together under one row that opens.
     char group[65];
     char group_name[96];
+    // Shipped with this build (builtin_mods_ships, runtime/builtin_mods.c): it can't be downloaded again, so it can
+    // be turned off but not removed.
+    int builtin;
+    // A Lua mod turned on past the MOD_LIMIT the game runs (mod_library.c, mark_over_limit_locked): it stays off.
+    int over_limit;
+    // The mod's own description from its library.ini, in the other menu languages (description.ru,
+    // description.zh-Hans); description above holds the library's text, else library.ini's description.
+    char description_ru[800];     // wider: Cyrillic and CJK take two and three bytes a letter
+    char description_zh_hans[800];
 } ModLibRow;
 
 enum { MODLIB_IDLE, MODLIB_LOADING, MODLIB_WORKING };
@@ -51,9 +61,22 @@ typedef struct {
 void modlib_snapshot(ModLibView *v);
 // Reads the library again (a no-op while a job runs).
 void modlib_refresh(void);
+// The library's mod authors, for the F1 menu's Credits tab: every library entry (also those only XCX Setup installs,
+// from the library's index-3.json) but the project's own examples, in the library's order, read once per run on a
+// thread of their own (no library job, no mods folder). Copies the list into *out when it changed since
+// out->generation (start from a zeroed struct); the first call starts reading it.
+#define MODLIB_AUTHORS 64
+typedef struct { char author[64], name[96]; } ModLibAuthor;
+typedef struct {
+    int state;                // 0 while read, 1 read, -1 the library could not be reached (asked again 30 s later)
+    int count;
+    ModLibAuthor rows[MODLIB_AUTHORS];
+    uint64_t generation;
+} ModLibAuthors;
+void modlib_authors(ModLibAuthors *out);
 // Installs or updates a library mod; a mod that was on stays on, a new one starts off.
 void modlib_install(const char *id);
-// Turns the mod off and deletes its folder.
+// Turns the mod off and deletes its folder (not a built-in mod: those are only turned off).
 void modlib_remove(const char *id);
 // romfs mods switch while the game runs; Lua mods apply at the next start.
 void modlib_set_enabled(const char *id, int on);

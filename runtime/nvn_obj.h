@@ -67,7 +67,9 @@ typedef struct { NVNdevice *dev; samp_par p; } samp_builder_t;                  
 typedef struct { uint32_t magic; samp_par p; } samp_t;                                        FITS(samp_t, NVNsampler);
 _Static_assert(sizeof(samp_par) == 44, "XCX sampler parameters");
 
-typedef struct { uint32_t magic, nstage; NVNshaderData sd[6]; uint64_t serial; } prog_t;     FITS(prog_t, NVNprogram);   // serial: table key for the back end's resolved result
+// serial: table key for the back end's resolved result; pinned: immutable host copy published by SetShaders (any future post-SetShaders mutator must re-pin)
+typedef struct prog_t { uint32_t magic, nstage; NVNshaderData sd[6]; uint64_t serial; const struct prog_t *pinned; } prog_t;
+FITS(prog_t, NVNprogram);
 
 typedef struct { uint32_t magic, fenced; uint64_t fence; } sync_t;                            FITS(sync_t, NVNsync);
 typedef struct { const pool_t *pool; int64_t off; } ev_builder_t;                             FITS(ev_builder_t, NVNeventBuilder);
@@ -147,8 +149,10 @@ typedef struct { int32_t stage, index; uint64_t addr, size; } p_bind_buf;  // UB
 typedef struct { int32_t stage, first, n, pad_; uint64_t src; uint64_t h[32]; } p_bind_handles; // Separate texture / sampler handles
 typedef struct { int32_t face, value_mask, mask, ref, which; } p_stencil;  // which: 0 value mask 1 write mask 2 reference value
 typedef struct { float factor, units, clamp; } p_poly_offset;
-typedef struct { int32_t prim, first, count, base_instance, instances; } p_draw;   // XCX: instances 0 = one instance (DrawArrays)
-typedef struct { int32_t prim, itype, count, base_vertex, base_instance, instances; uint64_t ibuf; } p_draw_idx;
+// flags: DRAW_GRASS marks a draw from the game's grass draw sites (nvn_api_cmd.c draw_flags)
+enum { DRAW_GRASS = 1 };
+typedef struct { int32_t prim, first, count, base_instance, instances; uint32_t flags; } p_draw;   // XCX: instances 0 = one instance (DrawArrays)
+typedef struct { int32_t prim, itype, count, base_vertex, base_instance, instances; uint64_t ibuf; uint32_t flags; } p_draw_idx;
 typedef struct { int32_t x, y, z; uint64_t caller; } p_dispatch;   // caller: return address of the game call site (to locate the dispatcher)
 typedef struct { const dpool_t *pool; } p_set_pool;
 typedef struct { uint64_t src; const tex_t *tex; view_t view; uint8_t has_view; NVNcopyRegion r; int32_t flags; } p_copy_b2t;

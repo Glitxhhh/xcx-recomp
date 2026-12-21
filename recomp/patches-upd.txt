@@ -65,6 +65,21 @@ site xcx60 main eb408 1e204100 @page:x9 bd404d20 1e200900
 # counts as reached (the frame is still capped at the wait, so the clock never moves back). Replaces `orr w8, w9, #0x10`
 # (w8 already holds the flags without 0x10, s1 the wait's target); x10, s2 and s3 are free until the function returns.
 site xcx60 main 2dccec 321c0128 bd402a63 1e2e1002 1e222822 7e22e463 1e26006a 121c014a 2a0a0108
+# Cutscene lines that hold the clock: a line waiting for the player (a talk line in a cutscene) holds the clock at its
+# hold frame, its start + its life - 1 (main+0x2e5f64, +0x24 of the clock, flag 0x8; the line's +0x150 and flag 0x2),
+# and counts its life (+0x14c) down by the clock's delta each update (main+0x2e541c). Its "life end" state
+# (main+0x2e5c6c) waits until the life is 1.0 or less, then the line ends and lets the clock go. On whole steps the
+# deltas add up exactly, so the life is exactly 1.0 when the clock reaches the hold frame. With steps that are not
+# exact in binary (cutscene_30 0 or mixed above 30 fps) the life and the clock round apart: the clock is capped
+# exactly at the hold frame and its delta drops to 0, while the life stops a hair above 1.0 (1.000002 at 1/59.9 s),
+# so the line waits for a clock that waits for the line, and the talk never moves on. Here a line that holds the clock
+# (flag 0x2) and whose hold frame the clock has reached compares min(life, 1.0) instead; elsewhere, and on whole steps
+# with whole-frame lives (where the life there is already 1.0 or less), the compare is the original's. A line that is
+# restarted while holding keeps flag 0x2 when its new start sets no hold, so it may end at this check once the clock
+# passes its old hold frame: only the linger after its text and voice are done. The clock is read before the flag test,
+# as every line start reads it unchecked. Replaces `fcmp s0, s1` (s0 the life, s1 1.0, x0 the line); x10, x11, s2 and
+# s3 are free until the function returns.
+site xcx60 main 2e5c74 1e212000 b940080a f0011f6b f946a56b bd401562 bd415003 7e23e442 1e26004b 1301054a 0a0b014a 1e270142 1e217803 2ea21c60 1e212000
 
 # The Soul Challenge ring (the timing prompt in battle): its update (around main+0x5c626c) takes a fixed amount per
 # frame, +0x120 of the prompt, off the time left at +0x11c, so above 30 fps the ring shrank fast. The amount is
@@ -215,6 +230,23 @@ set uifit XCX_UI_FIT 1
 site uifit main 56094c 1e323a23 @page:x9 bd406925 1e250a52 1e323a23
 site uifit main a17580 1e213801 @page:x9 bd406925 1e250821 1e213801
 
+# Four of the pieces placed that way stop at the canvas's sides instead of leaving the frame: the target marker
+# (main+0x6164e0, its center 24 to width - 24) and three label windows (main+0x57ee88, +0x646014, +0x669318: 70 from each
+# side). Their projected x now runs past the canvas to the frame's edge, so the marker of a part near the 16:9 border
+# stopped there (#526). Each limit moves out by the room beside the canvas: the patch page's +0x80 and +0x84 are the
+# marker's left limit and what is added to the width for its right one (the code then takes the marker's 48 off), +0x88
+# and +0x8c the label windows' two (resolution.c ui_fit_init). The registers used are written again before any read.
+site uifit main 616534 1e271001 @page:x8 bd408101
+site uifit main 6165e8 1e271001 @page:x8 bd408101
+site uifit main 616544 1e212921 @page:x9 bd408521 1e212921
+site uifit main 57ef74 52b85188 @page:x8 b9408d08
+site uifit main 57ef78 52a85189 @page:x9 b9408929
+site uifit main 57ef8c 52a85188 @page:x8 b9408908
+site uifit main 646100 52a85188 @page:x8 b9408908
+site uifit main 646130 52b85188 @page:x8 b9408d08
+site uifit main 669404 52a85188 @page:x8 b9408908
+site uifit main 669434 52b85188 @page:x8 b9408d08
+
 # The narrowed canvas leaves room at both sides, but the interface draws only what overlaps the canvas, so the map (#90)
 # and the Affinity Chart (#91) stopped at its 16:9 edges. Two tests decide that:
 # - The map (main+0x7a7c60) and the chart (main+0x87f0d0) give their tile and portrait object a visible rect, the canvas
@@ -316,6 +348,22 @@ site xcx60 main 728434 9101a261 @page:x9 bd404d20 529999aa 72a7b98a 1e270141 1e2
 # page's +0x4c (30 / frame rate) instead, so the hold lasts as long as on the console at every frame rate. x9 is free:
 # it is not read again in this function.
 site xcx60 main 2acce0 1e3e1001 @page:x9 bd404d21 1e214021
+# Screen shake in cutscenes (#598: the shake ran faster the higher the frame rate). The event shake (the script command
+# shake_play, main+0x3e8c90) is one object in the shake manager; the manager's update (main+0x2ef6f8) passes its shake
+# (main+0x3f77a0) two steps: the update's own step, which counts down the shake's time left, and a frame step, which
+# moves the shake's pattern and its fade-in on. Outside events the frame step is the update's step; while an event
+# runs (the global flag byte's low 3 bits, as at main+0x2b2b84) it is a constant 1.0, one 30 fps frame per update.
+# That constant is the patch page's +0x4c (30 / frame rate) instead, so the shake moves at the console's pace at every
+# frame rate; the time left and the fade-out, already counted in time, are unchanged. x9 is free: it is written before
+# its next read.
+site xcx60 main 2ef744 1e2e1000 @page:x9 bd404d20
+# The shake tracks' sampler (main+0x3f4d90) reads a channel at a frame t; on a looping shake t wraps once it reaches
+# the track's frame count (main+0x3f77a0). With the step above, t can land between the last frame and the count above
+# 30 fps. The plain path returns the last key there, but the packed path's decode loop only stops past ceil(t) and
+# reads beyond the end of the channel. So t is clamped to [0, count - 1] before it is rounded down; whole frames, all
+# that 30 fps gives, are unchanged. s11 is 0.0 here; x9, s0, s1 and the flags are written before their next read.
+# Found and written by HK47196.
+site xcx60 main 3f4de4 1e254128 b9407409 1e230120 1e2e1001 1e213800 1e2b6800 1e207929 1e254128
 # The event scripts' frame wait (#106): the script builtin frame(n) (main+0x3f4a40) keeps n 30 fps frames as n * 4096
 # in its slot and takes 4096 off per update (main+0x3f4a8c), resuming the script when the count runs out. Scripts time
 # overlays and steps of a scene with it (openChapterTitle, frame(n), closeChapterTitle), so above 30 fps the Chapter
@@ -351,11 +399,13 @@ site xcx60 main 2b9608 1100f008 @page:x8 bd404d01 1100f008 1e220100 1e211800 1e2
 site xcx60 main 2b969c 11000508 @page:x10 bd404d41 11000508 1e220100 1e211800 1e200008
 # Model dynamics (#262: weapons on the back, and other swinging parts, bounced fast above 30 fps). The dynamics solver
 # main+0x26e280 advances a model's swinging parts by the time it is handed in s0. Two callers hand it a 30 fps frame:
-# an actor component's update (main+0x1afb68, from the virtual main+0x18da60) passes its step, one per frame, times
-# 1/30 s (main+0x1affb4), and a model's update (main+0x114ff4) steps each of its up to ten dynamics by a fixed 1/30 s
-# whenever its step is not 0 (main+0x1155f8). Each 1/30 is the patch page's +0x78 instead, 1 / the frame rate shown
+# an actor component's update (main+0x1afb68, from the virtual main+0x18da60) saves its per-frame step s0 into s8 at
+# main+0x1afba8 and uses s8 for both the [x20+0x2124] dynamics fade-in/fade-out weight (+0.2/-0.5 per frame) and the
+# s8 * 1/30 s solver step (main+0x1affc8), so scale s8 by page[+0x4c] once at main+0x1afba8 (x9 and s29 are dead; x8
+# is live for cbnz at 1afbac). A model's update (main+0x114ff4) steps each of its up to ten dynamics by a fixed 1/30 s
+# whenever its step is not 0 (main+0x1155f8); each 1/30 is the patch page's +0x78 instead, 1 / the frame rate shown
 # (1/30 s in a 30 fps cutscene, where +0x40 is 1/60 s with two vsyncs a frame). x8 only builds the constant at each.
-site xcx60 main 1affb8 72a7a108 @page:x8 b9407908
+site xcx60 main 1afba8 1e204008 @page:x9 bd404d3d 1e3d0808
 site xcx60 main 115600 72a7a108 @page:x8 b9407908
 site xcx60 main 11562c 72a7a108 @page:x8 b9407908
 site xcx60 main 115658 72a7a108 @page:x8 b9407908
@@ -424,9 +474,80 @@ site xcx60 main 1a0f9c 1e20294c @page:x9 bd404d21 1e210800 1e20294c
 # patch page's +0x40 (the measured frame time) times the interval (60 / s0) instead, as the menus' frame step (#63):
 # 2/60 s in 30 fps cutscenes, as on the console. x9 is unused in the function and s1 is not read again.
 site xcx60 main 138a90 1e201828 @page:x9 bd404128 52a84e09 1e270121 1e210908 1e201908
+# Model dynamics 1D particle-chain integrator (main+0x26ff10): gravity is dt-scaled by #262, but wind impulse
+# (main+0x270114), Loop 2 position integration (main+0x270168, main+0x27018c), Loop 3 constraint stiffness
+# (main+0x2702a8), and Loop 4 velocity damping (main+0x27033c) applied fixed per-frame gains, over-damping and
+# stiffening hair and coat chains above 30 fps. Scale wind, integration, and stiffness by scale = min(30.0 * s8, 1.0)
+# (matching 30 fps even on main+0x1aff94's dt = 1.0 call) and approximate per-frame damping d^scale as
+# d + (1 - d) * (1 - scale) via fmadd (bit-exact d at scale = 1.0). The scratch registers used at each site (s2-s3 at
+# 270114/270168, s2 and s16 at 27018c, s5-s6 at 2702a8, s3-s4 at 27033c) are dead there.
+site xcx60 main 270114 4f809020 1e27d002 1e280842 1e2e1003 1e237842 1e220800 4f809020
+site xcx60 main 270168 4e21d400 1e27d002 1e280842 1e2e1003 1e237842 4f821020
+site xcx60 main 27018c 4e21d400 1e27d002 1e280842 1e2e1010 1e307842 4f821020
+site xcx60 main 2702a8 1e220821 1e27d005 1e2808a5 1e2e1006 1e2678a5 1e250842 1e220821
+site xcx60 main 27033c 4f829000 1e27d003 1e280863 1e2e1004 1e247863 1e233883 1e223884 1f030882 4f829000
+# Model dynamics 2D cloth / multi-bone-chain solver (main+0x2669a0): scale bind-pose pull-back
+# (main+0x266c18), hardcoded 0.5 velocity damping (main+0x266cf8: first-order approximation 1 - 0.5 * scale of
+# 0.5^scale, exact at scale = 1.0), velocity damping (main+0x266ddc), and coupled 0.2f cutoff (main+0x266e34) by
+# scale = min(30.0 * s9, s8 = 1.0) so cloth chains do not Zeno-stall at high fps. v5 and v6 are unused throughout
+# the function.
+site xcx60 main 266c18 4f809022 1e27d005 1e2908a5 1e2878a5 1e250800 4f809022
+site xcx60 main 266cf8 4f0167e2 1e27d005 1e2908a5 1e2878a5 1e2c1006 1f06a0a5 4e0404a2
+site xcx60 main 266ddc 4f819043 1e27d005 1e2908a5 1e2878a5 1e250821 4f819043
+site xcx60 main 266e34 1e270121 1e270121 1e27d005 1e2908a5 1e2878a5 1e250821
+# Character foot-IK EMAs and slip decay (main+0xa4b970): scale ground-height EMA (+0xa4 at main+0xa4c218), horizontal
+# slip decay (+0xf0 at main+0xa4c308), and blend-weight EMA (+0xa0 at main+0xa4c518) by page[+0x4c], clamped to 1.0
+# (s25) for sub-30 lag spikes while preserving w == 1.0 instant snaps and any out-of-range w > 1.0 coefficients
+# verbatim (matching unpatched formulas) branchlessly via fcmge/bif. x8 and scratch FP registers are dead at each site.
+site xcx60 main a4c218 1e2208a2 1e2208a2 @page:x8 bd404d06 1e260846 7e39e447 1e3978c6 2ee71cc2
+site xcx60 main a4c308 1e243b24 @page:x8 bd404d00 1e200880 7e39e485 1e397800 2ee51c04 1e243b24
+site xcx60 main a4c518 bd40cec3 bd40cec3 @page:x8 bd404d04 1e240864 7e39e465 1e397884 2ee51c83
+# Procedural bone-chain smoother (main+0x2447a0): computes w = 30 * dt * d and blends old * w + target * (1 - w), which
+# collapses smoothing as fps rises. At main+0x2447dc save dt (s16) and d (s17) while keeping the exact original d * dt
+# in s0; at main+0x2447f4 compute exact original w_orig = (d * dt) * 30.0f and scale = dt * 30.0f, evaluate d^scale via
+# branchless Hermite cubic exp2(scale * log2(d)) (< 0.24% max error across 60-360 fps), zero w when d <= 0 or dt <= 0
+# (preserving dt = 0 snaps from main+0x249d60 and d = 0 configs with zero leakage), clamp d >= 1.0 to 1.0 when dt > 0,
+# and select bit-exact w_orig when scale == 1.0f (30 fps and cutscenes). x8, x9, and s16-s22 are dead caller-saved
+# scratch registers before the main+0xa57f10 call at main+0x244830; NZCV is untouched.
+site xcx60 main 2447dc 1e200840 1e204010 1e204051 1e200840
+site xcx60 main 2447f4 1e220800 1e220800 1e220a10 1e2e1016 52a07008 1e270112 1e326a33 1e367a73 1e260268 53177d08 5101fd08 1e220112 1e260268 12005908 32091908 1e270113 1e363a73 529f58c8 72a7c4e8 1e270114 528a6508 72b7e368 1e270115 1f145674 52954768 72a7f708 1e270115 1f145674 1f144a72 1e300a52 1e2703f4 1e347a52 52b85f88 1e270114 1e346a52 1e300249 1e220134 1e343a53 53092129 529647e8 72a7b448 1e270114 529bd028 72a7cd08 1e270115 1f145674 528e4308 72a7e628 1e270115 1f145674 1f145a74 1e260288 0b090108 1e270114 1e367a94 5ea0ca32 5ea0ca13 0e331e52 0e321e94 5e36e612 2eb21c14 1e204280
+# Shared ground and Skell turn-lean / banking EMA helper (main+0x20cdd0, 16 callers in character/Skell movement,
+# including alpha = 0.5 at main+0x22c7c0): blends target * (1 - alpha) + cur * alpha each frame with no frame time.
+# Scale retention exponentially as alpha^scale (scale = page[+0x4c]) via branchless Hermite cubic
+# exp2(scale * log2(alpha)) (< 0.24% max error across 60-360 fps and convex [0, 1] on 15 fps hitches) for
+# 0 < alpha < 1 when scale != 1.0, preserve alpha verbatim at scale == 1.0 (0-ULP bit-exact at 30 fps and cutscenes)
+# and for alpha <= 0 (alpha == 0 instant snaps and < 0 extrapolation) or alpha >= 1, then compute w = 1 - alpha via
+# fsub s3, s3, s2. x9, x10, and s16-s21 are caller-saved and unused in main+0x20cdd0; NZCV is untouched.
+site xcx60 main 20cdf0 1e223863 @page:x9 bd404d30 52a07009 1e270132 1e326851 1e237a31 1e260229 53177d29 5101fd29 1e220132 1e260229 12005929 32091929 1e270131 1e233a31 529f58c9 72a7c4e9 1e270133 528a6509 72b7e369 1e270134 1f135233 52954769 72a7f709 1e270134 1f135233 1f134a32 1e300a52 1e247a52 52b85f89 1e270133 1e336a52 1e30024a 1e220153 1e333a51 5309214a 529647e9 72a7b449 1e270133 529bd029 72a7cd09 1e270134 1f135233 528e4309 72a7e629 1e270134 1f135233 1f130e33 1e260269 0b0a0129 1e270133 1e237a73 5ea0c854 7ea2e475 0e351e94 5e23e615 0e751e94 2eb41e62 1e223863
+# Actor ground/ledge contact classifier (main+0x246c30, shared by on-foot and Skell movement): at entry it stores the
+# actor's single-frame displacement length(cur_pos - prev_pos) at [sp, #8] (meters moved this frame, i.e. speed * dt)
+# and compares it against two fixed meter thresholds:
+#   - main+0x246d28 (0x3a83126f = 0.001 m): when grounded last frame (prev_state == 2), keeps contact state = 2 (stored
+#     at [x19, #0x18]) if frame_disp <= 0.001 m, skipping the airborne transition for tiny motion.
+#   - main+0x246f58 (0x3c23d70a = 0.01 m): when airborne (state == 3), dt > 0, and descending (vy < 0 at [[x19+8]+8]+0x124),
+#     runs the mid-frame ground-snap raycast main+0x247a60(this, 0.5f, dt, cos_slope) only if frame_disp > 0.01 m.
+# Because frame_disp = speed * dt shrinks as 1 / fps, both checks turned into fps-dependent speed thresholds (0.030 m/s
+# and 0.30 m/s at 30 fps rising to 0.144 m/s and 1.44 m/s at 144 fps). Above ~70 fps, slow jump-apex or ledge crossings
+# fell under 0.01 m/frame, skipped main+0x247a60, and dropped into prolonged freefall (main+0x23f9f4) instead of landing.
+# Replace `fmov s0, w8` at each site with `fmov s0, w8; adrp x8, page; ldr s2, [x8, #0x4c]; fmul s0, s0, s2` to scale
+# both meter thresholds by page[+0x4c] (30 / fps, frame_rate.c xcx_rate_store; exact 1.0f at 30 fps and in cutscenes),
+# keeping the effective speed thresholds constant in m/s at all frame rates and bit-exact at 30 fps. Registers: at
+# main+0x246d28, x8 is rewritten on fall-through (main+0x246d34) and branch (main+0x246d3c) and s2 is dead after the
+# call at main+0x246d04 and unused by main+0x246d48 (main+0x13dc514); at main+0x246f58, x8 is reloaded on fall-through
+# (main+0x246f64) and dead before main+0x246f98 (main+0x20bdac), and s2 is dead after main+0x246f28/246f38, overwritten
+# at main+0x246f84 on fall-through, and unused by main+0x20bdac on branch; NZCV is untouched before the fcmp at each site.
+site xcx60 main 246d28 1e270100 1e270100 @page:x8 bd404d02 1e220800
+site xcx60 main 246f58 1e270100 1e270100 @page:x8 bd404d02 1e220800
+# Broken-part / entity slot-6 gravity and state dispatcher (main+0x1c6e60, main+0x1c8408): keep the original
+# fdiv s0, s0, s1 (s0 / 30.0f) and multiply by page[+0x4c] (30 / fps shown, exact 1.0f at 30 fps and in cutscenes)
+# so 30 fps is bit-exact (0 ULP) while high fps scales to s0 / fps. x9 and s16 are caller-saved scratch registers
+# unused across the tail-dispatch br x1.
+site xcx60 main 1c6e88 1e211800 1e211800 @page:x9 bd404d30 1e300800
+site xcx60 main 1c8434 1e211800 1e211800 @page:x9 bd404d30 1e300800
 
 # Grass distance (runtime/grass.c, XCX_GRASS_DISTANCE). runtime/grass.c writes three floats to the patch page: +0x100
-# the scale, +0x104 the fine window (30 m x scale) and +0x108 the minimum range (30 m x scale).
+# the scale, +0x104 the fine window (30 m x scale; 30 m with Far grass Lighter) and +0x108 the minimum range (30 m x
+# scale).
 # - The cell loading range: main+0x9972c0 walks the layer table (12-byte entries, +8 the range) and loads, per layer,
 #   the grass cells within +-range of the camera (main+0x9953a0 or main+0x996150). Both range loads multiply by the
 #   scale and then raise the result to the minimum (fmaxnm), so the short fill-in layer (10 m in Primordia) reaches
@@ -458,14 +579,18 @@ site grassrescan main 9fd908 395b8aa1 @page:x1 f9008834 395b8aa1
 # (main+0x9badc0) makes one allocation of 0x1e7070 bytes: +0x5200 the cell heap of 0x1c0000 bytes (main+0x9bb130
 # allocates from it, first fit, null when full), +0x1c5200 a 0x20000 bump arena (+0x3c68), +0x1e5200 a scratch area
 # (+0x3c70), +0x1e7000 the list headers ([x19+0x18], [x19+0x20]). The cells of 3x grass distance do not fit: these
-# sites give the cell heap 4 MiB more (0x5c0000) and move everything after it by the same amount.
+# sites give the cell heap 12 MiB more (0xdc0000) and move everything after it by the same amount (the ADD immediates
+# allow up to about 14 MiB more). The heap fragments as the camera moves, so it needs room well beyond the cells in use
+# (about 6.5 MiB in dense grass at 3x). The block counts against game heap 49 (the id at [[x19]]+0x14), a budget of
+# 0x15c0000 bytes that the game does not enforce: the heap object's +0x4c is 0, so allocations go to the global
+# allocator and only count against the budget.
 set grasspool XCX_GRASS_POOL 1
-site grasspool main 9badd0 72a003c1 72a00bc1
-site grasspool main 9bae18 91479d00 91579d00
-site grasspool main 9bae20 91471509 91571509
-site grasspool main 9bae30 91479509 91579509
-site grasspool main 9bae44 91479d08 91579d08
-site grasspool main 9bae70 52a00389 52a00b89
+site grasspool main 9badd0 72a003c1 72a01bc1
+site grasspool main 9bae18 91479d00 91779d00
+site grasspool main 9bae20 91471509 91771509
+site grasspool main 9bae30 91479509 91779509
+site grasspool main 9bae44 91479d08 91779d08
+site grasspool main 9bae70 52a00389 52a01b89
 
 # Crowd distance (runtime/crowd.c, XCX_CROWD_DISTANCE): the crowd people (the walkers of NLA and the other "mob"
 # groups, FLD_MobList<map>) spawn while the player is within a group's gene_dist (25 m in NLA) and fade out past its
@@ -633,3 +758,19 @@ site sim_online main 4deba0 d10603ff @page:x16 f9422e10 d61f0200   # -> sim_onli
 site sim_online main 4de770 d10583ff @page:x16 f9423210 d61f0200   # -> sim_online.c sim_create_private
 site sim_online main 4dd368 a9be7bfd @page:x16 f9423610 d61f0200   # -> sim_online.c sim_squad_passcode
 site sim_online main 4de9b0 d10543ff @page:x16 f9423a10 d61f0200   # -> sim_online.c sim_join_passcode
+
+# Squad tasks (runtime/squad_local.c): the squad task manager's "task live" check (main+0x17c740: a
+# task is set at M+0x1c and the online layer holds a squad session) answers yes whenever a task is set, so a task
+# started locally drives the field panel and the counting with no session. After the task check (ldrh, cbz), the
+# prologue's first word becomes mov w0, #1; ret.
+set squad_local XCX_SQUAD_TASKS_PATCH 0   # off until a squad is joined; squad_local.c switches it
+site squad_local main 17c748 a9bd7bfd 52800020 d65f03c0
+# The Squad Tasks tab's time left (main+0x17d810) gives up when there is no online session (its clock is the server's);
+# send that case down its own "now = 0" path instead, where squad_local.c keeps M's times relative to now.
+site squad_local main 17d8b0 36000388 36000468   # tbz w8, #0, 17d920 (give up) -> tbz w8, #0, 17d93c (now = 0)
+# Counting with no session: the enemy-defeated and item-collected handlers (main+0x17dad0, main+0x17dd90) and the slot
+# counter they call (main+0x17c550: count down, tickets, add to the session's own count) each stop when there is no
+# valid online session. Past those checks none of them uses the session pointer.
+site squad_local main 17db70 36000188 1400000c   # enemy: tbz w8, #0, 17dba0 -> b 17dba0 (always count)
+site squad_local main 17de2c b4001e76 52800038   # item: cbz x22, 17e1f8 -> mov w24, #1 (session counts as valid)
+site squad_local main 17c5f0 370007e8 d503201f   # counter: tbnz w8, #0, 17c6ec -> nop

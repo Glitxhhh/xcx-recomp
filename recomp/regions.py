@@ -191,6 +191,10 @@ SEG_INIT = 0x3fd110          # the segment manager's init: stp x29, x30, [sp, #-
 # object manager (main+0x36cf40.., the gimmick set it loads for the current region) and main+0xe2dc0 skip such a region,
 # so no enemies, wrecks or other gimmicks spawn in it. A far region answers 0 (runtime/regions.c region_field_test).
 FIELD_TEST = 0x1823e8
+# main+0x18108c: the world raster's lookup (x0 = the raster: cells at +8, width +16, height +20; x1 = the point, x at
+# +0, z at +8; one byte per 10 m cell, a point outside reads the edge cell). Past the raster's edge a mod's chart raster
+# answers (runtime/far_zone.c region_far_zone).
+FAR_ZONE = 0x18108c
 PROBE_REVEAL = 0x3fe980      # a site's probe install reveals segments (x0 = manager, w1 = site): stp x29, x30, [sp, #-0x60]!
 INIT_VALUES = {0x3fd378: 'c->x[0] = region_loop_value(c->x[0]);',
                0x3fd37c: 'ST32(c->x[13], (uint32_t)region_loop_value(c->x[27]));',
@@ -204,7 +208,7 @@ INIT_VALUES = {0x3fd378: 'c->x[0] = region_loop_value(c->x[0]);',
                0xcb07c: 'c->x[21] = region_flag(c, c->x[19], c->x[21]);',
                0xcbdfc: 'c->x[20] = region_flag(c, c->x[21], c->x[20]);',
                0xcbe90: 'c->x[20] = region_flag(c, c->x[21], c->x[20]);'}
-INIT_WORDS = {SEG_INIT: 0xa9ba7bfd, FIELD_TEST: 0x7100601f, PROBE_REVEAL: 0xa9ba7bfd, 0x3fd378: 0x2a1b03e0, 0x3fd37c: 0xb90001bb, 0x3fd39c: 0x2a1b03e1, 0x3fd658: 0x2930cfbb,
+INIT_WORDS = {SEG_INIT: 0xa9ba7bfd, FIELD_TEST: 0x7100601f, FAR_ZONE: 0xf9400408, PROBE_REVEAL: 0xa9ba7bfd, 0x3fd378: 0x2a1b03e0, 0x3fd37c: 0xb90001bb, 0x3fd39c: 0x2a1b03e1, 0x3fd658: 0x2930cfbb,
               0x3fdc7c: 0xb900055b, 0x3ff0bc: 0x2a1403e0, 0x3ff7e0: 0x2a1703e0, 0x3ff630: 0x2a1703e1,
               0xcb07c: 0x0b080275, 0xcbdfc: 0x0b0802b4, 0xcbe90: 0x0b0802b4}
 SLOT_WORDS = {0x3fe9d0: 0x5284a20a, 0x3ffb14: 0x5284a209, 0x563490: 0x5284a20a,
@@ -233,6 +237,19 @@ SET_WORDS = {0x36cf40: 0xa9be7bfd, 0x36cf90: 0xa9be7bfd, 0x36cfe0: 0xa9be7bfd, 0
              SET_LOAD: 0xb94899ef, 0x36d394: 0xb94001cf, 0x37db78: 0x97ffbba2, 0x3858c0: 0x97ff9c50,
              0x386408: 0x97ff997e}
 
+# The item info window's picture (the Collectopedia's detail pane, the item box): four places read the item row's UI2
+# (a row of the picture table, common.bdat A8F92B3C) through the table getter and then that row's index; the cell shown
+# is index - 1. A mod collectible with a picture of its own in the grown sheet (runtime/collect_sheets.c) has it in cell
+# row - 1: the UI2 read hands back a marker for it and the index read answers row without calling the getter
+# (region_collect_pane_ui2 / region_collect_pane_index). They sit here, not in recomp/mod_state.py with the other
+# collectible hooks, because this module is the one with call hooks; the region_ prefix is what makes the generator
+# include runtime/regions.h, where they are declared.
+COLLECT_GETTER = 0x3ddbcc   # the table getter these calls (and the Collectopedia zoneID reads below) go to
+PANE_UI2_CALLS = (0x549f08, 0x591764, 0x591f40, 0x5934c8)     # x0 = the item table, w2 = the item row
+PANE_INDEX_CALLS = (0x549f1c, 0x591778, 0x591f54, 0x5934dc)   # x0 = the picture table, w2 = the UI2 value
+PANE_WORDS = {0x549f08: 0x97fa4f31, 0x549f1c: 0x97fa4f2c, 0x591764: 0x97f9311a, 0x591778: 0x97f93115,
+              0x591f40: 0x97f92f23, 0x591f54: 0x97f92f1e, 0x5934c8: 0x97f929c1, 0x5934dc: 0x97f929bc}
+
 # The Enemy Index filter (runtime/regions.c "Enemy Index filter"): the screen is built from a list of records the
 # function main+0x5de3c4 picks by filter kind; the Enemy Index's list pointer is loaded at BOOK_LIST (ldr x22, [x22,
 # #0xfd0]) and runtime/regions.c hands back a copy with a "Region Found" checkbox per mod region. The matcher
@@ -247,6 +264,26 @@ BOOK_ZONE = 0x61a340
 BOOK_LABEL = 0x5dcf04
 BOOK_WORDS = {BOOK_LIST: 0xf947ead6, BOOK_MATCH: 0x529fffe8, BOOK_ZONE: 0x12001c08, BOOK_LABEL: 0x97fe096d,
               0x61a344: 0x7101e75f}   # cmp w26, #0x79 right after the zone
+
+# The Collectopedia (runtime/collect_regions.c, notes in its header): its page list is built from ITM_CollectList's
+# zoneID (main+0x78ef90, zones above 15 dropped, 16 at most), and every read of a zoneID column in the menu goes through
+# the table getter main+0x3ddbcc (COLLECT_GETTER). Those reads (the list build first) pass the value and the row through
+# region_collect_zone, which gives a mod region (24..255) a free page slot (8..12; the menu has room for 10 pages). The
+# menu's five page entries (name string, picture index; pushed by hand in main+0x78f8a0) and the banner list's five names
+# (main+0x5d0d50..0x5d1104) get one more each per mod region page after the game's.
+COLLECT_LIST = 0x78ef90          # the page list build: stp x29, x30, [sp, #-0x40]!
+COLLECT_LIST_ZONE = 0x78f02c     # its zoneID read
+COLLECT_ZONE_CALLS = (0x792004, 0x792104, 0x792308, 0x792628, 0x792838, 0x7929fc, 0x792c1c,
+                      0x792e14)   # the menu's other zoneID reads (cells, percents, rewards; x1 = the "zoneID" string)
+COLLECT_BY_CATEGORY = 0x7929fc     # the By Category view's (main+0x792960) group count and fill: the game's pages only
+COLLECT_CATEGORY_FILL = 0x792c1c
+COLLECT_ENTRIES = 0x78fcdc       # add x21, x19, #0xda0: right after the fifth page entry (x19 = the menu)
+COLLECT_NAMES = 0x5d1108         # ldr x8, [x20, #0xe8]: right after the banner list's fifth name (x20 = the list)
+COLLECT_WORDS = {COLLECT_LIST: 0xa9bc7bfd, COLLECT_ENTRIES: 0x91368275, COLLECT_NAMES: 0xf9407688,
+                 COLLECT_LIST_ZONE: 0x97f13ae8, 0x792004: 0x97f12ef2, 0x792104: 0x97f12eb2, 0x792308: 0x97f12e31,
+                 0x792628: 0x97f12d69, 0x792838: 0x97f12ce5, 0x7929fc: 0x97f12c74, 0x792c1c: 0x97f12bec,
+                 0x792e14: 0x97f12b6e}
+
 WORDS = {SITE: 0x94000393,  # bl +0xe4c
          LAYER_LIST_END: 0xf9076a68,
          0x7fd1cc: 0xa9434ff4,     # ldp x20, x19, [sp, #0x30]
@@ -264,7 +301,7 @@ WORDS = {SITE: 0x94000393,  # bl +0xe4c
          0x855f3c: 0xb94ac108,     # ldr w8, [x8, #0xac0]
          0x85686c: 0xaa1f03e8, 0x855fd0: 0xaa1f03e8,   # mov x8, xzr
          **INTEL_WORDS, **SHORTCUT_WORDS, **BP_WORDS, **SLOT_WORDS, **INIT_WORDS,
-         **LOOP_WORDS, **RW_WORDS, **MI_WORDS, **SET_WORDS, **BOOK_WORDS}
+         **LOOP_WORDS, **RW_WORDS, **MI_WORDS, **SET_WORDS, **BOOK_WORDS, **PANE_WORDS, **COLLECT_WORDS}
 
 
 def verified(mod):
@@ -290,6 +327,8 @@ def entry(mod, address):
         return 'if (region_probe_reveal(c)) return;'
     if address - mod.base == FIELD_TEST:
         return 'if (region_field_test(c)) return;'
+    if address - mod.base == FAR_ZONE:
+        return 'if (region_far_zone(c)) return;'
     if address - mod.base in SET_ENTRIES:
         return 'region_sets_ready(c); region_set_enter(c);'
     if address - mod.base == SEG_CREATE:
@@ -308,6 +347,8 @@ def entry(mod, address):
         return 'if (region_intel_row(c)) return;'
     if address - mod.base == INTEL_DTOR:
         return 'region_intel_free(c);'
+    if address - mod.base == COLLECT_LIST:
+        return 'region_collect_list_begin();'
     builder = FIELD_LAYERS.get(address - mod.base)
     return f'region_field_layers(c, {mod.base + builder:#x}ull);' if builder else None
 
@@ -398,6 +439,10 @@ def after(mod, address):
         return f'c->x[8] = region_reward_region(c->x[{reg}], c->x[8]);'
     if address - mod.base == LAYER_LIST_END:
         return 'region_layer_entries(c->x[19], c->x[0]);'
+    if address - mod.base == COLLECT_ENTRIES:
+        return 'region_collect_entries(c, c->x[19]);'
+    if address - mod.base == COLLECT_NAMES:
+        return 'region_collect_names(c, c->x[20]);'
     if address - mod.base != MINIMAP_LOAD:
         return None
     return 'c->x[13] = region_minimap_case(c->x[9], c->x[13]);'
@@ -405,6 +450,14 @@ def after(mod, address):
 
 def call(mod, address, target):
     """C for the BL at address (to target), or None to emit the plain call."""
+    if address - mod.base == COLLECT_LIST_ZONE or address - mod.base in COLLECT_ZONE_CALLS:
+        assert target == mod.base + COLLECT_GETTER
+        site = address - mod.base
+        listing = {COLLECT_LIST_ZONE: 1, COLLECT_BY_CATEGORY: 2, COLLECT_CATEGORY_FILL: 3}.get(site, 0)
+        # through c, not c->x[0] in this text: the register planner keeps x0 of some of these functions in a local and
+        # reloads it from c->x[0] right after the call, so the value must be in c->x[0] when the call returns. The
+        # getter's row argument (w2, the row id from 1) goes along: mod rows are told from the game's by it
+        return f'{{ uint64_t row_ = c->x[2]; f_{target:x}(c); region_collect_zone_call(c, {listing}, row_); }}'
     if address - mod.base in BP_FILL_CALLS:
         return f'{{ uint64_t panel_ = c->x[0]; f_{target:x}(c); region_bp_fill(c, panel_); }}'
     if address - mod.base in SET_CURRENT_CALLS:
@@ -413,6 +466,12 @@ def call(mod, address, target):
     if address - mod.base in SET_ROW_CALLS:
         assert target == mod.base + SET_ROW_GETTER
         return f'{{ uint64_t region_ = c->x[1]; f_{target:x}(c); region_set_found(c, region_); }}'
+    if address - mod.base in PANE_UI2_CALLS:
+        assert target == mod.base + COLLECT_GETTER
+        return f'{{ uint64_t tbl_ = c->x[0], row_ = c->x[2]; f_{target:x}(c); region_collect_pane_ui2(c, tbl_, row_); }}'
+    if address - mod.base in PANE_INDEX_CALLS:
+        assert target == mod.base + COLLECT_GETTER
+        return f'{{ if (!region_collect_pane_index(c)) f_{target:x}(c); }}'
     if address - mod.base == BOOK_LABEL:
         return f'{{ if (!region_book_label(c)) f_{target:x}(c); }}'
     if address - mod.base == RW_ALLOC_CALL:
@@ -433,7 +492,7 @@ def call(mod, address, target):
 
 
 CALL_SITES = {SITE, *SEGMAP_SITES, *BP_FILL_CALLS, BOOK_LABEL, RW_ALLOC_CALL, SHORTCUT_ALLOC_CALL, INTEL_ALLOC_CALL,
-              INTEL_FILL_CALL, *SET_CURRENT_CALLS, *SET_ROW_CALLS}
+              INTEL_FILL_CALL, *SET_CURRENT_CALLS, *SET_ROW_CALLS, *PANE_UI2_CALLS, *PANE_INDEX_CALLS}
 
 
 class _Offsets:
