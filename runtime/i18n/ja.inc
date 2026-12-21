@@ -523,7 +523,7 @@ static const char *const text_ja[UI_TEXT_COUNT] = {
     [UI_MENU_VK_RECORDER_DESC] = "各フレームのVulkanコールを独自のスレッドで行います。 自動:オン、AMD GPUを除き、一部のドライバがデバイスを紛失した場合。 Steam Deckのプロファイルがオンになります。",
     [UI_MENU_MIRROR_COW] = "送信時にGPUデータを保存",
     [UI_MENU_MIRROR_COW_NO_MIRROR] = "ミラーリングされていない:統合されたGPUかGPUの記憶モードの輸入。",
-    [UI_MENU_MIRROR_COW_DESC] = "独自のスレッドでフレームプレップ:ゲームが送信されたときに、各フレームの頂点とストレージデータを保持しているため、大群衆のカメラパンの開始時にモデルがスパイクに伸びません。 フレームの容量は約1msです。",
+    [UI_MENU_MIRROR_COW_DESC] = "フレームの送信時に変更された GPU データをコピーし、人混みでモデルがトゲ状に伸びる現象を軽減します。同時に書き込まれたデータがそのフレームに影響することがあります。改善しない場合は XCX_MIRROR_COW_MODE=lazy をお試しください。",
     [UI_MENU_FREE_CORES] = "仮想コアゲート",
     [UI_MENU_FREE_CORES_DESC] = "コンソールのように、仮想コアごとに1つのスレッドだけを実行します。",
     [UI_MENU_TIMER_1MS] = "Windowsタイマーを1msに設定",

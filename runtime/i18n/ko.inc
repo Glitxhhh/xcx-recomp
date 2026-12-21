@@ -523,7 +523,7 @@ static const char *const text_ko[UI_TEXT_COUNT] = {
     [UI_MENU_VK_RECORDER_DESC] = "자신의 스레드에 각 프레임의 Vulkan 통화를 만듭니다. 자동 : AMD GPU를 제외하고 일부 드라이버가 장치를 잃어버린 경우. Steam Deck의 프로파일이 켜집니다.",
     [UI_MENU_MIRROR_COW] = "제출 시 GPU 데이터 저장",
     [UI_MENU_MIRROR_COW_NO_MIRROR] = "미러링되지 않음 : 통합 GPU 또는 GPU 메모리 모드 가져 오기.",
-    [UI_MENU_MIRROR_COW_DESC] = "자체 스레드에 프레임 프리프 : 게임이 제출되었을 때로 각 프레임의 베텍스 및 저장 데이터를 유지, 그래서 모델은 큰 군중과 카메라 팬의 시작 부분에 스파이크로 뻗지 않습니다. 대략 1개 ms에 관하여 비용 구조.",
+    [UI_MENU_MIRROR_COW_DESC] = "프레임을 제출할 때 변경된 GPU 데이터를 복사해 사람이 많은 곳에서 모델이 뾰족하게 늘어나는 현상을 줄입니다. 동시에 기록된 데이터가 해당 프레임에 영향을 줄 수 있습니다. 문제가 계속되면 XCX_MIRROR_COW_MODE=lazy 설정을 사용해 보세요.",
     [UI_MENU_FREE_CORES] = "가상 코어 게이트",
     [UI_MENU_FREE_CORES_DESC] = "콘솔에서 가상 코어당 하나의 스레드만 실행할 수 있습니다.",
     [UI_MENU_TIMER_1MS] = "Windows 타이머 1ms",
