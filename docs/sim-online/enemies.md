@@ -128,6 +128,36 @@ left as the game keeps it; it returned to 0 on both games in every run, and the 
 counts once however often the enemy takes the fight up, and that the counter is 0 once the dead enemy's list is cleared.
 A Skell's row (the owner riding) comes with step 11.
 
+**A world that goes down.** A joiner's battle counter changes only by the owner's records: the joined game never adds
+a row itself, and each of its counter changes comes from the record reader (the call at main+0x441550 of
+main+0x1f0a30, unpublished); the owner's game makes them with main+0x1f0a30 published, from its append (main+0x521c8)
+and its row release (main+0x527ac). The game adds the change without a test (main+0x1f0a54) and counts a battle while
+the counter is not 0. A world that goes down on either game parts the two counts:
+
+- **The owner's** (a game over, a fast travel, a map jump): its world reset takes the bodies down, and the copy of the
+  joiner's player goes before the enemies' lists are cleared; the release skips a row whose handle no longer resolves
+  (main+0x52770), so its counter change is never made or sent. The joiner then stayed in battle, with its battle view
+  on a far enemy: after a game over in runs `r10d1`, `r10d4`, `r10d6` (counter 1 to the end, 129 to 204 s; `r10d9`
+  traced it: the owner's companion took up a fight, the propagation added the joiner's copy with kind 4, and at the
+  game over that list's four releases changed no counter of the copy), after the owner's warp of 600 m in `r10db`.
+  The owner's enemies are all gone then, and with them every row of the joiner's player, so the owner counts each time
+  its world goes down in its `WORLD` message ([world.md](world.md)), and on a change the joined game takes the count
+  left away with the same call the records make (main+0x1f0a30(player, 0x20, -count, unpublished)), once its player
+  stands in the world.
+- **The joiner's** (its own travel): the game builds its player's character again with the counter at 0, while the
+  owner's rows that counted on the old one stay until the owner's enemies let them go; their release then took the new
+  one to -1, kept to the end (`r10dc`, `r10df`). The joined game keeps the count the old character had as rows that are
+  not the new one's, and leaves out as many releases of the records (main+0x1f0a30's delta made 0 at its entry, for the
+  call at main+0x441550 on this game's player only); a release that would take the counter below 0 is left out too,
+  since on a joined game it can only be for a row whose +1 went to a character or a world that is gone. The owner's
+  world going down forgets those rows as well.
+
+Runs with the warp made once the player is in battle (a temporary plan line): `r10dg`, the owner warps 600 m: the
+joiner logged `left the owner's battles: the owner's world went down (1)` and its counter stayed 0 to the end; `r10dh`,
+the joiner warps: `built again in 1 of the owner's battles`, the owner's release then `counts 0`, the counter 0 to the
+end; `r10dj`, the owner's game over: `the owner's world went down (1)` before the travel to the owner's restart, the counter
+0 after it, and the next fight counted 1 and 0 again.
+
 ### A fight before the rest of step 10
 
 Battle starts, deaths and rewards across games are the rest of step 10. Until then a fight is each game's own, apart
