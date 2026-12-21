@@ -77,6 +77,8 @@ void coop_bosses_end(void);
 void coop_bosses_update(Cpu *c);
 // A joined game: a placement's spawning update (main+0x383e40) is about to run; 1 when it runs.
 int coop_bosses_placement(Cpu *c, uint64_t spawner);
+// 1 when coop_bosses_placement chose the owner's copy for that spawner's update (the update would take it).
+int coop_bosses_taking(void);
 // A joined game: the spawn (main+0x384c60, from that update) of a spawner let run; 1 when answered (x0 set).
 int coop_bosses_spawn(Cpu *c);
 // A joined game's requests for the owner (COOP_BOSS_REQUESTS records), 0 bytes when there are none.
@@ -88,6 +90,8 @@ void coop_bosses_left(unsigned s);
 
 // A joined game: a copy of the owner's enemies is about to be retired (coop_enemies.c, the session's end).
 void coop_bosses_leaving(Cpu *c, uint64_t actor);
+// 1 when a spawner of this game holds the copy of that handle.
+int coop_bosses_bound(uint32_t handle);
 
 // Hook: a spawner's condition method main+0x383cd0 (1: answered, the function does not run).
 int rt_coop_boss_condition(Cpu *c);

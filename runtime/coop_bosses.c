@@ -165,6 +165,7 @@ static int is_bound(uint32_t handle) {
         if (bound[i].handle == handle && coop_actor(handle)) return 1;
     return 0;
 }
+int coop_bosses_bound(uint32_t handle) { return handle && is_bound(handle); }
 // The nearest copy of the owner's enemy `data` within reach of `place` that no spawner of this game holds; 0 for none.
 static uint64_t copy_near(uint16_t data, const float place[3]) {
     uint32_t handles[COOP_ENEMIES_COPIES];
@@ -247,6 +248,8 @@ int coop_bosses_placement(Cpu *c, uint64_t spawner) {
     updating = spawner, updating_copy = coop_u32(copy, ACTOR_HANDLE), updating_bound = b;
     return 1;
 }
+
+int coop_bosses_taking(void) { return updating && updating_copy; }
 
 int coop_bosses_spawn(Cpu *c) {
     uint64_t spawner = updating, copy = updating_copy ? coop_actor(updating_copy) : 0;

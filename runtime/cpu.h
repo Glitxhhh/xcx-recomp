@@ -92,6 +92,7 @@ int rt_coop_member_free(Cpu *c);
 void rt_coop_map_travel(Cpu *c);       // main+0x128bc0: a fast travel, noted when the map asks for it (coop_world.c)
 void rt_coop_lift(Cpu *c);             // main+0x38fdc8: a lift platform's update (coop_lift.c)
 int rt_coop_boss_condition(Cpu *c);    // main+0x383cd0: a spawner's condition method (coop_bosses.c)
+void rt_coop_enemy_spawners(Cpu *c);  // main+0x382a10: a placement's update of one spawner (coop_enemies.c)
 int rt_coop_enemy_placement(Cpu *c);   // main+0x383e40: a placement's spawning update (coop_enemies.c)
 int rt_coop_enemy_spawn(Cpu *c);       // main+0x384c60: an enemy's spawn (coop_enemies.c)
 void rt_coop_enemy_body(Cpu *c);       // main+0xfcc90: an enemy body's factory
