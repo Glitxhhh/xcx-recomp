@@ -162,10 +162,14 @@ end; `r10dj`, the owner's game over: `the owner's world went down (1)` before th
 
 The death handler (main+0x1a4204, event 0x2f) tells the game "this enemy was defeated" (main+0xef690(enemy data id, 0,
 0), the call at main+0x1a4264). The quest manager's kill receiver (main+0xd5c74) and the squad and segment receivers
-hear of a kill only from that call. For a network copy (actor +0xd0 bit 6) the handler skips it (main+0x1a424c),
-because in a mission the copy's own game, the host's, makes it. A joiner's enemies are all copies of the owner's, so
-its quests never counted a kill. The handler then gives this game its rewards only if it was in the battle: the
-enemy's battle flags (+0xb6, bit 5) and the combat manager's participation (the object at main+0x1d55678, +0x2e8).
+hear of a kill only from that call. The online mission's trackers among them (main+0x16faa8, through main+0x1715ec)
+send their new count as a record of category 1 (type 0x26, main+0x456bd8), which a session does not queue
+(`rt_coop_record_queue`), so a joiner's count stays on its own game and the owner cannot count it again (followed
+through the four receivers of slot +0x128 in the review of #714). For a network copy (actor +0xd0 bit 6) the handler
+skips the call (main+0x1a424c), because in a mission the copy's own game, the host's, makes it. A joiner's enemies are
+all copies of the owner's, so its quests never counted a kill. The handler then gives this game its rewards only if it
+was in the battle: the enemy's battle flags (+0xb6, bit 5) and the combat manager's participation (the object at
+main+0x1d55678, +0x2e8).
 
 On a joined game, right after the call that follows the skip (main+0x1a426c, which both ways reach), a copy that passes
 those two tests is told defeated with the same call and arguments, once (`rt_coop_enemy_defeated`, runtime/
