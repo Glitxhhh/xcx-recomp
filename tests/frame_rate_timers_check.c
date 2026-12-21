@@ -37,7 +37,6 @@ unsigned cfg_version(void) { return test_cfg_ver; }
 double gfx_window_refresh_hz(void) { return 60.0; }
 uint64_t kern_now_ns(void) { return 1000000000ull; }
 int movie_playing(void) { return 0; }
-int romfs_game_in_world(void) { return 1; }
 void rt_log(const char *fmt, ...) { (void)fmt; }
 int rt_patch_set(const char *name) {
     if (!test_use_page) return -1;
