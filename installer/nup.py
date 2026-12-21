@@ -125,13 +125,14 @@ class MemberReader:
 
 
 def safe_name(raw):
-    """A file or folder name as text. NupError for one that is empty, '.', '..' or holds a separator: names are
-    labels (SPEC.md 6.1), and these are written under aoc/ as folders and files."""
+    """A file or folder name as text. NupError for one that is empty, '.', '..' or holds a separator or a colon (on
+    Windows a drive or an alternate data stream): names are labels (SPEC.md 6.1), and these are written under aoc/ as
+    folders and files."""
     try:
         name = raw.decode('utf-8')
     except UnicodeDecodeError:
         raise NupError('a name is not UTF-8') from None
-    require(name not in ('', '.', '..') and not any(c in name for c in '/\\\0'), f'bad name {name!r}')
+    require(name not in ('', '.', '..') and not any(c in name for c in '/\\:\0'), f'bad name {name!r}')
     return name
 
 

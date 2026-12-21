@@ -169,9 +169,10 @@ class NupTest(unittest.TestCase):
             nup.Package(self.write(full_game()[:-1], 'short.nup'))
 
     def test_names_that_leave_a_folder_are_refused(self):
-        path = self.write(pack([(APP, nup.BASE, 0, {'exefs': {'main': b'm'}, 'romfs': {'..': b'x'}})]))
-        with self.assertRaisesRegex(nup.NupError, 'bad name'):
-            nup.game(path, APP)
+        for name in ('..', 'x:name', 'main:x', 'a\\b'):
+            path = self.write(pack([(APP, nup.BASE, 0, {'exefs': {'main': b'm'}, 'romfs': {name: b'x'}})]))
+            with self.subTest(name), self.assertRaisesRegex(nup.NupError, 'bad name'):
+                nup.game(path, APP)
 
     def test_romfs_goes_through_the_loose_file_check(self):
         found = nup.game(self.write(full_game(True)), APP)
