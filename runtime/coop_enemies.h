@@ -21,6 +21,8 @@ void coop_enemies_update(Cpu *c, uint64_t actor);
 // The end: the owner's enemies keep their bodies and lose their objects, a joining game's copies are retired. 1 when
 // done; attached: the game's session still holds the objects.
 int coop_enemies_end(Cpu *c, int attached);
+// A joined game: the handles of the owner's enemies' copies that stand now, at most `most`; how many.
+unsigned coop_enemies_copies(uint32_t *out, unsigned most);
 
 // Hooks: a placement's spawning update main+0x383e40 (1: the function does not run), the spawn main+0x384c60 (1:
 // answered, the function does not run), the body factory main+0xfcc90, the placement's set-up main+0x384f70 and the

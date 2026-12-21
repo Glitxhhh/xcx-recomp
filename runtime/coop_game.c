@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "coop_addon.h"
+#include "coop_bosses.h"
 #include "coop_enemies.h"
 #include "coop_guest.h"
 #include "coop_lift.h"
@@ -37,7 +38,7 @@ enum {
     TYPE_TOPIC_HAVE = 3,    // the answer: the sequence of the value that was taken
 };
 // DOMAIN_WORLD: the owner's game sends these to each other game (coop_world.h, docs/sim-online/world.md); only the
-// answers go the other way, and the lifts, which every game sends to every other.
+// answers go the other way, the lifts, which every game sends to every other, and a joined game's bosses.
 enum {
     TYPE_WORLD = 1,         // u16 minute of the day, u16 weather type; how things are now, repeated, not answered
     TYPE_PLACE = 2,         // u32 zone, f32 x, y, z, facing: where the owner is, for a game that has joined; repeated
@@ -48,6 +49,8 @@ enum {
     TYPE_TRAVEL_HAVE = 5,   // the answer: this game made it too
     TYPE_LIFTS = 6,         // 4 bytes per lift platform this game runs (coop_lift.h); how they are now, repeated, not
                             // answered
+    TYPE_BOSSES = 7,        // to the owner: a joined game's bosses that wait for the owner's (coop_bosses.h,
+                            // COOP_BOSS_REQUESTS records); how they are now, repeated, not answered
 };
 enum {
     STATUS_WORLD = 1,       // this game's player stands in the world
@@ -122,6 +125,11 @@ static struct {
     unsigned lift_count;
     uint64_t lifts_sent;
     uint32_t lifts_had[STATIONS + 1];
+    // a joined game's bosses: what it told last and when; the owner: the sequence of the last ones taken
+    uint8_t bosses[COOP_BOSS_REQUESTS * COOP_BOSS_BYTES];
+    unsigned boss_bytes;
+    uint64_t bosses_sent;
+    uint32_t bosses_had[STATIONS + 1];
 } g;
 static atomic_int awake;                    // there is a room, or a session to end: what the update reads first
 static int registered;
@@ -248,7 +256,9 @@ void coop_game_message(const CoopPeer *from, unsigned kind, const uint8_t *bytes
 // ---- messages to the other games
 static void domain_send(unsigned station, unsigned domain, unsigned type, uint32_t sequence, const void *fields,
                         size_t size) {
-    uint8_t m[HEADER + COOP_LIFTS * COOP_LIFT_BYTES] = {(uint8_t)domain, (uint8_t)type};
+    // the longest fields: the lifts or a joined game's bosses
+    enum { LIFT_FIELDS = COOP_LIFTS * COOP_LIFT_BYTES, BOSS_FIELDS = COOP_BOSS_REQUESTS * COOP_BOSS_BYTES };
+    uint8_t m[HEADER + (LIFT_FIELDS > BOSS_FIELDS ? LIFT_FIELDS : BOSS_FIELDS)] = {(uint8_t)domain, (uint8_t)type};
     if (size > sizeof m - HEADER) return;
     for (unsigned i = 0; i < 4; i++) m[4 + i] = (uint8_t)(sequence >> 8 * i);
     if (size) memcpy(m + HEADER, fields, size);
@@ -347,6 +357,8 @@ static void begin(Cpu *c, uint64_t controller, uint64_t now) {
     g.travels = coop_world_map_travels(&g.travel_id);
     g.lift_count = 0, g.lifts_sent = 0;
     memset(g.lifts_had, 0, sizeof g.lifts_had);
+    g.boss_bytes = 0, g.bosses_sent = 0;
+    memset(g.bosses_had, 0, sizeof g.bosses_had);
     coop_lift_start(g.room.self, HOST);
     rt_log("coop: starting the game's play session as station %u (%s)", g.room.self, host ? "host" : "joining");
     if (!coop_start_begin(c, controller, host, g.provider)) {
@@ -375,8 +387,9 @@ static void stations(Cpu *c, uint64_t actor, uint64_t now) {
             g.value_had[s] = 0;
             g.place_open &= ~(1u << s);
             g.travel_open &= ~(1u << s);
-            g.lifts_had[s] = 0;
+            g.lifts_had[s] = 0, g.bosses_had[s] = 0;
             coop_lift_left(s);
+            coop_bosses_left(s);
         }
         if (!g.seen[s] && arrival && (g.flags & STATUS_SESSION) && (g.room.status[s] & STATUS_SESSION) &&
             coop_provider_add(c, g.provider, s)) {
@@ -414,9 +427,11 @@ static void topic_send(Cpu *c, uint64_t now) {
 // WORLD_MS; another game gives them to its world once its player stands there (coop_world.c).
 static void travel_share(Cpu *c, uint64_t actor, uint64_t now);
 static void lifts_share(uint64_t now);
+static void bosses_share(uint64_t now);
 static void world_share(Cpu *c, uint64_t actor, uint64_t now) {
     travel_share(c, actor, now);
     lifts_share(now);
+    bosses_share(now);
     if (g.room.self == HOST) {
         CoopWorld w;
         if (!coop_world_read(&w)) return;
@@ -516,6 +531,19 @@ static void lifts_share(uint64_t now) {
             domain_send(s, DOMAIN_WORLD, TYPE_LIFTS, g.sequence, f, n * COOP_LIFT_BYTES);
 }
 
+// A joined game's bosses that wait for the owner's: told to the owner when they change and every WORLD_MS.
+static void bosses_share(uint64_t now) {
+    if (g.room.self == HOST || !g.seen[HOST]) return;
+    uint8_t f[COOP_BOSS_REQUESTS * COOP_BOSS_BYTES];
+    unsigned n = coop_bosses_requests(f);
+    int changed = n != g.boss_bytes || memcmp(f, g.bosses, n);
+    if (!changed && (!n || (g.bosses_sent && now - g.bosses_sent < WORLD_MS))) return;
+    memcpy(g.bosses, f, n);
+    g.boss_bytes = n;
+    g.bosses_sent = now;
+    domain_send(HOST, DOMAIN_WORLD, TYPE_BOSSES, ++g.sequence, f, n);
+}
+
 // One message from a member. 0: not yet, the game has not been shown its station or has not started the topic.
 static int take(Cpu *c, const Message *m) {
     unsigned s = m->station;
@@ -532,6 +560,13 @@ static int take(Cpu *c, const Message *m) {
             if (!g.lifts_had[s] || (int32_t)(sequence - g.lifts_had[s]) > 0) {
                 g.lifts_had[s] = sequence;
                 coop_lift_given(s, f, (m->size - HEADER) / COOP_LIFT_BYTES);
+            }
+            return 1;
+        }
+        if (g.room.self == HOST && m->bytes[1] == TYPE_BOSSES) {
+            if (!g.bosses_had[s] || (int32_t)(sequence - g.bosses_had[s]) > 0) {
+                g.bosses_had[s] = sequence;
+                coop_bosses_requested(s, f, (m->size - HEADER) / COOP_BOSS_BYTES);
             }
             return 1;
         }
