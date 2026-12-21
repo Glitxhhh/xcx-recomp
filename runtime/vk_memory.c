@@ -75,6 +75,7 @@ typedef struct PoolRec {
 } PoolRec;
 
 static void mirror_forget(PoolRec *r);   // pool_lock exclusive: off the mirrored list
+static int shadow_vram;   // large shader pools may use CPU-visible VRAM instead of cached system RAM
 static int shadow_on;                    // shadow mode: imported pools get shadow storage instead (vk_mem_class_log)
 static int shadow_pool(VkCtx *c, PoolRec *r, uint64_t addr, uint64_t size);
 static void shadow_touch(PoolRec *r);
@@ -902,7 +903,26 @@ static int shadow_pool(VkCtx *c, PoolRec *r, uint64_t addr, uint64_t size) {
                                   .requiredFlags = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
                                   .preferredFlags = VK_MEMORY_PROPERTY_HOST_CACHED_BIT};
     VmaAllocationInfo info;
-    VkResult res = vmaCreateBuffer(c->vma, &bi, &ai, &r->buf, &r->salloc, &info);
+    VkResult res = VK_ERROR_FEATURE_NOT_PRESENT;
+    // The large shader pools account for most shadow bytes. Keep the other pools
+    // cached because CPU reads through a PCIe aperture can stall the replay.
+    if (shadow_vram && (r->flags & NVN_MEMORY_POOL_FLAGS_SHADER_CODE) && n >= (16ull << 20)) {
+        VmaAllocationCreateInfo local = ai;
+        local.flags |= VMA_ALLOCATION_CREATE_WITHIN_BUDGET_BIT;
+        local.requiredFlags |= VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
+        // Skip small host-visible heaps on cards with a limited BAR window.
+        for (uint32_t i = 0; i < c->mem_props.memoryTypeCount; i++) {
+            const VkMemoryType *type = &c->mem_props.memoryTypes[i];
+            if ((type->propertyFlags & local.requiredFlags) == local.requiredFlags &&
+                c->mem_props.memoryHeaps[type->heapIndex].size >= (8ull << 30))
+                local.memoryTypeBits |= 1u << i;
+        }
+        if (local.memoryTypeBits)
+            res = vmaCreateBuffer(c->vma, &bi, &local, &r->buf, &r->salloc, &info);
+        if (rt_trace & RT_TRACE_PERF)
+            rt_log("mem: %.1f MiB shader shadow: %s", n / 1048576.0, res == VK_SUCCESS ? "VRAM" : "host fallback");
+    }
+    if (res != VK_SUCCESS) res = vmaCreateBuffer(c->vma, &bi, &ai, &r->buf, &r->salloc, &info);
     if (res != VK_SUCCESS) {
         rt_log("vk: pool %#llx+%#llx: shadow allocation failed (%d)", (unsigned long long)addr, (unsigned long long)size,
                (int)res);
@@ -1320,6 +1340,8 @@ static void mirror_mode(int discrete) {
     shadow_on = sh && *sh && strcmp(sh, "0");
 #else
     shadow_on = !sh || !*sh || strcmp(sh, "0");
+    const char *vram = cfg_get("XCX_SHADOW_VRAM");
+    shadow_vram = vram && !strcmp(vram, "1") && discrete;
 #endif
     if (shadow_on) rt_log("mem: shadow storage: CPU-visible pools are host-visible copies of guest memory, not imports%s",
                           sh && *sh ? " (XCX_SHADOW)" : "");
