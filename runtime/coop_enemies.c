@@ -51,6 +51,7 @@ typedef struct {
     uint64_t id;                // the object's id
     uint32_t handle;            // the copy; 0: none yet
     uint32_t world;             // this game's player when it was built
+    int removed;                // the owner removed it while its body is still here: no spawner takes it again
 } Copy;
 
 // A body a placement spawned locally, and where it came from.
@@ -403,7 +404,10 @@ static void copies_update(Cpu *c, uint64_t actor) {
             if (coop_bosses_bound(e->handle)) {
                 CoopPair o = lookup(c, e->id);
                 uint64_t record = o.object ? coop_u64(o.object, OBJECT_RECORD) : 0;
-                if (!record || (coop_u32(record, RECORD_FLAGS) & RECORD_REMOVED)) coop_bosses_leaving(c, body);
+                if (!record || (coop_u32(record, RECORD_FLAGS) & RECORD_REMOVED)) {
+                    e->removed = 1;
+                    coop_bosses_leaving(c, body);
+                }
                 coop_shared_unwatch(c, &o);
             }
             continue;
@@ -478,6 +482,6 @@ int coop_enemies_end(Cpu *c, int attached) {
 unsigned coop_enemies_copies(uint32_t *out, unsigned most) {
     unsigned n = 0;
     for (unsigned i = 0; i < COOP_ENEMIES_COPIES && n < most; i++)
-        if (copies[i].handle && coop_actor(copies[i].handle)) out[n++] = copies[i].handle;
+        if (copies[i].handle && !copies[i].removed && coop_actor(copies[i].handle)) out[n++] = copies[i].handle;
     return n;
 }

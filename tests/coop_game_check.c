@@ -2369,6 +2369,10 @@ static void bosses(void) {
         CHECK((flags & 0x21) == 1 && !get32(quest + 0x214), "the spawner was left counting it (%u): %04x", how, flags);
         steps(5);
         CHECK(boss.removals == 1 && boss.requests == 1, "the copy left its spawner twice (%u)", how);
+        int held = boss_update(quest);
+        int64_t answered = boss_spawn(4076, 12, 8);
+        CHECK(held && answered == -1, "the spawner took the removed copy again (%u): %d %lld", how, held,
+              (long long)answered);
         coop_game_room(0, 0);
         steps(30);
         CHECK(boss.removals == 1, "the end took a copy out again that had left (%u)", how);
