@@ -44,6 +44,7 @@
 #include "bug_report.h"
 #include "creator_layout.h"
 #include "pii_mask.h"
+#include "plan_log.h"
 #include "state_log.h"
 #include "test_hooks.h"
 #include "mod_whole.h"
@@ -85,6 +86,7 @@ static void tail_put(const char *p, size_t n) {
 }
 
 void rt_log_raw(const char *p, size_t n) {
+    if (TEST_HOOKS_ON()) test_plan_log_feed(p, n);   // a plan's log: condition (before the file's size cap)
     fwrite(p, 1, n, stderr);
     tail_put(p, n);
     int state = __atomic_load_n(&g_log_state, __ATOMIC_ACQUIRE);
@@ -1259,6 +1261,13 @@ void gfx_window_request_close(void);   // ui/menu.h (C++)
 static atomic_int restart_started;
 
 int rt_restart_started(void) { return atomic_load(&restart_started); }
+
+int rt_restart_claim(void) {
+    int expect = 0;
+    return atomic_compare_exchange_strong(&restart_started, &expect, 1);
+}
+
+void rt_restart_release(void) { atomic_store(&restart_started, 0); }
 
 int rt_restart_game(void) {
     int expect = 0;

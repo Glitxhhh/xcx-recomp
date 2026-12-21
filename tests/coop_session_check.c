@@ -765,10 +765,6 @@ static void test_contract(void) {
 // ---- the same layer on the real transport
 
 #include "platform/platform.h"
-#ifndef _WIN32
-#include <stdbool.h>
-bool SDL_SetClipboardText(const char *text) { (void)text; return true; }   // the one SDL call linux.c makes
-#endif
 void rt_mods_shutdown(void) {}      // the rest of the game's one call into the platform file's exit path
 
 static int wait_for(int (*done)(void)) {
