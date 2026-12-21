@@ -87,6 +87,7 @@ int rt_crowd_available(void);
 int rt_effects_available(void);   // vk_exec_draw.c: the Effects rows apply on this build
 int sim_online_available(void);   // sim_online.c
 int online_coop_available(void);  // online_route.c: a co-op add-on registered (Co-op and Hybrid)
+int online_addon_serves_squad(void);  // online_route.c: the add-on serves Quick Assignment and squad tasks
 int online_mode_setting(void);  // online_route.c: the Online mode as set (ONLINE_* = the row's order)
 }
 
@@ -1055,10 +1056,11 @@ static void tab_game(float scale) {
         opt_choice_list("XCX_ONLINE_MODE", UI_MENU_SIM_ONLINE, mode_values, mode_names, 4, UI_MENU_SIM_ONLINE_DESC,
                         mode_cur, soon);
         // The simulated online rows below follow the mode chosen in the row above (grayed, not hidden): Off has no
-        // online play and Co-op with an add-on has real players only, so neither uses them; Co-op without one runs as
-        // Simulated (online_route_apply). Read again after the row's change this frame.
+        // online play, and Co-op with an add-on that serves Quick Assignment and squad tasks itself has real players
+        // only, so neither uses them. Otherwise Co-op routes those to simulated online (online_route_apply). Read
+        // again after the row's change this frame.
         mode_cur = online_mode_setting();
-        bool coop_real = mode_cur == ONLINE_COOP && online_coop_available();
+        bool coop_real = mode_cur == ONLINE_COOP && online_addon_serves_squad();
         UiTextId sim_unused = !sim_online_available()  ? UI_MENU_NEEDS_GAME_200
                               : mode_cur == ONLINE_OFF ? UI_MENU_SIM_ACTIVITY_OFF
                                                        : UI_MENU_SIM_COOP_NOTE;
@@ -2030,6 +2032,7 @@ static void tab_advanced(float scale) {
     opt_toggle("XCX_FLIGHT", UI_MENU_FLIGHT, UI_MENU_FLIGHT_DESC);
     opt_slider("XCX_FLIGHT_SPIKE_MS", UI_MENU_FLIGHT_SPIKE_MS, 20, 1000, UI_MENU_FLIGHT_SPIKE_MS_DESC, 10, "%.0f");
     opt_slider("XCX_FREEZE_REPORT", UI_MENU_FREEZE_REPORT, 0, 120, UI_MENU_FREEZE_REPORT_DESC, 5, "%.0f");
+    opt_toggle("XCX_MOD_AUTHOR_MODE", UI_MENU_MOD_AUTHOR, UI_MENU_MOD_AUTHOR_DESC);   // docs/lua-mods.md, "Author mode"
     static char rec_path[600];   // the recording goes beside the log
     if (!rec_path[0]) {
         char dir[512];

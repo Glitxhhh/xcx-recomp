@@ -1374,6 +1374,7 @@ int main(int argc, char **argv) {
         // input script, a test key) neither shows it nor records it, so the player still gets it at their own first start
         const char *input_script = cfg_get("XCX_INPUT_SCRIPT");
         upd_whats_new_init(cfg.seconds > 0 || TEST_HOOKS_ON() || (input_script && *input_script));
+        if (cfg_bool("XCX_MOD_AUTHOR_MODE")) rt_mods_author((unsigned)plat_now_ns() | 1u);   // its seed: in the log
         if (!cfg.shot && !cfg.seconds) rt_mods_start();
         coop_addon_init();   // after the mods (an add-on a mod registered keeps the place), before the Online mode applies
         rt_boot();

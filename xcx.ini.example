@@ -446,6 +446,10 @@
 # Freeze report: crash.txt (kind freeze) when no frame is presented for this many seconds while the window is visible
 # and in focus; the game keeps running. 0 to 120, 0 off.
 # freeze_report = 15
+# Lua mod author mode: Lua mods hear events in a shuffled order between mods, held back a while, with gaps in e.seq
+# and only the floor of steps per game event handler, and each script starts again at every save load
+# (docs/lua-mods.md, "Author mode"). For mod authors; restart required.
+# mod_author_mode = 0
 # Tutorials of the recomp's own features in the game's tip window: 0 opens none by itself (each is only listed in
 # System > Gameplay Tips, as with the game's New Tips Screen setting off), for automated runs. Default: 1.
 # tutorials = 1
