@@ -98,11 +98,14 @@ anyone was connected. On the owner's game the question about an entry that anoth
 "free" (hook at main+0x1f8254, by the caller's return address); every other entry and caller gets the game's own answer,
 and on the other games the row stays grey, as their party is the owner's.
 On the owner the screen shows the other player in its entry as a player character (in the run "Cross", Drifter, with the
-other player's face), and lets the owner pick it and put a reserve member there. The game then writes that member into
-the save's party list and builds the party again. At the next update the entry is held again: the member who is away
-goes back into the list, and the other player is built again in the entry, so the entry and the body agree, on the owner
-and on the other player's game. The pick does not stay: when the player leaves, the member who was away comes back, not
-the one picked (an in-game run, `am9`, with the party list read at each change).
+other player's face). A reserve member put there would not stay: at the next update the entry is held again and the
+member who is away goes back into the list (an in-game run, `am9`, with the party list read at each change). So the
+screen refuses that entry as it refuses the avatar's. Its press handler (main+0x89d2bc), while an entry is being chosen
+(state 0 at +0x58), reads the chosen entry's kind from the screen's own copy of the party records (+0x60, eight bytes
+apart, from the record's +0x564; 1 is the avatar) and for kind 1 plays the game's refusal sound and shows its notice
+(message 546, "cannot leave the party") instead of the reserve list. On the owner, for an entry another game's player
+holds, the hook at that handler marks the copy as the avatar's for one call of the game's own handler and puts it back;
+every other state, entry, caller and game is the handler's own.
 
 **In a fight (10b).** Once a fight's records leave the owner's game (the action pool,
 [enemies.md](enemies.md)), its companions' records reach the copies too: their attacks and Arts, and their behaviour

@@ -401,11 +401,11 @@ site xcx60 main 2b969c 11000508 @page:x10 bd404d41 11000508 1e220100 1e211800 1e
 # main+0x26e280 advances a model's swinging parts by the time it is handed in s0. Two callers hand it a 30 fps frame:
 # an actor component's update (main+0x1afb68, from the virtual main+0x18da60) saves its per-frame step s0 into s8 at
 # main+0x1afba8 and uses s8 for both the [x20+0x2124] dynamics fade-in/fade-out weight (+0.2/-0.5 per frame) and the
-# s8 * 1/30 s solver step (main+0x1affc8), so scale s8 by page[+0x4c] once at main+0x1afba8 (x9 and s1 are dead; x8
+# s8 * 1/30 s solver step (main+0x1affc8), so scale s8 by page[+0x4c] once at main+0x1afba8 (x9 and s29 are dead; x8
 # is live for cbnz at 1afbac). A model's update (main+0x114ff4) steps each of its up to ten dynamics by a fixed 1/30 s
 # whenever its step is not 0 (main+0x1155f8); each 1/30 is the patch page's +0x78 instead, 1 / the frame rate shown
 # (1/30 s in a 30 fps cutscene, where +0x40 is 1/60 s with two vsyncs a frame). x8 only builds the constant at each.
-site xcx60 main 1afba8 1e204008 @page:x9 bd404d21 1e210808
+site xcx60 main 1afba8 1e204008 @page:x9 bd404d3d 1e3d0808
 site xcx60 main 115600 72a7a108 @page:x8 b9407908
 site xcx60 main 11562c 72a7a108 @page:x8 b9407908
 site xcx60 main 115658 72a7a108 @page:x8 b9407908
@@ -480,10 +480,10 @@ site xcx60 main 138a90 1e201828 @page:x9 bd404128 52a84e09 1e270121 1e210908 1e2
 # stiffening hair and coat chains above 30 fps. Scale wind, integration, and stiffness by scale = min(30.0 * s8, 1.0)
 # (matching 30 fps even on main+0x1aff94's dt = 1.0 call) and approximate per-frame damping d^scale as
 # d + (1 - d) * (1 - scale) via fmadd (bit-exact d at scale = 1.0). The scratch registers used at each site (s2-s3 at
-# 270114/270168/27018c, s5-s6 at 2702a8, s3-s4 at 27033c) are dead there.
+# 270114/270168, s2 and s16 at 27018c, s5-s6 at 2702a8, s3-s4 at 27033c) are dead there.
 site xcx60 main 270114 4f809020 1e27d002 1e280842 1e2e1003 1e237842 1e220800 4f809020
 site xcx60 main 270168 4e21d400 1e27d002 1e280842 1e2e1003 1e237842 4f821020
-site xcx60 main 27018c 4e21d400 1e27d002 1e280842 1e2e1003 1e237842 4f821020
+site xcx60 main 27018c 4e21d400 1e27d002 1e280842 1e2e1010 1e307842 4f821020
 site xcx60 main 2702a8 1e220821 1e27d005 1e2808a5 1e2e1006 1e2678a5 1e250842 1e220821
 site xcx60 main 27033c 4f829000 1e27d003 1e280863 1e2e1004 1e247863 1e233883 1e223884 1f030882 4f829000
 # Model dynamics 2D cloth / multi-bone-chain solver (main+0x2669a0): scale bind-pose pull-back
@@ -497,23 +497,28 @@ site xcx60 main 266ddc 4f819043 1e27d005 1e2908a5 1e2878a5 1e250821 4f819043
 site xcx60 main 266e34 1e270121 1e270121 1e27d005 1e2908a5 1e2878a5 1e250821
 # Character foot-IK EMAs and slip decay (main+0xa4b970): scale ground-height EMA (+0xa4 at main+0xa4c218), horizontal
 # slip decay (+0xf0 at main+0xa4c308), and blend-weight EMA (+0xa0 at main+0xa4c518) by page[+0x4c], clamped to 1.0
-# (s25) for sub-30 lag spikes while preserving >= 1.0 instant-snap defaults branchlessly via fcmge/bif. x8 and scratch
-# FP registers are dead at each site.
+# (s25) for sub-30 lag spikes while preserving w == 1.0 instant snaps and any out-of-range w > 1.0 coefficients
+# verbatim (matching unpatched formulas) branchlessly via fcmge/bif. x8 and scratch FP registers are dead at each site.
 site xcx60 main a4c218 1e2208a2 1e2208a2 @page:x8 bd404d06 1e260846 7e39e447 1e3978c6 2ee71cc2
 site xcx60 main a4c308 1e243b24 @page:x8 bd404d00 1e200880 7e39e485 1e397800 2ee51c04 1e243b24
 site xcx60 main a4c518 bd40cec3 bd40cec3 @page:x8 bd404d04 1e240864 7e39e465 1e397884 2ee51c83
 # Procedural bone-chain smoother (main+0x2447a0): computes w = 30 * dt * d and blends old * w + target * (1 - w), which
-# collapses smoothing as fps rises. Approximate d^(30 * dt) via branchless IEEE-754 log-linear interpolation (clamped
-# to [0, 1]; piecewise-linear per octave) so d = 0 instant snaps and small-d (0.1..0.3) smoothing rates stay close to
-# 30 fps across high fps. x8, x9, s5, and s6 are dead caller-saved scratch registers at both sites.
-site xcx60 main 2447dc 1e200840 1e2703e5 1e2e1006 1e256842 1e267842 1e260048 1e2600c9 4b090108 1e220105 1e2008a0
-site xcx60 main 2447f4 1e220800 1e220800 1e380008 1e2e1006 1e2600c9 0b090108 131f7d09 0a290108 1e270100 1e267800
-# Shared ground and Skell turn-lean / banking EMA helper (main+0x20cdd0, 16 callers in character/Skell movement): blends
-# target * (1 - alpha) + cur * alpha each frame with no frame time, snapping 4x fast at 120 fps. Scale the target
-# weight (1 - alpha) by page[+0x4c] (clamped to 1.0) while preserving (1 - alpha) >= 1.0 as an instant 1-frame snap,
-# and update alpha as alpha + ((1 - alpha) - w) so scale = 1.0 is bit-exact for all alpha. x9, s5, and s6 are
-# caller-saved and unused in main+0x20cdd0.
-site xcx60 main 20cdf0 1e223863 1e223863 @page:x9 bd404d25 1e2e1006 1e250865 1e2678a5 7e26e466 2ea61c65 1e253866 1e262842 1e2040a3
+# collapses smoothing as fps rises. At main+0x2447dc save dt (s16) and d (s17) while keeping the exact original d * dt
+# in s0; at main+0x2447f4 compute exact original w_orig = (d * dt) * 30.0f and scale = dt * 30.0f, evaluate d^scale via
+# branchless Hermite cubic exp2(scale * log2(d)) (< 0.24% max error across 60-360 fps), zero w when d <= 0 or dt <= 0
+# (preserving dt = 0 snaps from main+0x249d60 and d = 0 configs with zero leakage), clamp d >= 1.0 to 1.0 when dt > 0,
+# and select bit-exact w_orig when scale == 1.0f (30 fps and cutscenes). x8, x9, and s16-s22 are dead caller-saved
+# scratch registers before the main+0xa57f10 call at main+0x244830; NZCV is untouched.
+site xcx60 main 2447dc 1e200840 1e204010 1e204051 1e200840
+site xcx60 main 2447f4 1e220800 1e220800 1e220a10 1e2e1016 52a07008 1e270112 1e326a33 1e367a73 1e260268 53177d08 5101fd08 1e220112 1e260268 12005908 32091908 1e270113 1e363a73 529f58c8 72a7c4e8 1e270114 528a6508 72b7e368 1e270115 1f145674 52954768 72a7f708 1e270115 1f145674 1f144a72 1e300a52 1e2703f4 1e347a52 52b85f88 1e270114 1e346a52 1e300249 1e220134 1e343a53 53092129 529647e8 72a7b448 1e270114 529bd028 72a7cd08 1e270115 1f145674 528e4308 72a7e628 1e270115 1f145674 1f145a74 1e260288 0b090108 1e270114 1e367a94 5ea0ca32 5ea0ca13 0e331e52 0e321e94 5e36e612 2eb21c14 1e204280
+# Shared ground and Skell turn-lean / banking EMA helper (main+0x20cdd0, 16 callers in character/Skell movement,
+# including alpha = 0.5 at main+0x22c7c0): blends target * (1 - alpha) + cur * alpha each frame with no frame time.
+# Scale retention exponentially as alpha^scale (scale = page[+0x4c]) via branchless Hermite cubic
+# exp2(scale * log2(alpha)) (< 0.24% max error across 60-360 fps and convex [0, 1] on 15 fps hitches) for
+# 0 < alpha < 1 when scale != 1.0, preserve alpha verbatim at scale == 1.0 (0-ULP bit-exact at 30 fps and cutscenes)
+# and for alpha <= 0 (alpha == 0 instant snaps and < 0 extrapolation) or alpha >= 1, then compute w = 1 - alpha via
+# fsub s3, s3, s2. x9, x10, and s16-s21 are caller-saved and unused in main+0x20cdd0; NZCV is untouched.
+site xcx60 main 20cdf0 1e223863 @page:x9 bd404d30 52a07009 1e270132 1e326851 1e237a31 1e260229 53177d29 5101fd29 1e220132 1e260229 12005929 32091929 1e270131 1e233a31 529f58c9 72a7c4e9 1e270133 528a6509 72b7e369 1e270134 1f135233 52954769 72a7f709 1e270134 1f135233 1f134a32 1e300a52 1e247a52 52b85f89 1e270133 1e336a52 1e30024a 1e220153 1e333a51 5309214a 529647e9 72a7b449 1e270133 529bd029 72a7cd09 1e270134 1f135233 528e4309 72a7e629 1e270134 1f135233 1f130e33 1e260269 0b0a0129 1e270133 1e237a73 5ea0c854 7ea2e475 0e351e94 5e23e615 0e751e94 2eb41e62 1e223863
 # Actor ground/ledge contact classifier (main+0x246c30, shared by on-foot and Skell movement): at entry it stores the
 # actor's single-frame displacement length(cur_pos - prev_pos) at [sp, #8] (meters moved this frame, i.e. speed * dt)
 # and compares it against two fixed meter thresholds:
@@ -533,10 +538,12 @@ site xcx60 main 20cdf0 1e223863 1e223863 @page:x9 bd404d25 1e2e1006 1e250865 1e2
 # at main+0x246f84 on fall-through, and unused by main+0x20bdac on branch; NZCV is untouched before the fcmp at each site.
 site xcx60 main 246d28 1e270100 1e270100 @page:x8 bd404d02 1e220800
 site xcx60 main 246f58 1e270100 1e270100 @page:x8 bd404d02 1e220800
-# Broken-part / entity slot-6 gravity and state dispatcher (main+0x1c6e60, main+0x1c8408): multiply s0 by page[+0x78]
-# (1 / fps shown) instead of dividing by the global 30.0 float. x9 is caller-saved and dead at both sites.
-site xcx60 main 1c6e88 1e211800 @page:x9 bd407921 1e210800
-site xcx60 main 1c8434 1e211800 @page:x9 bd407921 1e210800
+# Broken-part / entity slot-6 gravity and state dispatcher (main+0x1c6e60, main+0x1c8408): keep the original
+# fdiv s0, s0, s1 (s0 / 30.0f) and multiply by page[+0x4c] (30 / fps shown, exact 1.0f at 30 fps and in cutscenes)
+# so 30 fps is bit-exact (0 ULP) while high fps scales to s0 / fps. x9 and s16 are caller-saved scratch registers
+# unused across the tail-dispatch br x1.
+site xcx60 main 1c6e88 1e211800 1e211800 @page:x9 bd404d30 1e300800
+site xcx60 main 1c8434 1e211800 1e211800 @page:x9 bd404d30 1e300800
 
 # Grass distance (runtime/grass.c, XCX_GRASS_DISTANCE). runtime/grass.c writes three floats to the patch page: +0x100
 # the scale, +0x104 the fine window (30 m x scale; 30 m with Far grass Lighter) and +0x108 the minimum range (30 m x

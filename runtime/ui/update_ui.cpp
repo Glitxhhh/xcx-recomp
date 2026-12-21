@@ -8,6 +8,7 @@
 #include <string>
 
 #include "imgui_internal.h"   // NavCursorVisible
+#include "ui/menu.h"
 #include "ui/menu_look.h"
 #include "ui/notes_md.h"
 
@@ -16,6 +17,7 @@ extern "C" {
 #include "romfs_mods.h"
 #include "ui_text.h"
 #include "update_check.h"
+#include "update_get.h"
 void rt_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 }
 
@@ -36,7 +38,10 @@ constexpr uint64_t kCardDelayMs = 4000;
 constexpr uint64_t kCardLookMs = 90000;                 // after the title shows, how long the card waits for the check
 
 bool g_window;               // the update window is up
+bool g_status;               // the status window is up (nothing newer: up to date, the last failure, or off)
+bool g_status_new;           // it opens this frame: Check now takes the cursor
 bool g_window_new;           // it opens this frame: its first button takes the cursor
+bool g_window_back;          // it offers going back (nothing newer), as last drawn
 bool g_notes_top;            // the notes start at the top again (each opening)
 bool g_menu_was_open;
 int g_title_seen = -1;       // at the title screen (not a menu Load) as last seen
@@ -48,7 +53,20 @@ uint64_t g_card_drawn_ms;    // its first drawn frame (0: not drawn yet); its ti
 int g_card_frames;           // frames it was drawn in
 char g_card_version[32], g_card_name[96];
 bool g_card_critical;
+bool g_card_ready;           // the card says the background build is done (not that a release is out)
 bool g_card_name_checked;    // the release title's glyphs were looked for in the font (it is dropped when any is missing)
+// The last in-game update that did not finish (update/result.json), read once per opening of the window
+bool g_last_read, g_last_failed;
+char g_last_v[32], g_last_err[64];
+int g_last_exit;
+// The cursor after the download's state changes: Cancel while it runs, else Release page again (never Restart: a
+// stray A must not restart the game). -1: nothing to move.
+int g_upg_busy_seen = -1;
+// Restart and update was pressed once in the world: the next press restarts (anything since the last save is lost, as
+// F1's Restart says); any other choice, or the window closing, takes it back. At the title screen one press restarts.
+bool g_restart_armed;
+bool g_rollback_armed;       // Go back, the same way: a second press in the world
+enum { FOCUS_NONE, FOCUS_CANCEL, FOCUS_PAGE } g_focus;
 
 // The snapshot when a newer release is out and not skipped, else NULL. st keeps the snapshot's storage.
 // The snapshot of this frame: upd_status once per overlay frame (upd_ui_tick starts a new one), whoever asks first.
@@ -66,8 +84,18 @@ const UpdRelease *newest(UpdStatus &st) {
 
 void open_window(const char *why) {
     if (g_window) return;
+    g_status = false;
     g_window = g_window_new = g_notes_top = true;
+    g_last_read = false;
+    g_upg_busy_seen = -1;
+    g_restart_armed = g_rollback_armed = false;
     rt_log("update: window opened (%s)", why);
+}
+
+void open_status(const char *why) {
+    if (g_window || g_status) return;
+    g_status = g_status_new = true;
+    rt_log("update: status window opened (%s)", why);
 }
 
 // The release's download for this system: its size for the window's New row (0 when the release has none).
@@ -107,6 +135,7 @@ void hint(ImDrawList *dl, float &x, float cy, const char *cap, bool round, UiTex
 void skip(const UpdRelease *r) {
     rt_log("update: %s skipped", r->tag);
     upd_skip(r->tag);
+    upg_skipped();   // its download or ready package goes too: nothing installs at quit
     g_window = false;
 }
 
@@ -133,15 +162,31 @@ void upd_ui_tick(bool menu_open) {
         if (title) {   // the title shows (at boot, after Return to Title): the check runs here if it is due
             g_title_at_ms = now, g_next_look_ms = now + kCardDelayMs, g_card_done = false;
             upd_title_screen();
-        } else {       // into the world: no card there, ever
+            // the update folder is looked at once per run (a package ready from an earlier run, and the one an
+            // update just installed, which goes on a thread of its own; update_get.c)
+            upg_scan();
+        } else {       // into the world: no update card there (only the build's own ready card, below, when the player
+                       // kept the build going in the world)
             g_title_at_ms = 0, g_card_at_ms = 0, g_card_done = true;
         }
+    }
+    // the background build: by itself at the title screen, in the world only when the player asked (update_get.c)
+    upg_stage_tick(title == 1);
+    char built[32];
+    if (upg_stage_take_done(built, sizeof built) && !menu_open) {   // done: a card says so (F1 open: the window does)
+        snprintf(g_card_version, sizeof g_card_version, "%s", built);
+        g_card_name[0] = 0;
+        g_card_critical = false;
+        g_card_ready = g_card_name_checked = true;
+        g_card_at_ms = now;
+        g_card_drawn_ms = 0, g_card_frames = 0;
+        rt_log("update: card: %s is built", built);
     }
     if (menu_open && !g_menu_was_open && g_card_at_ms) {   // F1 while the card is up: it shows what's new
         g_card_at_ms = 0;
         open_window("from the title card");
     }
-    if (!menu_open && g_menu_was_open) g_window = false;
+    if (!menu_open && g_menu_was_open) g_window = g_status = false;
     g_menu_was_open = menu_open;
     bool card_over = g_card_drawn_ms && now - g_card_drawn_ms > (uint64_t)(kCardSecs * 1000) && g_card_frames >= kCardFrames;
     if (g_card_at_ms && card_over) g_card_at_ms = 0;
@@ -158,7 +203,7 @@ void upd_ui_tick(bool menu_open) {
         bool says_more = r->name[0] && !strstr(r->name, r->version);
         snprintf(g_card_name, sizeof g_card_name, "%s", says_more ? r->name : "");
         g_card_critical = st.critical != nullptr;   // any release since the installed one
-        g_card_name_checked = false;
+        g_card_ready = g_card_name_checked = false;
         g_card_at_ms = now;
         g_card_drawn_ms = 0, g_card_frames = 0;
         rt_log("update: title card for %s", r->tag);
@@ -199,9 +244,9 @@ void upd_ui_card(ImDrawList *dl, float X, float Y, float H, bool pad) {
     auto width = [&](float sz, const char *t, const char *e = nullptr) { return f->CalcTextSizeA(sz * u, FLT_MAX, 0, t, e).x; };
     const ImU32 accent = g_card_critical ? kAmber : kMint;
     char title[128];
-    snprintf(title, sizeof title, ui_text(UI_UPD_CARD_TITLE), g_card_version);
-    const char *line2 = g_card_critical ? ui_text(UI_UPD_CARD_IMPORTANT) : g_card_name;
-    const char *press = ui_text(UI_UPD_CARD_PRESS), *mark = strstr(press, "%s");
+    snprintf(title, sizeof title, ui_text(g_card_ready ? UI_UPD_CARD_READY : UI_UPD_CARD_TITLE), g_card_version);
+    const char *line2 = g_card_ready ? ui_text(UI_UPD_CARD_READY_LINE) : g_card_critical ? ui_text(UI_UPD_CARD_IMPORTANT) : g_card_name;
+    const char *press = ui_text(g_card_ready ? UI_UPD_CARD_READY_PRESS : UI_UPD_CARD_PRESS), *mark = strstr(press, "%s");
     const char *kind = ui_text(UI_UPD_CARD_KIND);
     const float capgap = roundf(3 * scale);
     const float capw = pad ? look::cap_width("-", scale, true) + capgap + look::cap_width("+", scale, true)
@@ -259,38 +304,76 @@ bool upd_ui_see(char *out, size_t n) {
     return true;
 }
 
-void upd_ui_keys(bool typing) {
-    if (g_window) return;
-    if (!ImGui::IsKeyPressed(ImGuiKey_GamepadFaceLeft, false) && (typing || !ImGui::IsKeyPressed(ImGuiKey_U, false))) return;
+// The last update kept the version it replaced, and nothing newer is out: the plate and the window offer going back.
+static bool kept_only(char *kept, size_t n) {
     UpdStatus st;
-    if (newest(st)) open_window(ImGui::IsKeyPressed(ImGuiKey_U, false) ? "U" : "Y");
+    // nor with the check off: whether something newer is out is not known then (the status window says it is off)
+    if (newest(st) || st.state == UPD_LAUNCHER || st.state == UPD_OFF) return false;
+    return upg_rollback_offered(kept, n);
 }
 
-// The plate's texts: the installed version, then what is new; false for no plate. Under RecompLauncher the full
-// version text (menu.cpp menu_version: the build hash and the game version support asks for), then RecompLauncher.
-static bool plate_texts(const char *version, char *have, size_t hn, char *what, size_t wn, bool *live, bool *critical) {
+void upd_ui_keys(bool typing) {
+    if (g_window || g_status) return;
+    if (!ImGui::IsKeyPressed(ImGuiKey_GamepadFaceLeft, false) && (typing || !ImGui::IsKeyPressed(ImGuiKey_U, false))) return;
+    UpdStatus st;
+    const char *key = ImGui::IsKeyPressed(ImGuiKey_U, false) ? "U" : "Y";
+    char kept[32];
+    if (newest(st) || kept_only(kept, sizeof kept)) open_window(key);
+    else if (st.state != UPD_LAUNCHER) open_status(key);   // nothing newer: how the check stands
+}
+
+// The plate's texts: the installed version, then what is new. Under RecompLauncher the full version text (menu.cpp
+// menu_version: the build hash and the game version support asks for), then RecompLauncher. With nothing newer the kept
+// version when there is one, else the full version text alone (what is ""), quiet: it opens the status window.
+static void plate_texts(const char *version, char *have, size_t hn, char *what, size_t wn, bool *live, bool *critical) {
     UpdStatus st;
     const UpdRelease *r = newest(st);
     *live = *critical = false;
     if (st.state == UPD_LAUNCHER) {
         snprintf(have, hn, "%s", version);
         snprintf(what, wn, "%s", menu_text(UI_UPD_LAUNCHER));
-        return true;
+        return;
     }
-    if (!r) return false;
+    char kept[32];
+    if (!r && kept_only(kept, sizeof kept)) {   // "0.2.1 · 0.2.0 kept": the window offers going back
+        upd_installed(have, hn);
+        snprintf(what, wn, menu_text(UI_UPD_PLATE_KEPT), kept);
+        *live = true;
+        return;
+    }
+    if (!r) {
+        snprintf(have, hn, "%s", version);
+        what[0] = 0;
+        return;
+    }
     upd_installed(have, hn);
     *critical = st.critical != nullptr;
     snprintf(what, wn, menu_text(*critical ? UI_UPD_PLATE_IMPORTANT : UI_UPD_PLATE_AVAILABLE), r->version);
     *live = true;
-    return true;
 }
 
-bool upd_ui_plate_game(const char *version, float right, float cy, float fs, float scale, bool pad) {
+void upd_ui_plate_game(const char *version, float right, float cy, float fs, float scale, bool pad) {
     char have[128], what[128];
     bool live, critical;
-    if (!plate_texts(version, have, sizeof have, what, sizeof what, &live, &critical)) return false;
+    plate_texts(version, have, sizeof have, what, sizeof what, &live, &critical);
     ImDrawList *dl = ImGui::GetWindowDrawList();
     ImFont *font = ImGui::GetFont();
+    if (!what[0]) {   // nothing newer: today's version text where it was, a plate under the mouse; a click: the status
+        const float vw = font->CalcTextSizeA(fs, FLT_MAX, 0, have).x, padx = roundf(10 * scale);
+        const float ph = roundf(fs * 1.55f);
+        const ImVec2 a(right - vw - padx, roundf(cy - ph * 0.5f)), b(right + padx, a.y + ph);
+        ImVec2 keep = ImGui::GetCursorScreenPos();
+        ImGui::SetCursorScreenPos(a);
+        if (ImGui::InvisibleButton("##update_plate", ImVec2(b.x - a.x, b.y - a.y))) open_status("click");
+        bool hov = ImGui::IsItemHovered();
+        ImGui::SetCursorScreenPos(keep);
+        if (hov) {
+            ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+            look::plate(dl, a, b, roundf(6 * scale), look::kPlateHover);
+        }
+        dl->AddText(font, fs, ImVec2(right - vw, roundf(cy - fs * 0.5f)), hov ? look::kText : kDim, have);
+        return;
+    }
     const char *sep = "  \xC2\xB7  ";
     const float hw = font->CalcTextSizeA(fs, FLT_MAX, 0, have).x, sw = font->CalcTextSizeA(fs, FLT_MAX, 0, sep).x;
     const float ww = font->CalcTextSizeA(fs, FLT_MAX, 0, what).x;
@@ -325,13 +408,21 @@ bool upd_ui_plate_game(const char *version, float right, float cy, float fs, flo
         x += dot + gap;
         look::cap(dl, x, cy, cap, scale, pad);
     }
-    return true;
 }
 
-bool upd_ui_plate_classic(const char *version, bool pad) {
+void upd_ui_plate_classic(const char *version, bool pad) {
     char have[128], what[128];
     bool live, critical;
-    if (!plate_texts(version, have, sizeof have, what, sizeof what, &live, &critical)) return false;
+    plate_texts(version, have, sizeof have, what, sizeof what, &live, &critical);
+    if (!what[0]) {   // nothing newer: today's version text; a click opens the status window
+        ImGui::SameLine(ImGui::GetWindowWidth() - ImGui::GetStyle().WindowPadding.x - ImGui::CalcTextSize(have).x);
+        ImGui::TextDisabled("%s", have);
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+            if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) open_status("click");
+        }
+        return;
+    }
     char left[160], right[160];
     snprintf(left, sizeof left, "%s \xC2\xB7 ", have);
     snprintf(right, sizeof right, live ? "%s  (%s)" : "%s", what, pad ? "Y" : "U");
@@ -341,19 +432,18 @@ bool upd_ui_plate_classic(const char *version, bool pad) {
     ImGui::SameLine(0, 0);
     if (!live) {
         ImGui::TextDisabled("%s", right);
-        return true;
+        return;
     }
     ImGui::TextColored(critical ? ImVec4(0.94f, 0.70f, 0.27f, 1) : ImVec4(0.38f, 0.84f, 0.59f, 1), "%s", right);
     if (ImGui::IsItemHovered()) {
         ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
         if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) open_window("click");
     }
-    return true;
 }
 
 // ---- the update window
 
-bool upd_ui_window_up(void) { return g_window; }
+bool upd_ui_window_up(void) { return g_window || g_status; }
 bool upd_ui_launcher(void) { return frame_status().state == UPD_LAUNCHER; }
 
 // The notes panel: a scrolled child of the window; the mouse wheel, L / R (Page Up / Page Down) scroll it. Not a nav
@@ -415,18 +505,10 @@ static void notes_panel(const UpdStatus &st, ImVec2 size, float scale, bool game
     ImGui::PopStyleVar();
 }
 
-void upd_ui_window(const char *version, uint32_t w, uint32_t h, float scale, bool pad) {
-    if (!g_window) return;
-    UpdStatus st;
-    const UpdRelease *r = newest(st);
-    if (!r) {   // skipped elsewhere, the setting turned off, or the launcher: nothing to show
-        g_window = false;
-        return;
-    }
-    const bool game = look::on();
-    // a full-screen catcher under the window: it dims F1 and takes every click and wheel turn outside the window, so
-    // nothing behind it (tabs, rows, Continue) reacts while the window is up. It is brought to the front without taking
-    // the focus: the window below takes it every frame, and two windows taking turns would cancel each D-pad move.
+// A full-screen catcher under a window over F1: it dims F1 and takes every click and wheel turn outside the window, so
+// nothing behind it (tabs, rows, Continue) reacts while the window is up. It is brought to the front without taking
+// the focus: the window below takes it every frame, and two windows taking turns would cancel each D-pad move.
+static void catch_outside(uint32_t w, uint32_t h) {
     ImGui::SetNextWindowPos(ImVec2(0, 0), ImGuiCond_Always);
     ImGui::SetNextWindowSize(ImVec2((float)w, (float)h), ImGuiCond_Always);
     ImGui::Begin("##update_catch", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
@@ -437,6 +519,125 @@ void upd_ui_window(const char *version, uint32_t w, uint32_t h, float scale, boo
     ImGui::SetCursorScreenPos(ImVec2(0, 0));
     if (ImGui::InvisibleButton("##catch", ImVec2((float)w, (float)h))) rt_log("update: a click outside the window was caught");
     ImGui::End();
+}
+
+// "just now", "5 min ago", "3 h ago", "yesterday", "4 days ago" for a unix time (the check's clock).
+static void ago(char *out, size_t n, int64_t t) {
+    int64_t d = upd_now() - t;
+    if (d < 60) snprintf(out, n, "%s", menu_text(UI_UPD_AGO_NOW));
+    else if (d < 3600) snprintf(out, n, menu_text(UI_UPD_AGO_MIN), (int)(d / 60));
+    else if (d < 86400) snprintf(out, n, menu_text(UI_UPD_AGO_HOURS), (int)(d / 3600));
+    else if (d < 2 * 86400) snprintf(out, n, "%s", menu_text(UI_UPD_AGO_DAY));
+    else snprintf(out, n, menu_text(UI_UPD_AGO_DAYS), (int)(d / 86400));
+}
+
+// The window's lines: a headline in its color, the reason under it, and a dim third line (the last good check).
+struct StatusText {
+    char head[192], why[256], last[160];
+    ImU32 col;
+};
+
+static StatusText status_text(const UpdStatus &st) {
+    StatusText t{};
+    t.col = look::kText;
+    char when[64];
+    if (st.state == UPD_OFF) {
+        snprintf(t.head, sizeof t.head, "%s", menu_text(UI_UPD_ST_OFF));
+        snprintf(t.why, sizeof t.why, menu_text(UI_UPD_ST_OFF_HINT), menu_text(UI_MENU_TAB_GAME), menu_text(UI_UPD_CHECK));
+        t.col = kDim;
+    } else if (st.checking) {
+        snprintf(t.head, sizeof t.head, "%s", menu_text(UI_UPD_ST_CHECKING));
+    } else if (st.failed) {
+        ago(when, sizeof when, st.attempt_at);
+        snprintf(t.head, sizeof t.head, menu_text(UI_UPD_ST_FAILED), when);
+        UiTextId why = st.fail == UPD_FAIL_RATE_LIMIT ? UI_UPD_WHY_RATE
+                     : st.fail == UPD_FAIL_GITHUB     ? UI_UPD_WHY_GITHUB
+                     : st.fail == UPD_FAIL_BAD_LIST   ? UI_UPD_WHY_LIST
+                     : st.fail == UPD_FAIL_LOCAL      ? UI_UPD_WHY_LOCAL
+                                                      : UI_UPD_WHY_OFFLINE;
+        snprintf(t.why, sizeof t.why, "%s", menu_text(why));
+        t.col = kAmber;
+        if (st.checked_at > 0) {
+            ago(when, sizeof when, st.checked_at);
+            snprintf(t.last, sizeof t.last, menu_text(UI_UPD_ST_LAST_GOOD), when);
+        }
+    } else if (st.state == UPD_CURRENT) {
+        ago(when, sizeof when, st.checked_at);
+        snprintf(t.head, sizeof t.head, menu_text(UI_UPD_ST_CURRENT), when);
+        t.col = kMint;
+        // a newer release the player skipped, named here (the menu has no undo for a skip; after a failed check the
+        // last good check takes this line)
+        if (st.skipped[0]) snprintf(t.last, sizeof t.last, menu_text(UI_UPD_ST_SKIPPED), st.skipped);
+    } else {   // UPD_IDLE: no check yet (it runs at the title screen)
+        snprintf(t.head, sizeof t.head, "%s", menu_text(UI_UPD_ST_NEVER));
+    }
+    return t;
+}
+
+// Check now, bw wide at the cursor: one a minute (update_check.c upd_check_now), never while off or while a check runs.
+// True when pressed; can: whether it can be.
+static bool check_now_button(const UpdStatus &st, float bw, float row_h, float scale, bool *can) {
+    // the snapshot's time, no lock: the button counts the minute down; the hour after GitHub's limit shows no count
+    // (the reason line says it)
+    const int64_t left = st.check_now_at - upd_now();
+    const int wait = left > 0 ? (int)left : 0;
+    const bool idle = st.state != UPD_OFF && !st.checking;
+    *can = idle && wait == 0;
+    char shown[96], label[112];
+    if (idle && wait > 0 && wait <= UPD_CHECK_NOW_GAP) snprintf(shown, sizeof shown, menu_text(UI_UPD_CHECK_NOW_WAIT), wait);
+    else snprintf(shown, sizeof shown, "%s", menu_text(UI_UPD_CHECK_NOW));
+    snprintf(label, sizeof label, "%s###check_now", shown);
+    if (!look::on()) {
+        ImGui::BeginDisabled(!*can);
+        bool hit = ImGui::Button(label, ImVec2(bw, row_h));
+        ImGui::EndDisabled();
+        return hit;
+    }
+    if (*can) return look::button(label, ImVec2(bw, row_h), scale);
+    // greyed: a dim plate and dim text, out of the D-pad's way
+    ImDrawList *dl = ImGui::GetWindowDrawList();
+    ImVec2 p = ImGui::GetCursorScreenPos(), q(p.x + bw, p.y + row_h);
+    look::plate(dl, p, q, roundf(10 * scale), (look::kPlate & ~IM_COL32_A_MASK) | IM_COL32(0, 0, 0, 80));
+    const char *end = ImGui::FindRenderedTextEnd(label);
+    ImVec2 ts = ImGui::CalcTextSize(label, end);
+    dl->AddText(ImVec2(roundf(p.x + (bw - ts.x) * 0.5f), roundf(p.y + (row_h - ts.y) * 0.5f)), kDim, label, end);
+    ImGui::Dummy(ImVec2(bw, row_h));
+    return false;
+}
+
+static void status_window(const char *version, uint32_t w, uint32_t h, float scale, bool pad);
+
+// The item just drawn takes the cursor (a window's first frame): pad shows the nav cursor.
+static void take_cursor(bool pad) {
+    ImGui::SetItemDefaultFocus();
+    ImGui::SetFocusID(ImGui::GetItemID(), ImGui::GetCurrentWindow());
+    ImGui::GetCurrentContext()->NavCursorVisible = pad;
+}
+
+void upd_ui_window(const char *version, uint32_t w, uint32_t h, float scale, bool pad) {
+    if (g_status) status_window(version, w, h, scale, pad);
+    if (!g_window) return;
+    UpdStatus st;
+    const UpdRelease *r = newest(st);
+    // nothing newer, but the last update kept the version it replaced: the window offers going back to it, and says how
+    // the check stands, as the status window does (the plate opens this window instead of that one)
+    char kept[32] = "";
+    const bool back_only = !r && kept_only(kept, sizeof kept);
+    if (!r && !back_only) {   // skipped elsewhere, the setting turned off, or the launcher: nothing to show
+        g_window = false;
+        return;
+    }
+    if (back_only != g_window_back) {   // Check now found a release (or the release went): the other buttons, from the start
+        if (!g_window_new) rt_log("update: the window now %s", back_only ? "offers going back" : "shows a newer release");
+        g_window_back = back_only;
+        g_window_new = g_notes_top = true;
+        g_rollback_armed = g_restart_armed = false;
+        g_focus = FOCUS_NONE;
+    }
+    char have[32];
+    upd_installed(have, sizeof have);
+    const bool game = look::on();
+    catch_outside(w, h);
     const float ww = fminf(w * 0.80f, 1240 * scale), wh = fminf(h * 0.74f, 700 * scale);
     ImGui::SetNextWindowPos(ImVec2(w * 0.5f, h * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
     ImGui::SetNextWindowSize(ImVec2(ww, wh), ImGuiCond_Always);
@@ -450,10 +651,15 @@ void upd_ui_window(const char *version, uint32_t w, uint32_t h, float scale, boo
     ImDrawList *dl = ImGui::GetWindowDrawList();
     const ImVec2 a = ImGui::GetWindowPos(), b(a.x + ww, a.y + wh);
     char title[96], next[96];
-    snprintf(title, sizeof title, menu_text(UI_UPD_TITLE), r->version);
-    uint64_t size = asset_size(r);
-    if (size) snprintf(next, sizeof next, menu_text(UI_UPD_SIZE_MB), r->version, size / 1048576.0);
-    else snprintf(next, sizeof next, "%s", r->version);
+    if (r) {
+        snprintf(title, sizeof title, menu_text(UI_UPD_TITLE), r->version);
+        uint64_t size = asset_size(r);
+        if (size) snprintf(next, sizeof next, menu_text(UI_UPD_SIZE_MB), r->version, size / 1048576.0);
+        else snprintf(next, sizeof next, "%s", r->version);
+    } else {
+        snprintf(title, sizeof title, menu_text(UI_UPD_TITLE_KEPT), have);
+        snprintf(next, sizeof next, "%s", kept);
+    }
     const ImU32 accent = st.critical ? kAmber : kMint;
 
     float top;
@@ -496,20 +702,169 @@ void upd_ui_window(const char *version, uint32_t w, uint32_t h, float scale, boo
     // the full version text (menu.cpp menu_version), with the build hash and the game version support asks for: the
     // title strip's plate shows only the short version while a release is out
     info_row(UI_UPD_YOU_HAVE, version, game ? look::kText : ImGui::GetColorU32(ImGuiCol_Text));
-    info_row(UI_UPD_NEW, next, accent);
+    if (r) info_row(UI_UPD_NEW, next, accent);
+    else info_row(UI_UPD_KEPT, next, game ? look::kText : ImGui::GetColorU32(ImGuiCol_Text));
     ImGui::SetCursorPosY(ImGui::GetCursorPosY() + roundf(8 * scale));
     ImGui::SetCursorPosX(pad_x);
-    // Piece 1 offers these two; Download and prepare and Update when I quit come with the download (piece 2).
-    bool skip_it = game ? look::button(menu_text(UI_UPD_SKIP), ImVec2(left_w, row_h), scale)
-                        : ImGui::Button(menu_text(UI_UPD_SKIP), ImVec2(left_w, row_h));
-    ImGui::SetCursorPosY(ImGui::GetCursorPosY() + row_gap - gs.ItemSpacing.y);
-    ImGui::SetCursorPosX(pad_x);
-    bool page = game ? look::button(menu_text(UI_UPD_RELEASE_PAGE), ImVec2(left_w, row_h), scale)
-                     : ImGui::Button(menu_text(UI_UPD_RELEASE_PAGE), ImVec2(left_w, row_h));
-    if (g_window_new) {   // Release page takes the cursor: a quick Y then A must not skip (Skip can't be undone here)
-        ImGui::SetItemDefaultFocus();
+    // the download and the switch (update_get.c): offered when the release has this system's Setup package with a digest
+    auto take_focus = [&]() {
         ImGui::SetFocusID(ImGui::GetItemID(), ImGui::GetCurrentWindow());
         ImGui::GetCurrentContext()->NavCursorVisible = pad;
+        g_focus = FOCUS_NONE;
+    };
+    auto button = [&](UiTextId label) {
+        bool hit = game ? look::button(menu_text(label), ImVec2(left_w, row_h), scale)
+                        : ImGui::Button(menu_text(label), ImVec2(left_w, row_h));
+        if (label == UI_UPD_CANCEL && g_focus == FOCUS_CANCEL) take_focus();
+        ImGui::SetCursorPosY(ImGui::GetCursorPosY() + row_gap - gs.ItemSpacing.y);
+        ImGui::SetCursorPosX(pad_x);
+        return hit;
+    };
+    auto line = [&](const char *t, ImU32 col) {   // a wrapped line in the left column, a little smaller than the rows
+        ImGui::SetCursorPosX(pad_x);
+        ImGui::PushTextWrapPos(pad_x + left_w);
+        ImGui::PushStyleColor(ImGuiCol_Text, col);
+        ImGui::SetWindowFontScale(0.86f);
+        ImGui::TextUnformatted(t);
+        ImGui::SetWindowFontScale(1.0f);
+        ImGui::PopStyleColor();
+        ImGui::PopTextWrapPos();
+        ImGui::SetCursorPosY(ImGui::GetCursorPosY() + row_gap);
+        ImGui::SetCursorPosX(pad_x);
+    };
+    const ImU32 plain = game ? look::kText : ImGui::GetColorU32(ImGuiCol_Text), dim = kDim;
+    bool get = false, cancel = false, restart = false, drop = false, keep = false, pause = false, back = false;
+    // a row's plate filled to frac, with msg on it: the download's and the background build's bar
+    auto bar = [&](const char *msg, float frac) {
+        ImVec2 p = ImGui::GetCursorScreenPos(), q(p.x + left_w, p.y + row_h);
+        if (game) look::plate(dl, p, q, roundf(10 * scale), look::kPlate);
+        else dl->AddRectFilled(p, q, ImGui::GetColorU32(ImGuiCol_FrameBg), gs.FrameRounding);
+        if (frac > 0) dl->AddRectFilled(p, ImVec2(p.x + (q.x - p.x) * fminf(frac, 1.0f), q.y), (accent & ~IM_COL32_A_MASK) | IM_COL32(0, 0, 0, 90));
+        ImVec2 ts = ImGui::CalcTextSize(msg);
+        dl->AddText(ImVec2(roundf(p.x + (left_w - ts.x) * 0.5f), roundf(p.y + (row_h - ts.y) * 0.5f)), plain, msg);
+        ImGui::Dummy(ImVec2(left_w, row_h));
+        ImGui::SetCursorPosY(ImGui::GetCursorPosY() + row_gap - gs.ItemSpacing.y);
+        ImGui::SetCursorPosX(pad_x);
+    };
+    if (r && upg_offered(r)) {
+        const UpgStatus u = upg_status();
+        const bool busy = u.state == UPG_DOWNLOADING || u.state == UPG_VERIFYING || u.state == UPG_UNPACKING;
+        if (g_upg_busy_seen >= 0 && (int)busy != g_upg_busy_seen) g_focus = busy ? FOCUS_CANCEL : FOCUS_PAGE;
+        g_upg_busy_seen = busy;
+        // ready for this release's own file only: a package ready for an older release, or for a file this release
+        // no longer lists (published again), is offered as Update, which replaces it
+        const UpdAsset *want = upg_asset(r);
+        const bool ready = u.state == UPG_READY && !strcmp(u.version, r->version) &&
+                           (!u.sha256[0] || !want || !strcmp(u.sha256, want->sha256));
+        char msg[320];
+        if (busy) {
+            float frac = u.total ? (float)((double)u.done / (double)u.total) : 0.0f;
+            if (u.state == UPG_DOWNLOADING) snprintf(msg, sizeof msg, menu_text(UI_UPD_DOWNLOADING), u.done / 1048576.0, u.total / 1048576.0);
+            else snprintf(msg, sizeof msg, "%s", menu_text(u.state == UPG_VERIFYING ? UI_UPD_VERIFYING : UI_UPD_UNPACKING));
+            bar(msg, frac);
+            cancel = button(UI_UPD_CANCEL);
+        } else if (ready) {
+            // the background build (update_get.c upg_stage_tick): at the title by itself, in the world on a press
+            const bool world = g_title_seen != 1;
+            switch (u.stage) {
+            case UPG_STAGE_BUILDING:
+                snprintf(msg, sizeof msg, menu_text(UI_UPD_BUILDING), r->version, u.stage_frac * 100.0);
+                bar(msg, u.stage_frac);
+                if (world && u.stage_kept) {
+                    pause = button(UI_UPD_BUILD_PAUSE);
+                    line(menu_text(UI_UPD_BUILD_KEEP_NOTE), dim);
+                } else {
+                    line(menu_text(UI_UPD_BUILD_PAUSES), dim);
+                }
+                break;
+            case UPG_STAGE_WAITING:
+                snprintf(msg, sizeof msg, menu_text(UI_UPD_BUILD_WAITING), r->version, u.stage_frac * 100.0);
+                line(msg, dim);
+                if (world) {
+                    keep = button(UI_UPD_BUILD_KEEP);
+                    line(menu_text(UI_UPD_BUILD_KEEP_NOTE), dim);
+                }
+                break;
+            case UPG_STAGE_STAGED:
+                snprintf(msg, sizeof msg, menu_text(UI_UPD_STAGED), r->version);
+                line(msg, kMint);
+                break;
+            case UPG_STAGE_FAILED:   // Setup's exit 3: the long way needs the game files too, so it says that
+                snprintf(msg, sizeof msg, menu_text(u.stage_exit == 3 ? UI_UPD_LAST_NEEDS_FILES : UI_UPD_BUILD_FAILED),
+                         r->version);
+                line(msg, kAmber);
+                break;
+            default:   // no background build (the check is off): it installs at quit by a rebuild in place
+                snprintf(msg, sizeof msg, menu_text(UI_UPD_READY), r->version);
+                line(msg, kMint);
+            }
+            restart = button(UI_UPD_RESTART);
+            if (g_restart_armed) line(menu_text(UI_MODS_RESTART_CONFIRM), kAmber);
+            drop = button(UI_UPD_DROP);
+            line(menu_text(u.stage == UPG_STAGE_STAGED ? UI_UPD_SWAP_NOTE : UI_UPD_SAVES_NOTE), dim);
+        } else {
+            if (!g_last_read) {
+                g_last_read = true;
+                g_last_failed = upg_last_failure(g_last_v, sizeof g_last_v, g_last_err, sizeof g_last_err, &g_last_exit);
+            }
+            const bool mine = !strcmp(u.version, r->version);   // the last download was of this release
+            if (mine && u.state == UPG_FAILED) {
+                static const UiTextId ids[] = {UI_UPD_STOPPED, UI_UPD_STOPPED, UI_UPD_ERR_OFFLINE, UI_UPD_ERR_DOWNLOAD,
+                                               UI_UPD_ERR_CHECKSUM, UI_UPD_ERR_DISK, UI_UPD_ERR_WRITE, UI_UPD_ERR_DAMAGED};
+                UiTextId id = (unsigned)u.error < sizeof ids / sizeof *ids ? ids[u.error] : UI_UPD_ERR_DOWNLOAD;
+                snprintf(msg, sizeof msg, menu_text(id), u.need / 1e9);
+                line(msg, kAmber);
+            } else if (mine && u.error == UPG_ERR_CANCELLED) {
+                line(menu_text(UI_UPD_STOPPED), dim);
+            } else if (g_last_failed) {
+                snprintf(msg, sizeof msg, menu_text(g_last_exit == 3 ? UI_UPD_LAST_NEEDS_FILES : UI_UPD_LAST_FAILED), g_last_v);
+                line(msg, kAmber);
+            }
+            if (u.state == UPG_READY) {   // another version or file: it installs at quit unless Update replaces it
+                snprintf(msg, sizeof msg, menu_text(UI_UPD_READY), u.version);
+                line(msg, dim);
+            }
+            get = button(mine && u.state == UPG_FAILED ? UI_UPD_GET_AGAIN : UI_UPD_GET);
+        }
+    }
+    bool skip_it = false, page = false, check = false;
+    if (back_only) {   // going back to the kept version: always a second press, as Restart in the world
+        char label[96];
+        snprintf(label, sizeof label, menu_text(UI_UPD_ROLLBACK), kept);
+        back = game ? look::button(label, ImVec2(left_w, row_h), scale) : ImGui::Button(label, ImVec2(left_w, row_h));
+        if (g_window_new) {   // the window's first choice takes the cursor (a single A only asks first)
+            take_cursor(pad);
+            g_window_new = false;
+        }
+        if (g_focus == FOCUS_PAGE) take_focus();
+        ImGui::SetCursorPosY(ImGui::GetCursorPosY() + row_gap - gs.ItemSpacing.y);
+        ImGui::SetCursorPosX(pad_x);
+        if (g_rollback_armed) line(menu_text(UI_MODS_RESTART_CONFIRM), kAmber);
+        char note[256];
+        snprintf(note, sizeof note, menu_text(UI_UPD_ROLLBACK_NOTE), kept);
+        line(note, dim);
+        const StatusText t = status_text(st);
+        line(t.head, t.col == look::kText ? plain : t.col);
+        if (t.why[0]) line(t.why, plain);
+        // this line (the last good check, or a skipped release) gives way on a short window (5:4 with long texts), so
+        // Classic's Close button still fits
+        const float rest = (game ? 1 : 2) * (row_h + row_gap) + 2 * ImGui::GetTextLineHeightWithSpacing();
+        if (t.last[0] && ImGui::GetCursorPosY() + rest < wh - (game ? foot : gs.WindowPadding.y)) line(t.last, dim);
+        bool can;
+        check = check_now_button(st, left_w, row_h, scale, &can);
+        ImGui::SetCursorPosY(ImGui::GetCursorPosY() + row_gap - gs.ItemSpacing.y);
+        ImGui::SetCursorPosX(pad_x);
+    } else {
+        skip_it = game ? look::button(menu_text(UI_UPD_SKIP), ImVec2(left_w, row_h), scale)
+                       : ImGui::Button(menu_text(UI_UPD_SKIP), ImVec2(left_w, row_h));
+        ImGui::SetCursorPosY(ImGui::GetCursorPosY() + row_gap - gs.ItemSpacing.y);
+        ImGui::SetCursorPosX(pad_x);
+        page = game ? look::button(menu_text(UI_UPD_RELEASE_PAGE), ImVec2(left_w, row_h), scale)
+                    : ImGui::Button(menu_text(UI_UPD_RELEASE_PAGE), ImVec2(left_w, row_h));
+        if (g_focus == FOCUS_PAGE) take_focus();
+    }
+    if (g_window_new) {   // Release page takes the cursor: a quick Y then A must not skip (Skip can't be undone here)
+        take_cursor(pad);
         g_window_new = false;
     }
     bool close = false;
@@ -521,7 +876,27 @@ void upd_ui_window(const char *version, uint32_t w, uint32_t h, float scale, boo
 
     // right: the notes
     ImGui::SetCursorPos(ImVec2(right_x, top));
-    notes_panel(st, ImVec2(ww - right_x - pad_x, wh - top - foot - roundf(8 * scale)), scale, game);
+    const ImVec2 notes_size(ww - right_x - pad_x, wh - top - foot - roundf(8 * scale));
+    // NoNav on the window alone is not enough: ImGui's EndChild still adds a scrolling child to its parent as a nav
+    // target, and UP from Skip then landed on the notes when a wrapped note made the gap to the button above larger
+    ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
+    if (r) {
+        notes_panel(st, notes_size, scale, game);
+    } else {   // going back: what it does, in the notes' place
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(roundf(20 * scale), roundf(16 * scale)));
+        if (game) ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.04f, 0.06f, 0.10f, 0.55f));
+        ImGui::BeginChild("##kept", notes_size, ImGuiChildFlags_Borders | ImGuiChildFlags_AlwaysUseWindowPadding,
+                          ImGuiWindowFlags_NoNav);
+        char about[512];
+        snprintf(about, sizeof about, menu_text(UI_UPD_KEPT_ABOUT), have, kept);
+        ImGui::PushStyleColor(ImGuiCol_Text, plain);
+        ImGui::TextWrapped("%s", about);
+        ImGui::PopStyleColor();
+        ImGui::EndChild();
+        if (game) ImGui::PopStyleColor();
+        ImGui::PopStyleVar();
+    }
+    ImGui::PopItemFlag();
 
     if (game) {   // the footer's hints, right-aligned as in the mock-ups: A Select, L / R Scroll, B Close
         const char *k_a = pad ? "A" : "Enter", *k_l = pad ? "L" : "PgUp", *k_r = pad ? "R" : "PgDn", *k_b = pad ? "B" : "Esc";
@@ -538,10 +913,155 @@ void upd_ui_window(const char *version, uint32_t w, uint32_t h, float scale, boo
     }
     if (ImGui::IsKeyPressed(ImGuiKey_Escape, false) || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false)) close = true;
     ImGui::End();
+    if (!restart && (skip_it || page || get || cancel || drop || keep || pause || back || close)) g_restart_armed = false;
+    if (!back && (skip_it || page || get || cancel || drop || keep || pause || restart || check || close)) g_rollback_armed = false;
     if (skip_it) skip(r);
     else if (page) release_page(r);
+    else if (get) rt_log("update: Update pressed for %s%s", r->tag, upg_start(r) ? "" : ": not started");
+    else if (cancel || drop) {
+        upg_cancel();
+        g_focus = FOCUS_PAGE;   // the button is gone: the cursor back on Release page
+    }
+    else if (keep || pause) {
+        upg_stage_keep(keep);
+        g_focus = FOCUS_PAGE;   // the button changes: the cursor back on Release page
+    }
+    else if (check) {
+        upd_check_now();
+        g_focus = FOCUS_PAGE;   // the button greys out: the cursor back on Go back
+    }
+    else if (back && !g_rollback_armed) {
+        g_rollback_armed = true;
+        rt_log("update: Go back to %s asks first", kept);
+    } else if (back) {
+        g_rollback_armed = false;
+        if (upg_rollback_now()) gfx_window_request_close();   // the helper starts as the game quits
+    }
+    else if (restart && g_title_seen != 1 && !g_restart_armed) {
+        g_restart_armed = true;
+        rt_log("update: Restart and update asks first (in the world)");
+    } else if (restart) {
+        g_restart_armed = false;
+        if (upg_restart_now()) gfx_window_request_close();   // as F1's Restart: the helper starts as the game quits
+    }
     if (close) {
         rt_log("update: window closed");
         g_window = false;
+    }
+}
+
+// ---- the status window: what the check knows when nothing newer is out
+
+// The window in the update window's look, smaller: the title tab "Updates", the "You have" row, the status lines, and
+// Check now (greyed while a check runs, while the check is off, for a minute after the last one, the button counting the
+// seconds down, and for the hour after GitHub's rate limit). When a check finds a newer release, the update window takes its place.
+static void status_window(const char *version, uint32_t w, uint32_t h, float scale, bool pad) {
+    const UpdStatus &st = frame_status();
+    if (st.state == UPD_LAUNCHER) { g_status = false; return; }
+    UpdStatus now_st;
+    if (newest(now_st)) {   // a check found one: show it (open_window closes this window)
+        open_window("a check found a newer release");
+        return;
+    }
+    const bool game = look::on();
+    catch_outside(w, h);
+    const StatusText t = status_text(st);
+    const ImGuiStyle &gs = ImGui::GetStyle();
+    const float pad_x = roundf(28 * scale), row_h = ImGui::GetFrameHeight() + roundf(6 * scale), row_gap = roundf(8 * scale);
+    const float line = ImGui::GetFontSize() * 1.45f;
+    const float th = game ? roundf(40 * scale) : ImGui::GetFrameHeightWithSpacing() + gs.ItemSpacing.y;
+    const float ww = fminf(w * 0.80f, 720 * scale), inner = ww - pad_x * 2;
+    // the reason wraps inside the window
+    const ImVec2 why_sz = t.why[0] ? ImGui::CalcTextSize(t.why, nullptr, false, inner) : ImVec2(0, 0);
+    const float foot = game ? ImGui::GetFrameHeight() + roundf(24 * scale) : roundf(24 * scale) + gs.WindowPadding.y;
+    float body = row_h + roundf(20 * scale) + line + (t.why[0] ? why_sz.y + roundf(6 * scale) : 0) +
+                 (t.last[0] ? line : 0) + roundf(20 * scale) + row_h + (game ? 0 : row_gap + row_h);
+    const float wh = th + roundf(24 * scale) + body + foot;
+    ImGui::SetNextWindowPos(ImVec2(w * 0.5f, h * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSize(ImVec2(ww, wh), ImGuiCond_Always);
+    ImGui::SetNextWindowFocus();
+    ImVec4 bg = ImGui::GetStyleColorVec4(ImGuiCol_WindowBg);
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, game ? ImVec4(0, 0, 0, 0) : ImVec4(bg.x, bg.y, bg.z, 1));
+    ImGui::Begin("##update_status", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
+                                                 ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar);
+    ImGui::PopStyleColor();
+    ImDrawList *dl = ImGui::GetWindowDrawList();
+    const ImVec2 a = ImGui::GetWindowPos(), b(a.x + ww, a.y + wh);
+    const char *title = menu_text(UI_UPD_ST_TITLE);
+    float top;
+    if (game) {   // as the update window: opaque body with cut corners, the slanted title tab, the cyan rule
+        look::plate(dl, a, b, roundf(18 * scale), (look::kBody & ~IM_COL32_A_MASK) | IM_COL32(0, 0, 0, 255));
+        float slant = roundf(26 * scale);
+        ImVec2 ts = ImGui::CalcTextSize(title);
+        look::title_tab(dl, a, ImVec2(a.x + roundf(26 * scale) + ts.x + roundf(46 * scale), a.y + th), slant, look::kTitleTab);
+        dl->AddText(ImVec2(a.x + roundf(26 * scale), roundf(a.y + (th - ts.y) * 0.5f)), look::kText, title);
+        dl->AddLine(ImVec2(a.x, a.y + th - 0.5f), ImVec2(b.x, a.y + th - 0.5f), look::kRule, 1.0f);
+        top = th + roundf(24 * scale);
+    } else {
+        ImGui::TextColored(ImVec4(0.35f, 0.86f, 0.96f, 1), "%s", title);
+        ImGui::Separator();
+        top = ImGui::GetCursorPosY() + gs.ItemSpacing.y;
+    }
+    const ImU32 text = game ? look::kText : ImGui::GetColorU32(ImGuiCol_Text);
+    // the "You have" row: the full version text, as in the update window
+    ImGui::SetCursorPos(ImVec2(pad_x, top));
+    {
+        ImVec2 p = ImGui::GetCursorScreenPos(), q(p.x + inner, p.y + row_h);
+        if (game) look::plate(dl, p, q, roundf(10 * scale), look::kPlate);
+        else dl->AddRectFilled(p, q, ImGui::GetColorU32(ImGuiCol_FrameBg), gs.FrameRounding);
+        float ty = roundf(p.y + (row_h - ImGui::GetFontSize()) * 0.5f), m = roundf(16 * scale);
+        const char *name = menu_text(UI_UPD_YOU_HAVE);
+        dl->AddText(ImVec2(p.x + m, ty), text, name);
+        float fs = ImGui::GetFontSize(), vw = ImGui::CalcTextSize(version).x;
+        float room = inner - m * 3 - ImGui::CalcTextSize(name).x;
+        if (vw > room && room > 0) fs = fmaxf(fs * room / vw, fs * 0.75f), vw = vw * fs / ImGui::GetFontSize();
+        dl->AddText(ImGui::GetFont(), fs, ImVec2(q.x - m - vw, roundf(p.y + (row_h - fs) * 0.5f)), text, version);
+        ImGui::Dummy(ImVec2(inner, row_h));
+    }
+    // the status: a headline with a dot in its color, the reason, the last good check
+    float y = ImGui::GetCursorScreenPos().y + roundf(20 * scale) - gs.ItemSpacing.y;
+    const float x = a.x + pad_x, dot = roundf(ImGui::GetFontSize() * 0.2f);
+    const ImU32 head_col = game ? t.col : (t.col == look::kText ? text : t.col);
+    dl->AddCircleFilled(ImVec2(x + dot, y + ImGui::GetFontSize() * 0.5f), dot, head_col, 16);
+    const float hx = x + dot * 2 + roundf(10 * scale);
+    dl->AddText(ImVec2(hx, y), head_col, t.head);
+    dl->AddText(ImVec2(hx + fmaxf(roundf(0.5f * scale), 1.0f), y), head_col, t.head);   // semibold
+    y += line;
+    if (t.why[0]) {
+        dl->AddText(ImGui::GetFont(), ImGui::GetFontSize(), ImVec2(x, y), text, t.why, nullptr, inner);
+        y += why_sz.y + roundf(6 * scale);
+    }
+    if (t.last[0]) {
+        dl->AddText(ImVec2(x, y), kDim, t.last);
+        y += line;
+    }
+    y += roundf(20 * scale);
+    bool can;
+    const float bw = fminf(inner, fmaxf(roundf(300 * scale), ImGui::CalcTextSize(menu_text(UI_UPD_CHECK_NOW_WAIT)).x + roundf(60 * scale)));
+    ImGui::SetCursorScreenPos(ImVec2(x, y));
+    const bool check = check_now_button(st, bw, row_h, scale, &can);
+    if (g_status_new && can) take_cursor(pad);   // Check now takes the cursor when it can be pressed
+    bool close = false;
+    if (!game) {   // Classic has no hint line: a Close button under Check now
+        ImGui::SetCursorScreenPos(ImVec2(x, y + row_h + row_gap));
+        close = ImGui::Button(menu_text(UI_UPD_HINT_CLOSE), ImVec2(bw, row_h));
+        if (g_status_new && !can) take_cursor(pad);
+    }
+    g_status_new = false;
+    if (game) {   // the footer's hints: A Select (while Check now can be pressed), B Close
+        const char *k_a = pad ? "A" : "Enter", *k_b = pad ? "B" : "Esc";
+        float g6 = roundf(6 * scale), g22 = roundf(22 * scale), hw = 0;
+        if (can) hw += look::cap_width(k_a, scale, pad) + g6 + ImGui::CalcTextSize(menu_text(UI_UPD_HINT_SELECT)).x + g22;
+        hw += look::cap_width(k_b, scale, pad) + g6 + ImGui::CalcTextSize(menu_text(UI_UPD_HINT_CLOSE)).x;
+        float hx2 = b.x - pad_x - hw, cy = b.y - foot * 0.5f - roundf(4 * scale);
+        if (can) hint(dl, hx2, cy, k_a, pad, UI_UPD_HINT_SELECT, scale);
+        hint(dl, hx2, cy, k_b, pad, UI_UPD_HINT_CLOSE, scale);
+    }
+    if (ImGui::IsKeyPressed(ImGuiKey_Escape, false) || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false)) close = true;
+    ImGui::End();
+    if (check) upd_check_now();
+    if (close) {
+        rt_log("update: status window closed");
+        g_status = false;
     }
 }

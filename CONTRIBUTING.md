@@ -28,6 +28,12 @@ GPL projects (yuzu, suyu, OpenSmash-Ultimate, Unicorn inside the game binary) ca
 
 Use the issue form. Include the port version and game update from the title line of the settings menu (F1), your GPU and driver (Copy system info in the menu's Advanced tab copies them), the log (`logs\xcx.log` next to `xcx.exe`; after a crash, copy it before you start the game again), and the steps to reproduce. Screenshots are fine; recordings of long gameplay are not needed.
 
+Anyone can comment on an issue, so be careful with a fix offered in one. In a comment we may ask you for a log, a bug
+report zip, a changed setting or a run of `xcx.exe` with an option, but never to run a command that downloads something.
+A build with a fix comes only from the [Releases](https://github.com/jmars125/xcx-recomp/releases) page or from a link
+posted by someone with the Owner or Collaborator label next to their name. The Actions page also has builds of pull
+requests by anyone, so a link to it is not proof by itself. When you help someone, point them to Releases.
+
 ## Suggesting features
 
 Ideas and feature requests go to [Discussions > Ideas](https://github.com/jmars125/xcx-recomp/discussions/categories/ideas),
@@ -36,6 +42,14 @@ why: what's missing today, and what it would be like to have it.
 
 When someone builds a big idea, the discussion stays open for everyone's thoughts, and the plan and its progress go in a
 design issue. [docs/ideas-and-designs.md](docs/ideas-and-designs.md) explains how the two work together.
+
+## Hidden comments
+
+A comment with a command that downloads and runs code is hidden automatically, on issues and in a pull request's
+conversation, unless GitHub lists its author as a collaborator or contributor here
+([tools/hide_malware_comments.py](tools/hide_malware_comments.py)). Nothing is deleted and nobody is banned; a note
+tells the author. Editing the comment doesn't bring it back, but anyone with write access can (its `...` menu >
+Unhide). An edit is checked again, so a comment that still has the command is hidden again.
 
 ## Pull requests
 
@@ -57,7 +71,7 @@ design issue. [docs/ideas-and-designs.md](docs/ideas-and-designs.md) explains ho
   extracted assets still are not (the hard rule above). Crop out anything personal, such as your character's name, file
   paths or overlays. A change with nothing to see needs no pictures.
 - Add `changelog/<pull request number>.md` with an area and one or two lines for the release notes
-  ([changelog/README.md](changelog/README.md)).
+  ([changelog/README.md](changelog/README.md)); a change players should notice can propose itself as a highlight there.
 - A new setting has a credit line under its row, and a new contributor a line in `runtime/credits.inc`
   ([runtime/cfg_rows/README.md](runtime/cfg_rows/README.md), "Credits").
 - A change to the lifter (`recomp/`) or the CPU headers passes the differential tests in [docs/building.md](docs/building.md), "Checks".

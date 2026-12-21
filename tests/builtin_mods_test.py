@@ -86,17 +86,8 @@ class Installer(unittest.TestCase):
         rt = ROOT / 'runtime'
         plat = 'win32' if os.name == 'nt' else 'linux'
         libs = ['-lwinmm', '-lbcrypt'] if os.name == 'nt' else ['-lpthread', '-lm', '-ldl']
-        stub = []
-        if os.name != 'nt':   # platform/linux.c's clipboard calls SDL, which these tests don't need (as cheats_state_test)
-            sdl = d / 'sdl'
-            (sdl / 'SDL3').mkdir(parents=True, exist_ok=True)
-            (sdl / 'SDL3' / 'SDL_clipboard.h').write_text(
-                '#include <stdbool.h>\nbool SDL_SetClipboardText(const char *t);\n')
-            (sdl / 'sdl_stub.c').write_text(
-                '#include <SDL3/SDL_clipboard.h>\nbool SDL_SetClipboardText(const char *t) { (void)t; return false; }\n')
-            stub = [f'-I{sdl}', str(sdl / 'sdl_stub.c')]
         subprocess.run([clang(), '-O1', '-Wall', '-Wextra', '-Werror=implicit-function-declaration', f'-I{rt}',
-                        f'-I{rt / "platform"}', f'-DBUILTIN_MODS_FILES="{inc.as_posix()}"', *stub,
+                        f'-I{rt / "platform"}', f'-DBUILTIN_MODS_FILES="{inc.as_posix()}"',
                         str(ROOT / 'tests/builtin_mods_check.c'), str(rt / f'platform/{plat}.c'),
                         str(rt / 'platform/common.c'), *libs, '-o', str(exe)], check=True)
         return exe
