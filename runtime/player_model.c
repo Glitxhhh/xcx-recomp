@@ -1,15 +1,16 @@
 // Which models in the field are the player's own avatar (player_model.h).
 //
 // Every avatar model the game builds has a holder record: the model controller's address, then a word whose low six
-// bytes are 0x010100000008 (its top two bytes vary from holder to holder: HOLDER_TAG_MASK), and 96 bytes before the controller's address a pointer to the request the model was built from.
-// The request's first word is the vtable at main+0x1c4a368 and its name is inline at +0x20: "myAvatar" for the player
-// on foot, "cockpit_myAvatar" in a Skell's cockpit, another name for a party member or a hired avatar. Each holder
-// record sits 0xb28 bytes into a 4 KiB page of the alias region, a few MiB after its controller (docs/character-
-// creator-beards.md, "The field", has the distances measured). Nothing points from a controller to its holder, so a
-// controller not known yet is looked for by reading that word of the mapped pages within NEAR_BYTES of it
+// bytes are 0x010100000008 (its top two bytes, written later: HOLDER_TAG_MASK), and 96 bytes before the
+// controller's address a pointer to the request the model was built from. The request's first word is the vtable at
+// main+0x1c4a368 and its name is inline at +0x20: "myAvatar" for the player on foot, "cockpit_myAvatar" in a Skell's
+// cockpit, another name for a party member or a hired avatar. Each holder record sits 0xb28 bytes into a 4 KiB page of
+// the alias region, up to about 112 MiB after its controller or 12.5 MiB before it (docs/character-creator-beards.md,
+// "The field", has the distances measured). Nothing points from a controller to its holder, so a controller not known
+// yet is looked for by reading that word of the mapped pages from NEAR_BELOW below it to NEAR_ABOVE above it
 // (mem_alias_runs: the memory lock is held for a few thousand pages at a time, so the game cannot unmap a page while it
-// is read, and never waits long). A holder farther away is not found: that model is not known, and keeps the game's
-// own look.
+// is read, and never waits long). A holder farther away is not found: that model is not known, and keeps the game's own
+// look.
 //
 // Every holder found is kept, the player's and the others', sorted by controller, and is read again before it answers
 // (it still holds that controller and the same request: a model built later at the same address has a holder of its
@@ -37,11 +38,13 @@
 #define REQUEST_NAME 0x20
 #define NAME_BYTES 40
 #define PLAYER_NAME "myAvatar"             // in both of the player's request names
-// A look reads this far on either side of the controller. The farthest holder from its controller in the trace was
-// 19,105 KiB (18.7 MiB); the farthest per run was 13.5 to 18.7 MiB over 12 runs with picks on two machines, so it moved
-// by 5 MiB between runs, and 32 MiB leaves 13 MiB above the farthest seen. A holder past it is not found and its model
-// keeps the game's look; the trace logs the farthest found, so a change shows.
-#define NEAR_BYTES (32ull << 20)
+// A look reads from this far below the controller to this far above it. Over 20 map jumps on two Windows PCs and on
+// Linux every holder sat between 12.5 MiB below and 112 MiB above its controller (the on-foot "myAvatar" up to 72 MiB
+// above, the cockpit copy's "cockpit_myAvatar" 37 to 84 MiB above), so the window leaves 19.5 MiB below and 16 MiB
+// above, at about 2.5 times the pages of 32 MiB on either side. A holder past it is not found and its model keeps the
+// game's look; the trace logs the farthest found, so a change shows.
+#define NEAR_BELOW (32ull << 20)
+#define NEAR_ABOVE (128ull << 20)
 #define LOOK_MAX 64                        // holder records one look keeps
 #define ASKED_MAX 2                        // of them kept for the controller asked about, whatever comes first
 #define HOLDERS_MAX 256                    // holder records the list keeps
@@ -52,8 +55,8 @@
 // about a minute, each from a model being set up (docs/character-creator-beards.md).
 #define LIST_KEEP_NS 1000000000ull
 // How long a controller found not known is answered not known without another look: 100 ms, six 60 Hz ticks. A male
-// avatar model with no holder near it (a cutscene's copy of the avatar, a holder past NEAR_BYTES) asks again at each of
-// its facial-hair loops, and without this each question is a look (0.2 to 0.6 ms, as above). It holds back no real
+// avatar model with no holder near it (a cutscene's copy of the avatar, a holder outside the window) asks again at each
+// of its facial-hair loops, and without this each question is a look (0.2 to 0.6 ms, as above). It holds back no real
 // answer: the list is asked first, so a holder another look found answers at once, and a holder that appears with no
 // other look is found at most 100 ms late. Only not known is kept here; a YES or NO answers from the list as before.
 #define UNKNOWN_KEEP_NS 100000000ull
@@ -112,11 +115,12 @@ static void find_run(void *ctx, uint64_t a, uint64_t n) {   // under the memory 
     }
 }
 
-// The holder records within NEAR_BYTES of ctl whose request is one. Requests are read once the memory lock is let go.
+// The holder records from NEAR_BELOW below ctl to NEAR_ABOVE above it whose request is one. Requests are read once the
+// memory lock is let go.
 static int look(uint64_t ctl, Holder *out, uint64_t now) {
-    uint64_t page = ctl & ~0xfffull, lo = page > NEAR_BYTES ? page - NEAR_BYTES : 0;
+    uint64_t page = ctl & ~0xfffull, lo = page > NEAR_BELOW ? page - NEAR_BELOW : 0;
     Finds f = {out, ctl, 0, 0, 0, 0};
-    mem_alias_runs(lo, page + NEAR_BYTES, find_run, &f);
+    mem_alias_runs(lo, page + NEAR_ABOVE, find_run, &f);
     if (f.over) rt_log("player model: too many holder records near %#llx: %d kept, %d left out", (unsigned long long)ctl, f.n, f.over);
     int n = 0;
     for (int i = 0; i < f.n; i++) {

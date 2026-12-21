@@ -18,7 +18,7 @@
 #include "platform/platform.h"
 
 #define BASE 0x340000000ull
-#define SIZE (72ull << 20)
+#define SIZE (144ull << 20)
 #define PAGES (SIZE >> 12)
 #define MIB (1ull << 20)
 static uint8_t mapped[PAGES];
@@ -110,16 +110,16 @@ int main(void) {
     holder(BASE + 36 * MIB + 0x41000, on_foot, request("myAvatar", VTBL));
     holder(BASE + 37 * MIB + 0xc81000, cockpit, request("cockpit_myAvatar", VTBL));
     holder(BASE + 37 * MIB, member, request("presetpc0011", VTBL));
-    // a holder too far from its controller to be looked at with it, a holder whose request is not one, one not mapped
-    uint64_t distant = BASE + 0x10, wrong = BASE + 50 * MIB, gone = BASE + 51 * MIB;
-    holder(BASE + 34 * MIB, distant, request("myAvatar", VTBL));
+    // a holder too far below its controller to be looked at with it, a holder whose request is not one, one not mapped
+    uint64_t distant = BASE + 84 * MIB + 0x10, wrong = BASE + 50 * MIB, gone = BASE + 51 * MIB;
+    holder(BASE + 49 * MIB, distant, request("myAvatar", VTBL));
     holder(BASE + 50 * MIB + 0x2000, wrong, request("myAvatar", VTBL + 8));
     holder(BASE + 51 * MIB + 0x3000, gone, request("myAvatar", VTBL));
     mapped[(51 * MIB + 0x3000) >> 12] = 0;
     uint64_t none = BASE + 60 * MIB;   // no holder at all
 
     // too far: not found from its own controller; found once a look near another controller finds it
-    CHECK(ask(distant) == PLAYER_MODEL_UNKNOWN, "a holder 34 MiB away was found");
+    CHECK(ask(distant) == PLAYER_MODEL_UNKNOWN, "a holder 35 MiB below was found");
     PlayerModelCounts c = player_model_counts();
     CHECK(c.questions == 1 && c.looks == 1 && c.holders == 0, "too far: %u questions, %u looks, %u holders", c.questions, c.looks, c.holders);
 
@@ -293,6 +293,22 @@ int main(void) {
     c = player_model_counts();
     CHECK(c.looks == 0, "the top bytes changed within its second: %u looks", c.looks);
     CHECK(ask(other_tag) == PLAYER_MODEL_UNKNOWN, "a word ending in 0x0101_00000002 was taken for a holder");
+
+    // The window: from 32 MiB below a controller's page up to (not including) 128 MiB above it, where the holders were
+    // measured. Each question comes 2 s after the last, so it looks again instead of answering from an older look.
+    struct { uint64_t ctl, holder_page; int answer; const char *what; } edge[] = {
+        {BASE + 141 * MIB + 0x410, BASE + 109 * MIB - 0x1000, PLAYER_MODEL_UNKNOWN, "one page past 32 MiB below"},
+        {BASE + 142 * MIB + 0x410, BASE + 102 * MIB, PLAYER_MODEL_UNKNOWN, "40 MiB below"},
+        {BASE + 7 * MIB + 0x410, BASE + 135 * MIB, PLAYER_MODEL_UNKNOWN, "128 MiB above"},
+        {BASE + 140 * MIB + 0x410, BASE + 108 * MIB, PLAYER_MODEL_YES, "32 MiB below"},
+        {BASE + 5 * MIB + 0x410, BASE + 105 * MIB, PLAYER_MODEL_YES, "100 MiB above"},
+        {BASE + 6 * MIB + 0x410, BASE + 134 * MIB - 0x1000, PLAYER_MODEL_YES, "the last page below 128 MiB above"},
+    };
+    for (int i = 0; i < 6; i++) holder(edge[i].holder_page, edge[i].ctl, request("myAvatar", VTBL));
+    for (int i = 0; i < 6; i++) {
+        now_ns += 2000 * MS;
+        CHECK(ask(edge[i].ctl) == edge[i].answer, "a holder %s: answered %d", edge[i].what, ask(edge[i].ctl));
+    }
 
     printf("%s player_model: %d failures\n", failures ? "FAIL" : "ok", failures);
     return failures != 0;
