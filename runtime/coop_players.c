@@ -433,6 +433,29 @@ int rt_coop_record_queue(Cpu *c) {
     return 1;
 }
 
+// A companion's copy on a joined game walks where the owner's object puts it, as a player's does. The owner's records
+// also carry its companions' behaviour requests (record 0x13), which this game's reader hands to the copy's own agent,
+// as an online mission does for a monster's; the agent runs the behaviour, its animations and actions, and its move
+// tasks give the actor a movement input of their own (main+0x1ee8ec(actor, target, speed), called only by behaviour
+// tasks). An online mission has no AI companion, so its copies never have a behaviour and an object steering one
+// actor; here the two inputs fight and the copy runs in place where it stands (run r10b1: 151 of 282 samples in the run
+// animation 212 after a fight, the owner's companion never). That one call is left out for the character of a
+// companion's copy, so its agent still plays the behaviour and the object alone moves it (r10b7: the copy idles as the
+// owner's companion does, and plays its attacks and Arts). The earlier split-screen mod found the same (its V430).
+// Answered on the game's thread only.
+int rt_coop_behaviour_move(Cpu *c) {
+    if (!atomic_load_explicit(&on, memory_order_acquire) || thread != plat_thread_id()) return 0;
+    uint64_t actor = c->x[0], holder = coop_u64(actor, ACTOR_HOLDER);
+    if (!holder || coop_u8(actor, ACTOR_TYPE) != TYPE_CHARACTER) return 0;
+    BODY_EACH(b) {
+        if (b->from && b->object.object == holder) {
+            c->x[0] = 0;
+            return 1;
+        }
+    }
+    return 0;
+}
+
 // The action pool (step 10). Hits, attacks, Arts, battle counters and deaths are records of category 2 that the game
 // queues for the other games (main+0x4568d0). The controller's update (main+0x45fd50) hands the queued batches to the
 // pool's publisher (main+0x457900: each station's batch by main+0x456e50, then the reliable ones by main+0x45d694) only

@@ -1509,6 +1509,20 @@ static void companions(void) {
     CHECK(log_has("the companion of station 1's entry 2 stands in party entry 2"), "%s", logged);
     // a companion's object names a story member here: it is the companion's, not another player's
     CHECK(get8(c1 + 0x1d8) == 1 && get8(p1 + 0x1d8) == 3, "the entries the objects were told");
+    // a behaviour's movement input is left out for a companion's copy, not for the other player or a Skell
+    uint64_t copy_actor = coop_actor(in_entry(1)), player_actor = coop_actor(in_entry(3));
+    {
+        put8(copy_actor + 0xb4, 2), put8(player_actor + 0xb4, 2);
+        Cpu move = {0};
+        move.x[0] = copy_actor, move.x[1] = 5;
+        CHECK(rt_coop_behaviour_move(&move) && !move.x[0], "a companion copy's movement input was handed over");
+        move.x[0] = player_actor;
+        CHECK(!rt_coop_behaviour_move(&move) && move.x[0] == player_actor,
+              "the other player's movement input was left out");
+        put8(copy_actor + 0xb4, 3), move.x[0] = copy_actor;
+        CHECK(!rt_coop_behaviour_move(&move) && move.x[0] == copy_actor, "an actor of another type was left out");
+        put8(copy_actor + 0xb4, 2);
+    }
     // another joiner's object that names an entry is no one's: only the owner has companions
     uint64_t stray = companion_arrives(3, 1);
     CHECK(read_object(stray) && owners(stray) == 1, "another joiner's companion was taken");
@@ -1523,6 +1537,12 @@ static void companions(void) {
     coop_game_room(0, 0);
     steps(30);
     CHECK(log_has("has ended after") && !held && !coop_players_shown(), "the end: %s", logged);
+    {
+        Cpu move = {0};
+        move.x[0] = copy_actor;
+        CHECK(!rt_coop_behaviour_move(&move) && move.x[0] == copy_actor,
+              "a movement input was left out after the session");
+    }
     CHECK(party.returned == 2 && !memcmp(data[1], (void *)(uintptr_t)data_at(1), 0x748) &&
           !memcmp(data[2], (void *)(uintptr_t)data_at(2), 0x748), "this game's members: %d back", party.returned);
     CHECK(!owners(c1) && !owners(c2) && !owners(p1), "an object is still held");
