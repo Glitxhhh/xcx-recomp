@@ -61,9 +61,10 @@ class Member:
     """One file in the package. stat() and open('rb') as a Path's, so installer/extracted.py checks and packs it like
     a loose file."""
 
-    def __init__(self, nup, name, size, offset, stored, codec):
+    def __init__(self, nup, name, size, offset, stored, digest, codec):
         self.nup, self.name, self.size = nup, name, size
         self.offset, self.stored, self.codec = offset, stored, codec
+        self.sha256 = digest   # of the uncompressed content
 
     def stat(self):
         return Stat(self.size)
@@ -188,7 +189,7 @@ class Package:
             self.dirs.append((text(off, ln), first, n))
         self.files = []
         for _ in range(files):
-            off, ln, fsize, eoff, esize, _, codec, _, _, _ = FILE.unpack_from(toc, pos)
+            off, ln, fsize, eoff, esize, digest, codec, _, _, _ = FILE.unpack_from(toc, pos)
             pos += FILE.size
             name = text(off, ln)
             require(codec in (RAW, ZSTD), f'unknown codec {codec}')
@@ -196,7 +197,7 @@ class Package:
                 require(eoff >= blob_offset and eoff % ALIGN == 0 and eoff + esize <= file_size,
                         f'the data of {name!r} lies outside the file')
                 require(codec != RAW or esize == fsize, f'the size of {name!r} does not match')
-            self.files.append((name, fsize, eoff, esize, codec))
+            self.files.append((name, fsize, eoff, esize, digest, codec))
         self.children = struct.unpack_from(f'<{(pool_off - pos) // 4}I', toc, pos)
         for name, first, n in self.dirs:
             require(first + n <= len(self.children), f'the folder {name!r} runs past the table')
@@ -212,9 +213,9 @@ class Package:
                 out.update(self.tree(node, f'{prefix}{name}/', depth + 1))
             else:
                 require(node - len(self.dirs) < len(self.files), 'a folder names a file that is not there')
-                raw, size, offset, stored, codec = self.files[node - len(self.dirs)]
+                raw, size, offset, stored, digest, codec = self.files[node - len(self.dirs)]
                 name = safe_name(raw)
-                out[prefix + name] = Member(self.path, prefix + name, size, offset, stored, codec)
+                out[prefix + name] = Member(self.path, prefix + name, size, offset, stored, digest, codec)
         return out
 
 
@@ -243,14 +244,18 @@ def game(path, app_id):
 
 
 def write_tree(files, out, progress=None):
-    """Write {path: Member} under out, folders made as needed."""
+    """Write {path: Member} under out, folders made as needed. NupError when a file fails its SHA-256: add-on content has
+    no other check."""
     total, done = sum(m.size for m in files.values()), 0
     for path, member in sorted(files.items()):
         target = out.joinpath(*path.split('/'))
         target.parent.mkdir(parents=True, exist_ok=True)
+        h = hashlib.sha256()
         with member.open('rb') as r, target.open('wb') as w:
             while piece := r.read(CHUNK):
                 w.write(piece)
+                h.update(piece)
                 done += len(piece)
                 if progress:
                     progress(done, total)
+        require(h.digest() == member.sha256, f'{path}: fails its SHA-256')

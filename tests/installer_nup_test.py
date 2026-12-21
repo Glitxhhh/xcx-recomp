@@ -195,6 +195,13 @@ class NupTest(unittest.TestCase):
         nup.write_tree(next(iter(found['aoc'].values())), self.dir / 'aoc' / '1')
         self.assertEqual((self.dir / 'aoc' / '1' / 'dlc' / 'one.bin').read_bytes(), b'add-on')
 
+    def test_a_changed_byte_in_add_on_content_is_found(self):
+        data = full_game()
+        self.assertEqual(data.count(b'add-on'), 1)   # stored raw, so nothing else would notice
+        found = nup.game(self.write(data.replace(b'add-on', b'add-oN')), APP)
+        with self.assertRaisesRegex(nup.NupError, 'one.bin: fails its SHA-256'):
+            nup.write_tree(next(iter(found['aoc'].values())), self.dir / 'aoc' / '1')
+
     def test_game_option_needs_no_keys_or_update(self):
         path = self.write(full_game())
         options = SimpleNamespace(game=path, base=None, update=self.dir / 'update.nsp', dlc=None, keys=None)
