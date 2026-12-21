@@ -133,8 +133,8 @@ void rt_coop_enemy_spawners(Cpu *c) {
         !coop_u32(spawner, 0x168) || !coop_read(spawner + 0x2a4, &timer, 4) || timer > 0)
         return;
     if (!coop_bosses_placement(c, spawner) || !coop_bosses_taking()) return;
+    coop_bosses_at_limit();     // the line is logged once the update's spawn has taken the copy
     coop_call(c, COOP_MAIN(0x383e40), spawner, 0, 0, 0, 0);
-    if (lines++ < 32) rt_log("coop: a boss's spawner of this game ran at the enemy limit to take the owner's copy");
 }
 
 int rt_coop_enemy_spawn(Cpu *c) {
@@ -365,7 +365,8 @@ static int build(Cpu *c, Copy *e, uint64_t object, uint32_t world) {
     uint32_t handle = coop_u32(list + LIST_NODES + 8ull * coop_u8(list, LIST_TAIL), 0);
     uint64_t actor = coop_actor(handle);
     if (!actor || coop_u64(actor, ACTOR_HOLDER) != object) return 0;
-    e->handle = handle, e->world = world;
+    // built again, the copy is the owner's standing enemy once more: a spawner may take it
+    e->handle = handle, e->world = world, e->removed = 0;
     if (built++ < 8 || !(built & 63))
         rt_log("coop: the owner's enemy %u (level %u) is shown here; %u built", data, level, built);
     return 1;

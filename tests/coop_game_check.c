@@ -2340,9 +2340,20 @@ static void bosses(void) {
         put8(quest + 0x2ac, 1), put16(quest + 0x2a8, 0x21), rt_coop_enemy_spawners(&at);
         CHECK(boss.updates == before, "a spawner marked not to run ran at the limit");
         put16(quest + 0x2a8, 1), logged[0] = 0, rt_coop_enemy_spawners(&at);
-        CHECK(boss.updates == before + 1 && boss.updated == quest && log_has("ran at the enemy limit"),
+        CHECK(boss.updates == before + 1 && boss.updated == quest,
               "a boss's spawner with the owner's copy near did not run at the limit");
+        // the line comes once the update's spawn took the copy, not for an update the hook ran that placed nothing
+        CHECK(!log_has("ran at the enemy limit"), "the enemy limit's line came before a copy was taken");
         CHECK(boss_spawn(4076, 12, 8) == (int64_t)copy, "the update the hook ran was not answered with the copy");
+        CHECK(log_has("ran at the enemy limit"), "no line for the copy taken at the enemy limit");
+        // an ordinary update's take after that is not said to be at the limit
+        put32(GAME(0x26e1db0), 1);
+        uint64_t second = boss_make(5, 1, 0, 13, 4077, 40, 40);
+        uint64_t o2 = foe_object(1, 0x1000000000002ull, 1, 0, 4077, 45);
+        foe.objects = 2, foe_arrived(o2), foe_read(o2, 0x3b00d8), steps(1);
+        logged[0] = 0;
+        CHECK(!boss_update(second) && boss_spawn(4077, 40, 40) > 0 && log_has("is the owner's") &&
+              !log_has("ran at the enemy limit"), "an ordinary take was logged as one at the enemy limit");
         put32(GAME(0x26e1db0), 1);
         coop_game_room(0, 0);
         steps(30);
@@ -2376,6 +2387,26 @@ static void bosses(void) {
         coop_game_room(0, 0);
         steps(30);
         CHECK(boss.removals == 1, "the end took a copy out again that had left (%u)", how);
+    }
+    // a removed copy whose body went with this game's world and whose object stands again at the owner is built
+    // again in its slot, and is the owner's standing boss once more: the spawner takes it
+    {
+        quest = boss_taken(1, 0, 12, 4076, 0, &copy, &handle);
+        uint64_t o = foe_object_at(0);
+        put32(o + 0x1900 + 0xc, 2), steps(1);
+        CHECK(boss.removals == 1 && boss_update(quest) && boss_spawn(4076, 12, 8) == -1,
+              "the removed copy was not kept from its spawner");
+        unsigned built = foe.built;
+        actor_gone(handle), put32(o + 0x1900 + 0xc, 0);
+        own_player(), steps(40);
+        CHECK(foe.built == built + 1, "the removed copy was not built again in a new world: %u", foe.built - built);
+        uint64_t again = coop_actor(get32(foe_list() + 0xe40 + 8ull * get8(foe_list() + 0xe46)));
+        int held = boss_update(quest);
+        int64_t answered = boss_spawn(4076, 12, 8);
+        CHECK(again && !held && answered == (int64_t)again, "a copy built again stayed removed: %d %lld", held,
+              (long long)answered);
+        coop_game_room(0, 0);
+        steps(30);
     }
     // an enemy's copy that no spawner holds: the owner's removal is the game's alone
     party_reset(0);
