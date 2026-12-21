@@ -165,10 +165,6 @@ void online_ext_session(int on) {
     tell("E%d", on);
 }
 
-#ifndef _WIN32
-#include <stdbool.h>
-bool SDL_SetClipboardText(const char *text) { (void)text; return true; }   // the one SDL call linux.c makes
-#endif
 void rt_mods_shutdown(void) {}      // the rest of the game's one call into the platform file's exit path
 
 static void host_clear(void) { logged[0] = 0, told[0] = 0; }

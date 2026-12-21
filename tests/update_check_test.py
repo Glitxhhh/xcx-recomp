@@ -28,16 +28,9 @@ class UpdateCheck(unittest.TestCase):
         libs = ['-lwinmm', '-lbcrypt'] if os.name == 'nt' else ['-lpthread', '-lm', '-ldl']
         with tempfile.TemporaryDirectory() as td:
             t = Path(td)
-            stub = []
-            if os.name != 'nt':
-                sdl = t / 'sdl'
-                (sdl / 'SDL3').mkdir(parents=True)
-                (sdl / 'SDL3' / 'SDL_clipboard.h').write_text('#include <stdbool.h>\nbool SDL_SetClipboardText(const char *t);\n')
-                (sdl / 'sdl_stub.c').write_text('#include <SDL3/SDL_clipboard.h>\nbool SDL_SetClipboardText(const char *t) { (void)t; return false; }\n')
-                stub = [f'-I{sdl}', str(sdl / 'sdl_stub.c')]
             exe = t / ('update_check_check' + ('.exe' if os.name == 'nt' else ''))
             subprocess.run([clang(), '-O1', '-Wall', '-Wextra', '-Werror=implicit-function-declaration', f'-I{rt}',
-                            f'-I{rt / "platform"}', *stub, str(ROOT / 'tests/update_check_check.c'),
+                            f'-I{rt / "platform"}', str(ROOT / 'tests/update_check_check.c'),
                             str(rt / f'platform/{plat}.c'), str(rt / 'platform/common.c'), *libs, '-o', str(exe)], check=True)
             work = t / 'work'
             work.mkdir()
