@@ -101,6 +101,7 @@ Loading can take longer and some scenes may stutter. Total memory still depends 
 - [simonwjackson](https://github.com/simonwjackson): Linux builds from folders with special characters in their path
 - [ShannoonRuaaa](https://github.com/ShannoonRuaaa): Low memory mode, the frame queue, Vulkan memory diagnostics and screen-space ray ambient occlusion
 - [HK47196](https://github.com/HK47196): Wayland HDR10 surface format fix
+- [ulvvi](https://github.com/ulvvi): Overdrive music: the idea, and where the game starts the Overdrive theme
 
 Each setting in the F1 menu names who added it under its description; the Credits tab lists the people above, the authors whose mods the mod library lists, the projects below and the community cheat list's authors.
 

@@ -55,7 +55,7 @@ Each page covers one group of settings in the F1 menu: what each option does and
 | [Battle results](battle-results.md) | the EXP, the Battle Spoils window and the notices at the end of a fight |
 | [Battle spoils](battle-spoils.md) | taking a fight's loot without the Battle Spoils window |
 | [Target lines](target-lines.md) | arcs from each fighter to its target |
-| [Battle music](battle-music.md) | keeping the field music playing through ordinary fights |
+| [Battle music](battle-music.md) | keeping the field music playing through ordinary fights, and the fight's music through Overdrive |
 | [Surround sound](surround-sound.md) | stereo or 5.1 speakers |
 | [Cheats](cheats.md) | the Cheats tab, with the built-in cheats and any your mods add |
 | [In-game updates](in-game-updates.md) | the daily check for a newer release, updating from the game and going back, and What's new after an update |

@@ -71,7 +71,7 @@ void res_sizes(unsigned out[2], unsigned scene[2]);
 double frame_step_limit_hz(void);
 void gfx_fit_rect(int cw, int ch, int dw, int dh, int out[4]);
 const char *vk_upscale_mode(void);   // vk_upscale.c: the mode the upscaler last ran in ("DLAA", "Native AA", "Quality", ...); NULL while off
-const char *vk_upscale_started(void);   // vk_upscale.c: the temporal upscaler chosen at start ("dlss", "fsr4"), NULL none
+const char *vk_upscale_started(void);   // vk_upscale.c: the temporal upscaler chosen at start ("dlss", "fsr4", "fsr3"), NULL none
 int rt_day_length_state(void);
 int rt_battle_results_available(void);
 int rt_battle_spoils_available(void);
@@ -961,10 +961,10 @@ static void tab_graphics(float scale) {
     row_render_scale();
     // in the order of cfg_rows/graphics.inc's values
     static const UiTextId up[] = {UI_MENU_UPSCALER_FSR, UI_MENU_UPSCALER_BILINEAR, UI_MENU_UPSCALER_RCAS,
-                                  UI_MENU_UPSCALER_DLSS, UI_MENU_UPSCALER_FSR4};
-    opt_choice("XCX_UPSCALER", UI_MENU_UPSCALER, up, 5, UI_MENU_UPSCALER_DESC);
-    // Sharpness is RCAS (vk_fsr.c): after FSR 1, after Bilinear + sharpen, and after FSR 1 when DLSS or FSR 4 leaves
-    // the window larger than the game resolution; only Bilinear never runs it
+                                  UI_MENU_UPSCALER_DLSS, UI_MENU_UPSCALER_FSR4, UI_MENU_UPSCALER_FSR3};
+    opt_choice("XCX_UPSCALER", UI_MENU_UPSCALER, up, 6, UI_MENU_UPSCALER_DESC);
+    // Sharpness is RCAS (vk_fsr.c): after FSR 1, after Bilinear + sharpen, and after FSR 1 when DLSS, FSR 4 or FSR 3
+    // leaves the window larger than the game resolution; only Bilinear never runs it
     if (!strcmp(cfg_value("XCX_UPSCALER"), "bilinear")) opt_disable_next(UI_MENU_SHARPNESS_BILINEAR);
     opt_slider("XCX_SHARPNESS", UI_MENU_SHARPNESS, 0, 100, UI_MENU_SHARPNESS_DESC, 5, "%.0f %%");
     static const UiTextId aniso[] = {UI_MENU_ANISO_GAME, UI_MENU_ANISO_2X, UI_MENU_ANISO_4X, UI_MENU_ANISO_8X,
@@ -1080,7 +1080,8 @@ static void tab_game(float scale) {
     opt_end();
 }
 
-// Sound: the volume, the speaker setup (stereo or 5.1), the voices' language and when a fight changes the music.
+// Sound: the volume, the speaker setup (stereo or 5.1), the voices' language, when a fight changes the music and whether
+// Overdrive brings in its own theme.
 static void tab_sound(float scale) {
     opt_begin("##sound", scale);
     opt_slider("XCX_VOLUME", UI_MENU_VOLUME, 0, 100, UI_MENU_VOLUME_DESC, 5, "%.0f %%");
@@ -1092,6 +1093,10 @@ static void tab_sound(float scale) {
     static const char *const bm_values[] = {"original", "big_fights"};
     const char *bm_names[] = {menu_text(UI_MENU_DAY_ORIGINAL), menu_text(UI_MENU_BATTLE_MUSIC_BIG)};
     opt_choice_list("XCX_BATTLE_MUSIC", UI_MENU_BATTLE_MUSIC, bm_values, bm_names, 2, UI_MENU_BATTLE_MUSIC_DESC);
+    if (!rt_battle_music_available()) opt_disable_next(UI_MENU_NEEDS_GAME_200);
+    static const char *const od_values[] = {"original", "battle_track"};
+    const char *od_names[] = {menu_text(UI_MENU_DAY_ORIGINAL), menu_text(UI_MENU_OVERDRIVE_MUSIC_KEEP)};
+    opt_choice_list("XCX_OVERDRIVE_MUSIC", UI_MENU_OVERDRIVE_MUSIC, od_values, od_names, 2, UI_MENU_OVERDRIVE_MUSIC_DESC);
     opt_end();
 }
 
@@ -2998,16 +3003,17 @@ static void perf_label(UiTextId label, const ImVec4 &c) {
 
 static float perf_gb(float mb) { return mb < 0 ? -1 : mb / 1024; }
 
-// The menu's name of a temporal upscaler setting value ("dlss", "fsr4"), NULL for the others (FSR 1, bilinear,
+// The menu's name of a temporal upscaler setting value ("dlss", "fsr4", "fsr3"), NULL for the others (FSR 1, bilinear,
 // Bilinear + sharpen).
 static const char *temporal_name(const char *v) {
     return !v ? NULL : !strcmp(v, "dlss") ? menu_text(UI_MENU_UPSCALER_DLSS)
-                     : !strcmp(v, "fsr4") ? menu_text(UI_MENU_UPSCALER_FSR4) : NULL;
+                     : !strcmp(v, "fsr4") ? menu_text(UI_MENU_UPSCALER_FSR4)
+                     : !strcmp(v, "fsr3") ? menu_text(UI_MENU_UPSCALER_FSR3) : NULL;
 }
 
 // The temporal upscaler that ran last (vk_upscale.c vk_upscale_mode): DLAA when DLSS draws at the game resolution
-// (render scale 100), DLSS or FSR 4 with its quality mode ("AMD FSR 4 Native AA" at the game resolution), or off. The
-// Scaling line is only how the present fits the picture to the window, so with DLAA running it said "none (1:1)" and
+// (render scale 100), DLSS, FSR 4 or FSR 3 with its quality mode ("AMD FSR 4 Native AA" at the game resolution), or off.
+// The Scaling line is only how the present fits the picture to the window, so with DLAA running it said "none (1:1)" and
 // nothing said DLAA ran (#222). A temporal upscaler chosen while the game runs starts after a restart
 // (vk_upscale_started); the line says so, as XC3's overlay does.
 static void perf_upscaler(char *b, size_t n) {
