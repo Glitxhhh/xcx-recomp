@@ -127,6 +127,14 @@ boss comes when the owner's does.
   (`TYPE_BOSSES`, 20 bytes each), sent when they change and every second. A spawner whose update has not come and
   waited for 120 updates (its bank unloaded, or it waits no more) gives its request up; with more than 8 waiting, the
   others stay held without a request until one is free.
+- **At the enemy limit** the placement's update of a spawner (main+0x382a10) runs a spawner of size class 1 or 2 only
+  while the manager's word main+0x26e1db0 is set (main+0x382a6c), which main+0x37cd00 sets while the live enemies
+  (main+0x1f473c, type 5) are fewer than the manager's maximum (+0x10a4). On a joined game the owner's copies count
+  there, so near many of them a boss's spawner never ran its update and never took the copy that stood there
+  (TechnoOerba's runs at chapter 5's boss: 64 of 64 enemies, all copies). Taking the copy adds no enemy, so while the
+  word is clear the update is run for a boss's spawner whose owner's copy has been chosen for it, when the original
+  would have run it (not marked 0x8024, its list in use, its timer out); the original then goes on and, with the word
+  clear, runs no update itself.
 - **The owner** looks the spawner of that bank and row up in the placement manager's two containers with their own
   count and item methods, as the script's commands do. If its enemy is there or queued, or its own condition passes
   (its own script places it at its own time), nothing is done; if the spawner is being removed (state 4 or 5) it is
@@ -137,6 +145,11 @@ boss comes when the owner's does.
   bank loads, its enemy goes, its removal ends), so it is looked at again each time the requests come, which is every
   second. When a game leaves the room, what its station asked for is forgotten, and the condition answers for a spawner
   only while a game that asked for it is still there.
+- **A copy the owner removes during the session** (it walked or warped away) goes with the game's network removal,
+  which leaves it in the joined game's spawner as the retirement below does, and the story step moved (TechnoOerba's
+  runs at chapter 13's boss, 3 of 3). While the copy's body is still there and the owner's object is gone or its
+  record marked removed, the copy leaves its spawner as at the end below; the spawner then waits for the owner's boss
+  again.
 - **At the session's end** a joined game retires its copies with the game's own retirement (main+0x1ef7e0), which
   does not take a copy out of its spawner's list. A spawner that keeps counting one enemy whose handle no longer
   resolves answers CheckEnHpRatio with "at or below the ratio" (main+0x3dfa88), so a story script moves on as if the
