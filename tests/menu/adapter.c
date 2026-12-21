@@ -38,14 +38,19 @@ int main(void){page(0x7002762000,8192);page(0x7001d57000,4096);uint8_t flag=1;ST
  initial(other);rt_mod_menu_install((uint64_t)other);uint64_t solo=block;assert(LD64((uint64_t)other+0x10c0)==solo&&solo!=parents);assert(LD32(solo+5*0x30+0x20)==6);
  uint64_t own=solo+0x180+5*0x30;assert(LD64(own)==0x7000838fcc&&LD64(own+8)==2&&LD16(own+0x10)==0x1256);assert(!strcmp((const char*)(solo+0x2d0+48),"Return to Squad Leader"));assert(!memcmp((void*)parents,original,sizeof original));
  {Cpu r={0};r.x[0]=(uint64_t)other+1;r.x[1]=1;en=0;assert(rt_mod_menu_row(&r)&&r.x[0]==0);r.x[0]=(uint64_t)other+1;en=1;assert(rt_mod_menu_row(&r)&&r.x[0]==1);
-  r.x[0]=(uint64_t)other+1;r.x[1]=0;assert(rt_mod_menu_row(&r)&&r.x[0]==1);r.x[0]=(uint64_t)other+1;r.x[1]=3;assert(rt_mod_menu_row(&r)&&r.x[0]==0);r.x[0]=(uint64_t)other;assert(!rt_mod_menu_row(&r));}
+  r.x[0]=(uint64_t)other+1;r.x[1]=0;assert(rt_mod_menu_row(&r)&&r.x[0]==1);r.x[0]=(uint64_t)other+1;r.x[1]=3;assert(rt_mod_menu_row(&r)&&r.x[0]==0);r.x[0]=(uint64_t)other;assert(!rt_mod_menu_row(&r));
+  // op 1 as the list builder drew it: the guard (and any other asker) gets the drawn answer until the next build
+  r.x[30]=0x700083a34c;r.x[1]=1;r.x[0]=(uint64_t)other+1;en=1;assert(rt_mod_menu_row(&r)&&r.x[0]==1);
+  r.x[30]=0x700083b9e0;r.x[0]=(uint64_t)other+1;en=0;assert(rt_mod_menu_row(&r)&&r.x[0]==1);
+  r.x[30]=0x700083a34c;r.x[0]=(uint64_t)other+1;assert(rt_mod_menu_row(&r)&&r.x[0]==0);
+  r.x[30]=0x700083b9e0;r.x[0]=(uint64_t)other+1;en=1;assert(rt_mod_menu_row(&r)&&r.x[0]==0);}
  {uint64_t o=(uint64_t)other,v=o+0x98;ST32(o+0x10b0,3);ST32(o+0xda8,1);ST32(o+0x1108,5);ST32(o+0x1190,5);ST32(o+0x1188,6);ST32(o+0x1160+5*4,5);ST64(o+0x1198,own);
   assert(rt_mod_menu_label(v,1,5,0)==solo+0x2d0+48);assert(rt_mod_menu_message(v,1,solo+5*0x30+0x18,5*0x30,0x77)==solo+0x330+8);
-  en=0;chosen=0;assert(rt_mod_menu_select(o)&&!chosen);en=1;assert(rt_mod_menu_select(o)&&chosen==1);ST32(o+0x1190,4);assert(!rt_mod_menu_select(o));
+  Cpu d={0};d.x[1]=1;d.x[30]=0x700083a34c;en=0;chosen=0;d.x[0]=o+1;rt_mod_menu_row(&d);assert(rt_mod_menu_select(o)&&!chosen);en=1;assert(rt_mod_menu_select(o)&&!chosen);d.x[0]=o+1;rt_mod_menu_row(&d);en=0;assert(rt_mod_menu_select(o)&&chosen==1);ST32(o+0x1190,4);assert(!rt_mod_menu_select(o));
   mod_menu_support(1);publish(MOD_LOADED);rt_mod_menu_install(o);uint64_t both=block;assert(both!=solo&&LD64(o+0x10c0)==both&&LD32(both+5*0x30+0x20)==7);
   assert(LD64(both+0x180+5*0x30+8)==0&&LD64(both+0x180+6*0x30+8)==2);assert(!strcmp((const char*)(both+0x2d0),"Original label")&&!strcmp((const char*)(both+0x2d0+48),"Return to Squad Leader"));
   ST32(o+0x1188,7);ST32(o+0x1160+5*4,5);ST32(o+0x1160+6*4,6);assert(rt_mod_menu_label(v,1,6,0)==both+0x2d0+48&&rt_mod_menu_label(v,1,5,0)==both+0x2d0);
-  ST32(o+0x1190,6);ST64(o+0x1198,both+0x180+6*0x30);chosen=0;assert(rt_mod_menu_select(o)&&chosen==1&&!mod_menu_take(&got));
+  en=1;ST32(o+0x1190,6);ST64(o+0x1198,both+0x180+6*0x30);chosen=0;assert(rt_mod_menu_select(o)&&chosen==1&&!mod_menu_take(&got));
   ST32(o+0x1190,5);ST64(o+0x1198,both+0x180+5*0x30);assert(rt_mod_menu_select(o)&&chosen==1&&mod_menu_take(&got));
   rt_mod_menu_install(o);assert(block==both&&LD64(o+0x10c0)==both);}
  mod_menu_runtime_row(NULL);

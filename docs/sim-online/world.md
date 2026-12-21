@@ -109,7 +109,11 @@ owner and 26 of 53 went between 150 and 250 m. A joiner far from the owner stand
   ([menu-rows.md](../menu-rows.md)); alone and on the owner it is not in the list. On a joined game it is always in
   the list, so the list keeps its length as the player walks, and greyed unless the game is out of range; the game
   greys it, and refuses a press with its own sound, from the row's answer. A press while it is enabled is the join's
-  travel (`coop_world_go`) to the owner's last place.
+  travel (`coop_world_go`) to the owner's last place. The co-op update runs while the main menu is open, so the range
+  can change under an open list; the press guard and the press take the answer the list was drawn with
+  (`row_drawn` in `runtime/mod_menu_adapter.c`, kept from the list builder's question until its next build), so a row
+  drawn greyed is refused and a row drawn white is chosen; the return itself is made only while the game is still out
+  of range (`coop_game_return`).
 - the joined game's update logs the game's screen mode when it changes (`coop: the co-op update runs, screen mode N`:
   4 while the map or the main menu is open, 0 on the field), and the press and the return name the mode they ran in.
   A run shows from these whether the update runs under the open main menu and whether the menu has closed when the

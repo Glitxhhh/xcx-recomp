@@ -28,6 +28,12 @@ static atomic_uintptr_t storage;
 // false, main+0x66bf80, and its press guard main+0x83b998 refuses it with the game's own sound). The press itself is
 // rt_mod_menu_select's. The adjustment is stored shifted left by one, bit 0 clear (not virtual).
 #define RUNTIME_THIS 1
+// The runtime row's op 1 as the list builder drew it (main+0x83a180 asks at main+0x83a348, returning to BUILDER_ASKS),
+// -1 before a build. The row's answer can change while the list is open (co-op's range: its update runs under the
+// open main menu, #687), so the press guard main+0x83b998 and rt_mod_menu_select take the drawn answer: a row drawn
+// greyed is refused with the game's sound and a row drawn white is chosen. The next build asks again.
+#define BUILDER_ASKS (MAIN+0x83a34c)
+static atomic_int row_drawn=-1;
 int rt_mod_menu_capable(void){return MOD_MENU_HOOKS&&!strcmp(rt_game_name,"2.0.0");}
 static int readable(uint64_t p,uint64_t n){RtMemoryInfo i;return p&&n&&p<=UINT64_MAX-n&&!mem_query(p,&i)&&p>=i.base&&p-i.base<=i.size&&n<=i.size-(p-i.base)&&(i.perm&1);}
 static int installed(uint64_t c,uint64_t block){return block&&readable(c,0x1568)&&LD64(c+0x10c0)==block&&LD32(c+0x10c8)==8;}
@@ -40,7 +46,7 @@ static int checked_originals(uint64_t c,uint64_t parents,uint64_t online,uint64_
  return ok;
 }
 void rt_mod_menu_install(uint64_t c){
- mod_menu_invalidate();ModMenuEntry e;if(!rt_mod_menu_capable()||!readable(c,0x1568))return;
+ mod_menu_invalidate();atomic_store_explicit(&row_drawn,-1,memory_order_release);ModMenuEntry e;if(!rt_mod_menu_capable()||!readable(c,0x1568))return;
  int mod=mod_menu_snapshot(&e);const ModMenuRow *own=mod_menu_runtime_row_get();
  if(!mod&&!own)return;
  if(atomic_flag_test_and_set_explicit(&init_lock,memory_order_acquire))return;
@@ -87,7 +93,8 @@ int rt_mod_menu_select(uint64_t c){
   // Installed synthetic rows never fall into the original guest action lifecycle, even after owner loss. The game's
   // guard (main+0x83b998) has asked the row's op 1 before this and refused a greyed row with its own sound.
   if(which==0){int accepted=mod_menu_request();rt_log("mods menu: requested registered page (%s)",accepted?"accepted":"unavailable");}
-  else{const ModMenuRow *own=mod_menu_runtime_row_get();if(own&&(!own->enabled||own->enabled())&&own->choose)own->choose();rt_log("mods menu: chose the runtime's row");}
+  else{const ModMenuRow *own=mod_menu_runtime_row_get();int drawn=atomic_load_explicit(&row_drawn,memory_order_acquire);
+   if(own&&(drawn>=0?drawn:(!own->enabled||own->enabled()))&&own->choose)own->choose();rt_log("mods menu: chose the runtime's row");}
   return 1;
  }
  return 0;
@@ -101,7 +108,10 @@ int rt_mod_menu_row(Cpu *c){
  int yes=op!=3;
  if(own){
   if(op==0)yes=!own->shown||own->shown();
-  else if(op==1)yes=!own->enabled||own->enabled();
+  else if(op==1){
+   if(c->x[30]==BUILDER_ASKS){yes=!own->enabled||own->enabled();atomic_store_explicit(&row_drawn,yes,memory_order_release);}
+   else{int drawn=atomic_load_explicit(&row_drawn,memory_order_acquire);yes=drawn>=0?drawn:(!own->enabled||own->enabled());}
+  }
  }
  c->x[0]=(uint64_t)yes;return 1;
 }
