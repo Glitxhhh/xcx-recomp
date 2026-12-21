@@ -100,12 +100,15 @@ Three of the game's answers read `online_session()` (`sim_connected`, `sim_user_
 yes for either side's squad, so in Co-op and Hybrid the game sees "in a squad" whichever side holds it, and doesn't post "squad
 will be disbanded" notices to an add-on's squad.
 
-One caller of "connected" hears no from `sim_connected` in every squad, an add-on's too: the barracks' room check, the
-per-frame update at `main+0x1197ac` of a global state object (its call returns to `main+0x1197c8`). A yes there sets the
-object's online bits, and with them set the BLADE Barracks shows the room's defaults instead of the player's own room,
-and changes made at the Customization Center's console don't show. `sim_connected` matches this caller by its return
-address; "same user" and the time left have no such exception. While the patch set is off (Off, or Co-op with an
-add-on serving all four of simulated online's options) the game's own code answers this caller like any other.
+Two callers of "connected" hear no from `sim_connected` in every squad, an add-on's too. One is the barracks' room
+check, the per-frame update at `main+0x1197ac` of a global state object (its call returns to `main+0x1197c8`). A yes
+there sets the object's online bits, and with them set the BLADE Barracks shows the room's defaults instead of the
+player's own room, and changes made at the Customization Center's console don't show. The other is the Mode condition
+of the game's condition sets (`FLD_GameCondition` type 12, checked in `main+0xc89f0`; its call returns to
+`main+0xc8e40`). A yes there hides the mission objects that ask for "not connected", such as the Skell wreckage of the
+normal mission Data Miner. `sim_connected` matches both callers by their return address; "same user" and the time left
+have no such exceptions. While the patch set is off (Off, or Co-op with an add-on serving all four of simulated online's
+options) the game's own code answers these callers like any other.
 
 **The add-on's side of the contract.** Call `online_ext_session(1)` when your session starts (once players can see each
 other, after a pending `join`) and `online_ext_session(0)` when it ends, whichever way it ends. `online_ext_on()` then
@@ -118,7 +121,7 @@ game's own code, so a provider of yours is not asked them:
 
 | Question | Where | Our answer while your session is on |
 |---|---|---|
-| "Connected?" | `main+0x4dd310` (`sim_connected`) | yes, except to the barracks' room check (the caller returning to `main+0x1197c8`), which always hears no ("The session: who holds the squad" above). The function also feeds `main+0x45ea58` (through the one-line wrapper `main+0x4dfacc`), "connected, and the online object's 64-bit field at `+0x92b0` is non-zero", which five places ask (`main+0x1576e0`, `0x1579f8`, `0x163360`, `0x395ad8`, `0x92906c`). That field is not ours: your session has to make it non-zero. |
+| "Connected?" | `main+0x4dd310` (`sim_connected`) | yes, except to the barracks' room check (the caller returning to `main+0x1197c8`) and the Mode condition (returning to `main+0xc8e40`), which always hear no ("The session: who holds the squad" above). The function also feeds `main+0x45ea58` (through the one-line wrapper `main+0x4dfacc`), "connected, and the online object's 64-bit field at `+0x92b0` is non-zero", which five places ask (`main+0x1576e0`, `0x1579f8`, `0x163360`, `0x395ad8`, `0x92906c`). That field is not ours: your session has to make it non-zero. |
 | "Logged in?" | `main+0x4e3ae4`, our patch on its second instruction `main+0x4e3ae8` (`sim_logged_in`) | yes, with or without your session, while Connect to Server is simulated online's (the routing table above). |
 
 While the patch set is off the game's own code asks your provider.
