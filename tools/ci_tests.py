@@ -35,6 +35,8 @@ TESTS = [
     (['tests/tex_trim_test.py', '-v'], BOTH, [],
      'Texture trim thresholds and headroom'),
     (['tests/spin_waits_test.py', '-v'], BOTH, [], 'tools/spin_waits.py on hand-assembled loops'),
+    (['tests/hide_malware_comments_test.py', '-v'], BOTH, [],
+     'tools/hide_malware_comments.py: which comments it hides, its calls to GitHub, what its workflow may do'),
     (['tests/installer_test.py', '-v'], BOTH, [], "the installer's bookkeeping with fake steps"),
     (['tests/installer_update_test.py', '-v'], BOTH, [],
      'updating from the game (installer/update.py) with fake steps: in place, staged, swap and rollback'),
@@ -100,6 +102,7 @@ TESTS = [
     (['tests/credits_test.py', '-v'], BOTH, [], "the credit lines beside the settings rows and the README's People section"),
     (['tests/session_answers_test.py', '-v'], BOTH, [], "the answer table for the game's online checks"),
     (['tests/party_slots_test.py', '-v'], BOTH, [], 'party entries held by a co-op add-on'),
+    (['tests/plan_log_test.py', '-v'], BOTH, [], "the test plan's log: condition: lines written after the wait began, on made-up log lines"),
     (['tests/clipboard_text_test.py', '-v'], BOTH, [], "the menu's clipboard text: cut at the size and after a whole character, kept until the next call"),
     (['tests/coop_wire_test.py', '-v'], BOTH, [], "the co-op datagram's header, and splitting and joining messages"),
     (['tests/coop_hub_test.py', '-v'], BOTH, [], "the co-op hub: a room's members and the forwarding between them"),
@@ -116,7 +119,7 @@ TESTS = [
     (['tests/coop_addon_test.py', '-v'], BOTH, [],
      'the built-in co-op add-on: a room from the Create and Join cards and from the settings, by port and by invite'),
     (['tests/coop_game_test.py', '-v'], BOTH, [],
-     "the co-op provider under the game's play session: start, stations, packets, messages and end, with a stand-in game"),
+     "the co-op provider and players: the session's start, stations, packets and end, party entries, with a stand-in game"),
     (['tests/sim_online_hooks_test.py'], BOTH, [], "simulated online's patch sites and text rows clear of the "
      "native screen hooks (#419-#422)"),
     (['tests/sim_online_session_test.py', '-v'], BOTH, [], "the squad session, simulated and an add-on's at once"),
@@ -132,11 +135,21 @@ TESTS = [
      "tools/collectopedia_pictures.py's BC7 encoder, DDS files and banner grading, on pictures made in the test"),
     (['tests/grass_bend_test.py', '-v'], BOTH, [],
      "the trail bent grass keeps, on paths made in the test, and that the grass shaders read it where it is written"),
+    (['tests/mod_events_test.py', '-v'], BOTH, [], "runtime/mod_events.c: mods' events, actions at the safe point, toasts"),
+    (['tests/mod_rules_test.py', '-v'], BOTH, [], "runtime/mod_rules.c: a mod.json's rules, their errors, three mods at once, "
+     "the Mods tab line, a chain as rules against a C model"),
+    (['tests/game_watch_test.py', '-v'], BOTH, [], "runtime/game_watch.c: fast travel, wipe, zone move and New LA on a made-up "
+     'game memory'),
+    (['tests/game_field_test.py', '-v'], BOTH, [], "runtime/game_field.c: the field's HUD, the game's notice, enemy.defeated"),
+    (['tests/deck_keys_test.py', '-v'], BOTH, [],
+     "when the Steam Deck Desktop Layout tip is due: a Deck the game was not started on by Steam, once a run"),
     (['tests/update_check_test.py', '-v'], BOTH, [],
      'the in-game update check: release list, version order, skip, launcher refusal, state file'),
     (['tests/update_get_test.py', '-v'], BOTH, [],
      'the in-game update download: SHA-256 check, unpack (Windows), cancel, offline, no room, the helper at quit, a '
      'failed install that must not run again'),
+    (['tests/frame_rate_timers_test.py', '-v'], BOTH, [],
+     "runtime/frame_rate.c's shared host 30 Hz sim and render timers on the patch page"),
 ]
 
 # (test, the OSes it is left out on, why)
@@ -162,7 +175,7 @@ LEFT_OUT = [
      'region_book_test.py, collect_regions_test.py, grass_empty_test.py, menu_text_test.py, ini_sections_test.py',
      BOTH, 'run by Content guard'),
     ('tests/cfg_rows_test.py, changelog_test.py, dev_build_test.py, emit_cache_test.py, release_tools_test.py, '
-     'run_game_test.py, run_suite_test.py, test_hooks_gate_test.py', BOTH, 'run by Content guard'),
+     'run_game_test.py, run_suite_test.py, test_hooks_gate_test.py, whats_new_test.py', BOTH, 'run by Content guard'),
     ('tests/hook_sites_test.py, mod_state_test.py, cheats_state_test.py, cheats_registers_test.py, '
      'region_layout_test.py, region_sets_test.py, region_order_test.py, minimap_tiles_test.py, '
      'mod_zip_test.py, builtin_mods_test.py', BOTH,

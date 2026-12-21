@@ -188,7 +188,11 @@ static const char *upg_fetch(const char *url, const char *path, uint64_t max, Up
                              uint8_t *buf) {
     *unreachable = 0;
     if (!strncmp(url, "file:", 5)) return upg_copy_local(url + 5, path, max, p, unreachable, buf);
-    return mod_fetch_ex(url, path, max, upg_on_progress, p, &g_upg_stop, unreachable);
+    FetchJob job = {0};
+    job.stop = &g_upg_stop;
+    const char *err = mod_fetch_ex(url, path, max, upg_on_progress, p, &job);
+    *unreachable = job.unreachable;
+    return err;
 }
 
 // The SHA-256 of the file at path, as lower-case hex; its size into *size. False when it can't be read or was stopped.

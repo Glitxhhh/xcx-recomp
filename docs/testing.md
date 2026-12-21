@@ -22,7 +22,7 @@ test hooks: on (XCX_FAKE_PAD XCX_MENU_TEST_CAL)
 | Key | What it does |
 |---|---|
 | `XCX_INI=<file>` | Read and write that file instead of `xcx.ini` next to `xcx.exe`, so a test that changes settings leaves the player's file alone. Without it, a run with the test hooks on writes no settings file at all: whatever changes a setting (a plan line, a menu row, F11's window size), the change holds for that run only, and the log says so once. |
-| `XCX_FAKE_PAD=1` | An SDL virtual gamepad stands in for a controller. Real controllers are ignored, and so are the keyboard and the mouse, by the game's controls and by the menu (F1, Esc, F10 and F2 do nothing), so a person at the machine does not steer the run. F11 still switches the window mode, typing still reaches the game's own text entry, and with `XCX_DUMP_HOTKEY` Ctrl+F12 still starts a capture. Its sticks rest until the plan moves them. |
+| `XCX_FAKE_PAD=1` | An SDL virtual gamepad stands in for a controller. Real controllers are ignored, and so are the keyboard and the mouse, by the game's controls and by the menu (F1, Esc, F10 and F2 do nothing), so a person at the machine does not steer the run. F11 still switches the window mode, typing still reaches the game's own text entry, and with `XCX_DUMP_HOTKEY` Ctrl+F12 still starts a capture. Its sticks rest until the plan moves them. Its presses and stick moves reach the game without the window focus; the button prompts and the menu's text entry still need the focus. |
 | `XCX_FAKE_PAD=<file>` | The same, with stick positions from a file: lines `<frame> <lx> <ly> <rx> <ry>` (raw SDL axes, -32768..32767, y down), each from that presented frame on, in any order. |
 | `XCX_MENU_TEST_CAL=<file>` | A test plan (below). |
 | `XCX_MENU_TEST_CAL_AT=<frame>` | The presented frame the plan starts at (default 600). |
@@ -43,6 +43,7 @@ test hooks: on (XCX_FAKE_PAD XCX_MENU_TEST_CAL)
 | `XCX_NAV_TRACE=1` | Log the Mods tab's focus around each pad or arrow press (see [Debug traces](#debug-traces)). |
 | `XCX_ROMFS_TRACE=1`, `XCX_ROMFS_TRACE_STACK=<text>` | Write every distinct path the game looks up to `romfs-trace.txt` (see [Debug traces](#debug-traces)); with the second, the guest call chain for paths containing that text. |
 | `XCX_DEV_GRANT=<file>`, `XCX_DEV_GRANT_LOADS=<n>` | Grants, most through the game's own functions, once the field is up after the first save load (or the n-th): a Skell, Skell flight, items, the event scripts' named settings, a ride in the Skell, fuel, gear, a story scene, a chapter title card ([Game state](#game-state)). |
+| `XCX_MOD_EVENTS_TEST=log\|toast\|item:<type>:<id>` | Mod events and actions (`runtime/mod_events.c`): `log` logs every event (`mod events: test: #<seq> <name> <data>`); `toast` also asks for a card on the field for each defeat; `item:<type>:<id>` also asks for one of that item at the first defeat, through the game's own add. Each action done is logged (`mod events: _test: ...`). |
 | `XCX_SAVE_META=1` | Writes the game data object out with a JSON of its known fields (funds, Miranium, Division, the save's place and time, the zone and leader now): 10 s after the party leader is first in the field after a save loaded from the title (`XCX_SAVE_META_SETTLE=<s>`, 0 to 600), after each save the game writes, every `XCX_SAVE_META_EVERY=<s>` seconds (0 to 3600, default 0: none), and at a plan's `meta` line. Into `XCX_SAVE_META_DIR` (default `<profile>/save-meta`; `run_game.py` deletes its profile copy, so give the run a folder); `XCX_SAVE_META_BYTES=<n>` (4096 to 16777216, default 720896: the whole object) and `XCX_SAVE_META_FIELDS=<name:offset:type ...>` ([Game state](#game-state)). |
 | `XCX_RENDER_LIST_WATCH=1` | The slot flip does not wait for the render job; the flips that meet a running job, and lists that close in another slot than they opened in, are logged ([architecture.md](architecture.md), "Threads and cores"). |
 | `XCX_RENDER_LIST_DELAY_MS=<ms>` | Once the render thread has flipped, the first five closes of a command list on another thread wait this long (at most 1500). With `XCX_RENDER_LIST_WATCH=1` it brings out the start-up crash the flip's wait prevents. |
@@ -128,12 +129,37 @@ A condition (`until`, `press`, `skipif`) is one term or several joined by `|` (a
 `/<n>`: it has to hold n frames in a row (n from 1 to 10000000). A term is `flag:<bits>:<index><op><value>`, a flag
 store value as `XCX_DEV_STATE` writes it (bits 1, 2, 4, 8, 16 or 32; a mission's state is `flag:2:<its index>`), or
 `event<op><value>`, the game's event state (0 in normal play, 1 in a field talk, 2 or more in a cutscene); `<op>` is
-`==` (or `=`), `!=`, `>=`, `<=`, `>` or `<`, and the value a whole number that fits the width. So
+`==` (or `=`), `!=`, `>=`, `<=`, `>` or `<`, and the value a whole number that fits the width. A third term, for
+`until` and `press` only, is `log:<regex>`, below. So
 `press A 45 event==0/40 2700` presses A through a talk until it has been closed for 40 frames, and
 `until flag:2:1234>=2 1800` waits for a mission step to be done. A value that cannot be read (another build than 2.0.0,
 the store not there yet) counts as not holding; a line whose words do not fit these shapes (a frame count is 1 to
 10000000) is refused when the plan is read, as any line not understood. Frames are the frames the game presents, so 600
 is 10 s at 60 fps. The presses go to the game only while our menu is closed: use `nomenu`, or `tab off` after a `step`.
+
+A log term, `log:<regex>`, holds once the game has written a log line that matches the regex, which takes the guesswork
+out of a press timed by frame counts: `press A 45 log:^\[host\]\sexample:\sready 900` presses A every 45 frames until
+a line that starts `[host] example: ready` is written, or gives up after 900 frames as any `press` does (the plan then
+goes on, and the line is logged as `timed out`). It is for `until` and `press`; `skipif` looks once and has no wait for
+a line to come after, so it refuses a log term.
+
+Only lines written after the `until` or `press` line began waiting count, so a line from before it can never satisfy it.
+That also means a line an earlier plan line causes in the very frame it ends is missed: start the action in the waiting
+line (`press` does) instead of before it. The plan reads the lines as the game writes them, not the log file, so
+nothing depends on where the log goes: a file that does not exist yet, one moved aside at start and one that has
+reached its size limit all work alike. The writing thread only queues each
+complete line (the last 256, each up to its first 4096 bytes); the plan matches them on its own thread at its next
+check, in the order they were written, so a line counts at the first check after it was written: at most one frame late,
+and a regex's cost never falls on a game thread. A plan that did not check for 256 lines in a row (a long stall) loses
+the oldest; the wait's end then logs `plan: log lines dropped <n>`, and a regex that missed its line may have been
+waiting for one of those. Once a line has matched, the term holds until the wait ends, so a `/<n>` counts
+from that match.
+
+The regex is ECMAScript syntax, case sensitive, searched anywhere in the line. The line is matched whole as written,
+with the `[host] ` start that most log lines carry and without its newline. The regex is 1 to 100 characters and has to compile, or the plan
+line is refused when the plan is read. A plan line is split at spaces, `|` and `/`, so write `\s` for a space, `\x7c`
+for a literal `|` and `\x2f` for a `/`. To wait for one of several lines, join log terms with `|` like any other
+terms (at most 8 log terms in a condition).
 
 The party lines (`pos`, `warp`, `jump`, `spot`) work on the 2.0.0 game only, and the moves not together with
 `XCX_DEV_WARP`, whose warp after every load would undo theirs. `warp`, `jump` and `spot` first wait, up to 60 s, until the field is ready:
@@ -494,6 +520,7 @@ function that applies a weather change (a few times per area, not per frame):
 | `input.c`, the gamepad read | every input poll | before the fake pad's update |
 | `ui/menu.cpp`, the overlay frame | every frame | before the test plan and the perf stepper's box |
 | `ui/menu.cpp`, `ui/option_rows.cpp` | while the menu is open | before the plan's and the row log's work |
+| `main.c`, `rt_log_raw` | every log write | before the plan's `log:` watch queues its complete lines, with no regex work on that thread (nothing is armed unless a plan line waits on a log term) |
 | `romfs_mods.c`, `romfs_mod_declines` | every file the game looks up | before the romfs trace |
 | `ui/mods_page.cpp`, the Mods tab | twice per frame while the tab is open | before the focus trace |
 | `boot.c`, start-up | once | before the time and weather pins, the world probe, the draw tools, the debug traces, the dev grant, the save metadata and the perf stepper start |

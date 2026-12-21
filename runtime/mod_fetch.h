@@ -1,5 +1,6 @@
-// HTTPS downloads for the mod library (runtime/mod_library.c).
+// HTTPS downloads for the mod library (runtime/mod_library.c) and the update check (runtime/update_check.c).
 #pragma once
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -12,12 +13,25 @@ const char *mod_fetch(const char *url, const char *path, uint64_t max, FetchProg
 
 // Reasons a caller tells apart by comparing with these (strcmp); the others are only shown.
 #define MOD_FETCH_TOO_BIG "the file is larger than the library says"
-#define MOD_FETCH_NOT_SAVED "the download could not be saved in the mods folder"   // the file at path could not be made
+#define MOD_FETCH_NOT_SAVED "the download could not be saved: its folder cannot be written"   // path could not be made
 #define MOD_FETCH_WRITE_FAILED "the file could not be written to the disk"
 #define MOD_FETCH_STOPPED "the download was stopped"
 
-// mod_fetch with two more parts, for the in-game update's download (runtime/update_get.c): stop (may be NULL) is read
-// between reads, and a nonzero value ends the download with MOD_FETCH_STOPPED (no file left); *unreachable (may be NULL)
-// is set to 1 when the server could not be reached at all (no connection, a name that does not resolve, a timeout).
+// One download's extra parts, for callers that stop it or tell failures apart: the in-game update's download
+// (runtime/update_get.c) and its release-list check (runtime/update_check.c).
+typedef struct FetchJob {
+    const volatile int *stop;   // in, may be NULL: nonzero (read between reads) ends it: MOD_FETCH_STOPPED, no file
+    int status;                 // out: the final answer's HTTP status; 0 when no server answered
+    int ratelimit_left;         // out: X-RateLimit-Remaining (GitHub's requests left this hour), -1 when the answer has none
+    bool local;                 // out: the failure was on this computer: the file could not be made or written, no curl
+    bool unreachable;           // out: the server could not be reached at all (no connection, a name that does not
+                                // resolve, a timeout)
+} FetchJob;
+
+// mod_fetch with job (may be NULL: then it is mod_fetch). Any status but 200 is an error.
 const char *mod_fetch_ex(const char *url, const char *path, uint64_t max, FetchProgress progress, void *ctx,
-                         const volatile int *stop, int *unreachable);
+                         FetchJob *job);
+
+// Reads a dump of response headers (curl -D; with redirects, several blocks: the last one counts) into job's
+// status and ratelimit_left. What the Linux path uses; on its own here for the tests.
+void fetch_parse_headers(const char *text, FetchJob *job);

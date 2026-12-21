@@ -20,6 +20,7 @@ typedef enum {
     UI_MENU_STYLE, UI_MENU_STYLE_DESC, UI_MENU_STYLE_GAME, UI_MENU_STYLE_CLASSIC,   // Menu style (Game tab)
     UI_MENU_HINT_CHANGE, UI_MENU_HINT_BACK, UI_MENU_HINT_TABS,   // the F1 menu's button hints, after the game's
     UI_QUIT_CONFIRM, UI_QUIT_YES, UI_QUIT_NO,   // the Quit Game prompt (L+R+ZL+ZR held)
+    UI_DECK_DESKTOP_KEYS,   // the Steam Deck Desktop Layout tip (runtime/deck_keys.h)
     UI_MENU_ON, UI_MENU_OFF, UI_MENU_AUTO, UI_MENU_DEFAULT_MARK,      // "default" beside the default value
     UI_MENU_AFTER_RESTART,    // note on a setting that is read at start
     UI_MENU_SET_BY_ENV,       // note on a setting an environment variable fixes
@@ -44,7 +45,7 @@ typedef enum {
     UI_MENU_ANISO, UI_MENU_ANISO_DESC, UI_MENU_ANISO_GAME, UI_MENU_ANISO_2X, UI_MENU_ANISO_4X, UI_MENU_ANISO_8X,
     UI_MENU_ANISO_16X,
     UI_MENU_UPSCALER, UI_MENU_UPSCALER_DESC, UI_MENU_UPSCALER_FSR, UI_MENU_UPSCALER_BILINEAR, UI_MENU_UPSCALER_DLSS,
-    UI_MENU_UPSCALER_FSR4,
+    UI_MENU_UPSCALER_FSR4, UI_MENU_UPSCALER_RCAS,
     UI_MENU_PICTURE_FIT, UI_MENU_PICTURE_FIT_DESC, UI_MENU_PICTURE_FIT_KEEP, UI_MENU_PICTURE_FIT_STRETCH,
     UI_MENU_WORLD_GROUP,      // group heading over the world detail rows of the Graphics tab
     UI_MENU_EFFECTS_GROUP,    // group heading over the effect rows of the Graphics tab
@@ -68,7 +69,7 @@ typedef enum {
     UI_MENU_OBJECT_LOD_NOW,    // "now +%.0f m": the range Auto has in effect
     UI_MENU_CROWD, UI_MENU_CROWD_DESC, UI_MENU_CROWD_ORIGINAL,
     UI_MENU_CROWD_STEP,        // "%sx": one step of the crowd distance, %s the multiplier
-    UI_MENU_SHARPNESS, UI_MENU_SHARPNESS_DESC,
+    UI_MENU_SHARPNESS, UI_MENU_SHARPNESS_DESC, UI_MENU_SHARPNESS_BILINEAR,
     UI_MENU_BRIGHTNESS, UI_MENU_BRIGHTNESS_DESC,
     UI_MENU_HDR_GROUP,        // group heading over the HDR rows
     UI_MENU_HDR, UI_MENU_HDR_DESC, UI_MENU_HDR_PEAK, UI_MENU_HDR_PEAK_DESC, UI_MENU_HDR_GAME, UI_MENU_HDR_GAME_DESC,
@@ -236,6 +237,7 @@ typedef enum {
     UI_MENU_OV_FMT_SIZE,      // "%ux%u"
     UI_MENU_OV_FMT_SCENE,     // "%ux%u, %.0f%%": the scene and its share of the game image's width
     UI_MENU_OV_FMT_FSR,       // "AMD FSR 1, sharpness %d%%"
+    UI_MENU_OV_FMT_RCAS,      // "Bilinear + sharpen, sharpness %d%%"
     UI_MENU_OV_SCALE_NONE, UI_MENU_OV_SCALE_BILINEAR,
     // the Upscaler line: DLAA (DLSS at the game resolution), no temporal upscaler, and DLSS or FSR 4 waiting for a restart
     UI_MENU_OV_UPSCALER, UI_MENU_OV_TUP_DLAA, UI_MENU_OV_TUP_OFF,
@@ -246,8 +248,10 @@ typedef enum {
     UI_MENU_TAB_MODS,
     // The Mods tab's game-file mods (runtime/ui/mods_page.cpp)
     UI_MODS_STATUS_NO_SAVE,   // a status line's text at the title (runtime/mod_status.h)
+    UI_MODS_STATUS_RULES_LEFT_OUT,        // a mod.json's "logic" has an error (runtime/mod_rules.c, left_out_lines)
+    UI_MODS_STATUS_RULES_LEFT_OUT_RULE,   // the same, in its rule %d
     UI_MODS_LIBRARY, UI_MODS_LOADING, UI_MODS_DOWNLOADING, UI_MODS_WORKING, UI_MODS_REFRESH, UI_MODS_INSTALL,
-    UI_MODS_UPDATE, UI_MODS_REMOVE, UI_MODS_REMOVE_CONFIRM, UI_MODS_BUILTIN, UI_MODS_ON, UI_MODS_STATE_AVAILABLE, UI_MODS_STATE_ON,
+    UI_MODS_UPDATE, UI_MODS_REMOVE, UI_MODS_REMOVE_CONFIRM, UI_MODS_BUILTIN, UI_MODS_ON, UI_MODS_STATE_AVAILABLE, UI_MODS_STATE_ON, UI_MODS_STATE_LUA_LIMIT,
     UI_MODS_STATE_OFF, UI_MODS_STATE_UPDATE, UI_MODS_NEEDS, UI_MODS_NEEDS_BAD, UI_MODS_NUMBERED,
     UI_MODS_NOT_APPLIED, UI_MODS_WRONG_VERSION, UI_MODS_VERSIONS_BAD, UI_MODS_VARIANTS_BAD, UI_MODS_NOTICE_ONE, UI_MODS_NOTICE_MANY,
     UI_MODS_NOTICE_MOVED, UI_MODS_BY,
@@ -318,6 +322,19 @@ typedef enum {
     UI_UPD_ERR_DISK,          // "%.1f GB" the room needed
     UI_UPD_ERR_WRITE, UI_UPD_ERR_DAMAGED,
     UI_UPD_LAST_FAILED, UI_UPD_LAST_NEEDS_FILES,   // "%s" the version the last update was for
+    // The status window (nothing newer): its title, the status lines, the failure reasons, Check now, "5 min ago"
+    UI_UPD_ST_TITLE,
+    UI_UPD_ST_CURRENT,        // "Up to date · checked %s": %s is a UI_UPD_AGO_* text
+    UI_UPD_ST_CHECKING, UI_UPD_ST_NEVER,
+    UI_UPD_ST_FAILED,         // "The last check failed (%s)": %s when (UI_UPD_AGO_*)
+    UI_UPD_ST_LAST_GOOD,      // "Last successful check: %s"
+    UI_UPD_ST_SKIPPED,        // "You skipped %s": the newer release's version, under "Up to date"
+    UI_UPD_ST_OFF,
+    UI_UPD_ST_OFF_HINT,       // "Turn it on in the %s tab: %s.": the Game tab's name, then the row's (UI_UPD_CHECK)
+    UI_UPD_WHY_OFFLINE, UI_UPD_WHY_GITHUB, UI_UPD_WHY_RATE, UI_UPD_WHY_LIST, UI_UPD_WHY_LOCAL,
+    UI_UPD_CHECK_NOW,
+    UI_UPD_CHECK_NOW_WAIT,    // "Check now (%d s)": the seconds until it can be pressed again
+    UI_UPD_AGO_NOW, UI_UPD_AGO_MIN, UI_UPD_AGO_HOURS, UI_UPD_AGO_DAY, UI_UPD_AGO_DAYS,   // %d: minutes, hours, days
     // The title screen's card: drawn in the game, so in the game's language (ui_text), every game language.
     UI_UPD_CARD_KIND,         // the kind label at the card's top right
     UI_UPD_CARD_TITLE,        // "XCX Recomp %s is out"

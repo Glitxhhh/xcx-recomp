@@ -54,21 +54,26 @@ void rt_restart_release(void) { restart_started = 0; }
 static int restarts;
 int rt_restart_game(void) { restarts++; return 1; }
 
-// mod_fetch (update_check.c's list) is not used here; mod_fetch_ex stands for a server: "https://offline/" cannot be
-// reached, "https://refused/" answers 404, "https://copy/<path>" serves the local file at <path>.
+// mod_fetch is not used here; mod_fetch_ex (the packages, and update_check.c's list from an https feed) stands for a
+// server: "https://offline/" cannot be reached, "https://refused/" answers 404, "https://copy/<path>" serves the local
+// file at <path>.
 const char *mod_fetch(const char *url, const char *path, uint64_t max, FetchProgress progress, void *ctx) {
     (void)url; (void)path; (void)max; (void)progress; (void)ctx;
     return "not used";
 }
 const char *mod_fetch_ex(const char *url, const char *path, uint64_t max, FetchProgress progress, void *ctx,
-                         const volatile int *stop, int *unreachable) {
-    (void)max; (void)stop;
-    if (unreachable) *unreachable = 0;
+                         FetchJob *job) {
+    (void)max;
+    if (job) { job->status = 0; job->ratelimit_left = -1; job->local = job->unreachable = false; }
     if (!strncmp(url, "https://offline/", 16)) {
-        if (unreachable) *unreachable = 1;
+        if (job) job->unreachable = true;
         return "the server could not be reached; check the internet connection";
     }
-    if (!strncmp(url, "https://refused/", 16)) return "the file is no longer at its link";
+    if (!strncmp(url, "https://refused/", 16)) {
+        if (job) job->status = 404;
+        return "the file is no longer at its link";
+    }
+    if (job) job->status = 200;
     if (!strncmp(url, "https://copy/", 13)) {
         uint64_t n;
         uint8_t *d = plat_file_read(url + 13, &n);
