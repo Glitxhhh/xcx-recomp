@@ -148,8 +148,8 @@ boss comes when the owner's does.
 - **A copy the owner removes during the session** (it walked or warped away) goes with the game's network removal,
   which leaves it in the joined game's spawner as the retirement below does, and the story step moved (TechnoOerba's
   runs at chapter 13's boss, 3 of 3). While the copy's body is still there and the owner's object is gone or its
-  record marked removed, the copy leaves its spawner as at the end below; the spawner then waits for the owner's boss
-  again.
+  record marked removed, the copy leaves its spawner as at the end below, and no spawner takes it again while its body
+  is still there; the spawner then waits for the owner's boss again.
 - **At the session's end** a joined game retires its copies with the game's own retirement (main+0x1ef7e0), which
   does not take a copy out of its spawner's list. A spawner that keeps counting one enemy whose handle no longer
   resolves answers CheckEnHpRatio with "at or below the ratio" (main+0x3dfa88), so a story script moves on as if the
@@ -228,6 +228,10 @@ With the joiner first, it walked into its scene and skipped it, its spawner wait
 left the room in the fight: before the change of the end the joiner's script played the next scene and moved its story
 step about 5 s later; with it, the spawner was asked again, no scene and no step followed, and its own boss stood there
 at full HP and fought (picture).
+With the joiner first and the owner warping 600 m away about 12 s into the fight (`bs8`, as TechnoOerba's chapter 13
+runs), the joiner's copy left its spawner alive when the owner removed it, the spawner was asked again and waited for
+the owner's boss, and the joiner's story stayed at 13004 to the end of the session (13005 before this). In that run
+the spawner took the leaving copy once more in the same update before it went; a removed copy is now kept from that.
 
 Not shown in the game: whether a copy plays its walking and other animations (its place follows the owner's; the
 pictures did not show one up close), and more than 64 of the owner's enemies near a joining game. For bosses: the
