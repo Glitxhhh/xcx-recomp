@@ -846,7 +846,8 @@ void upd_ui_window(const char *version, uint32_t w, uint32_t h, float scale, boo
         const StatusText t = status_text(st);
         line(t.head, t.col == look::kText ? plain : t.col);
         if (t.why[0]) line(t.why, plain);
-        // the last good check gives way on a short window (5:4 with long texts), so Classic's Close button still fits
+        // this line (the last good check, or a skipped release) gives way on a short window (5:4 with long texts), so
+        // Classic's Close button still fits
         const float rest = (game ? 1 : 2) * (row_h + row_gap) + 2 * ImGui::GetTextLineHeightWithSpacing();
         if (t.last[0] && ImGui::GetCursorPosY() + rest < wh - (game ? foot : gs.WindowPadding.y)) line(t.last, dim);
         bool can;

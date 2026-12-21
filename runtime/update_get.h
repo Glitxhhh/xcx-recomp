@@ -74,8 +74,8 @@ bool upg_start(const UpdRelease *r);
 // connection still being made ends at WinHTTP's own timeouts (15 s; curl's on Linux) first.
 void upg_cancel(void);
 // The player skipped a release (Skip this version): a running download stops and a ready package goes, with its
-// background build, as with upg_cancel. With neither, nothing changes (the last failure stays). After a skip the update window can't be opened
-// to cancel it.
+// background build, as with upg_cancel. With neither, nothing changes (the last failure stays). After a skip the update
+// window can't be opened to cancel it.
 void upg_skipped(void);
 UpgStatus upg_status(void);
 // Looks at <game>/update/ once per run (later calls return at once): a package left ready by an earlier run becomes

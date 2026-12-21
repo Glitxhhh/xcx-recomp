@@ -34,8 +34,8 @@ void upd_ui_plate_classic(const char *version, bool pad);
 // "See 0.2.1" for the footer's hints (the Game look's hint line) while a newer release is out; false otherwise.
 bool upd_ui_see(char *out, size_t n);
 // Y (or U while no text field has the keyboard) opens the update window while a newer release is out or an older version
-// is kept (Go back, the check's status and Check now), else the status window (how the check stands, with Check now). The menu calls it only while nothing else (a prompt, a popup, a list)
-// has the input.
+// is kept (Go back, the check's status and Check now), else the status window (how the check stands, with Check now). The
+// menu calls it only while nothing else (a prompt, a popup, a list) has the input.
 void upd_ui_keys(bool typing);
 
 // The update window (or the status window) over F1, in the menu's style (look::on). Up from the plate or the card until

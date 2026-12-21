@@ -464,6 +464,18 @@ class StageTest(Bed):
         self.assertEqual((self.game / 'profile' / 'save' / 'slot1.sav').read_bytes(), b'my save')
         self.assertEqual(len(self.backups()), 3)
 
+    def test_the_whats_new_notes_go_with_the_build_they_describe(self):
+        notes = self.game / 'whats-new.json'
+        notes.write_text('notes 0.2.0')
+        self.assertEqual(self.stage(), 0)   # a release without notes
+        staged = self.game / 'update' / 'staged'
+        self.assertFalse((staged / 'whats-new.json').exists())
+        self.assertEqual(self.cli('0.2.1', '--apply-staged', str(staged), '--dest', str(self.game)), 0)
+        self.assertEqual(self.exe(), 'exe 0.2.1')
+        self.assertFalse(notes.exists())
+        self.assertEqual(self.cli('0.2.1', '--rollback', '--dest', str(self.game)), 0)
+        self.assertEqual(notes.read_text(), 'notes 0.2.0')
+
     def test_apply_staged_updates_in_place_without_a_usable_stage(self):
         # the game asked for the release as it closed: without a staging it can use, the long way installs it
         staged = self.game / 'update' / 'staged'

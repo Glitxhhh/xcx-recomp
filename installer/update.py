@@ -54,6 +54,7 @@ from . import state as statefile
 from .events import GAME_EXE
 from .runner import now_utc
 from .shaders import CHOICES
+from .whats_new import TARGET as WHATS_NEW
 
 OK, REFUSED, NEEDS_GAME, FAILED, CANCELLED = 0, 2, 3, 4, 5
 FOLDER = 'update'              # GAME/update: the game's downloads and state (runtime) and everything below
@@ -335,7 +336,8 @@ class Action:
         if 'lang' in staged:
             staged['lang'] = language
         statefile.save(where, staged)
-        names = sorted(p.name for p in where.iterdir() if not is_link(p) and swappable(p.name))
+        # what's-new notes go to previous/ with the build they describe also when the new release has none
+        names = sorted({WHATS_NEW} | {p.name for p in where.iterdir() if not is_link(p) and swappable(p.name)})
         names.append(statefile.NAME)   # last: the folder's record names the build it holds
         self.swap(names, where, {'release': state.get('release', ''), 'replaced_by': mark['staged']})
         try:
