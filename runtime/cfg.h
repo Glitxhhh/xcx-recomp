@@ -34,6 +34,8 @@ int cfg_from_env(const char *name);
 int cfg_is_set(const char *name);
 // The device profile in use, "deck" or "desktop" (XCX_DEVICE_PROFILE, else what the machine is).
 const char *cfg_device_profile(void);
+// 1 on a Steam Deck (LCD or OLED), whatever device_profile says: its board, or SteamDeck=1.
+int cfg_on_steam_deck(void);
 // Writes the keys cfg_set changed since the last save into xcx.ini next to xcx.exe (cfg_save_to: the file at path).
 // Only those lines change: the last line of a changed key gets the new value, a missing key goes under its section
 // (after the commented example line of the key when the section has one; the section is added at the end of the file
@@ -55,6 +57,9 @@ int cfg_last_save_ok(void);
 // Every setting with a value, for a bug report ("Copy system info"): the xcx.ini and cfg_set keys (name without
 // XCX_, upper case; from_env 0), then the known XCX_ variables the environment sets (from_env 1).
 void cfg_each_active(void (*cb)(const char *key, const char *value, int from_env, void *ctx), void *ctx);
+// The same for text a player posts: a value of COOP_SECRET, COOP_ADDRESS or COOP_START (a way into their room, their
+// addresses) is given as "(set)", from xcx.ini and from the environment alike.
+void cfg_each_shown(void (*cb)(const char *key, const char *value, int from_env, void *ctx), void *ctx);
 
 // What the menu knows about a setting. key: without XCX_, upper case. def: what the consumer uses when the key is
 // unset ("" = no fixed default, the consumer picks per machine). values: "0|1", "mailbox|fifo|immediate", a range

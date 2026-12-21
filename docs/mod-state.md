@@ -88,10 +88,22 @@ renamed to `state-<slot>.json.bad`, so it is never overwritten.
   save is only reached through the title screen or that Load, so a save time that moves in the world with neither since
   belongs to the same play (a fast travel re-stamps it): the state follows the new time and keeps its values.
 - **Leaving a mod's land.** The file records the region the player saved in and the last spot outside every mod's
-  `regions`, sampled twice a second while playing (a spot counts once the next sample is outside too: right after a
-  warp the position changes before the region does). A save made on a mod's land and loaded with that mod off would put
-  the party in the sea or a void; the party is moved to that spot instead (all four positions of the game data, before
-  the world loads them), and the log says so.
+  `regions`, sampled twice a second while playing. A spot counts once the next sample is outside too, and none counts in
+  the 10 seconds after a jump or a load (the position changes seconds before the region does). Interiors that are worlds
+  of their own, and land past the game's own (about 10.5 km from the middle of the map), never count. A save made on a
+  mod's land may load where that land isn't there:
+  - On the game's own map (an island in its sea): when the mod the region belongs to is off, the party goes to that
+    spot.
+  - Past the game's own land: when the map as it is now has no first area or no navmesh tile there
+    ([map-mods.md](map-mods.md), "Land far from the middle"), whichever mod was switched off, removed or left out, and
+    whether the land had a region or not. The loading screen would never end there. With the ground still there the
+    party stays, its region's mod on or off.
+
+  The whole party is moved before the world loads, with its Skells. A player who flew out there and saved in the Skell
+  starts where they got in. A save with no such spot (made without a state file, or by an older build that took the far
+  land itself for the spot) starts at a landing in Primordia. The log says where the party went, and a
+  line at the top left says why. The save file is not written: with the mod back on and the game restarted, the save
+  loads where it was made, until the player saves over it.
 - **FrontierNav sites.** The game saves a site's state (found, the data probe on it) in its own save data by site
   number. A mod's site keeps its number as long as the records file does ([mod-ids.md](mod-ids.md)); with that file
   lost, on another computer, or after its number went to another mod while it was off, it has another one. So the file
@@ -149,8 +161,9 @@ may lack, or has switched off. Such a mod says so in its `mod.json`:
   the place). The mod loader keeps no list of its own. This build registers these, always on: `row-keys`
   ([mod-ids.md](mod-ids.md), "Row keys"), `flag-answers` ([mod-flag-answers.md](mod-flag-answers.md)),
   `settings-pages`, `setting-flags` and `setting-variants` ([mod-settings.md](mod-settings.md)), and `patch-names`
-  ([file-patches.md](file-patches.md), "Numbers of the mod's own flags"). Capabilities are not other mods: `requires`
-  here names no mod (unlike `requires=` in a Lua mod's `mod.ini`, which lists the mods it needs), and a mod id written
+  ([file-patches.md](file-patches.md), "Numbers of the mod's own flags"); and `game-events` and `mod-rules`, on for the
+  2.0.0 game only ([mod-logic.md](mod-logic.md)). Capabilities are not other mods: `requires` here names no mod (unlike
+  `requires=` in a Lua mod's `mod.ini`, which lists the mods it needs), and a mod id written
   there is a capability no build has, so the mod is never loaded.
 - **A mod whose requirement is unknown to this build, or off, is left out as if it were turned off.** Each time
   `runtime/romfs_mods.c` builds its map of the mods' files (a change of the enabled mods, a mod updated in place, or a
@@ -232,7 +245,8 @@ begins with `discovered/` is kept by number, with a line in the log.
 
 `mod_state` in `xcx.ini` (`[files]`), or `XCX_MOD_STATE`: `1` (default) on, `0` off (any other value is on). Off,
 mods' flag ids reach the game's own flag storage as they would without this feature, the Collectopedia's flag ids stay
-as the game forms them, and no state file is written. Read at the first frame.
+as the game forms them, no state file is written, and the party is never moved off land that isn't there. Read at the
+first frame.
 
 ## How it works
 
@@ -282,7 +296,10 @@ when the in-game menu's Data > Load loads a save. `runtime/boot.c` calls it once
 - Each of the 17 Collectopedia adds: a call and one comparison for a game row; for a mod row, the mod flag cost above.
   A change of a mod row's mark is logged, one line.
 - Each save with mods: one small JSON file per slot written, without a flush of its own (the Commit flushes the save).
-- With no game-file mod that has a `mod.json`, and no mod flag ever set, nothing is written or logged.
+- While a save loads: eight positions of the game data are compared with the edge of the game's own land each frame;
+  only one past it has the map's headers looked at, once.
+- With no game-file mod that has a `mod.json`, and no mod flag ever set, nothing is written, and nothing logged unless a
+  save from land that isn't there is loaded.
 
 ## Limits
 
@@ -308,3 +325,7 @@ when the in-game menu's Data > Load loads a save. `runtime/boot.c` calls it once
   read for the menu's Load, from the end of the title screen for a save picked there).
 - The spot outside mod land is the last one sampled; a save made on a mod's land in a session that never left it uses
   the spot from the file it loaded.
+  An older build could take a mod's island for that spot after a fast travel onto it; such a save still loads in the
+  sea where the island was. A spot sampled in a flying Skell is in the air. A player
+  who got into a Skell on a mod's island, flew past the game's own land and saved there starts where they got in, so in
+  the sea when both lands are gone.

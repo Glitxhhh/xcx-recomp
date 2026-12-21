@@ -327,6 +327,9 @@ int plat_udp_send(PlatUdp *u, uint64_t to, const void *bytes, size_t n);
 // Waits up to ms for one datagram. Returns its length with *from set, 0 when none came in time, -1 on an error that
 // will not go away. A datagram longer than cap returns cap + 1 and is gone. One thread at a time.
 int plat_udp_recv(PlatUdp *u, uint64_t *from, void *buf, size_t cap, uint32_t ms);
+// The IPv4 address of this computer that its way to the internet begins at, in host order; on a home network the one
+// the other computers there reach it at. 0 without a network. Sends nothing.
+uint32_t plat_udp_own_ip4(void);
 void plat_udp_close(PlatUdp *u);            // no thread is inside plat_udp_recv or plat_udp_send
 
 // ---- files. Paths are UTF-8 with either separator; each implementation converts to what the OS wants.
@@ -489,6 +492,7 @@ int plat_clipboard_set(const char *utf8);                 // replaces the clipbo
 // functions are gfx_window_sdl.c's: SDL wants its video thread for them, which they wait for a short while at most.
 size_t plat_clipboard_get(char *out, size_t cap);
 int plat_open_folder(const char *path);                   // shows the folder in the file manager; 1 on success
+int plat_open_url(const char *url);                     // opens an https:// link in the default browser; 1 when started
 
 // ---- dynamic libraries: a library some machines lack (a GPU vendor's), loaded at run time. A bare name is searched
 // in the system directories only. NULL when missing.

@@ -765,10 +765,6 @@ static void test_contract(void) {
 // ---- the same layer on the real transport
 
 #include "platform/platform.h"
-#ifndef _WIN32
-#include <stdbool.h>
-bool SDL_SetClipboardText(const char *text) { (void)text; return true; }   // the one SDL call linux.c makes
-#endif
 void rt_mods_shutdown(void) {}      // the rest of the game's one call into the platform file's exit path
 
 static int wait_for(int (*done)(void)) {
@@ -789,8 +785,9 @@ static int all_idle(void) {
 static int two_left(void) { return coop_roster_count(game[0].s) == 2 && coop_roster_count(game[2].s) == 2; }
 
 // The same layer on the real transport: sockets on 127.0.0.1, the hub in the creator's game.
-static void test_real(void) {
-    CoopTpConfig c = {.backend = COOP_TP_LOOPBACK, .capacity = 4, .alive_ms = 100, .loss_ms = 2000, .hold_ms = 200};
+static void test_real(unsigned backend) {
+    CoopTpConfig c = {.backend = (uint8_t)backend, .capacity = 4, .alive_ms = 100, .loss_ms = 2000, .hold_ms = 200,
+                      .ip4 = PLAT_UDP_LOCALHOST, .secret = "7Q2M9XKD", .secret_size = 8};
     free_games();
     for (int i = 0; i < 3; i++) new_game(&game[i], NULL, NULL);
     for (int round = 0; round < 2; round++) {
@@ -849,7 +846,8 @@ int main(void) {
     test_generations();
     test_other_creator();
     test_contract();
-    test_real();
+    test_real(COOP_TP_LOOPBACK);
+    test_real(COOP_TP_DTLS);
     free_games();
     printf("coop_session_check: %d checks, %d failures\n", checks, failures);
     return failures != 0;

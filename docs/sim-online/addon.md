@@ -18,9 +18,12 @@ It is off unless asked for, and the game runs as before without it.
 |---|---|---|---|---|
 | `coop_addon` | `XCX_COOP_ADDON` | `0`, `1` | `0` | `1`: the add-on registers at start, so Online mode Co-op and Hybrid apply |
 | `coop_port` | `XCX_COOP_PORT` | `0` to `65535` | `0` | the UDP port of a room this game creates; `0`: any free port |
+| `coop_network` | `XCX_COOP_NETWORK` | `0`, `1` | `0` | `1`: a room this game creates is open to other computers, and its passcode is an invite. Joining needs no setting |
+| `coop_address` | `XCX_COOP_ADDRESS` | `a.b.c.d` or `a.b.c.d:port`, up to three | unset | addresses for the invite besides this computer's own: the router's, or one on a private network |
+| `coop_secret` | `XCX_COOP_SECRET` | 8 letters and digits (no `U`) | unset | the room's secret; unset: a new one for each room. With `coop_port` set too, the invite is the same every time |
 | `coop_start` | `XCX_COOP_START` | `create`, or a passcode | unset | makes or joins a room at start, with no card |
 
-All three are read at start. They have rows in the settings table (`runtime/cfg_rows/coop.inc`) and no row in the F1
+They are read at start, but for `coop_address` and `coop_secret`, read when a room is made. They have rows in the settings table (`runtime/cfg_rows/coop.inc`) and no row in the F1
 menu and no line in `xcx.ini.example` yet: until a room shares the world there is nothing for a player in them.
 
 With `coop_addon = 1` and `online_mode = coop` (or `hybrid`), the log at start shows:
@@ -43,23 +46,23 @@ owner.
 | The player | The add-on | The screens and the log |
 |---|---|---|
 | confirms Create Private Squad | opens a room (`coop_session_create`) and answers 2, pending | the game's busy window |
-| | the session reports its start | the details screen opens with the passcode and `Players: 1 / 4`; `online_ext_session(1)`; `coop: session started: ...` |
+| | the session reports its start | the details screen opens with the passcode and `Players: 1 / 4`; `online_ext_session(1)`; `coop: session started: ...`; `coop: the details screen shows 1 / 4` |
 | confirms Play in Private Squad and types a passcode | joins the room it names (`coop_session_join`) and answers 2 | the busy window |
-| | the seat comes | the details screen, as above; the members already there follow as joins |
+| | the seat comes | the details screen, as above; the members already there follow as joins, and the count they make reaches the screen once it is open |
 | | the room does not answer, or is full | the game's failure window: its own "squad not found" message for no answer, "The squad is full." for a full room; no session |
-| | another game joins or leaves | the count on the details screen changes; `coop: peer 2 joined at station 2 ...` |
+| | another game joins or leaves | the count on the details screen changes; `coop: peer 2 joined at station 2 ...`; `coop: the details screen shows 2 / 4` |
 | presses Leave on the details screen | leaves the room (`coop_session_leave`); the creator's leaving ends it for everyone | `online_ext_session(0)`; `coop: session ended: left (reason 1) ...` |
 | presses Start | nothing yet: a room has nothing to start | `coop: Start pressed with 2 in the room (members 0x3)`; the screen closes as the game's own does |
 | | the room ends from the other side | a toast ("The squad has ended."), `online_ext_session(0)`, the end and its reason in the log |
 
-A passcode that names no room (anything but 1 to 5 digits, 1 to 65535) is refused at once with a log line and the
+A passcode that names no room (neither a port, 1 to 65535, nor an invite) is refused at once with a log line and the
 game's own failure window. While this game is in a room a second create or join is refused; the join card then asks
 with an empty text ([coop.md](coop.md), "The handlers"), and the answer is 1.
 
-**The passcode is the room's port.** `loopback` is the one transport backend so far ([transport.md](transport.md)), so
-a room is a UDP port on this computer, and its passcode is that port in decimal: up to five digits, which fit the
-details screen's field. A backend that reaches another computer names a room in its own way; in the code that is two
-functions (`passcode_of`, `port_of`), and nothing else here knows what a passcode is made of.
+**What a passcode is.** For a room on this computer its port in decimal, up to five digits, which fit the details
+screen's field. For a room with `coop_network = 1` an invite ([invite.md](invite.md)), which does not fit: the screen
+puts it on the clipboard and the field says "Copied". The join card takes either, typed or pasted. A room of the first
+kind is on the transport's `loopback` backend, one of the second on `dtls`.
 
 **The card's wait.** A create or a join answers 2 and the outcome answers the numbered wait once
 (`online_addon_report_details` for a room that is up, `online_addon_report` for one that is not). When the wait times out, the host calls `leave`: the attempt is dropped and no answer is sent for it. When the
@@ -74,16 +77,16 @@ until someone joins; the game's screens see a squad from the start.
 `runtime/sim_online.c` where it notices the title), with the toast of a room that ended.
 
 **The words.** A room that does not answer, or a create or join that fails any other way, reports no text, so the
-failure window shows the game's own message in the game's language. Four texts are the add-on's and English only so
-far: "The squad is full.", the two toasts ("The squad has ended.", "You were removed from the squad.") and the details
-screen's label "Players:".
+failure window shows the game's own message in the game's language. Five texts are the add-on's and English only so
+far: "The squad is full.", the two toasts ("The squad has ended.", "You were removed from the squad."), the details
+screen's label "Players:" and its "Copied".
 
 ## A room from the settings
 
 `coop_start = create` makes a room at the first controller read, `coop_start = <passcode>` joins one, as the cards
 would, with no card answered. It is for a second copy started beside the first and for runs with no player. It applies
 only in Online mode Co-op or Hybrid with this add-on registered, and it is read once: a room that ended is not made
-again.
+again. With `coop_network = 1` no screen shows the invite of such a room, so it is put on the clipboard.
 
 Two copies on one computer, each with its own `xcx.ini` or environment:
 
@@ -137,6 +140,9 @@ a room are sessions the test opens beside the add-on's. No game files.
 - `coop_port`: the room's port, a taken port fails at once, a value that is no port means any free port;
 - the join card: into another game's room; the room's end reaches the screens; a second session in the same process;
 - passcodes that name no room, a room that does not answer (the game's own message) and a full room (its words);
+- a room by invite: its addresses, the card's answer, another game joining by it, another secret refused, the join card
+  with an invite typed small and without hyphens whose first two addresses do not answer, the settings' own secret, the
+  clipboard, and no invite in the log;
 - a wait that timed out is answered nothing, and a room that came up after its wait closed is on and can be left;
 - `coop_start`: create and join, read once, ignored with a log line outside Co-op and Hybrid, when the add-on was let
   go and for a value that is neither;
