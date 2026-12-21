@@ -339,6 +339,7 @@ static const char *const text_ko[UI_TEXT_COUNT] = {
     [UI_MENU_DAY_STOPPED] = "정지",
     [UI_MENU_DAY_STEP] = "%s 분 (%sx)",
     [UI_MENU_NEEDS_GAME_200] = "게임 버전 2.0.0이 필요합니다.",
+    [UI_MENU_NEEDS_GAME_121] = "게임 버전 1.2.1이 필요합니다.",
     [UI_MENU_DAY_NO_CLOCK] = "이 세션에서 : 게임의 시계는 예상되지 않았습니다.",
     [UI_MENU_DAWN_DUSK] = "새벽과 황혼",
     [UI_MENU_DAWN_DUSK_DESC] = "새벽과 황혼의 빛이 어떻게 바뀌는지. 원래는 게임의 소유, 빠른 단계와 함께 05:00 과 18:45. 부드럽게 한 단계없이 시간을 유지합니다. 부드럽게하고 확장도 뻗어 : 새벽 4시 ~ 8시, 황혼 17시 ~ 21시. 한 번에 효과가 있습니다.",

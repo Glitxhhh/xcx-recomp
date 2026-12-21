@@ -348,6 +348,7 @@ static const char *const text_pt[UI_TEXT_COUNT] = {
     [UI_MENU_DAY_STOPPED] = "Parado",
     [UI_MENU_DAY_STEP] = "%s min (%sx)",
     [UI_MENU_NEEDS_GAME_200] = "Precisa da versão do jogo 2.0.0.",
+    [UI_MENU_NEEDS_GAME_121] = "Precisa da versão do jogo 1.2.1.",
     [UI_MENU_DAY_NO_CLOCK] = "Desligado para esta sessão: o relógio do jogo não estava onde o esperado.",
     [UI_MENU_DAWN_DUSK] = "Amanhecer e entardecer",
     [UI_MENU_DAWN_DUSK_DESC] = "Como a luz muda ao amanhecer e ao anoitecer. Original é o próprio jogo, com passos rápidos às 05:00 e 18:45. Suavizado mantém seus tempos sem os passos. Suave & Extended também os estende: amanhecer 04:00 às 08:00, crepúsculo 17:00 às 21:00. Faz efeito imediatamente.",

@@ -435,6 +435,7 @@ static const char *const text_en[UI_TEXT_COUNT] = {
                                 "still moves it. Takes effect at once.",
     [UI_MENU_DAY_ORIGINAL] = "Original", [UI_MENU_DAY_STOPPED] = "Stopped", [UI_MENU_DAY_STEP] = "%s min (%sx)",
     [UI_MENU_NEEDS_GAME_200] = "Needs game version 2.0.0.",
+    [UI_MENU_NEEDS_GAME_121] = "Needs game version 1.2.1.",
     [UI_MENU_DAY_NO_CLOCK] = "Off for this session: the game's clock was not where expected.",
     [UI_MENU_DAWN_DUSK] = "Dawn and dusk",
     [UI_MENU_DAWN_DUSK_DESC] = "How the light changes at dawn and dusk. Original is the game's own, with quick steps at "
@@ -1218,6 +1219,7 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MENU_DAY_ORIGINAL] = "Как в игре", [UI_MENU_DAY_STOPPED] = "Время остановлено",
     [UI_MENU_DAY_STEP] = "%s мин (%sx)",
     [UI_MENU_NEEDS_GAME_200] = "Нужна версия игры 2.0.0.",
+    [UI_MENU_NEEDS_GAME_121] = "Нужна версия игры 1.2.1.",
     [UI_MENU_DAY_NO_CLOCK] = "Выключено до перезапуска: часы игры не найдены.",
     [UI_MENU_DAWN_DUSK] = "Рассвет и закат",
     [UI_MENU_DAWN_DUSK_DESC] = "Как меняется свет на рассвете и закате. «Как в игре» — с резкими скачками в 05:00 и "
@@ -1806,6 +1808,7 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_DAY_STOPPED] = "停止",
     [UI_MENU_DAY_STEP] = "%s 分钟（%s 倍）",
     [UI_MENU_NEEDS_GAME_200] = "需要游戏版本 2.0.0。",
+    [UI_MENU_NEEDS_GAME_121] = "需要游戏版本 1.2.1。",
     [UI_MENU_DAY_NO_CLOCK] = "本次运行已关闭：游戏时钟不在预期位置。",
     [UI_MENU_DAWN_DUSK] = "黎明与黄昏",
     [UI_MENU_DAWN_DUSK_DESC] = "黎明和黄昏时光线如何变化。原始为游戏自带，在 05:00 和 18:45 有突变。平滑保留时间点但去掉突变。平滑并延长还会拉长时间段：黎明 04:00 到 08:00，黄昏 17:00 到 21:00。立即生效。",

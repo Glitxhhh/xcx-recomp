@@ -348,6 +348,7 @@ static const char *const text_fr[UI_TEXT_COUNT] = {
     [UI_MENU_DAY_STOPPED] = "Arrêts",
     [UI_MENU_DAY_STEP] = "%s min (%sx)",
     [UI_MENU_NEEDS_GAME_200] = "Nécessite la version 2.0.0 du jeu.",
+    [UI_MENU_NEEDS_GAME_121] = "Nécessite la version 1.2.1 du jeu.",
     [UI_MENU_DAY_NO_CLOCK] = "Off pour cette session : l'horloge du jeu n'était pas là où elle était attendue.",
     [UI_MENU_DAWN_DUSK] = "Aube et crépuscule",
     [UI_MENU_DAWN_DUSK_DESC] = "Comment la lumière change à l'aube et au crépuscule. Original est le propre jeu, avec des pas rapides à 05:00 et 18:45. Lissé garde son temps sans les pas. Smoothed & Extended s'étend aussi: aube 04:00 à 08:00, crépuscule 17:00 à 21:00. Ça prend effet immédiatement.",

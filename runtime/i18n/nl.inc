@@ -348,6 +348,7 @@ static const char *const text_nl[UI_TEXT_COUNT] = {
     [UI_MENU_DAY_STOPPED] = "Stopte",
     [UI_MENU_DAY_STEP] = "%s min (%sx)",
     [UI_MENU_NEEDS_GAME_200] = "Heeft spel versie 2.0.0.",
+    [UI_MENU_NEEDS_GAME_121] = "Vereist spelversie 1.2.1.",
     [UI_MENU_DAY_NO_CLOCK] = "Uit voor deze sessie: de klok van het spel was niet waar verwacht.",
     [UI_MENU_DAWN_DUSK] = "Dageraad en schemering",
     [UI_MENU_DAWN_DUSK_DESC] = "Hoe het licht verandert bij zonsopgang en zonsondergang. Origineel is het spel's eigen, met snelle stappen om 05:00 en 18:45. Smoothed houdt zijn tijd zonder de stappen. Gladde & Extended strekt zich ook uit: dageraad 04:00 tot 08:00 uur, schemering 17:00 tot 21:00 uur. Het werkt meteen.",

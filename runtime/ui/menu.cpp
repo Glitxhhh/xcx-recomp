@@ -2013,8 +2013,9 @@ static void tab_advanced(float scale) {
     opt_toggle("XCX_TEX_ALIAS", UI_MENU_TEX_ALIAS, UI_MENU_TEX_ALIAS_DESC);
 
     opt_group(UI_MENU_GROUP_FIXES);
-    if (rt_game_version == 121)   // 1.2.1 return-address check only (nvn_api_core.c); upd has rt_game_version 0
-        opt_toggle("XCX_LOD_GUARD", UI_MENU_LOD_GUARD, UI_MENU_LOD_GUARD_DESC);
+    if (rt_game_version != 121)   // 1.2.1 return-address check only (nvn_api_core.c); upd has rt_game_version 0
+        opt_disable_next(UI_MENU_NEEDS_GAME_121);
+    opt_toggle("XCX_LOD_GUARD", UI_MENU_LOD_GUARD, UI_MENU_LOD_GUARD_DESC);
     opt_toggle("XCX_FIX_C0", UI_MENU_FIX_C0, UI_MENU_FIX_C0_DESC);
     opt_toggle("XCX_FIX_ZERO", UI_MENU_FIX_ZERO, UI_MENU_FIX_ZERO_DESC);
     opt_toggle("XCX_BIND_SKIP", UI_MENU_BIND_SKIP, UI_MENU_BIND_SKIP_DESC);

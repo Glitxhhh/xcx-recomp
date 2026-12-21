@@ -348,6 +348,7 @@ static const char *const text_de[UI_TEXT_COUNT] = {
     [UI_MENU_DAY_STOPPED] = "Angehalten",
     [UI_MENU_DAY_STEP] = "%s min (%sx)",
     [UI_MENU_NEEDS_GAME_200] = "Benötigt Spielversion 2.0.0.",
+    [UI_MENU_NEEDS_GAME_121] = "Benötigt Spielversion 1.2.1.",
     [UI_MENU_DAY_NO_CLOCK] = "Aus für diese Sitzung: Die Uhr des Spiels war nicht dort, wo erwartet.",
     [UI_MENU_DAWN_DUSK] = "Morgendämmerung und Dämmerung",
     [UI_MENU_DAWN_DUSK_DESC] = "Wie sich das Licht im Morgengrauen und in der Dämmerung verändert. Original ist das eigene Spiel, mit schnellen Schritten um 05:00 und 18:45. Smoothed hält seine zeit ohne die schritte. Smoothed & Extended dehnt sie auch aus: Morgendämmerung 04:00 bis 08:00, Abenddämmerung 17:00 bis 21:00. Er tritt sofort in Kraft.",

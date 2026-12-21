@@ -339,6 +339,7 @@ static const char *const text_ja[UI_TEXT_COUNT] = {
     [UI_MENU_DAY_STOPPED] = "停止",
     [UI_MENU_DAY_STEP] = "%s分 (%sx)",
     [UI_MENU_NEEDS_GAME_200] = "ゲームのバージョン2.0.0が必要です。",
+    [UI_MENU_NEEDS_GAME_121] = "ゲームのバージョン1.2.1が必要です。",
     [UI_MENU_DAY_NO_CLOCK] = "今回のセッションでは、ゲームの時計は予想通りではありませんでした。",
     [UI_MENU_DAWN_DUSK] = "夜明けと夕暮れ",
     [UI_MENU_DAWN_DUSK_DESC] = "夜明けや夕暮れ時の光の変化 オリジナルは、午前10時と18時45分に素早くステップを積むゲームです。 スムースは、ステップなしでその時間を保ちます。 スムース&エクステンドもそれらを伸ばします:夜04:00から08:00、夕暮れ17:00から21:00まで。 一度に効果をとります。",

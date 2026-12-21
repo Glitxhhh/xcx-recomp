@@ -26,7 +26,7 @@ static int fails, checks;
 
 uint64_t rt_guest_start_ns = 1000000000ull;
 unsigned rt_trace = 0;
-const int rt_game_version = 200;
+const int rt_game_version = 0;   // tools/build_game.py sets 0 for upd (2.0.0)
 
 const char *cfg_get(const char *name) {
     if (!strcmp(name, "XCX_FPS_LIMIT")) return test_cfg_fps_limit;

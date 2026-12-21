@@ -349,6 +349,7 @@ static const char *const text_es[UI_TEXT_COUNT] = {
     [UI_MENU_DAY_STOPPED] = "Deténganse.",
     [UI_MENU_DAY_STEP] = "%s min (%sx)",
     [UI_MENU_NEEDS_GAME_200] = "Necesita la versión del juego 2.0.0.",
+    [UI_MENU_NEEDS_GAME_121] = "Necesita la versión del juego 1.2.1.",
     [UI_MENU_DAY_NO_CLOCK] = "Para esta sesión: el reloj del juego no estaba donde se esperaba.",
     [UI_MENU_DAWN_DUSK] = "Amanecer y anochecer",
     [UI_MENU_DAWN_DUSK_DESC] = "Cómo cambia la luz al amanecer y al atardecer. Original es el propio juego, con pasos rápidos a las 05:00 y 18:45. Smoothed mantiene su tiempo sin los pasos. Smoothed & Extended también los estira: amanecer 04:00 a 08:00, atardecer 17:00 a 21:00. Efectúa a la vez.",

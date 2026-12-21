@@ -348,6 +348,7 @@ static const char *const text_it[UI_TEXT_COUNT] = {
     [UI_MENU_DAY_STOPPED] = "Fermata",
     [UI_MENU_DAY_STEP] = "%s min (%sx)",
     [UI_MENU_NEEDS_GAME_200] = "Necessità della versione 2.0.0.",
+    [UI_MENU_NEEDS_GAME_121] = "Richiede la versione del gioco 1.2.1.",
     [UI_MENU_DAY_NO_CLOCK] = "Off per questa sessione: l'orologio del gioco non era dove previsto.",
     [UI_MENU_DAWN_DUSK] = "L'alba e il tramonto",
     [UI_MENU_DAWN_DUSK_DESC] = "Come la luce cambia all'alba e al tramonto. Originale è il proprio gioco, con passi rapidi alle 05:00 e alle 18:45. Smoothed mantiene i suoi tempi senza i passi. Smoothed & Extended li estende anche: alba 04:00 a 08:00, tramonto 17:00 a 21:00. Prende effetto subito.",

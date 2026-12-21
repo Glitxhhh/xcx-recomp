@@ -339,6 +339,7 @@ static const char *const text_zh_hant[UI_TEXT_COUNT] = {
     [UI_MENU_DAY_STOPPED] = "停止",
     [UI_MENU_DAY_STEP] = "%s 分鐘（%s 倍）",
     [UI_MENU_NEEDS_GAME_200] = "需要遊戲版本 2.0.0。",
+    [UI_MENU_NEEDS_GAME_121] = "需要遊戲版本 1.2.1。",
     [UI_MENU_DAY_NO_CLOCK] = "本次執行已關閉：遊戲時鐘不在預期位置。",
     [UI_MENU_DAWN_DUSK] = "黎明與黃昏",
     [UI_MENU_DAWN_DUSK_DESC] = "黎明和黃昏時光線如何變化。原始為遊戲自帶，在 05:00 和 18:45 有突變。平滑保留時間點但去掉突變。平滑並延長還會拉長時間段：黎明 04:00 到 08:00，黃昏 17:00 到 21:00。立即生效。",
