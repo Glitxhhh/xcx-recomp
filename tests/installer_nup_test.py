@@ -11,10 +11,11 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT), str(ROOT / 'tools')]
-from installer import extracted, game_files, nup  # noqa: E402
+from installer import extracted, game_files, nup, steps  # noqa: E402
 from installer.guilogic import Form  # noqa: E402
 from installer.runner import InstallError  # noqa: E402
 from installer.steps import aoc_index  # noqa: E402
@@ -189,6 +190,27 @@ class NupTest(unittest.TestCase):
         with self.assertRaises(InstallError) as caught:
             extracted.check_loose(self.dir / 'game.nup', table, files=members)
         self.assertEqual(caught.exception.id, 'check.romfs_files_wrong')
+
+    @unittest.skipUnless(zstd, 'compression.zstd needs Python 3.14')
+    def test_damaged_zstd_data_in_the_romfs_says_so(self):
+        path = self.write(full_game(True))
+        options = SimpleNamespace(game=path, base=None, update=None, dlc=None, keys=None)
+        game_files.resolve(options, self.dir / 'temp')
+        with path.open('r+b') as f:   # the start of the file's zstd frame
+            f.seek(dict(options.extracted['files'])['g/new.dat'].offset)
+            f.write(bytes(4))
+        files = BASE_ROMFS | UPDATE_ROMFS
+        table = {'version': '2.0.0', 'romfs_sha256': 'ab' * 32,
+                 'files': {path_key(p): [len(d), hashlib.sha256(d).hexdigest()] for p, d in files.items()}}
+        ctx = SimpleNamespace(options=options, dest=self.dir / 'out', reporter=mock.Mock(), layout=None, state={},
+                              forced=set())
+        with mock.patch.object(steps, 'expected_update'), \
+                mock.patch.object(steps.extract, 'exefs_problems', return_value=[]), \
+                mock.patch.object(steps.extract, 'romfs_verified', return_value=False), \
+                mock.patch.object(steps.extracted, 'table_of', return_value=table), \
+                self.assertRaises(InstallError) as caught:
+            steps.Extract().run_extracted(ctx)
+        self.assertEqual((caught.exception.id, caught.exception.params['path']), ('check.input_damaged', str(path)))
 
     def test_add_on_content_is_written_as_hactool_would(self):
         found = nup.game(self.write(full_game(True)), APP)

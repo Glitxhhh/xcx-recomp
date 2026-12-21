@@ -822,10 +822,15 @@ class Extract(Step):
                                        sha256=report['romfs_sha256'][:16])
             else:
                 table = extracted.table_of(ctx.layout, game_version(ctx))
-                files = extracted.check_loose(found['loose'], table,
-                                              lambda d, t: rep.progress('extract', 'check_files', d, t, 'bytes'),
-                                              found.get('files'))   # a .nup's, read in place (installer/nup.py)
-                extracted.pack_loose(files, table, romfs, lambda d, t: rep.progress('extract', 'pack', d, t, 'bytes'))
+                try:
+                    files = extracted.check_loose(found['loose'], table,
+                                                  lambda d, t: rep.progress('extract', 'check_files', d, t, 'bytes'),
+                                                  found.get('files'))   # a .nup's, read in place (installer/nup.py)
+                    extracted.pack_loose(files, table, romfs,
+                                         lambda d, t: rep.progress('extract', 'pack', d, t, 'bytes'))
+                except nup.NupError as e:
+                    raise InstallError('check.input_damaged', input='game', path=str(found['nup']),
+                                       detail=str(e)) from None
         ctx.state['inputs'] = {'extracted': str(found.get('nup') or found['exefs'].parent)}
         (dest / 'profile').mkdir(exist_ok=True)
         st = (romfs / 'romfs.bin').stat()
