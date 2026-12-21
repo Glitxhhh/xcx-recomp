@@ -12,8 +12,7 @@
         { "type": "file", "extensions": ["nup"] },
         { "type": "file", "extensions": ["nsp", "xci", "nsz", "xcz"], "requires": ["keys"] },
         { "type": "folder" }
-      ],
-      "check": { "nup_build_id": "ec4ed46bbc4a9ebbe7ce0af7a4a8ebbc09e5724a" }
+      ]
     },
     {
       "id": "update",
