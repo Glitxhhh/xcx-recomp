@@ -84,20 +84,20 @@ static void sim_logged_in(Cpu *c) {
 // In a squad is one answer for both sides (online_session): ours, or a co-op add-on's (Hybrid) through
 // online_ext_session, so the game's screens see the add-on's squad as connected too.
 //
-// One caller always hears no: main+0x1197ac, which the game's per-frame update (through main+0x1196c8) runs on a
-// global state object. When connected, it sets that object's online bits, and with them set the BLADE Barracks shows
+// Two callers always hear no. The first is main+0x1197ac, which the game's per-frame update (through main+0x1196c8)
+// runs on a global state object. When connected, it sets that object's online bits, and with them set the BLADE Barracks shows
 // the room's defaults (no saved colors, every wall decal at once) and the Customization Center's camera stays on the
 // console, so changes made there show nothing (jmars125/xcx-recomp#523). With this caller answered no, the barracks
 // shows the player's own room and the console works as offline, in our squad or an add-on's; squad tasks, the squad
 // screen and notices ask elsewhere. The answer table (session_answers.c) answers only during an add-on's session, so
 // this caller is matched here.
 //
-// A second caller hears no too: the "Mode" condition of the game's condition sets (FLD_GameCondition type 12,
+// The second is the "Mode" condition of the game's condition sets (FLD_GameCondition type 12,
 // FLD_ConditionList_Mode), checked in main+0xc89f0. Its `mode` column asks for connected (1) or not connected (0),
-// and every row the game uses asks for not connected. An online player in the shipped game sits in a squad all the
-// time and these still show, so the game's own answer at this call is no during ordinary squad play. With yes, mission objects gated on it vanish
-// while in a squad: the Skell wreckage of the normal mission Data Miner, its pickup and smoke (jmars125/xcx-recomp#700),
-// and the effects and check points of about fifteen other missions.
+// and every row the game's conditions use asks for not connected. With yes, the mission objects behind such a
+// condition vanish while in a squad: the Skell wreckage of the normal mission Data Miner, its pickup and smoke
+// (jmars125/xcx-recomp#700), and effects and check points of other normal missions. Online players of the shipped game
+// sit in squads all the time and can finish these missions, so the game itself most likely hears no here too.
 enum { ROOM_STATE_CHECK_RET = 0x1197c8 };   // return address of the call in main+0x1197ac
 enum { MODE_COND_CHECK_RET = 0xc8e40 };     // return address of the call in the Mode condition of main+0xc89f0
 static void sim_connected(Cpu *c) {
