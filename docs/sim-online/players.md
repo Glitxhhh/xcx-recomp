@@ -122,6 +122,7 @@ into an actor record, 173 for a standing human):
 |---|---|---|---|
 | `r10b1` | 10a | runs in place, 212, in 151 of 282 samples while it stands | 173 to 179, never 212 |
 | `r10b7` | 10a and this | 173 to 176 while it stands; 210 to 198 once, walking to its place; its attacks and Arts | the same |
+| `r10b3` | the same, the owner changes a member (Active Members) | the new member's copy stands; 212 for about 4 s, walking | the same walk |
 
 The mod also kept a companion's event 0x7a out of the queue (its V348). A run with that rule and this one (`r10b6`)
 looked like `r10b7`, and that rule alone (`r10b2`) changed nothing, so it is not here.
