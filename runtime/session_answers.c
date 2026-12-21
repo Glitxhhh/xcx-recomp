@@ -176,6 +176,8 @@ int session_answer_for(Cpu *c, uint32_t check, uint32_t site, const char **who) 
     return pick ? pick->answer : SESSION_KEEP;
 }
 
+int session_answers_on(void) { return online_ext_on(); }
+
 int session_answer_call(Cpu *c, uint32_t check) {
     if (!online_ext_on()) return SESSION_KEEP;
     const RtLoaded *m = ldr_module(0);

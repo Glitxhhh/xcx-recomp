@@ -449,6 +449,7 @@ int session_answer_for(Cpu *c, uint32_t check, uint32_t site, const char **who);
 // owner and answer; SESSION_KEEP while no add-on's session is on, or when no row applies.
 int session_answer_call(Cpu *c, uint32_t check);
 void session_answers_log(void);                             // the rows, in the log
+int session_answers_on(void);                               // an add-on's session is on: the rows answer now
 // Party entries held by a co-op add-on (party_slots.c): entries 0..PARTY_SLOTS-1 of the party at game data +0x1b5dc.
 enum { PARTY_SLOTS = 4 };
 int party_slot_hold(unsigned mask);                         // hold exactly these entries (bits 0-3; listeners told first); 0 = bad mask
