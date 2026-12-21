@@ -79,6 +79,8 @@ void coop_bosses_update(Cpu *c);
 int coop_bosses_placement(Cpu *c, uint64_t spawner);
 // 1 when coop_bosses_placement chose the owner's copy for that spawner's update (the update would take it).
 int coop_bosses_taking(void);
+// That update is one rt_coop_enemy_spawners runs at the enemy limit: coop_bosses_spawn says so once it took the copy.
+void coop_bosses_at_limit(void);
 // A joined game: the spawn (main+0x384c60, from that update) of a spawner let run; 1 when answered (x0 set).
 int coop_bosses_spawn(Cpu *c);
 // A joined game's requests for the owner (COOP_BOSS_REQUESTS records), 0 bytes when there are none.

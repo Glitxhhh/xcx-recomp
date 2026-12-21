@@ -77,6 +77,7 @@ static int crowded;                     // told once: more spawners wait than re
 static uint64_t updating;               // the spawner whose spawning update runs now,
 static uint32_t updating_copy;          // the owner's copy its spawn is answered with,
 static Bound *updating_bound;           // and where that copy is held then
+static int updating_at_limit;           // that update is run by the hook at the enemy limit
 static Bound bound[COOP_BOSS_BOUND];
 // the owner
 static CoopBossRequest asked[COOP_MAX_PEERS + 1][COOP_BOSS_REQUESTS];
@@ -90,7 +91,7 @@ void coop_bosses_begin(uint64_t of_thread, unsigned self, unsigned owner) {
     memset(waits, 0, sizeof waits), memset(asked, 0, sizeof asked), memset(handled, 0, sizeof handled);
     memset(followed, 0, sizeof followed), memset(bound, 0, sizeof bound), memset(said, 0, sizeof said);
     memset(due, 0, sizeof due);
-    updating = 0, updating_copy = 0, updating_bound = NULL, lines = 0, frame = 0, crowded = 0;
+    updating = 0, updating_copy = 0, updating_bound = NULL, updating_at_limit = 0, lines = 0, frame = 0, crowded = 0;
     thread = of_thread, own_station = self, owner_station = owner;
     atomic_store_explicit(&on, 1, memory_order_release);
 }
@@ -220,7 +221,7 @@ static void wait_for(uint64_t spawner, uint16_t data, const float place[3]) {
 // it is held at.
 int coop_bosses_placement(Cpu *c, uint64_t spawner) {
     (void)c;
-    updating = 0, updating_copy = 0, updating_bound = NULL;
+    updating = 0, updating_copy = 0, updating_bound = NULL, updating_at_limit = 0;
     uint16_t flags = u16(spawner, SPAWNER_FLAGS);
     if (!coop_boss_spawner(flags & FLAG_REQUESTED, (coop_u8(spawner, SPAWNER_SIZE) & 0xfe) == 4, no_level(spawner)))
         return 0;
@@ -250,11 +251,13 @@ int coop_bosses_placement(Cpu *c, uint64_t spawner) {
 }
 
 int coop_bosses_taking(void) { return updating && updating_copy; }
+void coop_bosses_at_limit(void) { updating_at_limit = 1; }
 
 int coop_bosses_spawn(Cpu *c) {
     uint64_t spawner = updating, copy = updating_copy ? coop_actor(updating_copy) : 0;
     Bound *b = updating_bound;
-    updating = 0, updating_copy = 0, updating_bound = NULL;
+    int at_limit = updating_at_limit;
+    updating = 0, updating_copy = 0, updating_bound = NULL, updating_at_limit = 0;
     if (!spawner) return 0;
     // The copy chosen before the update ran. Nothing is placed when it went since then (within this update), or when
     // the update took the node of another enemy than the one read for it.
@@ -269,6 +272,9 @@ int coop_bosses_spawn(Cpu *c) {
     if (lines++ < 32)
         rt_log("coop: a boss of this game's (%u, bank %u row %u) is the owner's", (unsigned)(uint16_t)c->x[3],
                coop_u32(spawner, SPAWNER_BANK), coop_u32(spawner, SPAWNER_ROW));
+    // said here, once the copy is taken: an update the hook ran that placed nothing gives no line
+    if (at_limit && lines++ < 32)
+        rt_log("coop: a boss's spawner of this game ran at the enemy limit to take the owner's copy");
     c->x[0] = copy;
     return 1;
 }

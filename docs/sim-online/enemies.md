@@ -135,6 +135,8 @@ boss comes when the owner's does.
   word is clear the update is run for a boss's spawner whose owner's copy has been chosen for it, when the original
   would have run it (not marked 0x8024, its list in use, its timer out); the original then goes on and, with the word
   clear, runs no update itself.
+  The log's line for it ("ran at the enemy limit to take the owner's copy") comes from the update's spawn once the copy
+  is taken, so an update run this way that placed nothing gives no line.
 - **The owner** looks the spawner of that bank and row up in the placement manager's two containers with their own
   count and item methods, as the script's commands do. If its enemy is there or queued, or its own condition passes
   (its own script places it at its own time), nothing is done; if the spawner is being removed (state 4 or 5) it is
@@ -149,7 +151,9 @@ boss comes when the owner's does.
   which leaves it in the joined game's spawner as the retirement below does, and the story step moved (TechnoOerba's
   runs at chapter 13's boss, 3 of 3). While the copy's body is still there and the owner's object is gone or its
   record marked removed, the copy leaves its spawner as at the end below, and no spawner takes it again while its body
-  is still there; the spawner then waits for the owner's boss again.
+  is still there; the spawner then waits for the owner's boss again. A copy that is built again (its body went with
+  this game's world and the owner's object stands again) is the owner's standing boss once more, and a spawner takes
+  it.
 - **At the session's end** a joined game retires its copies with the game's own retirement (main+0x1ef7e0), which
   does not take a copy out of its spawner's list. A spawner that keeps counting one enemy whose handle no longer
   resolves answers CheckEnHpRatio with "at or below the ratio" (main+0x3dfa88), so a story script moves on as if the
