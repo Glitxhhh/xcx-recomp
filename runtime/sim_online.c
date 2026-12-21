@@ -94,8 +94,8 @@ static void sim_logged_in(Cpu *c) {
 //
 // A second caller hears no too: the "Mode" condition of the game's condition sets (FLD_GameCondition type 12,
 // FLD_ConditionList_Mode), checked in main+0xc89f0. Its `mode` column asks for connected (1) or not connected (0),
-// and every row the game uses asks for not connected. In the shipped game a player sits in a squad all the time and
-// these still show, so that answer is no during ordinary squad play. With yes, mission objects gated on it vanish
+// and every row the game uses asks for not connected. An online player in the shipped game sits in a squad all the
+// time and these still show, so the game's own answer at this call is no during ordinary squad play. With yes, mission objects gated on it vanish
 // while in a squad: the Skell wreckage of the normal mission Data Miner, its pickup and smoke (jmars125/xcx-recomp#700),
 // and the effects and check points of about fifteen other missions.
 enum { ROOM_STATE_CHECK_RET = 0x1197c8 };   // return address of the call in main+0x1197ac
