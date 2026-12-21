@@ -111,8 +111,9 @@ joined game, gets the game's own call. The earlier split-screen mod did the same
 joiner needs nothing of its own: the owner's records give the joiner's player its row on the copy, and the copy's death
 clears it.
 
-In the game (`scirpos-accepted`, the owner moved 80 m away and standing, the joiner attacking alone; a temporary readout
-every second of this game's player's battle counter and of character record 0's experience +0x7c and class word +0x2f6):
+In the game (`scirpos-accepted`, the owner standing, in `r10c2` 80 m away, the joiner attacking alone;
+a temporary readout every second of this game's player's battle counter and of character record 0's experience +0x7c and
+class word +0x2f6):
 
 | Run | Joiner | Owner |
 |---|---|---|
