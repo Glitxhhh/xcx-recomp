@@ -39,7 +39,9 @@ enum {
 // DOMAIN_WORLD: the owner's game sends these to each other game (coop_world.h, docs/sim-online/world.md); only the
 // answers go the other way, and the lifts, which every game sends to every other.
 enum {
-    TYPE_WORLD = 1,         // u16 minute of the day, u16 weather type; how things are now, repeated, not answered
+    TYPE_WORLD = 1,         // u16 minute of the day, u16 weather type, u8 how many times the owner's world has gone
+                            // down (a load, a game over; counted on, from 0); how things are now, repeated, not
+                            // answered (a reader that knows no fifth byte takes the clock and the weather)
     TYPE_PLACE = 2,         // u32 zone, f32 x, y, z, facing: where the owner is, for a game that has joined; repeated
                             // with the owner's place of the moment until its answer
     TYPE_PLACE_HAVE = 3,    // the answer: this game travelled to the owner
@@ -106,6 +108,11 @@ static struct {
     uint32_t world_had;                     // the sequence of the last one taken
     int world_given;
     unsigned world_set;                     // how many times this game's clock or weather was set
+    // the owner's world going down: the count (on the owner, with the one sent last, whether its world is down and
+    // whether it has stood in the world in this session); on the others, the one taken, and whether this game's player
+    // still has to leave the owner's battles
+    uint8_t downs, downs_sent;
+    int down, stood, downs_given, down_due;
     // the owner: which stations still have to answer its place and its last fast travel, with the sequences asked for
     unsigned place_open, travel_open;
     uint32_t place_sequence[STATIONS + 1], travel_sequence, travel_id;
@@ -340,6 +347,7 @@ static void begin(Cpu *c, uint64_t controller, uint64_t now) {
     g.world_sent = g.world_tried = 0;
     g.world_had = 0;
     g.world_given = 0;
+    g.downs = g.downs_sent = 0, g.down = g.stood = g.downs_given = g.down_due = 0;
     g.place_open = g.travel_open = 0;
     g.place_given = g.travel_given = 0;
     g.place_done = 0;
@@ -418,17 +426,28 @@ static void world_share(Cpu *c, uint64_t actor, uint64_t now) {
     travel_share(c, actor, now);
     lifts_share(now);
     if (g.room.self == HOST) {
+        int down = !actor && g.stood;
+        if (down && !g.down) g.downs++;
+        g.down = down;
+        g.stood |= actor != 0;
         CoopWorld w;
         if (!coop_world_read(&w)) return;
-        int changed = w.weather != g.world.weather || coop_world_clock_differs(w.minute, g.world.minute);
+        int changed = w.weather != g.world.weather || coop_world_clock_differs(w.minute, g.world.minute) ||
+                      g.downs != g.downs_sent;
         if (!changed && g.world_sent && now - g.world_sent < WORLD_MS) return;
         g.world = w;
         g.world_sent = now;
+        g.downs_sent = g.downs;
         g.sequence++;
-        uint8_t f[4] = {(uint8_t)w.minute, (uint8_t)(w.minute >> 8), (uint8_t)w.weather, (uint8_t)(w.weather >> 8)};
+        uint8_t f[5] = {(uint8_t)w.minute, (uint8_t)(w.minute >> 8), (uint8_t)w.weather, (uint8_t)(w.weather >> 8),
+                        g.downs};
         for (unsigned s = 1; s <= STATIONS; s++)
             if (g.seen[s]) domain_send(s, DOMAIN_WORLD, TYPE_WORLD, g.sequence, f, sizeof f);
         return;
+    }
+    if (g.down_due && actor) {
+        g.down_due = 0;
+        coop_enemies_owner_down(c, actor);
     }
     if (!g.world_given || !actor || (g.world_tried && now - g.world_tried < WORLD_MS)) return;
     g.world_tried = now;
@@ -568,6 +587,10 @@ static int take(Cpu *c, const Message *m) {
         if (m->bytes[1] == TYPE_WORLD && m->size >= HEADER + 4 &&
             (!g.world_given || (int32_t)(sequence - g.world_had) > 0)) {
             CoopWorld world = {(uint16_t)(f[0] | f[1] << 8), (uint16_t)(f[2] | f[3] << 8)};
+            if (m->size >= HEADER + 5) {
+                if (g.downs_given && f[4] != g.downs) g.down_due = 1;
+                g.downs = f[4], g.downs_given = 1;
+            }
             if (world.minute < COOP_WORLD_DAY) {
                 g.world = world;
                 g.world_had = sequence;

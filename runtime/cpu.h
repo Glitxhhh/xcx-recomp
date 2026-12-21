@@ -97,6 +97,7 @@ int rt_coop_enemy_placement(Cpu *c);   // main+0x383e40: a placement's spawning 
 int rt_coop_enemy_spawn(Cpu *c);       // main+0x384c60: an enemy's spawn (coop_enemies.c)
 void rt_coop_enemy_body(Cpu *c);       // main+0xfcc90: an enemy body's factory
 void rt_coop_enemy_placed(Cpu *c);     // main+0x384f70: a placement's set-up of the body it spawned
+void rt_coop_enemy_counted(Cpu *c);   // main+0x1f0a30: an actor's battle counter changes
 int rt_coop_enemy_engage(Cpu *c);     // main+0x52050 from main+0x4cd10: the owner's player beside who it fights
 void rt_coop_enemy_read(Cpu *c);       // main+0x43b77c: an enemy object's step after a read
 void rt_tutorials_tables(void);                // tutorials.c: our tips in the game's tip tables
