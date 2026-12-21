@@ -816,14 +816,7 @@ void avatar_hair_present(void) {
         if (!copies[k].ask) continue;
         if (trace_on()) tr_count(&tr.questions, 1);
         if (player_model_is_players(copies[k].ctl) != PLAYER_MODEL_YES) {
-            static uint64_t explained_at;   // XCX_HAIR_TRACE: what the holder search did since the last line, once per 300 ticks
-            if (trace_on() && now - explained_at >= 300) {
-                PlayerModelCounts m = player_model_counts();
-                explained_at = now;
-                rt_log("avatar hair: the copy %#llx is still not known: %u questions, %u looks, %u clashes, %u answered not known without a look, "
-                       "%u holder records kept (%u the player's), the farthest %u KiB from its controller", (unsigned long long)copies[k].ctl,
-                       m.questions, m.looks, m.clashes, m.unknowns, m.holders, m.players, m.far_kib);
-            }
+            if (trace_on()) rt_log("avatar hair: the copy %#llx is still not known", (unsigned long long)copies[k].ctl);
             continue;
         }
         plat_mutex_lock(&field_lock);
@@ -1074,6 +1067,10 @@ static void field_trace(void) {
            __atomic_exchange_n(&tr.decisions, 0, __ATOMIC_RELAXED),
            __atomic_exchange_n(&tr.reads, 0, __ATOMIC_RELAXED), __atomic_exchange_n(&tr.players, 0, __ATOMIC_RELAXED),
            __atomic_exchange_n(&tr.fitted, 0, __ATOMIC_RELAXED));
+    PlayerModelCounts m = player_model_counts();   // what the holder search did in the same ticks
+    rt_log("avatar hair: player model: %u questions, %u looks (%u us, %u pages), %u clashes, %u answered not known without a look, "
+           "%u holder records kept (%u the player's), the farthest %u KiB from its controller",
+           m.questions, m.looks, m.look_us, m.pages, m.clashes, m.unknowns, m.holders, m.players, m.far_kib);
 }
 
 // A bone of a skin in the field while the player's record wears a hairstyle of the other gender (gen: field_gen).
