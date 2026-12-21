@@ -32,10 +32,11 @@
 # fps_limit = 60
 # Start the next frame earlier at the cap. Can add a frame of input lag. Live.
 # frame_queue = 0
-# High-FPS code patches (xcx60). Read at start on 2.0.0: 0 turns them off (shipping 30 fps game steps) even if
-# fps_limit is set, and also while fps_limit is unset sets the limit to 30. To play at 30 fps with live F1 switching,
-# leave fps60 = 1 and set fps_limit = 30.
-# fps60 = 1
+# Frame rate unlock patches (xcx60). Read at start on 2.0.0: 0 runs unpatched shipping 30 fps game code and caps
+# the frame rate at 30 fps, ignoring fps_limit (including the Steam Deck's default 40). To play at 30 fps with live
+# F1 switching, leave fps_unlock = 1 and set fps_limit = 30. The older fps60 key still works as a fallback alias
+# while fps_unlock is unset.
+# fps_unlock = 1
 # Cutscene frame rate: 1 (every cutscene and video at 30 fps, as on the console), mixed (most in-game cutscenes at
 # the frame rate limit, event state 4 and videos at 30) or 0 (every cutscene at the limit; experimental). Read at start.
 # cutscene_30 = 1
@@ -189,6 +190,11 @@
 # cutscenes. Takes effect at once. Game version 2.0.0 only.
 # target_lines = off
 
+# 1 pauses the game and its sound while the window is in the background, as a console does under its HOME menu.
+# 0 (default) keeps the game running in the background, so cutscenes and their sound always stay together; pause with
+# the game's own menu (+ / Start). Read at start; overridden in either direction by XCX_ASSUME_FOCUS.
+# pause_in_background = 0
+
 # Online mode (the Game tab, group Online): off (default) leaves online play as the game has it. simulated lets
 # Connect to Server join a squad that lives on this computer, with no server; online play itself does not connect to
 # the internet (the separate update_check setting below still checks GitHub unless off). coop and hybrid hand all or
@@ -219,10 +225,6 @@
 # clearing an earlier override does not restore the previous saved bit. Takes effect when the game next applies its
 # options, as on loading a save. Game version 2.0.0 only.
 # voice_lang =
-# 1 pauses the game and its sound while the window is in the background, as a console does under its HOME menu.
-# 0 (default) keeps the game running in the background, so cutscenes and their sound always stay together; pause with
-# the game's own menu (+ / Start). Read at start; overridden in either direction by XCX_ASSUME_FOCUS.
-# pause_in_background = 0
 # When a fight changes the music (the Sound tab's Battle music). original (default) is the game's own: every fight.
 # big_fights keeps the field's music playing through ordinary fights; Tyrants, bosses, scripted fights and enemies with a
 # track of their own keep theirs. Takes effect with the next fight. Game version 2.0.0 only.

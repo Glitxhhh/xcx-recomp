@@ -306,6 +306,7 @@ static const char *const text_zh_hant[UI_TEXT_COUNT] = {
     [UI_MENU_FPS_144] = "144 FPS",
     [UI_MENU_FPS_DISPLAY] = "顯示器重新整理率",
     [UI_MENU_FPS_DISPLAY_HZ] = "顯示器重新整理率（%.0f Hz）",
+    [UI_MENU_FPS_UNLOCK_OFF] = "幀率解鎖在重啟前保持關閉。",
     [UI_MENU_CUTSCENE_FPS] = "過場動畫幀率",
     [UI_MENU_CUTSCENE_FPS_DESC] = "30 fps：所有過場動畫均為 30，與主機版一致。混合：多數遊戲內過場按幀率上限，其餘過場和影片為 30。上限：所有過場都按幀率上限（實驗性）。重啟後生效。",
     [UI_MENU_CUTSCENE_30] = "30 fps",

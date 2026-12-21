@@ -20,6 +20,7 @@ static uint8_t *test_main_mem;
 static _Alignas(4096) uint8_t test_page[4096];
 static int test_use_page = 1, test_xcx60_on = 1;
 static const char *test_cfg_fps_limit = "60";
+static const char *test_cfg_fps_unlock = NULL, *test_cfg_fps60 = NULL;
 static unsigned test_cfg_ver = 1;
 static int fails, checks;
 
@@ -30,7 +31,8 @@ const int rt_game_version = 200;
 const char *cfg_get(const char *name) {
     if (!strcmp(name, "XCX_FPS_LIMIT")) return test_cfg_fps_limit;
     if (!strcmp(name, "XCX_CUTSCENE_30")) return "1";
-    if (!strcmp(name, "XCX_FPS60")) return test_xcx60_on ? "1" : "0";
+    if (!strcmp(name, "XCX_FPS_UNLOCK")) return test_cfg_fps_unlock;
+    if (!strcmp(name, "XCX_FPS60")) return test_cfg_fps60 ? test_cfg_fps60 : (test_xcx60_on ? "1" : "0");
     return NULL;
 }
 unsigned cfg_version(void) { return test_cfg_ver; }
@@ -366,6 +368,15 @@ static void test_off(void) {
     test_xcx60_on = 0;
     test_cfg_fps_limit = "144";
     frame_step_init();
+    uint64_t cap30 = (uint64_t)(1e9 / 30.0 + 0.5);
+    CHECK(frame_rate_unlock_disabled() == 1, "off mode must report unlock disabled");
+    CHECK(limit_hz == 30 && frame_step_limit_hz() == 30.0 && frame_step_cap_ns() == cap30,
+          "off mode ignored fps_unlock=0: limit_hz=%d limit=%.1f cap=%llu", limit_hz, frame_step_limit_hz(),
+          (unsigned long long)frame_step_cap_ns());
+    test_cfg_fps_limit = "120";
+    test_cfg_ver++;
+    CHECK(frame_step_cap_ns() == cap30 && frame_step_limit_hz() == 30.0,
+          "live fps_limit change bypassed off-mode 30 fps cap");
     uint64_t t = 1000000000ull;
     for (int i = 0; i < 4; i++) {
         t += (uint64_t)(i + 1) * 7000000ull;
@@ -375,6 +386,24 @@ static void test_off(void) {
         CHECK(read_sim_ticks() == 1u && p.old_q == 0ull && p.new_q == (1ull << 32), "off mode frame %d changed slots", i);
     }
     check_sentinels("off");
+}
+
+static void test_restart_only(void) {
+    seed_sentinels();
+    test_xcx60_on = 1;
+    test_cfg_fps_limit = NULL;
+    test_cfg_fps_unlock = "1";
+    frame_step_init();
+    CHECK(frame_rate_unlock_disabled() == 0, "on mode must report unlock enabled");
+    CHECK(limit_hz == 60 && frame_step_limit_hz() == 60.0, "unset fps_limit with xcx60 on must default to 60");
+    test_cfg_fps_unlock = "0";
+    test_cfg_fps60 = "0";
+    test_cfg_ver++;
+    frame_step_cap_ns();
+    CHECK(limit_hz == 60 && frame_step_limit_hz() == 60.0,
+          "live fps_unlock=0 / fps60=0 changed restart-only limit: limit_hz=%d limit=%.1f",
+          limit_hz, frame_step_limit_hz());
+    check_sentinels("restart_only");
 }
 
 static void test_no_page(void) {
@@ -400,6 +429,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(name, "hitch")) test_hitch();
     else if (!strcmp(name, "independence")) test_independence();
     else if (!strcmp(name, "off")) test_off();
+    else if (!strcmp(name, "restart_only")) test_restart_only();
     else if (!strcmp(name, "no_page")) test_no_page();
     else { printf("unknown scenario: %s\n", name); return 2; }
     free(test_main_mem);

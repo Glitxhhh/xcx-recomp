@@ -727,7 +727,8 @@ static void row_game_lang(void) {
     opt_choice_list("XCX_LANG", UI_MENU_GAME_LANG, vals, names, N, UI_MENU_GAME_LANG_DESC, cur);
 }
 
-// The frame limit (frame_rate.c): unset, the older fps60 = 0 still means 30. The monitor choice shows the rate it gives.
+// The frame limit (frame_rate.c): on XCX 2.0.0 with xcx60 disabled at boot, the cap stays at 30 fps until restart;
+// on 1.2.1/1.4.3, unset with fps60 = 0 still means 30. The monitor choice shows the rate it gives.
 static void row_fps_limit() {
     // 40 and 45: the Steam Deck's screen runs at 40 to 60 Hz (the OLED to 90); 40 divides 40 and 120 Hz evenly
     static const char *const vals[] = {"30", "40", "45", "60", "90", "120", "144", "display"};
@@ -742,8 +743,14 @@ static void row_fps_limit() {
         snprintf(display, sizeof display, menu_text(UI_MENU_FPS_DISPLAY_HZ), hz);
         names[N - 1] = display;
     }
-    const char *set = cfg_get("XCX_FPS_LIMIT"), *old = cfg_get("XCX_FPS60");
-    int cur = (!set || !*set) && old && !strcmp(old, "0") ? 0 : -1;
+    if (frame_rate_unlock_disabled()) {
+        opt_disable_next(UI_MENU_FPS_UNLOCK_OFF);
+        opt_choice_list("XCX_FPS_LIMIT", UI_MENU_FPS_LIMIT, vals, names, N, UI_MENU_FPS_LIMIT_DESC, 0);
+        return;
+    }
+    const char *set = cfg_get("XCX_FPS_LIMIT");
+    const char *old = cfg_get("XCX_FPS60");
+    int cur = !frame_rate_paced() && (!set || !*set) && old && !strcmp(old, "0") ? 0 : -1;
     opt_choice_list("XCX_FPS_LIMIT", UI_MENU_FPS_LIMIT, vals, names, N, UI_MENU_FPS_LIMIT_DESC, cur);
 }
 
@@ -1683,12 +1690,13 @@ static bool validation_layer_present(void) {
 static void reset_all(void) {
     int n = 0;
     while (cfg_meta_at(n)) n++;
-    const char **keys = (const char **)malloc((size_t)(n ? n : 1) * sizeof *keys);
+    const char **keys = (const char **)malloc((size_t)(n + 1) * sizeof *keys);
     if (!keys) {
         rt_log("menu: out of memory, no setting was reset");
         return;
     }
     for (int i = 0; i < n; i++) keys[i] = cfg_meta_at(i)->key;
+    keys[n++] = "FPS60";   // alias (CFG_KEY): not in cfg_meta_at(), but still read while fps_unlock is unset
     int done = cfg_reset(keys, n);
     free(keys);
     opt_save_soon();

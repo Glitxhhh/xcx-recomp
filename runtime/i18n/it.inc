@@ -315,6 +315,7 @@ static const char *const text_it[UI_TEXT_COUNT] = {
     [UI_MENU_FPS_144] = "144 FPS",
     [UI_MENU_FPS_DISPLAY] = "Tasso di monitoraggio",
     [UI_MENU_FPS_DISPLAY_HZ] = "Tasso di monitoraggio (%.0f Hz)",
+    [UI_MENU_FPS_UNLOCK_OFF] = "Lo sblocco FPS è disattivato fino al riavvio.",
     [UI_MENU_CUTSCENE_FPS] = "Frame rate dei filmati",
     [UI_MENU_CUTSCENE_FPS_DESC] = "30 fps: tutti i filmati a 30 fps, come su console. Misto: la maggior parte delle scene in tempo reale segue il limite del gioco, le altre e i video restano a 30 fps. Limite: tutte le scene seguono il limite (sperimentale). Richiede un riavvio.",
     [UI_MENU_CUTSCENE_30] = "30 fps",

@@ -315,6 +315,7 @@ static const char *const text_fr[UI_TEXT_COUNT] = {
     [UI_MENU_FPS_144] = "144 FPS",
     [UI_MENU_FPS_DISPLAY] = "Taux de surveillance",
     [UI_MENU_FPS_DISPLAY_HZ] = "Taux de surveillance (%.0f Hz)",
+    [UI_MENU_FPS_UNLOCK_OFF] = "Le déverrouillage des FPS est désactivé jusqu'au redémarrage.",
     [UI_MENU_CUTSCENE_FPS] = "Fréquence des cinématiques",
     [UI_MENU_CUTSCENE_FPS_DESC] = "30 ips : toutes les cinématiques à 30 ips, comme sur console. Mixte : la plupart suivent la limite du jeu, les autres et les vidéos restent à 30 ips. Limite : toutes suivent la limite du jeu (expérimental). Redémarrage requis.",
     [UI_MENU_CUTSCENE_30] = "30 fps",

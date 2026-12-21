@@ -188,6 +188,7 @@ static void xcx_interval_store(int n) {
 }
 
 int frame_rate_paced(void) { return xcx_words != NULL; }
+int frame_rate_unlock_disabled(void) { return xcx_rate >= 0 && !xcx_words; }
 
 // Cutscenes and pre-rendered movies run at 30 fps, as the console runs them: their text and animation advance per frame (a movie's subtitles ran
 // ahead of the picture at 120 fps). A movie is a live host decoder (ov_movie.c movie_playing). The game's event state, a 32-bit field at
@@ -240,7 +241,16 @@ void frame_step_init(void) {
     }
     int fps60 = rt_patch_set("fps60"), realtime = rt_patch_set("realtime"), cloth = rt_patch_set("cloth");
     if (realtime < 0) {
-        rt_log("frame rate: no patch table, shipping 30 fps whole-vsync steps");
+        if (xcx_rate >= 0) {
+            const char *req = cfg_get("XCX_FPS_LIMIT");
+            frame_limit_live();
+            if (req && *req && strcmp(req, "30"))
+                rt_log("frame rate: xcx60 patches disabled at boot; ignoring fps_limit=%s and capping at 30 fps", req);
+            else
+                rt_log("frame rate: xcx60 patches disabled at boot; shipping 30 fps whole-vsync steps");
+        } else {
+            rt_log("frame rate: no patch table, shipping 30 fps whole-vsync steps");
+        }
         return;
     }
     if (!rt_patch_enabled(realtime) && rt_patch_enabled(cloth)) {
@@ -273,8 +283,16 @@ static int limit_read;
 static int limit_hz = -1;   // 0: display; -1 before the first read
 
 static int limit_parse(void) {
-    const char *e = cfg_get("XCX_FPS_LIMIT"), *old = cfg_get("XCX_FPS60");
-    if (!e || !*e) return old && !strcmp(old, "0") ? 30 : 60;
+    const char *e = cfg_get("XCX_FPS_LIMIT");
+    if (xcx_rate >= 0) {
+        // On XCX 2.0.0, the boot-time xcx60 state wins: disabled stays capped at 30 fps even if fps_limit is set,
+        // and enabled defaults to 60 without letting live changes to the restart-only switch take effect.
+        if (frame_rate_unlock_disabled()) return 30;
+        if (!e || !*e) return 60;
+    } else if (!e || !*e) {
+        const char *old = cfg_get("XCX_FPS60");
+        return old && !strcmp(old, "0") ? 30 : 60;
+    }
     if (!strcmp(e, "display")) return 0;
     char *end;
     long n = strtol(e, &end, 10);

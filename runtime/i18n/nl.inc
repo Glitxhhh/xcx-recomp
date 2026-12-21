@@ -315,6 +315,7 @@ static const char *const text_nl[UI_TEXT_COUNT] = {
     [UI_MENU_FPS_144] = "144 FPS",
     [UI_MENU_FPS_DISPLAY] = "Beeldschermsnelheid",
     [UI_MENU_FPS_DISPLAY_HZ] = "Beeldschermsnelheid (%.0f Hz)",
+    [UI_MENU_FPS_UNLOCK_OFF] = "Framerate-ontgrendeling is uit tot opnieuw opstarten.",
     [UI_MENU_CUTSCENE_FPS] = "Beeldsnelheid van tussenfilmpjes",
     [UI_MENU_CUTSCENE_FPS_DESC] = "30 fps: alle tussenfilmpjes op 30 fps, net als op de console. Gemengd: de meeste volgen de spellimiet, de rest en video's blijven op 30 fps. Limiet: alle tussenfilmpjes volgen de spellimiet (experimenteel). Herstart vereist.",
     [UI_MENU_CUTSCENE_30] = "30 fps",

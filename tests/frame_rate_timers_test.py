@@ -43,6 +43,7 @@ class FrameRateTimers(unittest.TestCase):
             ['hitch'],
             ['independence'],
             ['off'],
+            ['restart_only'],
             ['no_page'],
         ]
         for opt in ('-O0', '-O2'):

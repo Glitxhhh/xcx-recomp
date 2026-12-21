@@ -306,6 +306,7 @@ static const char *const text_ko[UI_TEXT_COUNT] = {
     [UI_MENU_FPS_144] = "144 FPS",
     [UI_MENU_FPS_DISPLAY] = "모니터 주사율",
     [UI_MENU_FPS_DISPLAY_HZ] = "모니터 속도 (%.0f Hz)",
+    [UI_MENU_FPS_UNLOCK_OFF] = "프레임 속도 잠금 해제는 재시작할 때까지 꺼집니다.",
     [UI_MENU_CUTSCENE_FPS] = "컷신 프레임 속도",
     [UI_MENU_CUTSCENE_FPS_DESC] = "30 fps: 콘솔에서 30에 모든 cutscene. 혼합 : 프레임 속도 제한, 나머지 및 비디오에서 대부분의 게임 cutscenes 30. 한계: 한계에 각 cutscene (experimental). 재시작 후 앱",
     [UI_MENU_CUTSCENE_30] = "30 fps",
