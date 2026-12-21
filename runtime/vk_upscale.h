@@ -1,15 +1,15 @@
 // Temporal upscaling (vk_upscale.c): a temporal upscaler on the game's scene, chosen by the upscaler setting at start
-// (upscaler = dlss: NVIDIA DLSS, vk_dlss.c; upscaler = fsr4: AMD FSR 4, vk_ffx.c). Native anti-aliasing when the scene is drawn at the game resolution,
-// upscaling at a smaller render scale. vk_upscale.c finds the scene in the frame, jitters it, builds the motion vectors
-// and the bias mask, and puts the upscaled picture in place of the game's FXAA; a backend (VkUpscaler below) runs the
-// upscaler itself.
+// (upscaler = dlss: NVIDIA DLSS, vk_dlss.c; upscaler = fsr4 and fsr3: AMD FSR 4 and 3.1, vk_ffx.c). Native
+// anti-aliasing when the scene is drawn at the game resolution, upscaling at a smaller render scale. vk_upscale.c finds
+// the scene in the frame, jitters it, builds the motion vectors and the bias mask, and puts the upscaled picture in
+// place of the game's FXAA; a backend (VkUpscaler below) runs the upscaler itself.
 #pragma once
 #include "vk.h"
 
 typedef struct VkExec VkExec;
 
-// The upscaler setting's value at start when it names a temporal upscaler ("dlss", "fsr4"), else NULL. Chosen while the game
-// runs, one applies after a restart: its device extensions can only be asked for at device creation.
+// The upscaler setting's value at start when it names a temporal upscaler ("dlss", "fsr4", "fsr3"), else NULL. Chosen
+// while the game runs, one applies after a restart: its device extensions can only be asked for at device creation.
 const char *vk_upscale_started(void);
 // vk_device.c: the backend's instance and device extensions join the lists (room for max names), and its device feature
 // structures join the chain at *tail before the driver fills it; vk_upscale_init after the device exists brings the
@@ -131,3 +131,4 @@ void vk_upscale_fail(const char *what, int code);
 
 extern const VkUpscaler vk_upscaler_dlss;   // vk_dlss.c: NVIDIA DLSS through the driver's NGX core
 extern const VkUpscaler vk_upscaler_fsr4;   // vk_ffx.c: AMD FSR 4 through the FidelityFX API
+extern const VkUpscaler vk_upscaler_fsr3;   // vk_ffx.c: AMD FSR 3.1 through the FidelityFX API
