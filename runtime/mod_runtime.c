@@ -21,6 +21,7 @@
 // spend is DISPATCH_FLOOR - 100. These are current values, not promises: a script reads them in host.limits.
 #define DISPATCH_BASE 24000
 #define DISPATCH_FLOOR 1000
+#define AUTHOR_HOLD_MS 250   // author mode: the longest an event is held back (author_take)
 typedef union { size_t capacity; long double align; void *pointer; } Allocation;
 typedef struct {
     struct ModRuntime *runtime;
@@ -38,6 +39,8 @@ typedef struct {
     unsigned missed, crowded;        // events it missed for the shared budget; events others missed while it led
     uint32_t let_gen; int let_ok;    // mod_game_let_in's answer for it, and the generation it holds for (let_in)
     char needs[48];                  // the first event it listens for that this build doesn't have (newer_note)
+    int restart;                     // author mode: its init runs again in a new state (registered_before)
+    uint32_t seq_skew[MOD_GAME_KINDS];   // author mode: the seq numbers it was made to skip, per kind (gaps)
 } ModState;
 struct ModRuntime {
     ModPlan *plan;
@@ -50,7 +53,18 @@ struct ModRuntime {
     // share per listener, the floor kept back for the listeners still to come, and the mod that has used the most.
     int pool, share, reserve, top_used; ModState *top;
     size_t used;           // the bytes of every Lua state together (MOD_MEMORY_TOTAL)
+    // Author mode (mod_runtime_author): its random numbers, the event it holds back and until when, and what it did,
+    // for the line at the end.
+    int author; uint32_t rng; int holding; ModGameEvent held; uint64_t release_ns;
+    unsigned shuffled, held_events, restarts, gaps; uint64_t held_ms;
 };
+static unsigned author_seed;
+static int author_running;   // the UI thread reads it (__atomic, below)
+void mod_runtime_author(unsigned seed) { author_seed=seed; }
+int mod_runtime_author_on(void) { return __atomic_load_n(&author_running,__ATOMIC_RELAXED); }
+static uint32_t author_roll(ModRuntime *rt,uint32_t below) {   // xorshift32: 0 ..< below
+    uint32_t x=rt->rng; x^=x<<13; x^=x>>17; x^=x<<5; rt->rng=x; return below?x%below:0;
+}
 static void sync_view(ModState *m);
 static void retire_native(ModState *m) {
     ModProviderToken token;uint64_t native_owner=(uint64_t)(m->package-m->runtime->plan->mods)+1;
@@ -204,7 +218,7 @@ static int discover(lua_State *L) {
         if (game) { luaL_checktype(L,-1,LUA_TFUNCTION); lua_pushvalue(L,-1); m->game_refs[game]=luaL_ref(L,LUA_REGISTRYINDEX); mod_game_want(game); mod_game_want(mod_game_kind("save.loaded")); }
         lua_pop(L,1);
     }
-    if (m->needs[0]) { newer_note(m); char line[160]; snprintf(line,sizeof line,"mods: %s listens for %s, which needs a newer build; the rest of it runs",m->package->id,m->needs); m->runtime->log(line); }
+    if (m->needs[0] && !m->restart) { newer_note(m); char line[160]; snprintf(line,sizeof line,"mods: %s listens for %s, which needs a newer build; the rest of it runs",m->package->id,m->needs); m->runtime->log(line); }
     lua_pushliteral(L,"host.started"); lua_rawget(L,-2); luaL_checktype(L,-1,LUA_TFUNCTION); m->refs[1]=luaL_ref(L,LUA_REGISTRYINDEX);
     lua_pushliteral(L,"settings.changed");lua_rawget(L,-2);
     if(!lua_isnil(L,-1)) {luaL_checktype(L,-1,LUA_TFUNCTION);m->refs[3]=luaL_ref(L,LUA_REGISTRYINDEX);} else lua_pop(L,1);
@@ -217,7 +231,8 @@ static int invoke(lua_State *L) {
     if(m->phase==12){ // a game event: its handler gets a table of the event's name and fields
         ModGameEvent *e=&m->game_event;lua_rawgeti(L,LUA_REGISTRYINDEX,m->game_refs[e->kind]);lua_newtable(L);
         lua_pushstring(L,e->name);lua_setfield(L,-2,"name");
-        lua_pushinteger(L,e->seq);lua_setfield(L,-2,"seq");lua_pushinteger(L,(lua_Integer)(e->fired_ns/1000000u));lua_setfield(L,-2,"time");
+        if(m->runtime->author&&author_roll(m->runtime,4)==0){uint32_t skip=1+author_roll(m->runtime,3);m->seq_skew[e->kind]+=skip;m->runtime->gaps+=skip;}
+        lua_pushinteger(L,e->seq+m->seq_skew[e->kind]);lua_setfield(L,-2,"seq");lua_pushinteger(L,(lua_Integer)(e->fired_ns/1000000u));lua_setfield(L,-2,"time");
         for(int i=0;i<e->n;++i){lua_pushinteger(L,e->value[i]);lua_setfield(L,-2,e->field[i]);}
         char saved[32];if(e->kind==mod_game_kind("save.loaded")&&mod_game_saved_version(m->package->id,saved,sizeof saved)){lua_pushstring(L,saved);lua_setfield(L,-2,"saved_version");}
         lua_call(L,1,0);return 0;
@@ -266,6 +281,8 @@ static int unavailable(ModRuntime *rt,ModState *m) {
 ModRuntime *mod_runtime_start(ModPlan *plan,ModLog log,ModCancelled cancelled) {
     ModRuntime *rt=calloc(1,sizeof *rt); if (!rt) { log("mods: runtime allocation failed"); mod_ui_start_failed("Native mod runtime allocation failed; restart to retry."); return NULL; }
     rt->plan=plan; rt->log=log;rt->cancelled=cancelled;
+    rt->author=author_seed!=0; rt->rng=author_seed|1u; __atomic_store_n(&author_running,rt->author,__ATOMIC_RELAXED);
+    if (rt->author) { char line[320]; snprintf(line,sizeof line,"mods: author mode on (seed %u): the order between mods is shuffled at each event, events are held up to %d ms, each Lua state starts again at each save load, a handler gets only the floor of %d steps, and e.seq skips numbers",author_seed,AUTHOR_HOLD_MS,DISPATCH_FLOOR); log(line); }
     rt->providers=mod_providers_start(plan,log);
     ModSet processed={0};
     for (int i=0;i<plan->count;++i) {
@@ -369,17 +386,50 @@ static int let_in(ModState *m);
 static int hears(ModState *m,int kind) {
     return !m->failed&&m->initialized&&m->game_refs[kind]!=LUA_NOREF&&let_in(m); // a left-out data mod's script sleeps
 }
+// Author mode: takes the next event only once the one it holds back is due: 0 to AUTHOR_HOLD_MS after the game fired
+// it, and never before the event ahead of it, so events still come in order, only later. The hold counts from the
+// firing, so a burst is not held once per event in a row.
+static int author_take(ModRuntime *rt,ModGameEvent *e) {
+    uint64_t now=mod_game_now_ns();
+    if (!rt->holding) {
+        if (!mod_game_take(&rt->held)) return 0;
+        uint32_t ms=author_roll(rt,AUTHOR_HOLD_MS+1); const uint64_t due=rt->held.fired_ns+(uint64_t)ms*1000000u;
+        rt->holding=1; if (due>rt->release_ns) rt->release_ns=due;   // never before the one ahead of it
+        if (ms) { ++rt->held_events; rt->held_ms+=ms; }
+    }
+    if (now<rt->release_ns) return 0;
+    *e=rt->held; rt->holding=0; return 1;
+}
+// Author mode, at a save load: every api=2 mod's Lua state is closed and its script runs again up to the end of init
+// (not host.started), as a later build may do at any load (docs/lua-mods.md, "What a mod may rely on"). A mod that
+// kept something only in Lua variables finds it gone; flags, rules values and settings stay.
+static void restart_state(ModRuntime *rt,ModState *m) {
+    if (!m->initialized || m->failed || !m->L || m->package->api<2) return;
+    lua_close(m->L); m->L=NULL;
+    for (int r=0;r<6;++r) m->refs[r]=LUA_NOREF;
+    for (int r=0;r<MOD_GAME_KINDS;++r) m->game_refs[r]=LUA_NOREF;
+    m->needs[0]=0; m->L=lua_newstate(allocate,m,0);
+    if (!m->L) { m->phase=1; fail(m,"state allocation failed"); return; }   // a start-up failure: off until the game restarts, never revived
+    *(ModState **)lua_getextraspace(m->L)=m; m->restart=1;
+    int ok=call(m,setup,0,0,1) && call(m,load,0,1,2) && call(m,NULL,0,1,3) && call(m,discover,1,0,4) && call(m,invoke,0,0,5);
+    m->restart=0; ++rt->restarts;
+    char line[160]; snprintf(line,sizeof line,"mods: %s started again at the save load (author mode)%s",m->package->id,ok?"":": its init failed"); rt->log(line);
+}
 static int game_delivery(ModRuntime *rt) {
-    ModGameEvent e;if(!mod_game_take(&e))return 0;
-    if(e.kind==mod_game_kind("save.loaded"))revive(rt);
+    ModGameEvent e;if(!(rt->author?author_take(rt,&e):mod_game_take(&e)))return 0;
+    if(e.kind==mod_game_kind("save.loaded")){revive(rt);if(rt->author)for(int n=0;n<rt->count;++n)restart_state(rt,&rt->states[rt->order[n]]);}
     ModState *heard[MOD_LIMIT];int listeners=0;   // in start-up order
     for(int n=0;n<rt->count;++n){ModState *m=&rt->states[rt->order[n]];if(hears(m,e.kind))heard[listeners++]=m;}
+    if(rt->author&&listeners>1){++rt->shuffled;for(int n=listeners-1;n>0;--n){int k=(int)author_roll(rt,(uint32_t)n+1);ModState *t=heard[n];heard[n]=heard[k];heard[k]=t;}}
     budget_start(rt,listeners);
+    if(rt->author){rt->pool=rt->aggregate=DISPATCH_FLOOR*(listeners>1?listeners:1);rt->share=DISPATCH_FLOOR-200;}   // the floor alone, and the pool is no more than the floors: a handler that
+    // runs out spent its own floor, so it faults (as one past its share), never just misses the event
     for(int n=0;n<listeners;++n){ModState *m=heard[n];
         if(m->failed)continue;   // a mod before it failed, and this one needs it
         if(unavailable(rt,m)){m->phase=12;fail(m,"dependency unavailable");continue;}
         m->game_event=e;m->phase=12;rt->reserve=DISPATCH_FLOOR*(listeners-1-n);
         if(rt->aggregate-rt->reserve<100){budget_cut(m);continue;}
+        if(rt->author)rt->aggregate=rt->reserve+DISPATCH_FLOOR;   // each its own floor: steps one leaves don't pass to the next
         rt->aggregate-=100;call(m,invoke,0,0,12);
     }rt->reserve=0;mod_game_delivered(&e);return 1;
 }
@@ -404,6 +454,8 @@ int mod_runtime_actions(ModRuntime *rt,ModCancelled cancelled) {
 }
 void mod_runtime_stop(ModRuntime *rt) {
     if (!rt) return;
+    if (rt->author) { char line[256]; snprintf(line,sizeof line,"mods: author mode: %u events shuffled between mods, %u held back (%llu ms in all), %u Lua states started again, %u seq numbers skipped",rt->shuffled,rt->held_events,(unsigned long long)rt->held_ms,rt->restarts,rt->gaps); rt->log(line); }
+    __atomic_store_n(&author_running,0,__ATOMIC_RELAXED);
     rt->stopping=1;mod_menu_support(0);mod_menu_invalidate();mod_native_ui_support(0);mod_native_ui_invalidate();
     if(!mod_providers_stop(rt->providers)){rt->log("providers: fatal cleanup failure; Lua states not closed");abort();}
     mod_providers_free(rt->providers);rt->providers=NULL;
@@ -491,8 +543,12 @@ static int settings_register_v2(lua_State *L,ModState *m) {
     for(int i=0;i<candidate.field_count;++i)candidate.fields[i].start_value=candidate.fields[i].value;
     m->view=candidate;mod_ui_text_set(m->view.id,text);return 0;
 }
+// Author mode starts a state again with init (restart_state): what init registered the first time (settings, a menu
+// entry, an online add-on) stands, so a second registration is answered as the first was, and nothing changes.
+static int registered_before(lua_State *L,int results){if(results)lua_pushboolean(L,1);return results;}
 static int settings_register(lua_State *L) {
     ModState *m=owner(L);
+    if(m->restart)return registered_before(L,0);
     if(m->phase!=5 || m->view.page_id[0])return luaL_error(L,"settings registration is init-only and once per mod");
     luaL_checktype(L,1,LUA_TTABLE);
     if(mod_page_declared(m->package->id))return luaL_error(L,"this mod's settings come from its mod.json");
@@ -582,7 +638,7 @@ static int ui_status(lua_State *L){ModState *m=owner(L);luaL_checktype(L,1,LUA_T
 static int ui_enable(lua_State *L){ModState *m=owner(L);luaL_checktype(L,1,LUA_TSTRING);luaL_checktype(L,2,LUA_TBOOLEAN);size_t n;const char *id=lua_tolstring(L,1,&n);for(int i=0;i<m->view.button_count;++i)if(strlen(m->view.buttons[i].id)==n&&!memcmp(id,m->view.buttons[i].id,n)){m->view.buttons[i].enabled=lua_toboolean(L,2);if(m->initialized)mod_ui_publish(&m->view);return 0;}return luaL_error(L,"unknown action ID");}
 
 static int menu_register(lua_State *L){
- ModState *m=owner(L);if(m->phase!=5){lua_pushnil(L);lua_pushliteral(L,"unavailable");return 2;}
+ ModState *m=owner(L);if(m->restart)return registered_before(L,1);if(m->phase!=5){lua_pushnil(L);lua_pushliteral(L,"unavailable");return 2;}
  luaL_checktype(L,1,LUA_TTABLE);lua_getfield(L,1,"version");lua_Integer version=lua_isinteger(L,-1)?lua_tointeger(L,-1):0;lua_pop(L,1);
  lua_getfield(L,1,"location");size_t n;const char *location=lua_tolstring(L,-1,&n);int supported=version==1&&location&&n==6&&!memcmp(location,"online",6);lua_pop(L,1);
  if(!supported){lua_pushnil(L);lua_pushliteral(L,"unsupported");return 2;}
@@ -681,7 +737,7 @@ static int native_ui_toast(lua_State *L){
 // startup), "full" (another mod holds the registration, or this one already registered an add-on) or "refused" (the Online
 // routing took no add-on: a late call, or one already registered). Only copied strings enter the registry.
 static int online_register_addon(lua_State *L){
- ModState *m=owner(L);if(m->phase!=5){lua_pushnil(L);lua_pushliteral(L,"unavailable");return 2;}
+ ModState *m=owner(L);if(m->restart)return registered_before(L,1);if(m->phase!=5){lua_pushnil(L);lua_pushliteral(L,"unavailable");return 2;}
  luaL_checktype(L,1,LUA_TTABLE);
  lua_getfield(L,1,"version");lua_Integer version=lua_isinteger(L,-1)?lua_tointeger(L,-1):0;lua_pop(L,1);
  if(version!=1){lua_pushnil(L);lua_pushliteral(L,"unsupported");return 2;}
@@ -755,4 +811,5 @@ static void push_limits(lua_State *L){
         {"actions_per_frame",MOD_GAME_ACTIONS_PER_FRAME},{"toast_bytes",MOD_GAME_TOAST_BYTES}};
     lua_createtable(L,0,(int)(sizeof limits/sizeof limits[0]));
     for(size_t i=0;i<sizeof limits/sizeof limits[0];++i){lua_pushinteger(L,limits[i].value);lua_setfield(L,-2,limits[i].name);}
+    if(owner(L)->runtime->author){lua_pushinteger(L,DISPATCH_FLOOR);lua_setfield(L,-2,"steps_per_event");}   // author mode: the floor alone
 }
