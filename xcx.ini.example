@@ -72,7 +72,8 @@
 # percentage from 25 to 100; a higher one counts as 100. For supersampling, set output_res above window_size. Read at
 # start.
 # render_scale = game
-# Scaling to the window when it is larger than the game resolution: fsr (AMD FSR 1) or bilinear, and FSR's sharpening
+# Scaling to the window when it is larger than the game resolution: fsr (AMD FSR 1), bilinear, or rcas (bilinear
+# followed by FSR's sharpening, cheaper than FSR; it also sharpens at the game resolution), and that sharpening
 # from 0 (off) to 100. Changes while the game runs take effect at once. dlss (NVIDIA RTX cards, nvngx_dlss.dll next to
 # xcx.exe) also runs DLSS on the 3D scene in place of the game's FXAA: DLAA at render_scale game or 100, DLSS upscaling
 # below; the window scaling stays FSR 1. fsr4 does the same with AMD FSR 4 (Radeon RX 9000, 7000 and 6000 cards;
@@ -321,8 +322,9 @@
 # ap_first_us = 250
 # Replay NVN submissions on their own thread, at most one frame behind the game (1 = on). Adds up to a frame of latency.
 # replay_async = 0
-# With replay_async = 1: the mirrored vertex and storage data of each frame is read as of the game's submit
-# (copy-on-write), so models do not stretch into spikes at the start of camera pans with large crowds (1 = on).
+# With replay_async = 1: copy changed mirrored vertex and storage pages when the game submits a frame to reduce spikes
+# on models during camera pans with large crowds (1 = on). Set XCX_MIRROR_COW_MODE=lazy for page-fault copy-on-write
+# fallback.
 # mirror_cow = 0
 # A thread of its own makes the Vulkan calls of each frame, 0 or 1. Default: on, except on AMD GPUs (on for the
 # Steam Deck's profile).

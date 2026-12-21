@@ -12,6 +12,21 @@
 #define plat_clipboard_set test_clipboard_set
 #include "../runtime/coop_addon.c"
 
+// The sockets are this file's too: every one is opened on 127.0.0.1, so no case listens on the computer's network (a
+// socket on all of them makes Windows ask whoever runs the check to let it through the firewall, for each new build
+// of it). "This computer's address" is one kept for documentation (RFC 5737), the same on every computer, so the
+// invite that adds it is checked everywhere. A datagram from a loopback socket to another address never leaves the
+// computer; the transport ignores the failed send, as it ignores a send nobody answers.
+#define plat_udp_open udp_open_any
+#define plat_udp_own_ip4 udp_own_ip4_any
+#include "../runtime/platform/udp.c"
+#undef plat_udp_open
+#undef plat_udp_own_ip4
+PlatUdp *plat_udp_open(uint32_t ip4, uint16_t port, size_t buffer) {
+    return udp_open_any(ip4 ? ip4 : PLAT_UDP_LOCALHOST, port, buffer);
+}
+uint32_t plat_udp_own_ip4(void) { return 0xc0000201u; }   // 192.0.2.1
+
 // the game adapter, as this file plays it: what the add-on told it
 static int game_registered, game_rooms, game_station, game_members, game_messages, game_message_from, game_message_kind;
 static int game_message_byte;
@@ -100,6 +115,7 @@ unsigned online_addon_wait(void) { return wait_now; }
 // "E1" and "E0" for online_ext_session.
 static char told[4096];
 static int details_open;            // the details screen is open: a status is accepted
+static int details_later;           // the answer leaves the screen closed (it opens some frames later in the game)
 static int session_on, sessions_begun;
 static void tell(const char *fmt, ...) {
     size_t n = strlen(told);
@@ -128,7 +144,7 @@ int online_addon_report_details(unsigned wait, const OnlineAddonDetails *d) {
     MUST(!d->label || strlen(d->label) <= ONLINE_ADDON_LABEL_MAX, "the label fits");
     MUST(!d->status || strlen(d->status) <= ONLINE_ADDON_STATUS_MAX, "the status fits");
     wait_now = 0;
-    details_open = 1;
+    details_open = !details_later;
     return 1;
 }
 int online_addon_details_status(const char *status) {
@@ -149,10 +165,6 @@ void online_ext_session(int on) {
     tell("E%d", on);
 }
 
-#ifndef _WIN32
-#include <stdbool.h>
-bool SDL_SetClipboardText(const char *text) { (void)text; return true; }   // the one SDL call linux.c makes
-#endif
 void rt_mods_shutdown(void) {}      // the rest of the game's one call into the platform file's exit path
 
 static void host_clear(void) { logged[0] = 0, told[0] = 0; }
@@ -167,7 +179,7 @@ static void new_run(const char *addon, const char *port, const char *start) {
     accept_registration = 1;
     mode = ONLINE_COOP;
     wait_now = 0;
-    details_open = session_on = sessions_begun = 0;
+    details_open = details_later = session_on = sessions_begun = 0;
     set_addon = addon, set_port = port, set_start = start, set_network = set_address = set_secret = NULL;
     clipboard[0] = 0;
     // short periods, so a member that is lost and a room that never answers are seen in a second
@@ -388,6 +400,24 @@ static void test_join_card(void) {
     host_clear();
     coop_session_leave(other[0]);
     CHECK(until(addon_idle) && strstr(told, "E0"), "and ended as the first was");
+
+    // the screen opens after the creator arrived (as in the game): the poll gives it the count it missed, once
+    CHECK(coop_session_create(other[0], &c) && until(other0_active), "the room a third time");
+    snprintf(passcode, sizeof passcode, "%u", coop_session_port(other[0]));
+    host_clear();
+    wait_now = 13, details_later = 1;
+    CHECK(kept.join(passcode) == 2 && count_is(2), "a third join");
+    snprintf(want, sizeof want, "D13:%s:%d:Players::1 / 4 E1 ", passcode, ONLINE_ADDON_MODE_DEFAULT);
+    CHECK(!strcmp(told, want), "the creator's arrival found no screen: %s", told);
+    details_open = 1;
+    for (int i = 0; i < 3; i++) coop_addon_poll();
+    CHECK(!strcmp(told + strlen(want), "S:2 / 4 "), "the open screen got the count once: %s", told);
+    CHECK(log_has("coop: the details screen shows 1 / 4") && log_has("coop: the details screen shows 2 / 4"),
+          "the counts the screen took are in the log: %s", logged);
+    details_later = 0;
+    host_clear();
+    coop_session_leave(other[0]);
+    CHECK(until(addon_idle) && strstr(told, "E0"), "and ended");
     others_free();
 }
 
@@ -535,10 +565,9 @@ static void test_invite(void) {
     CHECK(kept.create(passcode, sizeof passcode) == 2 && until(addon_active), "a room for others");
     CoopInvite invite;
     CHECK(coop_invite_get(passcode, &invite), "its passcode is an invite: %s", passcode);
-    uint32_t own = plat_udp_own_ip4();
-    CHECK(invite.count == (own ? 3 : 2) && invite.address[0] == plat_udp_address(0xcb007107u, 40000) &&
+    CHECK(invite.count == 3 && invite.address[0] == plat_udp_address(0xcb007107u, 40000) &&
               invite.address[1] == plat_udp_address(PLAT_UDP_LOCALHOST, (uint16_t)g.port) &&
-              (!own || invite.address[2] == plat_udp_address(own, (uint16_t)g.port)),
+              invite.address[2] == plat_udp_address(plat_udp_own_ip4(), (uint16_t)g.port),
           "the addresses of the setting, with the room's port where they name none, then this computer's (%u)",
           invite.count);
     CHECK(log_has("entry 2 is no address") && !log_has("10.1.2") && !log_has("203.0.113.7"),

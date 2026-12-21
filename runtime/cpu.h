@@ -64,6 +64,10 @@ int rt_battle_spoils_step(Cpu *c);             // battle_spoils.c: the spoils wi
 int rt_battle_spoils_open(Cpu *c);
 int rt_battle_spoils_busy(Cpu *c);
 int rt_battle_spoils_hud(Cpu *c);
+void rt_watch_family(Cpu *c);                // game_watch.c: the game counts a defeat for the enemy's family (x0)
+void rt_field_defeat(Cpu *c);                 // game_field.c: the game reported a defeated enemy (w1 = its row)
+void rt_watch_jump(Cpu *c);                  // game_watch.c: the game asks for a map jump (x0 = the request)
+void rt_field_notice(Cpu *c);                 // game_field.c: the game's own notice window updates (x0)
 void rt_battle_music_pick(Cpu *c);             // battle_music.c: before the game picks the music layer to play
 void rt_battle_music_lock(Cpu *c, int start);  // battle_music.c: before a battle lock starts or ends
 void rt_file_cancel_check(uint64_t holder);   // file_cancel.c: a file holder may only cancel its own read
@@ -80,6 +84,19 @@ int rt_coop_start_over(Cpu *c);         // and its end at the title
 int rt_coop_topic_allocator(Cpu *c);    // coop_topic.c, its messages
 int rt_coop_topic_subscribe(Cpu *c);
 int rt_coop_topic_publish(Cpu *c);
+int rt_coop_player_read(Cpu *c);        // coop_players.c, the players in the world
+int rt_coop_record_queue(Cpu *c);
+void rt_coop_player_dressed(Cpu *c);
+void rt_coop_save(Cpu *c);
+int rt_coop_member_free(Cpu *c);
+void rt_coop_map_travel(Cpu *c);       // main+0x128bc0: a fast travel, noted when the map asks for it (coop_world.c)
+void rt_coop_lift(Cpu *c);             // main+0x38fdc8: a lift platform's update (coop_lift.c)
+int rt_coop_enemy_placement(Cpu *c);   // main+0x383e40: a placement's spawning update (coop_enemies.c)
+int rt_coop_enemy_spawn(Cpu *c);       // main+0x384c60: an enemy's spawn (coop_enemies.c)
+void rt_coop_enemy_body(Cpu *c);       // main+0xfcc90: an enemy body's factory
+void rt_coop_enemy_placed(Cpu *c);     // main+0x384f70: a placement's set-up of the body it spawned
+void rt_coop_enemy_read(Cpu *c);       // main+0x43b77c: an enemy object's step after a read
+int rt_coop_member_pick(Cpu *c);       // main+0x89d2bc: a press on the Active Members screen (coop_players.c)
 void rt_tutorials_tables(void);                // tutorials.c: our tips in the game's tip tables
 int rt_tutorial_mark(Cpu *c, uint32_t bits, int set);
 int rt_session_test(Cpu *c);            // session_answers.c: 1 = answered the game's session test (x0) for its caller

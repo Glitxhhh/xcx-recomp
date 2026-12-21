@@ -368,6 +368,7 @@ static void probe_sync_events(void) {
 // ---- recording every op kind and parsing it back
 OBJ(NVNcommandBuffer, cmd);
 OBJ(NVNcommandBuffer, cmd2);
+OBJ(NVNcommandBuffer, cmd3);
 OBJ(NVNprogram, prog);
 static uint8_t *ctlmem1, *ctlmem2, *ctlmem3;
 
@@ -543,7 +544,10 @@ static void parse_all(uint64_t h) {
         case OP_DEPTH_RANGE: CHECK(as_f(a)[0] == 0.125f && as_f(a)[1] == 0.875f, "DEPTH_RANGE payload"); break;
         case OP_BIND_PROGRAM: {
             const p_bind_program *p = a;
-            CHECK(p->prog == (const prog_t *)(const void *)&prog && p->stages == 3, "BIND_PROGRAM payload");
+            const prog_t *gp = (const prog_t *)(const void *)&prog;
+            CHECK(p->prog && p->prog != gp && p->prog->magic == NVN_PROG_MAGIC && p->prog->serial == gp->serial &&
+                      p->stages == 3,
+                  "BIND_PROGRAM payload: program is a pinned host copy");
             break;
         }
         case OP_BIND_STATE: {
@@ -799,6 +803,95 @@ static void probe_null_effects(void) {
     CALL(nvnCommandBufferFinalize, U(&cmd2));
     CALL(nvnCommandBufferFinalize, U(&cmd));
     n_objects += 2;
+
+    // Binding a shaded program must keep both the prog_t copy and its 0x880-byte control section intact after
+    // nvnProgramFinalize / guest overwrite, deduplicate by content, handle SetShaders reuse, and allow NULL binds.
+    OBJ(NVNprogram, p2);
+    uint8_t *ctl1 = malloc(0x880), *ctl1_orig = malloc(0x880), *ctl2 = malloc(0x880), *ctl2_orig = malloc(0x880);
+    for (int i = 0; i < 0x880; i++) ctl1[i] = (uint8_t)(0x5a ^ i), ctl2[i] = (uint8_t)(0xa5 ^ (i * 3));
+    memcpy(ctl1_orig, ctl1, 0x880);
+    memcpy(ctl2_orig, ctl2, 0x880);
+    NVNshaderData sd1 = {0x12345000, ctl1};
+    CHECK((uint8_t)CALL(nvnProgramInitialize, U(&p2), U(&dev)) == 1, "ProgramInitialize (pin)");
+    CHECK((uint8_t)CALL(nvnProgramSetShaders, U(&p2), 1, U(&sd1)) == 1, "ProgramSetShaders (pin)");
+    const prog_t *gp2 = (const prog_t *)(const void *)&p2;
+    uint64_t want_serial = gp2->serial;
+    CHECK(want_serial != 0, "ProgramSetShaders assigned non-zero serial");
+    begin(&cmd, ctlmem1, 0x39000);
+    CALL(nvnCommandBufferBindProgram, U(&cmd), U(&p2), 1);
+    uint64_t hp = CALL(nvnCommandBufferEndRecording, U(&cmd));
+    CALL(nvnProgramFinalize, U(&p2));
+    memset(&p2, 0xdd, sizeof p2);
+    memset(ctl1, 0xee, 0x880);
+    const op_hdr *op_p = nvn_op_next(nvn_op_first(hp));
+    const p_bind_program *bp = nvn_op_payload(op_p);
+    CHECK(op_p->op == OP_BIND_PROGRAM && bp->prog && bp->prog != gp2 && bp->prog->serial == want_serial &&
+              bp->prog->nstage == 1 && bp->prog->sd[0].data == 0x12345000 && bp->prog->sd[0].control != ctl1 &&
+              bp->prog->sd[0].control && memcmp(bp->prog->sd[0].control, ctl1_orig, 0x880) == 0 && bp->stages == 1,
+          "BIND_PROGRAM retains pinned serial, shaders and control section after Finalize + overwrite");
+
+    // Re-initialize with the same control bytes (deduplicated), bind twice, then replace shaders on the same NVNprogram.
+    memcpy(ctl1, ctl1_orig, 0x880);
+    CHECK((uint8_t)CALL(nvnProgramInitialize, U(&p2), U(&dev)) == 1, "ProgramInitialize (reuse)");
+    CHECK((uint8_t)CALL(nvnProgramSetShaders, U(&p2), 1, U(&sd1)) == 1, "ProgramSetShaders (reuse 1)");
+    uint64_t serial1 = gp2->serial;
+    begin(&cmd2, ctlmem2, 0x3a000);
+    CALL(nvnCommandBufferBindProgram, U(&cmd2), U(&p2), 1);
+    CALL(nvnCommandBufferBindProgram, U(&cmd2), U(&p2), 1);
+    uint64_t hp1 = CALL(nvnCommandBufferEndRecording, U(&cmd2));
+    NVNshaderData sd2 = {0x12349000, ctl2};
+    CHECK((uint8_t)CALL(nvnProgramSetShaders, U(&p2), 1, U(&sd2)) == 1, "ProgramSetShaders (reuse 2)");
+    uint64_t serial2 = gp2->serial;
+    memset(ctl2, 0x11, 0x880);
+    begin(&cmd3, ctlmem3, 0x3b000);
+    CALL(nvnCommandBufferBindProgram, U(&cmd3), U(&p2), 2);
+    CALL(nvnCommandBufferBindProgram, U(&cmd3), 0, 2);
+    uint64_t hp2 = CALL(nvnCommandBufferEndRecording, U(&cmd3));
+    const op_hdr *o1a = nvn_op_next(nvn_op_first(hp1));
+    const op_hdr *o1b = nvn_op_next(o1a);
+    const p_bind_program *b1a = nvn_op_payload(o1a), *b1b = nvn_op_payload(o1b);
+    const op_hdr *o2a = nvn_op_next(nvn_op_first(hp2));
+    const op_hdr *o2b = nvn_op_next(o2a);
+    const p_bind_program *b2a = nvn_op_payload(o2a), *b2b = nvn_op_payload(o2b);
+    CHECK(serial2 != serial1 && b1a->prog && b1a->prog == b1b->prog && b1a->prog->serial == serial1 &&
+              b1a->prog->sd[0].control == bp->prog->sd[0].control &&
+              b2a->prog && b2a->prog != b1a->prog && b2a->prog->serial == serial2 &&
+              b2a->prog->sd[0].data == 0x12349000 && b2a->prog->sd[0].control &&
+              memcmp(b2a->prog->sd[0].control, ctl2_orig, 0x880) == 0 && b2b->prog == NULL,
+          "BIND_PROGRAM deduplicates control/serial and isolates SetShaders reuse + NULL bind");
+
+    uint64_t p_before, p_after;
+    uint32_t c_before, c_after;
+    nvn_program_pin_stats(&p_before, &c_before);
+    CHECK((uint8_t)CALL(nvnProgramSetShaders, U(&p2), 0, 0) == 1, "ProgramSetShaders (0 stages)");
+    nvn_program_pin_stats(&p_after, &c_after);
+    CHECK(gp2->serial == 0 && gp2->pinned == NULL && p_after == p_before && c_after == c_before &&
+              p_before >= 3 && c_before >= 2,
+          "ProgramSetShaders(0) clears serial/pinned without allocating a pin");
+    begin(&cmd, ctlmem1, 0x39000);
+    CALL(nvnCommandBufferBindProgram, U(&cmd), U(&p2), 1);
+    uint64_t hp_zero = CALL(nvnCommandBufferEndRecording, U(&cmd));
+    const op_hdr *op_zero = nvn_op_next(nvn_op_first(hp_zero));
+    const p_bind_program *b_zero = nvn_op_payload(op_zero);
+    CHECK(op_zero->op == OP_BIND_PROGRAM && b_zero->prog && b_zero->prog->magic == NVN_PROG_MAGIC &&
+              b_zero->prog->serial == 0 && b_zero->prog->nstage == 0,
+          "BIND_PROGRAM after SetShaders(0) binds empty pinned program");
+
+    CALL(nvnProgramFinalize, U(&p2));
+    CALL(nvnCommandBufferFinalize, U(&cmd3));
+    CALL(nvnCommandBufferFinalize, U(&cmd2));
+    CALL(nvnCommandBufferFinalize, U(&cmd));
+    memset(&p2, 0xdd, sizeof p2);
+    begin(&cmd, ctlmem1, 0x39000);
+    CALL(nvnCommandBufferBindProgram, U(&cmd), U(&p2), 1);
+    uint64_t hp_bad = CALL(nvnCommandBufferEndRecording, U(&cmd));
+    const op_hdr *op_bad = nvn_op_next(nvn_op_first(hp_bad));
+    const p_bind_program *b_bad = nvn_op_payload(op_bad);
+    CHECK(op_bad->op == OP_BIND_PROGRAM && b_bad->prog && b_bad->prog->magic == NVN_PROG_MAGIC &&
+              b_bad->prog->serial == 0 && b_bad->prog->nstage == 0,
+          "BIND_PROGRAM with corrupt magic falls back to safe empty pinned program");
+    CALL(nvnCommandBufferFinalize, U(&cmd));
+    free(ctl1), free(ctl1_orig), free(ctl2), free(ctl2_orig);
 }
 
 static void probe_main(Cpu *unused) {
