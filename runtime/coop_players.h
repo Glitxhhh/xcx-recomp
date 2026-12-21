@@ -45,5 +45,7 @@ void rt_coop_player_dressed(Cpu *c);
 void rt_coop_save(Cpu *c);
 // The game asks whether a party member is free (main+0x1f8254): 1 when it was answered, in x0.
 int rt_coop_member_free(Cpu *c);
+// The owner's Active Members screen handles a press (main+0x89d2bc): 1 when an entry another player holds was refused.
+int rt_coop_member_pick(Cpu *c);
 
 #endif

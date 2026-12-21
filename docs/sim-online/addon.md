@@ -46,11 +46,11 @@ owner.
 | The player | The add-on | The screens and the log |
 |---|---|---|
 | confirms Create Private Squad | opens a room (`coop_session_create`) and answers 2, pending | the game's busy window |
-| | the session reports its start | the details screen opens with the passcode and `Players: 1 / 4`; `online_ext_session(1)`; `coop: session started: ...` |
+| | the session reports its start | the details screen opens with the passcode and `Players: 1 / 4`; `online_ext_session(1)`; `coop: session started: ...`; `coop: the details screen shows 1 / 4` |
 | confirms Play in Private Squad and types a passcode | joins the room it names (`coop_session_join`) and answers 2 | the busy window |
-| | the seat comes | the details screen, as above; the members already there follow as joins |
+| | the seat comes | the details screen, as above; the members already there follow as joins, and the count they make reaches the screen once it is open |
 | | the room does not answer, or is full | the game's failure window: its own "squad not found" message for no answer, "The squad is full." for a full room; no session |
-| | another game joins or leaves | the count on the details screen changes; `coop: peer 2 joined at station 2 ...` |
+| | another game joins or leaves | the count on the details screen changes; `coop: peer 2 joined at station 2 ...`; `coop: the details screen shows 2 / 4` |
 | presses Leave on the details screen | leaves the room (`coop_session_leave`); the creator's leaving ends it for everyone | `online_ext_session(0)`; `coop: session ended: left (reason 1) ...` |
 | presses Start | nothing yet: a room has nothing to start | `coop: Start pressed with 2 in the room (members 0x3)`; the screen closes as the game's own does |
 | | the room ends from the other side | a toast ("The squad has ended."), `online_ext_session(0)`, the end and its reason in the log |

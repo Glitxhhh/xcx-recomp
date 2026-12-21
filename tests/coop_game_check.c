@@ -83,6 +83,8 @@ static void put64(uint64_t a, uint64_t v) { memcpy((void *)(uintptr_t)a, &v, siz
 static void put32(uint64_t a, uint32_t v) { memcpy((void *)(uintptr_t)a, &v, sizeof v); }
 static void put8(uint64_t a, uint8_t v) { *(uint8_t *)(uintptr_t)a = v; }
 static uint8_t get8(uint64_t a) { return *(uint8_t *)(uintptr_t)a; }
+static uint16_t get16(uint64_t a) { return *(uint16_t *)(uintptr_t)a; }
+static void put16(uint64_t a, uint16_t v) { *(uint16_t *)(uintptr_t)a = v; }
 static uint32_t get32(uint64_t a) {
     uint32_t v;
     memcpy(&v, (void *)(uintptr_t)a, sizeof v);
@@ -316,6 +318,7 @@ static struct {
     int built, returned, updates, unregistered, parts, own_made, told_looks, companions_made, told_companion;
     float yaw;
     uint32_t none;                  // a build was asked for with no place for it
+    int presses, press_kind;        // Active Members' press handler: calls, and the chosen entry's kind it read
 } party;
 
 static uint32_t actor_new(uint64_t *actor) {
@@ -516,6 +519,9 @@ uint64_t rt_call(Cpu *c, uint64_t fn, int n, ...) {
     if (world_call(c, fn - MOD_MAIN_BASE, a, &result)) return result;
     if (lift_call(fn - MOD_MAIN_BASE, a, &result)) return result;
     switch (fn - MOD_MAIN_BASE) {
+    case 0x89d2bc:          // Active Members' press handler: reads the chosen entry's kind
+        party.presses++, party.press_kind = get8(a[0] + 0x60 + 8 * (uint64_t)(int16_t)get16(a[0] + 0x9c));
+        return 0;
     case 0x17329c0: control_release(c, a[0], 1); return 0;
     case 0x1f0a30:          // an actor's battle counter changes (by w2), the change published with w3
         counted++, counted_by = (int32_t)(uint32_t)a[2], counted_published = (unsigned)a[3];
@@ -1634,6 +1640,17 @@ static void owner_companions(void) {
     CHECK(!rt_coop_member_free(&menu) && menu.x[0] == 7, "a companion's entry was answered");
     menu.x[30] = GAME(0x123456);
     CHECK(!rt_coop_member_free(&menu), "another caller was answered");
+    // the screen refuses the joiner's entry as it refuses the avatar's: one call of the game's handler, as entry kind 1
+    uint64_t at = GAME(0x118000);
+    put8(at + 0x60 + 8 * 3, 2), put16(at + 0x9c, 3);
+    Cpu press = {0};
+    press.x[0] = at;
+    CHECK(rt_coop_member_pick(&press) && party.presses == 1 && party.press_kind == 1 && get8(at + 0x60 + 24) == 2,
+          "the joiner's entry: %d calls, kind %d", party.presses, party.press_kind);
+    put16(at + 0x9c, 1);
+    CHECK(!rt_coop_member_pick(&press) && party.presses == 1, "a companion's entry was refused");
+    put16(at + 0x9c, 3), put16(at + 0x58, 1);
+    CHECK(!rt_coop_member_pick(&press), "a press in the reserve list was refused");
 
     // Active Members: another member stands in entry 1, as one character built again
     go(in_entry(1)), steps(3);
@@ -1669,6 +1686,7 @@ static void owner_companions(void) {
     Cpu asked = {0};
     asked.x[30] = GAME(0xf18f0);
     CHECK(!rt_coop_member_free(&asked), "a joiner opened Active Members for the owner's party");
+    CHECK(!rt_coop_member_pick(&asked), "a joiner's screen refused an entry");
     int returned = party.returned;
     control_release(&cpu, c - 0x20, 0);
     steps(20);

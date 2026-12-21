@@ -224,6 +224,35 @@ int rt_coop_member_free(Cpu *c) {
     return 0;
 }
 
+// The owner's Active Members screen refuses its avatar's entry. The press handler (main+0x89d2bc), in its first state
+// (state 0 at +0x58: an entry is being chosen), reads the chosen entry's kind from the screen's own copy of the party
+// records (+0x60, eight bytes apart; the record's +0x564, 1 for the avatar), and for kind 1 plays the game's refusal and
+// shows its notice instead of opening the reserve list. A pick in an entry another game's player holds would not stay
+// (list_keep puts the member back), so that entry is refused the same way: for this one call the copy says avatar, the
+// game's own handler runs, and the copy is put back. Every other state, entry, game and caller is the game's own.
+int rt_coop_member_pick(Cpu *c) {
+    enum { STATE = 0x58, KIND = 0x60, CHOSEN = 0x9c, AVATAR = 1 };
+    static int inside;
+    uint64_t screen = c->x[0];
+    uint16_t state = 1;
+    int16_t chosen = 0;
+    if (inside || !atomic_load_explicit(&on, memory_order_acquire) || own_station != owner_station ||
+        !coop_pointer(screen) || !coop_read(screen + STATE, &state, sizeof state) || state != 0 ||
+        !coop_read(screen + CHOSEN, &chosen, sizeof chosen))
+        return 0;
+    unsigned held = atomic_load_explicit(&held_now, memory_order_acquire);
+    if (chosen < 1 || chosen >= ENTRIES || !(held & 1u << chosen)) return 0;
+    uint8_t *kind = (uint8_t *)(uintptr_t)(screen + KIND + 8u * (unsigned)chosen);
+    uint8_t was = *kind;
+    *kind = AVATAR;
+    inside = 1;
+    coop_call(c, COOP_MAIN(0x89d2bc), screen, 0, 0, 0, 0);
+    inside = 0;
+    *kind = was;
+    rt_log("coop: Active Members refused party entry %d, which another player holds", chosen);
+    return 1;
+}
+
 // ---- the characters in an entry
 // Tells the character that stands in the entry to go, with the game's own removal. 0 when it cannot go yet.
 static int entry_clear(Cpu *c, Body *p) {

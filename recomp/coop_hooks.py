@@ -27,7 +27,8 @@ the owner's enemies (runtime/coop_enemies.c, docs/sim-online/enemies.md): a plac
 enemy's spawn (main+0x384c60), where a placement's spawn on the owner's game makes a network enemy; an enemy body's
 factory (main+0xfcc90) and the placement's set-up of the body it spawned (main+0x384f70), which note where the bodies that are
 spawned locally come from; and an enemy object's step after a read (main+0x43b77c), where another game notes the
-owner's enemies to build copies of. And two for battles: the append to an enemy's list of who fights it
+owner's enemies to build copies of. The owner's Active Members press handler (main+0x89d2bc), where an entry another
+game's player holds is refused as the avatar's is. And two for battles: the append to an enemy's list of who fights it
 (main+0x52050), where the owner's player joins a fight another game's player takes up (the call at main+0x4cd0c); and an
 actor's battle counter (main+0x1f0a30), where a joined game leaves out a record's release of a row that counted on a
 character of its player's that was built again (the call at main+0x441550).
@@ -70,6 +71,7 @@ HOOKS = {
     0xfcc90: 'rt_coop_enemy_body(c);',
     0x384f70: 'rt_coop_enemy_placed(c);',
     0x43b77c: 'rt_coop_enemy_read(c);',
+    0x89d2bc: 'if (rt_coop_member_pick(c)) return;',
     0x52050: 'if (rt_coop_enemy_engage(c)) return;',
     0x1f0a30: 'rt_coop_enemy_counted(c);',
 }
@@ -102,6 +104,7 @@ WORDS = {
     0xfcc90: 0xa9ba7bfd,      # stp x29, x30, [sp, #-0x60]!
     0x384f70: 0xb40014a0,     # cbz x0, ...
     0x43b77c: 0x3944a008,     # ldrb w8, [x0, #0x128]
+    0x89d2bc: 0xa9bd7bfd,     # stp x29, x30, [sp, #-0x30]!
     0x52050: 0xf9405808,      # ldr x8, [x0, #0xb0]
     0x4cd0c: 0x940014d1,      # bl main+0x52050: an enemy's AI takes up a fight, and returns to main+0x4cd10
     0x1f0a30: 0xd10183ff,     # sub sp, sp, #0x60
