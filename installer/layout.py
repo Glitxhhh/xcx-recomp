@@ -47,6 +47,13 @@ APP_ID = 0x0100453019AA8000   # XCX DE; its add-on content has title ids APP_ID 
 TOOLS_FALLBACK = Path(__file__).resolve().parent.parent.parent.parent / 'totk-pc-recomp'
 
 
+def ffx_windows():
+    """Which FidelityFX libraries an install gets: AMD's DLLs (Windows) or the Linux ones (steps.py Ffx, Fsr3; the
+    window's tick box). A function, so the tests take both paths on either system. Here and not in steps.py, which needs
+    cryptography: the window opens without it."""
+    return os.name == 'nt'
+
+
 def version_tag(version):
     """'2.0.0' -> 'upd': the version name of build_game.py (its generated/ and build/ folders)."""
     return 'upd'

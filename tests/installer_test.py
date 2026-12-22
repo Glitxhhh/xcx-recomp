@@ -731,6 +731,7 @@ class Fsr3Test(unittest.TestCase):
         self.assertEqual(self.run_fsr3().warnings, [])
         self.assertEqual(self.target.read_bytes(), b'fsr3 rebuilt')
 
+
 class Fsr3LayoutTest(unittest.TestCase):
     def test_linux_release_names_the_fsr3_library_and_its_licence(self):
         from unittest import mock

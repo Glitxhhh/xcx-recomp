@@ -286,7 +286,7 @@ class App:
         self.fsr4_var = tk.BooleanVar(value=True)
         fsr4 = ttk.Checkbutton(f, variable=self.fsr4_var)
         # Windows: AMD's DLLs hold FSR 3.1 too, for any GPU. Linux: the box is FSR 4 alone, for AMD's
-        box = 'ui.ffx' if os.name == 'nt' else 'ui.fsr4'
+        box = 'ui.ffx' if layouts.ffx_windows() else 'ui.fsr4'
         self.bind_text(fsr4, 'text', box)
         fsr4.pack(anchor='w', pady=(8, 0))
         self.label(f, box + '_help', wraplength=600, justify='left').pack(anchor='w', padx=(22, 0))

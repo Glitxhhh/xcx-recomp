@@ -26,7 +26,7 @@ import urllib.request
 from pathlib import Path
 
 from . import extracted, ini, nsz, nup, whats_new
-from .layout import APP_ID, BASE, EXE, FFX_LICENSE_FILE, GAME_EXE, SUPPORTED, version_tag
+from .layout import APP_ID, BASE, EXE, FFX_LICENSE_FILE, GAME_EXE, SUPPORTED, ffx_windows, version_tag
 from .shaders import (CHOICES, CLEAR_MARK, PREPARED, SEED_FILES, clear_cache, prepared_intact,  # noqa: F401
                       prepared_missing, shader_cache)
 from .runner import InstallError, Step
@@ -1498,12 +1498,6 @@ def amd_gpu(host):
     discrete = any(d.get('type') == VK_DISCRETE for d in devices)
     return any(('AMD' in d['name'].upper() or 'RADEON' in d['name'].upper())
                and (d.get('type') == VK_DISCRETE or not discrete) for d in devices)
-
-
-def ffx_windows():
-    """Which library the Ffx step installs: AMD's DLLs (Windows) or fsr4up-vk built here (Linux). A function, so the
-    tests take both paths on either system."""
-    return os.name == 'nt'
 
 
 def fsr4up():
