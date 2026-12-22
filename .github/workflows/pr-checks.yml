@@ -69,9 +69,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - runner: ubuntu-24.04
-          - runner: windows-2025
+        # Two runners per system: one for the tests that run at the same time (TOGETHER in tools/ci_tests.py), one for
+        # those that run alone.
+        runner: [ubuntu-24.04, windows-2025]
+        part: [together, alone]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     steps:
@@ -128,9 +129,9 @@ jobs:
           "$CC" --version
           "$CXX" --version
           if [ "$RUNNER_OS" = Windows ]; then
-            python tools/ci_tests.py
+            python tools/ci_tests.py --part ${{ matrix.part }}
           else
-            xvfb-run -a python tools/ci_tests.py
+            xvfb-run -a python tools/ci_tests.py --part ${{ matrix.part }}
           fi
 
   # The steps of release.yml's windows and linux jobs; keep them in step with it. Unlike a release, these restore the
