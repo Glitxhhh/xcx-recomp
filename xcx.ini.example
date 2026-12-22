@@ -17,7 +17,8 @@
 # Changes while the game runs take effect at once.
 # window_size = 1920x1080
 # fullscreen = 0
-# Game resolution (640x360 to 7680x4320). Wide sizes such as 3440x1440 and 5120x1440 widen the 3D view.
+# Game resolution (640x360 up to sizes that fit the 2 GiB render-target heap, e.g. 5120x2880; larger sizes fall back
+# to the largest fitting size of the same shape). Wide sizes such as 3440x1440 and 5120x1440 widen the 3D view.
 # The game resolution and interface fit take effect after restarting.
 # output_res = 1920x1080
 # Keep the interface in proportion above 16:9. Set to 0 for a stretched interface. This does not change
