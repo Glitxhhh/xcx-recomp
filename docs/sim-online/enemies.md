@@ -144,7 +144,10 @@ the counter is not 0. A world that goes down on either game parts the two counts
   The owner's enemies are all gone then, and with them every row of the joiner's player, so the owner counts each time
   its world goes down in its `WORLD` message ([world.md](world.md)), and on a change the joined game takes the count
   left away with the same call the records make (main+0x1f0a30(player, 0x20, -count, unpublished)), once its player
-  stands in the world.
+  stands in the world. The copies there of the owner's party (its player, its companions, their Skells, in party
+  entries 1 to 3) kept their counts the same way: the owner's reset builds its own characters again at 0 and sends no
+  release for the old ones (`r13c`: the owner's player and companion at 1 to the end after its warp). Their counts are
+  taken away at the same time, logged as `the copies here of the owner's party left its battles`.
 - **The joiner's** (its own travel): the game builds its player's character again with the counter at 0, while the
   owner's rows that counted on the old one stay until the owner's enemies let them go; their release then took the new
   one to -1, kept to the end (`r10dc`, `r10df`). The joined game keeps the count the old character had as rows that are
@@ -157,7 +160,10 @@ Runs with the warp made once the player is in battle (a temporary plan line): `r
 joiner logged `left the owner's battles: the owner's world went down (1)` and its counter stayed 0 to the end; `r10dh`,
 the joiner warps: `built again in 1 of the owner's battles`, the owner's release then `counts 0`, the counter 0 to the
 end; `r10dj`, the owner's game over: `the owner's world went down (1)` before the travel to the owner's restart, the counter
-0 after it, and the next fight counted 1 and 0 again.
+0 after it, and the next fight counted 1 and 0 again. `r13f`, the joiner alone in two fights, the owner 80 m away and in
+them only through the added row, warps 600 m: the owner's load took 3.0 s (counter 2), and on the joiner `left the
+owner's battles: the owner's world went down (2)` and `the copies here of the owner's party left its battles: the owner's
+world went down (4)`, all counters 0 after it.
 
 ### A fight before the rest of step 10
 
