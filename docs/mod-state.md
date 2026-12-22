@@ -144,8 +144,10 @@ that a player turns off like any other:
 
   A section without values is written exactly as before. A build without the feature keeps the section as it was.
 - **Loads.** `mod_state_loads()` changes each time the state is replaced: a slot loaded, another save or a New Game,
-  or mods switched. `mod_state_current()` is 1 only while the state belongs to the save the game holds. So a feature
-  reads its values again after each load, and it writes nothing while a load is under way.
+  or mods switched. `mod_state_current()` is 1 only while the state belongs to the save the game holds.
+  `mod_state_same_play()` is also 1 while the game has moved its own save time, as a fast travel does, and the state is
+  about to follow, but not for a time that moved at the title or while the in-game Load screen is up. So a feature reads
+  its values again after each load, and it writes nothing while a load is under way.
 
 ## Mods that need a capability
 
