@@ -1,6 +1,6 @@
-# Lua source mods — initial Linux interface
+# Lua source mods
 
-You can enable unpacked Lua packages that use the logging/lifecycle interface below. Each package runs in its own Lua state. F1/Esc → Mods displays host-owned package status and basic script-declared settings. Networking, direct game-state access and gameplay ticks remain unavailable; with `api=2` a package hears game events and asks for actions through the host (below). Native Windows acceptance is pending.
+You can enable unpacked Lua packages that use the logging/lifecycle interface below. Each package runs in its own Lua state. F1/Esc → Mods displays host-owned package status and basic script-declared settings. Networking, direct game-state access and gameplay ticks remain unavailable; with `api=2` a package hears game events and asks for actions through the host (below). Release 0.2.0 has only `api=1`: `api=2`, `mod.json` scripts and version 2 settings pages need a newer build. It also runs at most 16 Lua mods, and a 17th ID in `enabled.txt` turns them all off.
 
 ## Package and activation
 
@@ -16,7 +16,7 @@ mods/
 
 `enabled.txt` contains one ID per line. Empty lines and lines starting with `#` are ignored; LF and CRLF are accepted. Whitespace is otherwise significant. Removing an ID disables that package on the next launch. Duplicate IDs are rejected. Limits: 32,768 activation-file bytes (the same for `catalog.txt`) and 64 distinct enabled IDs. Past 64, the first 64 in the file load and the rest stay off, each named in the log; the game's Mods tab and XCX Setup refuse to turn on a 65th and name the ones a hand-edited list leaves off. A `catalog.txt` entry that is off takes a row only while fewer than 64 packages are listed. Why 64: [mod-logic.md](mod-logic.md), "How many Lua mods". Invalid individual IDs do not prevent unrelated packages from loading.
 
-IDs start with lowercase a–z and contain only lowercase a–z, digits, `.`, `_` or `-`, with at most 64 bytes. They are installation identities, not labels or paths. A package must have these files with exactly these names. Linux opens fixed components relative to directory handles, rejecting symlinks and non-regular files. The explicit installation root is trusted; do not update its contents while the process is running. Windows source wiring exists, but its filesystem behavior still needs native acceptance.
+IDs start with lowercase a–z and contain only lowercase a–z, digits, `.`, `_` or `-`, with at most 64 bytes. They are installation identities, not labels or paths. A package must have these files with exactly these names. Linux opens fixed components relative to directory handles, rejecting symlinks and non-regular files. The explicit installation root is trusted; do not update its contents while the process is running.
 
 `mod.ini` is a strict UTF-8/ASCII key/value format, with no sections, escaping or whitespace trimming. Values shown below are required except `requires`, which may be absent or empty. Optional `name` is a display label of at most 96 bytes. Duplicate/unknown keys, NULs and incompatible values reject the package. Maximum manifest size is 4,096 bytes.
 
@@ -28,7 +28,7 @@ version=0.1.0
 requires=
 ```
 
-`id` must match the enabled ID/directory. `version` is three dot-separated numeric components, at most 31 bytes. `api` is `1`, or `2` for the game events and actions below; `language` is exactly `lua55-basic-v1`. Required packages are comma-separated IDs in `requires`, without spaces or duplicates, up to 16. V1 has no dependency version ranges: release/package compatibility beyond the host API/language must be documented explicitly by package authors. No downloads or inter-mod service bus are provided.
+`id` must match the enabled ID/directory. `version` is three dot-separated numeric components, at most 31 bytes. `api` is `1`, or `2` for the game events and actions below; `language` is exactly `lua55-basic-v1`. Required packages are comma-separated IDs in `requires`, without spaces or duplicates, up to 16. V1 has no dependency version ranges: release/package compatibility beyond the host API/language must be documented explicitly by package authors. Required packages are not downloaded for the player, and there is no inter-mod service bus.
 
 `main.lua` is at most 65,536 bytes and is loaded in text-only mode. Bytecode and native Lua modules are unavailable. The native host validates enabled packages and reads source into owned snapshots before executing any script. Parsing/execution use those bytes, not a later filesystem read. Updates become visible after process restart.
 
@@ -233,9 +233,9 @@ Normal `plat_exit(0)` stops delivery, cancels unstarted delivery, wakes/joins th
 
 ## Update and platform boundaries
 
-Close the process, replace only package files and restart. Supported script-only updates require no executable relinking, generation or native compilation. New host services require a native rebuild; new verified game hooks may additionally require regeneration. No hot reload, archive installer or updater exists.
+Close the process, replace only package files and restart. Supported script-only updates require no executable relinking, generation or native compilation. New host services require a native rebuild; new verified game hooks may additionally require regeneration. There is no hot reload. The Mods tab and XCX Setup install and update packages from the mod library; unpack a Lua mod from anywhere else into `mods/` by hand. A script change applies at the next start.
 
-Keep profile/save/settings/log paths out of package update operations. Existing save-flow tools are unchanged. Windows source/build wiring is retained, but a Linux build, cross-compile or Wine run cannot establish native Windows acceptance. Python is used by development/build tests, not by the running mod loader.
+Keep profile/save/settings/log paths out of package update operations. Existing save-flow tools are unchanged. Python is used by development/build tests, not by the running mod loader.
 
 ## Settings interface v1
 
@@ -255,7 +255,7 @@ Integers must be Lua integers within ±1,000,000, with valid min/max/default. Bo
 
 The optional descriptor callback `events['settings.changed']` receives a fresh copied table `{page=page_id, field=field_id, value=typed_value}`. Enum values are symbolic IDs, never display labels or positions. This runs on the existing dispatch thread under the same instruction/memory limits. The host applies and attempts to save the validated value before the callback; callback failure does not roll it back. A fault quarantines the mod and dependents, retains the page layout and diagnostic, and disables its settings.
 
-Rendering copies native snapshots and queues actions; it never enters Lua. Actions carry generation/session tokens and stable mod/field IDs. Leaving Mods, closing the overlay, entering text input, losing the renderer or shutting down cancels unstarted actions. An already executing action may finish. Wait for the save acknowledgement before leaving the page. Enabled-package changes require restart; there are no enable controls or hot unload.
+Rendering copies native snapshots and queues actions; it never enters Lua. Actions carry generation/session tokens and stable mod/field IDs. Leaving Mods, closing the overlay, entering text input, losing the renderer or shutting down cancels unstarted actions. An already executing action may finish. Wait for the save acknowledgement before leaving the page. Turning a script on or off, in the Mods tab or XCX Setup, applies at the next start; there is no hot unload. A `mod.json` package's data switches at once, and its script, once turned off, hears no more game events.
 
 Settings live beside the executable in `mod-settings/<mod-id>.ini`, independently of an overridden package root, profiles and account IDs. The bounded version-1 format uses typed values and stable enum IDs. Invalid known types/ranges, duplicates or malformed files discard the whole stored set and use declared defaults, with a visible note; startup does not overwrite the file. Missing fields use current defaults, existing valid values survive default changes, removed fields are ignored and dropped on the next successful save. Renaming a field creates a new identity. Enum reordering preserves the symbolic choice.
 
