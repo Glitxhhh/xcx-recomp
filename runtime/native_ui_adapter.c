@@ -137,6 +137,7 @@ static atomic_int details_closing; // set by the close hook: the screen is still
 static atomic_uint_fast64_t details_view;
 static int details_mode;
 static unsigned details_timer_calls, details_input_calls;
+static unsigned details_session; // the add-on's session seen while this screen is open (online_ext_generation), 0: none
 // The passcode the details screen showed last, and the add-on's session it belongs to (online_ext_generation): what a join for a session already up
 // shows again. A session can end and begin again between two looks of the adapter, so the number says whether it is still the same one. A code
 // shown while no session is up belongs to the next one (the add-on starts its session once players can see each other, often after the screen);
@@ -226,6 +227,7 @@ static void details_show(Cpu *c, uint64_t view, int create) {
     atomic_store(&details_closing, 0);
     details_screen(1);
     details_timer_calls = details_input_calls = 0;
+    details_session = online_ext_on() ? online_ext_generation() : 0;
     rt_log("native ui: Details screen opened (mode %d, %zu characters in the field)", details_mode, strlen(details_shown));
 }
 static int details_hook(unsigned id, Cpu *c) {
@@ -235,7 +237,10 @@ static int details_hook(unsigned id, Cpu *c) {
     switch (id) {
     case HOOK_DETAILS_ONLINE:
         if (caller != MAIN + 0x715c84) return 0;
-        c->x[0] = 1;
+        // No once that session has ended: the game's own code then shows its window and closes the screen. A screen that saw no
+        // session (a Lua add-on) keeps the yes, and so does the fade-out after a close.
+        if (!details_session && online_ext_on()) details_session = online_ext_generation();
+        c->x[0] = !open || !details_session || (online_ext_on() && online_ext_generation() == details_session);
         return 1;
     case HOOK_DETAILS_TIMER:
         if (caller != MAIN + 0x715ca4) return 0;
@@ -243,9 +248,11 @@ static int details_hook(unsigned id, Cpu *c) {
         details_status_apply(c, c->x[0]); // c->x[0] is the Details view; no text from the add-on: the screen keeps its own
         return 1;
     case HOOK_DETAILS_CLOSE: {
-        if (!open || caller != MAIN + 0x715d78) return 0;
+        // +715d78: after a button. +715c78: the game closes the screen itself, after its window for a squad that ended.
+        int by_game = caller == MAIN + 0x715c78;
+        if (!open || (!by_game && caller != MAIN + 0x715d78)) return 0;
         uint64_t view = c->x[19]; // the Details view (the caller's callee-saved register is still intact here)
-        unsigned button = readable_writable(view, 0x98) ? LD32(view + 0x70) : ~0u;
+        unsigned button = !by_game && readable_writable(view, 0x98) ? LD32(view + 0x70) : ~0u;
         uint64_t manager = message_manager();
         unsigned before = manager ? (unsigned)call(c, 0x928744, 1, manager, 0, 0) : ~0u;
         // Button 0 is the start button (the return button in the in-squad mode); button 1 is the leave button. The original's Confirm has just
@@ -272,9 +279,10 @@ static int details_hook(unsigned id, Cpu *c) {
         void (*handler)(void) = !addon ? NULL : button == 1 ? addon->leave : button == 0 && details_mode != ONLINE_ADDON_MODE_IN_SQUAD ? addon->start : NULL;
         if (button == 1) session_code_forget(); // Leave: the attempt is over, its code belongs to no later session
         if (handler) handler();
-        rt_log("native ui: Details closed by button %u (notice manager status was %u, %s; %s; %s)", button, before,
-               leaves ? "kept for the exit" : "cleared", exits ? "squad screen leaves (state 0x11)" : "squad screen returns",
-               handler ? "the add-on was asked" : "no handler for it");
+        if (by_game) rt_log("native ui: Details closed by the game (the session ended): squad screen returns");
+        else rt_log("native ui: Details closed by button %u (notice manager status was %u, %s; %s; %s)", button, before,
+                    leaves ? "kept for the exit" : "cleared", exits ? "squad screen leaves (state 0x11)" : "squad screen returns",
+                    handler ? "the add-on was asked" : "no handler for it");
         return 0; // the original close runs
     }
     }

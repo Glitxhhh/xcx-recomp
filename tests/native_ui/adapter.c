@@ -491,6 +491,27 @@ int main(void){
     assert(hook(7,B+0x715c84,0,0,&r)&&r==1); // fading out: still answered
     assert(!rt_native_ui_hook(9,&c)&&fake_leaves==leaves+1); } // closed: the close hook does nothing more
   assert(!input(2,4,B+0x716338)&&!input(2,0,B+0x716338)&&!hook(7,B+0x715c84,0,0,&r)); // the squad screen runs again: the hooks stand down
+  // The add-on's session ends while the screen is up (the room closed, a kick, a lost link): the query answers no, so the game shows its own window
+  // and then closes the screen itself, from its other call of the close. (0) the session ends before the screen's first query; (1) it begins after the
+  // screen opened; (2) another session is up in its place.
+  { unsigned leaves=fake_leaves,starts=fake_starts,gen=ext_gen_now;const OnlineAddonDetails up={.mode=ONLINE_ADDON_MODE_DEFAULT}; // no code: the cases below keep theirs
+    for(int v=0;v<3;++v){
+     assert(confirm_option_fake(0xb)&&online_addon_report_details(OPEN_WAIT,&up));if(v!=1)session_begins();
+     assert(state_hook(B+0x71631c)&&view_state()==0);
+     if(v==1){assert(hook(7,B+0x715c84,0,0,&r)&&r==1);session_begins();}
+     if(v!=0)assert(hook(7,B+0x715c84,0,0,&r)&&r==1);
+     if(v==2)ext_gen_now++;else ext_on_now=0;
+     assert(hook(7,B+0x715c84,0,0,&r)&&r==0);assert(hook(7,B+0x715c84,0,0,&r)&&r==0);
+     ST8((uint64_t)view_page+0xb2,0);Cpu c={0};c.x[30]=B+0x715c78;unsigned clears=status_clears;
+     assert(!rt_native_ui_hook(9,&c));assert(LD8((uint64_t)view_page+0xb2)==1&&view_state()==0&&status_clears==clears+1); // the squad screen returns
+     assert(fake_leaves==leaves&&fake_starts==starts&&!online_addon_details_status("2 / 4")); // no button was pressed: the add-on is not asked
+     assert(hook(7,B+0x715c84,0,0,&r)&&r==1);assert(!rt_native_ui_hook(9,&c)&&status_clears==clears+1); // fading out: yes again, and closed once
+     assert(!input(2,0,B+0x716338)&&!hook(7,B+0x715c84,0,0,&r));ext_on_now=0; }
+    // Leave with the session up: the add-on's leave ends it while the screen fades out, which keeps the yes (no window after the player's own Leave).
+    assert(confirm_option_fake(0xb)&&online_addon_report_details(OPEN_WAIT,&up));session_begins();assert(state_hook(B+0x71631c)&&view_state()==0);
+    Cpu c={0};ST32((uint64_t)close_page+0x70,1);c.x[19]=(uint64_t)close_page;c.x[30]=B+0x715d78;
+    assert(!rt_native_ui_hook(9,&c)&&fake_leaves==leaves+1);ext_on_now=0;assert(hook(7,B+0x715c84,0,0,&r)&&r==1);
+    assert(!input(2,0,B+0x716338)&&!hook(7,B+0x715c84,0,0,&r));ext_gen_now=gen; }
   // Join reported with the typed text, then Start.
   { unsigned opens=details_opens;fake_ret[3]=1;assert(confirm_option_fake(0xe)&&state_hook(B+0x71631c)&&view_state()==0&&details_opens==opens+1&&open_mode==ONLINE_ADDON_MODE_JOINED&&!strcmp(open_text,"4242"));fake_ret[3]=2;
     Cpu c={0};ST32((uint64_t)close_page+0x70,0);c.x[19]=(uint64_t)close_page;c.x[30]=B+0x715d78;unsigned starts=fake_starts;
