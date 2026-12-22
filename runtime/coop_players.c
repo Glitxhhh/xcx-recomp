@@ -462,6 +462,20 @@ int rt_coop_record_queue(Cpu *c) {
     return 1;
 }
 
+// The action pool (step 10). Hits, attacks, Arts, battle counters and deaths are records of category 2 that the game
+// queues for the other games (main+0x4568d0). The controller's update (main+0x45fd50) hands the queued batches to the
+// pool's publisher (main+0x457900: each station's batch by main+0x456e50, then the reliable ones by main+0x45d694) only
+// while the controller's byte +0x10e9 is set, as in a mission; otherwise it calls main+0x4579b0, which discards them
+// (main+0x457240). In a session of the add-on the discard's entry calls the publisher instead and skips the discard:
+// the batches leave as the game made them, and the byte stays clear, so nothing else of a mission runs. The other
+// games take them as a mission's (main+0x44139c). Category 1 has not been queued (rt_coop_record_queue).
+int rt_coop_record_publish(Cpu *c) {
+    uint64_t pool = c->x[0];
+    if (!atomic_load_explicit(&on, memory_order_acquire) || thread != plat_thread_id() || !coop_pointer(pool)) return 0;
+    coop_call(c, COOP_MAIN(0x457900), pool, 0, 0, 0, 0);
+    return 1;
+}
+
 void coop_players_join(unsigned station) {
     if (station < 1 || station > STATIONS || station == own_station || player_of(station)->state != AWAY) return;
     player_of(station)->station = station;

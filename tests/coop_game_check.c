@@ -506,6 +506,8 @@ static int party_call(Cpu *c, uint64_t fn, const uint64_t *a, uint64_t x8, uint6
 static int world_call(Cpu *c, uint64_t fn, const uint64_t *a, uint64_t *result);
 static int lift_call(uint64_t fn, const uint64_t *a, uint64_t *result);
 static int foe_call(Cpu *c, uint64_t fn, const uint64_t *a, uint64_t x8, uint64_t *result);
+static unsigned publishes;
+static uint64_t published_pool;
 uint64_t rt_call(Cpu *c, uint64_t fn, int n, ...) {
     uint64_t a[8] = {0}, x8 = c->x[8], controller = GAME(CTRL);
     va_list ap;
@@ -532,6 +534,9 @@ uint64_t rt_call(Cpu *c, uint64_t fn, int n, ...) {
         party.presses++, party.press_kind = get8(a[0] + 0x60 + 8 * (uint64_t)(int16_t)get16(a[0] + 0x9c));
         return 0;
     case 0x17329c0: control_release(c, a[0], 1); return 0;
+    case 0x457900:          // the action pool's publisher
+        publishes++, published_pool = a[0];
+        return 0;
     case 0x1732d30:
         if ((int64_t)get64(a[0] + 8) < 0) return 0;
         put64(a[0] + 8, get64(a[0] + 8) + 1);
@@ -1466,11 +1471,21 @@ static void one_request(void) {         // the game asks for the character itsel
     CHECK(!rt_coop_record_queue(&queue) && queue.x[0] == 9, "a battle record was kept");
     put32(record, 0x10207);
     CHECK(rt_coop_record_queue(&queue) && !queue.x[0], "a mission's record left");
+    // the action pool's batches go to its publisher instead of the discard, with the pool and nothing else changed
+    Cpu pool = {0};
+    pool.x[0] = GAME(NOTES + 0x800), pool.x[19] = 77;
+    publishes = 0;
+    CHECK(rt_coop_record_publish(&pool) && publishes == 1 && published_pool == GAME(NOTES + 0x800) &&
+          pool.x[0] == GAME(NOTES + 0x800) && pool.x[19] == 77, "the pool's publish: %u", publishes);
+    pool.x[0] = 0;
+    CHECK(!rt_coop_record_publish(&pool) && publishes == 1, "a pool of 0 was published");
     coop_game_room(0, 0);
     steps(15);
     CHECK(log_has("has ended after"), "%s", logged);
     queue.x[0] = 9;
     CHECK(!rt_coop_record_queue(&queue) && queue.x[0] == 9 && !read_player(2), "a hook answered after the session");
+    pool.x[0] = GAME(NOTES + 0x800);
+    CHECK(!rt_coop_record_publish(&pool) && publishes == 1, "the pool was published after the session");
 }
 
 static void other_looks(void) {
