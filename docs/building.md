@@ -220,8 +220,14 @@ tree differs; functions whose generated C changed compile without a profile):
 ```
 
 `llvm-profdata` must come from the toolchain the instrumented build used. `build_game.py --pgo FILE` takes the
-`.profdata` or the shipped `.profdata.xz` and compiles the generated code at -O2; functions the training never entered
-are optimised for size.
+`.profdata` or the shipped `.profdata.xz` and splits each generated chunk in two (`split_chunks`):
+
+- The functions the training ran, with everything they call in the same chunk, compile at -O2 with the profile. The
+  callees stay because clang inlines small ones before it matches a function with the profile; without them the callers
+  compile to different code.
+- The rest, about 80% of the C, compiles at -O1 without the profile, as in a build without `--pgo`. With the profile's
+  zero counts LLVM's register allocator took minutes on a few functions with thousands of labels, and the whole build
+  waited for the last one.
 
 ## Linux (in progress)
 

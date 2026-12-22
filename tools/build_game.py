@@ -52,6 +52,10 @@ Split build. --make-runtime-lib compiles only runtime/ into <out>/libxcxrt.a (wh
 then compiles only the generated C and the install-time files (modules.c and INSTALL_SIDE, which bake the player's
 game hashes and version in) and links them with that library. The library holds no game-derived data.
 
+With --pgo FILE each generated chunk compiles as up to two files under <out>/split: the functions the profile saw run
+with everything they call in the chunk (-O2 with the profile, the same machine code as from the whole chunk), and the
+rest at -O1 without it (split_chunks).
+
 --cpu x86-64-v2 builds for processors without AVX2 (before Intel Haswell and AMD Excavator) instead of x86-64-v3. It
 applies to the generated C and runtime/ alike, so a --runtime-lib must be built with the same --cpu. Without FMA in
 hardware a single-precision fused multiply-add takes a dozen instructions (runtime/simd_fp.h FN(hfma)) and a double
@@ -65,11 +69,14 @@ import ctypes.wintypes as wt   # the job-object structures below; importing it w
 import hashlib
 import json
 import os
+import re
 import shlex
 import shutil
+import struct
 import subprocess
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import cfg_rows
@@ -130,16 +137,23 @@ def set_cgp_scan():
                        capture_output=True, text=True)
     if r.returncode == 0:
         GEN_FLAGS.extend(CGP_SCAN)
+        COLD_FLAGS.extend(CGP_SCAN)
     else:
         print(f'build_game: {CLANG} does not take {" ".join(CGP_SCAN)}; generated code builds without it', flush=True)
+
+
 PGO_INPUT = None   # the .profdata of --pgo FILE: every compile depends on it, so a new profile rebuilds them
+COLD_FLAGS = []    # --pgo FILE: the flags of the functions the profile never saw run (split_chunks)
 
 
 def set_pgo(pgo, out):
     """--pgo gen: instrument the generated code and the runtime; xcx.exe adds its counts to
     out/pgo/default_<id>.profraw every minute and at exit (runtime/platform win32.c plat_exit), across runs. --pgo FILE:
-    compile with that merged profile (tools/pgo.py merge). Functions the profile never saw run are optimised for size."""
+    compile with that merged profile (tools/pgo.py merge). Generated functions the profile never saw run compile as
+    without --pgo (split_chunks)."""
     global PGO_INPUT
+    if pgo != 'gen':
+        COLD_FLAGS[:] = GEN_FLAGS
     GEN_FLAGS[GEN_FLAGS.index('-O1')] = '-O2'
     if pgo == 'gen':
         # absolute: the instrumented exe resolves the directory against its own working directory
@@ -164,6 +178,132 @@ def set_pgo(pgo, out):
                  '-Wno-profile-instr-out-of-date', '-Wno-backend-plugin']
     GEN_FLAGS.extend(flags + PGO_NAMES)
     RT_FLAGS.extend(flags + PGO_NAMES)
+
+
+# Bytes after the counters of a profile record that has nothing more to say (LLVM 23): no bitmap, no value profile
+PROFILE_TAIL = 24
+
+
+def profile_counts(data):
+    """{function name: its highest block count} of an LLVM indexed instrumentation profile (.profdata). Raises
+    ValueError or struct.error for a layout it does not know.
+
+    The header names the offset of an on-disk hash table: bucket and entry counts, the offset of each bucket, and in a
+    bucket its entries as (hash, name length, data length, name, data). The data holds one record per control-flow hash
+    the name was seen with: hash, counter count, counters, then fields that differ between LLVM versions. The first
+    record is read whole; a name with fields left that a second record could be part of counts as run."""
+    magic, version, _, _, table = struct.unpack_from('<8s4Q', data)
+    if magic != b'\xfflprofi\x81':
+        raise ValueError('not an indexed LLVM profile')
+    buckets, entries = struct.unpack_from('<2Q', data, table)
+    if buckets > len(data) // 8:
+        raise ValueError('unknown profile layout')
+    out = {}
+    for at in struct.unpack_from(f'<{buckets}Q', data, table + 16):
+        if not at:
+            continue
+        n, = struct.unpack_from('<H', data, at)
+        at += 2
+        for _ in range(n):
+            _, klen, dlen = struct.unpack_from('<3Q', data, at)
+            at += 24
+            name = data[at:at + klen].decode('utf-8', 'replace')
+            at += klen
+            _, ncounts = struct.unpack_from('<2Q', data, at)
+            left = dlen - 16 - 8 * ncounts
+            if left < 0:
+                raise ValueError('unknown profile layout')
+            count = max(struct.unpack_from(f'<{ncounts}Q', data, at + 16), default=0)
+            out[name] = count or int(left > PROFILE_TAIL)
+            at += dlen
+    if len(out) != entries:
+        raise ValueError(f'{len(out)} of {entries} profile entries read')
+    return out
+
+
+# The head of one guest function in a chunk (recomp/gen.py Emitter.function) and a call of one, as bytes with a literal
+# start, which re finds at memory speed in the 600 MB of generated C.
+GEN_FN = re.compile(rb'\nvoid f_([0-9a-f]+)\(Cpu \*c_\) \{')
+GEN_CALL = re.compile(rb'f_([0-9a-f]+)\(c\)')
+COLD_DIR = 'cold'
+
+
+def split_text(text, name, counts):
+    """(hot, cold) C of the chunk file name, b'' for a part without functions; text is bytes. Hot: every function that
+    ran, or that the profile does not know, and all functions of the chunk it calls, directly or through others. Clang
+    inlines small callees before it matches a function with the profile, and such a callee can carry no counts of its
+    own while its inlined copies ran; with it in the other file its callers would compile to slower code."""
+    at = []
+    for m in GEN_FN.finditer(text):
+        start, proto = m.start() + 1, b'static void fb_%s(Cpu *c);\n' % m[1]
+        # a function with an unresolved computed br has a static part fb_<addr>: declared before it, defined after it
+        at.append((start - len(proto) if text.endswith(proto, 0, start) else start, m[1]))
+    if not at:
+        return text, b''
+    fns = {a: text[i:end] for (i, a), end in zip(at, [i for i, _ in at[1:]] + [len(text)])}
+    todo = [a for a in fns if counts.get(f'f_{a.decode()}', 1) or counts.get(f'{name};fb_{a.decode()}', 0)]
+    hot = set(todo)
+    while todo:
+        for a in GEN_CALL.findall(fns[todo.pop()]):
+            if a in fns and a not in hot:
+                hot.add(a)
+                todo.append(a)
+    parts = [[t for a, t in fns.items() if (a in hot) == ran] for ran in (True, False)]
+    return tuple(text[:at[0][0]] + b''.join(p) if p else b'' for p in parts)
+
+
+def split_chunks(mods, out, profile):
+    """mods with each chunk replaced by its hot and cold part (split_text) under out/split/<module>/. The profile makes
+    code that never ran expensive to compile, not only useless: with all its block counts 0, LLVM's register allocator
+    took over 170 s for one function with 4,000 labels in sdk (about 13 s without the profile), and the whole build
+    waited for it. Without the profile such code compiles as in a build without --pgo. The hot part keeps the chunk's
+    file name, which is in the profile's names of static functions. A profile this cannot read leaves mods as it is."""
+    try:
+        counts = profile_counts(profile.read_bytes())
+    except (ValueError, struct.error) as e:
+        print(f'build_game: {profile.name}: {e}; compiling every chunk whole with the profile', flush=True)
+        COLD_FLAGS.clear()
+        return mods
+    def split(job):
+        """[(part, bytes of C)] of one chunk."""
+        mod, f = job
+        if f.name == f'{mod}_table.c':
+            return [(f, 0)]
+        parts = []
+        for text, sub in zip(split_text(f.read_bytes(), f.name, counts), ('', COLD_DIR)):
+            if text:
+                dst = out / 'split' / mod / sub / f.name
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                if not dst.is_file() or dst.read_bytes() != text:   # an unchanged part keeps its object
+                    dst.write_bytes(text)
+                parts.append((dst, len(text)))
+        return parts
+
+    t0 = time.monotonic()
+    jobs = [(mod, f) for mod, files in mods.items() for f in files]
+    new = {mod: [] for mod in mods}
+    size = {False: 0, True: 0}
+    with ThreadPoolExecutor(8) as pool:   # the files' reads and writes overlap
+        for (mod, _), parts in zip(jobs, pool.map(split, jobs)):
+            for f, n in parts:
+                new[mod].append(f)
+                size[is_cold(f)] += n
+    print(f'build_game: {mib(size[False])} of C ran in the profile, {mib(size[True])} compiles without it '
+          f'({time.monotonic() - t0:.1f} s)', flush=True)
+    return new
+
+
+def is_cold(f):
+    """Whether f is a cold part written by split_chunks."""
+    return f.parent.name == COLD_DIR
+
+
+def gen_object(mod, f):
+    """The object of a generated file, relative to the build directory. Both parts of a chunk go into obj/<module>/,
+    which lifted_ld_text places in .text.lifted."""
+    return Path('obj') / mod / (f.stem + ('.cold.o' if is_cold(f) else '.o'))
+
+
 if WIN:
     LINK_FLAGS = ['-fuse-ld=lld', '-Wl,--stack,16777216', '"-Wl,--Map=$builddir/xcx.map"']   # the map feeds tools/prof_report.py
     LINK_LIBS = ['-lpsapi', '-lbcrypt', '-lwinhttp', '-lws2_32', '-lvulkan-1', '-luser32', '-lgdi32', '-ldwmapi', '-lwinmm', '-lSDL3', '-lopus', '-l:libvpx.a', '-l:libzstd.a', '-l:libstdc++.a', '-l:libwinpthread.a']   # Vulkan back end; libvpx static (movies); libzstd static (resolution.c)
@@ -459,6 +599,9 @@ def ninja_file(gen, out, mods, pool_depth, skip=(), prebuilt=False, runtime_lib=
         '  depfile = $out.d',
         '  description = CC $in',
         '',
+        *([f'coldflags = {" ".join(COLD_FLAGS)} {inc}', '', 'rule cc_cold',
+           '  command = $cc $coldflags -MD -MF $out.d -c $in -o $out', '  deps = gcc', '  depfile = $out.d',
+           '  description = CC $in (cold)', ''] if COLD_FLAGS else []),
         'rule cc_rt',
         '  command = $cc $rtflags -MD -MF $out.d -c $in -o $out',
         '  deps = gcc',
@@ -482,7 +625,7 @@ def ninja_file(gen, out, mods, pool_depth, skip=(), prebuilt=False, runtime_lib=
     for mod, files in mods.items():
         objs[mod] = []
         for f in files:
-            o = out / 'obj' / mod / (f.stem + '.o')
+            o = out / gen_object(mod, f)
             if not prebuilt:
                 sz = f.stat().st_size if f.is_file() else 0
                 gen_edges.append((-sz, mod, f, o))
@@ -490,7 +633,7 @@ def ninja_file(gen, out, mods, pool_depth, skip=(), prebuilt=False, runtime_lib=
     # Schedule the heaviest generated chunks first so Ninja doesn't leave a giant straggler running alone at the tail.
     gen_edges.sort(key=lambda e: e[0])
     for _, _, f, o in gen_edges:
-        lines.append(f'build {ninja_path(o)}: cc_gen {ninja_path(f)}{pgo_dep}')
+        lines.append(f'build {ninja_path(o)}: {"cc_cold" if is_cold(f) else "cc_gen"} {ninja_path(f)}{"" if is_cold(f) else pgo_dep}')
         lines.append('  pool = gen')
     rt = []
     sources = runtime_sources(skip)
@@ -514,7 +657,9 @@ def ninja_file(gen, out, mods, pool_depth, skip=(), prebuilt=False, runtime_lib=
             lines.append(f'build {ninja_path(o)}: cc_rt {ninja_path(src)}{pgo_dep}')
         rt.append(o)
     objs['runtime'] = rt
-    every = [o for v in objs.values() for o in v]
+    # The cold parts link after every hot one, so the code that runs is close together; the runtime stays last, outside
+    # the range of the lifted code (runtime/kernel.c ap_init).
+    every = sorted((o for m, v in objs.items() if m != 'runtime' for o in v), key=lambda o: o.name.endswith('.cold.o')) + rt
     exe = out / EXE
     if make_lib:
         exe = out / LIB_NAME
@@ -557,7 +702,7 @@ def main_objects(gen, main_out, rt_dir, mods):
     pairs = {}
     for mod, files in mods.items():
         for f in files:
-            o = Path('obj') / mod / (f.stem + '.o')
+            o = gen_object(mod, f)
             theirs = main_out / o
             if sources.get(ninja_path(theirs)) != ninja_path(f):
                 return None, f'main build has no edge for {f.name}'
@@ -616,7 +761,7 @@ def unlink_shared(out, mods):
     """Drop generated objects still hardlinked to another build, so the next compile writes a new file."""
     for mod, files in mods.items():
         for f in files:
-            o = out / 'obj' / mod / (f.stem + '.o')
+            o = out / gen_object(mod, f)
             if o.exists() and o.stat().st_nlink > 1:
                 o.unlink()
 
@@ -953,6 +1098,7 @@ def main():
         # Every compile and the link: the game then needs no newer glibc than the sysroot's (the Steam Runtime's)
         sysroot = ['--target=x86_64-linux-gnu', f'--sysroot={cmd_path(args.sysroot.resolve())}']
         GEN_FLAGS[:0] = sysroot
+        COLD_FLAGS[:0] = sysroot
         RT_FLAGS[:0] = sysroot
         LINK_FLAGS[:0] = sysroot
     for tool in (CLANG, NINJA):
@@ -972,6 +1118,8 @@ def main():
     linked = [m for m in names if m in wanted]
     mods = {m: chunk_files(gen, m) for m in linked}
 
+    if COLD_FLAGS and PGO_INPUT:
+        mods = split_chunks(mods, out, PGO_INPUT)
     free = free_ram() if args.free_memory else None
     ram = free if free is not None else total_ram()   # an unreadable free memory: the installed RAM
     jobs = args.jobs or compile_jobs(os.cpu_count() or 1, ram, args.max_jobs)
