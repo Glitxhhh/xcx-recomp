@@ -183,6 +183,11 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_CHEATS_ALL_OFF_AGAIN] = "press again",
     [UI_NATIVE_JOIN_CODE_PROMPT] = "Join code",
     [UI_NATIVE_IN_SQUAD_LABEL] = "In squad",
+    [UI_COOP_SQUAD_FULL] = "The squad is full.",
+    [UI_COOP_REMOVED] = "You were removed from the squad.",
+    [UI_COOP_ENDED] = "The squad has ended.",
+    [UI_COOP_PLAYERS] = "Players:",
+    [UI_COOP_COPIED] = "Copied",
     [UI_CHEATS_GROUP_SPEED] = "Moves this many times as fast.",
     [UI_CHEATS_GROUP_HOVER] = "Hold ZL to stay at the current height; while holding it, B goes up and X goes down. "
                               "The 20 m values are the console cheats: each press moves 20 m. 0.5 m Steps is for "
@@ -989,6 +994,11 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_CHEATS_ALL_OFF_AGAIN] = "нажмите ещё раз",
     [UI_NATIVE_JOIN_CODE_PROMPT] = "Код для входа",
     [UI_NATIVE_IN_SQUAD_LABEL] = "Отряд",
+    [UI_COOP_SQUAD_FULL] = "Отряд заполнен.",
+    [UI_COOP_REMOVED] = "Вас исключили из отряда.",
+    [UI_COOP_ENDED] = "Отряд распущен.",
+    [UI_COOP_PLAYERS] = "Игроки:",
+    [UI_COOP_COPIED] = "Готово",
     [UI_CHEATS_GROUP_SPEED] = "Движение во столько раз быстрее.",
     [UI_CHEATS_GROUP_HOVER] = "Удерживайте ZL, чтобы оставаться на текущей высоте; при этом B — вверх, X — вниз. "
                               "Значения 20 m — читы с консоли: каждое нажатие сдвигает на 20 м. 0.5 m Steps — для "
@@ -2351,6 +2361,11 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_CHEATS_ALL_OFF_AGAIN] = "再按一次",
     [UI_NATIVE_JOIN_CODE_PROMPT] = "加入代码",
     [UI_NATIVE_IN_SQUAD_LABEL] = "在队伍中",
+    [UI_COOP_SQUAD_FULL] = "特遣队已满员。",
+    [UI_COOP_REMOVED] = "你已被移出特遣队。",
+    [UI_COOP_ENDED] = "特遣队已解散。",
+    [UI_COOP_PLAYERS] = "玩家：",
+    [UI_COOP_COPIED] = "已复制",
     [UI_CHEATS_GROUP_SPEED] = "移动速度变为这个倍数。",
     [UI_CHEATS_GROUP_HOVER] = "按住 ZL 停留在当前高度；按住时，B 上升，X 下降。20 m 的选项是主机版金手指：每按一次移动 20 米。"
                               "0.5 m Steps 适合步行时的平台边缘、洞穴和室内：每按一次移动半米，按住 B 或 X 则持续缓慢移动。",

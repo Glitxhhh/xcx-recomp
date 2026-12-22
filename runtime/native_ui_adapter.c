@@ -364,7 +364,10 @@ static int next_region(uint64_t after, uint64_t *base, uint64_t *size) {
 int (*rt_native_ui_next_region)(uint64_t, uint64_t *, uint64_t *) = next_region;
 static uint64_t row_at[MESSAGE_ROWS][ROW_COPIES];       // guest addresses of every copy of each row
 static unsigned row_copies[MESSAGE_ROWS], row_scans, row_clock, row_used[MESSAGE_ROWS];
-static char row_text[MESSAGE_ROWS][MOD_NATIVE_TEXT_MAX + 1]; // what each row shows now; "" = the game's original text
+static char row_text[MESSAGE_ROWS][MESSAGE_ORIGINAL_MAX]; // what each row shows now; "" = the game's original text
+// The bytes of each row's string as the game holds it: the recorded length of the language it runs in, known once the row was found.
+// A text is written into a row only when it is no longer than that.
+static uint32_t row_length[MESSAGE_ROWS];
 // The original bytes of each row, copied from the game's table when the row was found (its length and hash matched), so the row can
 // be put back. They live in memory only: the repository holds no game text, only each row's length and hash (runtime/message_text.h).
 static char row_original[MESSAGE_ROWS][MESSAGE_ORIGINAL_MAX];
@@ -377,7 +380,7 @@ static unsigned rows_wanted(void) { return details_enabled() ? MESSAGE_ROWS : ME
 static void ensure_rows(void) {
     const unsigned wanted = rows_wanted();
     for (unsigned k = 0; k < wanted; k++) {
-        unsigned live = 0, length = message_text_row(k)->length;
+        unsigned live = 0, length = row_length[k];
         for (unsigned i = 0; i < row_copies[k]; i++)
             if (readable_writable(row_at[k][i], length + 1) && row_original_known[k] &&
                 message_text_holds((const uint8_t *)(uintptr_t)row_at[k][i], row_original[k], length, row_text[k]))
@@ -396,38 +399,41 @@ static void ensure_rows(void) {
         for (unsigned k = 0; k < wanted; k++) {
             if (row_copies[k]) continue;
             uint64_t at[ROW_COPIES];
+            uint32_t lengths[ROW_COPIES];
             unsigned n = 0;
-            message_text_find((const uint8_t *)(uintptr_t)base, size, message_text_row(k), at, ROW_COPIES - have[k], &n);
-            for (unsigned i = 0; i < n; i++) found[k][have[k]++] = base + at[i];
+            message_text_find((const uint8_t *)(uintptr_t)base, size, message_text_row(k), at, ROW_COPIES - have[k], &n, lengths);
+            for (unsigned i = 0; i < n; i++) // copies of one language only: the game holds the text of the one it runs in
+                if (!row_length[k] || lengths[i] == row_length[k]) row_length[k] = lengths[i], found[k][have[k]++] = base + at[i];
         }
         if (base + size <= after) break;
         after = base + size;
     }
     for (unsigned k = 0; k < wanted; k++) {
         for (unsigned i = 0; i < have[k]; i++) row_at[k][row_copies[k]++] = found[k][i];
-        if (have[k] && !row_original_known[k] && message_text_row(k)->length < sizeof row_original[k]) { // the bytes that matched the hash
-            memcpy(row_original[k], (const void *)(uintptr_t)found[k][0], message_text_row(k)->length);
-            row_original[k][message_text_row(k)->length] = 0;
+        if (have[k] && !row_original_known[k] && row_length[k] < sizeof row_original[k]) { // the bytes that matched the hash
+            memcpy(row_original[k], (const void *)(uintptr_t)found[k][0], row_length[k]);
+            row_original[k][row_length[k]] = 0;
             row_original_known[k] = 1;
         }
     }
     rt_log("native ui: message rows found: %u, %u and %u copies, toast row %u, label row %u%s", row_copies[0], row_copies[1], row_copies[2],
            row_copies[MESSAGE_TOAST_ROW], row_copies[MESSAGE_LABEL_ROW], wanted == MESSAGE_ROWS ? "" : " (not searched: no details screen)");
 }
-// The message id of a row that shows `text`: a row that already shows it, else the least recently used row, rewritten in
-// every copy. 0 when no row could be found.
+// The message id of a row that shows `text`: a row that already shows it, else the least recently used row that has room for it,
+// rewritten in every copy. 0 when no row could be found or none has room (the rows' bytes differ by language).
 static unsigned custom_message_id(const char *text) {
     ensure_rows();
     int pick = -1;
+    size_t need = strlen(text);
     for (unsigned k = 0; k < MESSAGE_POOL_ROWS; k++) // a row that already shows the text
         if (row_copies[k] && !strcmp(row_text[k], text)) pick = (int)k;
     if (pick < 0) // else the least recently used row (a row never used counts as oldest)
         for (unsigned k = 0; k < MESSAGE_POOL_ROWS; k++)
-            if (row_copies[k] && (pick < 0 || row_used[k] < row_used[(unsigned)pick])) pick = (int)k;
+            if (row_copies[k] && need <= row_length[k] && (pick < 0 || row_used[k] < row_used[(unsigned)pick])) pick = (int)k;
     if (pick < 0) return 0;
     unsigned k = (unsigned)pick;
     if (strcmp(row_text[k], text)) {
-        for (unsigned i = 0; i < row_copies[k]; i++) message_text_write((uint8_t *)(uintptr_t)row_at[k][i], message_text_row(k)->length, text);
+        for (unsigned i = 0; i < row_copies[k]; i++) message_text_write((uint8_t *)(uintptr_t)row_at[k][i], row_length[k], text);
         snprintf(row_text[k], sizeof row_text[k], "%s", text);
     }
     row_used[k] = ++row_clock;
@@ -449,9 +455,9 @@ static const uint64_t TOAST_HOLD_NS = 4000000000ull; // the toast stays up 2-3 s
 static uint64_t toast_until; // kern_now_ns() at which the row is put back; 0 = no toast showing
 static void toast_restore(void) {
     for (unsigned i = 0; i < row_copies[MESSAGE_TOAST_ROW]; i++)
-        if (readable_writable(row_at[MESSAGE_TOAST_ROW][i], message_text_row(MESSAGE_TOAST_ROW)->length + 1))
+        if (readable_writable(row_at[MESSAGE_TOAST_ROW][i], row_length[MESSAGE_TOAST_ROW] + 1))
             message_text_restore((uint8_t *)(uintptr_t)row_at[MESSAGE_TOAST_ROW][i], row_original[MESSAGE_TOAST_ROW],
-                                 message_text_row(MESSAGE_TOAST_ROW)->length);
+                                 row_length[MESSAGE_TOAST_ROW]);
     row_text[MESSAGE_TOAST_ROW][0] = 0;
 }
 // Puts the row back once the hold has passed. Needs no registration: a withdrawn owner still gets its row restored.
@@ -464,15 +470,16 @@ static int toast_expire(void) {
 }
 static void toast_tick(Cpu *c) {
     if (toast_until) { toast_expire(); return; }
-    char text[MESSAGE_TOAST_MAX + 1];
+    char text[MESSAGE_TOAST_BYTES + 1];
     if (!mod_native_ui_take_toast(text, sizeof text)) return;
     ensure_rows();
     unsigned k = MESSAGE_TOAST_ROW;
     if (!row_copies[k]) { rt_log("native ui: toast dropped: the toast row was not found"); return; }
+    if (strlen(text) > row_length[k]) { rt_log("native ui: toast dropped: it is longer than the toast row"); return; }
     uint64_t holder = rt_native_ui_read64(0x7001d54000ull + 0xe40);
     uint64_t manager = holder ? rt_native_ui_read64(holder) : 0;
     if (!manager) { rt_log("native ui: toast dropped: no message manager"); return; }
-    for (unsigned i = 0; i < row_copies[k]; i++) message_text_write((uint8_t *)(uintptr_t)row_at[k][i], message_text_row(k)->length, text);
+    for (unsigned i = 0; i < row_copies[k]; i++) message_text_write((uint8_t *)(uintptr_t)row_at[k][i], row_length[k], text);
     snprintf(row_text[k], sizeof row_text[k], "%s", text);
     call(c, 0x928f20, 2, manager, TOAST_ID, 0);
     toast_until = kern_now_ns() + TOAST_HOLD_NS;
@@ -503,27 +510,28 @@ static void busy_set(Cpu *c, int on) {
 static int details_label_empty; // this open: the label pane is emptied every frame, after the screen filled it from the row
 static void details_label_apply(const char *label) {
     details_label_empty = 0;
-    // The in-squad screen has no countdown of its own to show: with no label from the add-on it gets the short "in squad" (en, ru, zh-Hans),
-    // in the language of the game (it sits beside the game's own texts; English for any other). It must fit the row, which keeps the original's byte length.
+    // The in-squad screen has no countdown of its own to show: with no label from the add-on it gets the short "in squad" of the text
+    // catalog, in the language of the game (it sits beside the game's own texts). It must fit the row, which keeps the byte length the
+    // original has in that language (tests/coop_addon_text_test.py checks every language).
     if (!label[0] && details_mode == ONLINE_ADDON_MODE_IN_SQUAD) label = ui_text(UI_NATIVE_IN_SQUAD_LABEL);
     if (!label[0]) return;
     ensure_rows();
     unsigned k = MESSAGE_LABEL_ROW;
-    const char *unset = !row_copies[k] ? "the timer label row was not found" : strlen(label) > message_text_row(k)->length ? "it is longer than the timer label row" : NULL;
+    const char *unset = !row_copies[k] ? "the timer label row was not found" : strlen(label) > row_length[k] ? "it is longer than the timer label row" : NULL;
     if (unset) {
         details_label_empty = 1;
         rt_log("native ui: Details label left empty: %s", unset);
         return;
     }
-    for (unsigned i = 0; i < row_copies[k]; i++) message_text_write((uint8_t *)(uintptr_t)row_at[k][i], message_text_row(k)->length, label);
+    for (unsigned i = 0; i < row_copies[k]; i++) message_text_write((uint8_t *)(uintptr_t)row_at[k][i], row_length[k], label);
     snprintf(row_text[k], sizeof row_text[k], "%s", label);
 }
 static void details_label_restore(void) {
     unsigned k = MESSAGE_LABEL_ROW;
     if (!row_text[k][0]) return;
     for (unsigned i = 0; i < row_copies[k]; i++)
-        if (readable_writable(row_at[k][i], message_text_row(k)->length + 1))
-            message_text_restore((uint8_t *)(uintptr_t)row_at[k][i], row_original[k], message_text_row(k)->length);
+        if (readable_writable(row_at[k][i], row_length[k] + 1))
+            message_text_restore((uint8_t *)(uintptr_t)row_at[k][i], row_original[k], row_length[k]);
     row_text[k][0] = 0;
 }
 static _Alignas(16) uint8_t details_variant[0x80]; // the game's text variant (the original keeps it in a 0x48-byte stack frame)
@@ -720,7 +728,7 @@ static int squad_state(Cpu *c) {
             rt_log("native ui: %s reported ready", create ? "host" : "join");
             if (details_enabled()) details_show(c, view, create);
         } else { // reported failure, or no answer in time
-            char text[MOD_NATIVE_TEXT_MAX + 1];
+            char text[MESSAGE_TEXT_BYTES + 1];
             mod_native_ui_message(text, sizeof text);
             unsigned id = text[0] ? custom_message_id(text) : 0;
             failure_message = id ? id : create ? 0 : MESSAGE_SQUAD_NOT_FOUND;

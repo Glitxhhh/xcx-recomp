@@ -125,6 +125,8 @@ TESTS = [
      "Copy system info's settings: the co-op room's secret, addresses and start setting are only '(set)'"),
     (['tests/coop_addon_test.py', '-v'], BOTH, [],
      'the built-in co-op add-on: a room from the Create and Join cards and from the settings, by port and by invite'),
+    (['tests/coop_addon_text_test.py', '-v'], BOTH, [],
+     "the co-op add-on's words and the squad screen's \"in squad\" fit the game's rows in every language"),
     (['tests/coop_game_test.py', '-v'], BOTH, [],
      "the co-op provider and players: the session's start, stations, packets and end, party entries, with a stand-in game"),
     (['tests/sim_online_hooks_test.py'], BOTH, [], "simulated online's patch sites and text rows clear of the "
