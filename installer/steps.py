@@ -1575,11 +1575,15 @@ class Ffx(Step):
             return {'kept': kept, 'files': files}
         work = ctx.temp / 'ffx'
         try:
-            # The licence first: a site that fails there has not cost a download of the libraries or a build
-            lic = download(rep, 'ffx', *FFX_LICENSE[1:], work / (FFX_LICENSE[0] + '.part'))
+            # The licence first: a site that fails there has not cost a download of the libraries or a build. Not when
+            # the pinned one is there: a run with every library in place then needs no network.
+            lic, lic_there = None, ctx.dest / 'licenses' / FFX_LICENSE[0]
+            if not lic_there.is_file() or file_sha256(lic_there) != FFX_LICENSE[3]:
+                lic = download(rep, 'ffx', *FFX_LICENSE[1:], work / (FFX_LICENSE[0] + '.part'))
             built = self.fetch_windows(ctx, work, wanted, files) if ffx_windows() else self.build_linux(ctx, work)
-            (ctx.dest / 'licenses').mkdir(parents=True, exist_ok=True)
-            replace_file(lic, ctx.dest / 'licenses' / FFX_LICENSE[0])
+            if lic:
+                lic_there.parent.mkdir(parents=True, exist_ok=True)
+                replace_file(lic, lic_there)
             for name, path in built.items():   # last: a failure above leaves the old ones in place
                 replace_file(path, ctx.dest / name)
                 files[name] = file_sha256(path)

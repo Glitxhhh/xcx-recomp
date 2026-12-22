@@ -297,7 +297,7 @@ Setup's look (`installer/theme.py`) takes the colors of the F1 menu (`runtime/ui
      clang against its sniper sysroot (`installer/fsr4up.py`). On a Ryzen 5 7600X the build takes about 10 s, plus the
      download (about 36 MB), and needs about 200 MB of temporary space. A release uses nothing from the system for it; a dev layout on Linux (a repository)
      builds with the system's clang, against `/` as the sysroot and `/usr/include`'s Vulkan headers.
-   The SDK's licence (both DLLs are under its MIT terms), downloaded first, goes to the folder's `licenses/` as
+   The SDK's licence (both DLLs are under its MIT terms), downloaded first unless the pinned copy is already there, goes to the folder's `licenses/` as
    `AMD-FidelityFX-SDK-license.md`; on Linux fsr4up-vk's `LICENSE` and `THIRD_PARTY_NOTICES.md` (its notices for the
    AMD code and data it carries) go there as `fsr4up-vk-LICENSE` and `fsr4up-vk-THIRD_PARTY_NOTICES.md`, and the build
    does not start when the source lacks them. The libraries are put in place last, so a failed download or build leaves

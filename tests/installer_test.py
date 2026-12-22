@@ -323,7 +323,28 @@ class FfxTest(unittest.TestCase):
         (self.dest / self.upscaler).unlink()   # a library gone: fetched again
         r = self.run_ffx()
         self.assertTrue(r.ran)
-        self.assertEqual(sorted(self.fetched), ['license.md', 'upscaler.dll'])
+        self.assertEqual(self.fetched, ['upscaler.dll'])   # the licence is there
+
+    def test_an_update_with_everything_in_place_needs_no_network(self):
+        self.run_ffx()
+        st = state.load(self.dest)
+        st['steps']['ffx']['key'] = self.old_windows_key()
+        state.save(self.dest, st)
+        self.served.clear()
+        r = self.run_ffx()
+        self.assertEqual((r.ran, r.warnings, self.fetched), (True, [], []))
+        (self.dest / 'licenses' / 'AMD-license.md').write_bytes(b'changed')   # not the pinned one: fetched again
+        self.served[self.license[0]] = b'MIT'
+        (self.dest / self.loader).unlink()
+        self.served['https://example.invalid/loader.dll'] = b'loader'
+        self.run_ffx()
+        self.assertEqual(sorted(self.fetched), ['license.md', 'loader.dll'])
+
+    def old_windows_key(self):
+        """The step's key in 0.2.0, which ran only with an AMD GPU."""
+        s = self.steps
+        return s.fingerprint('ffx-2', 'windows', 'amd', s.FFX_VERSION, *(sha for _, _, sha in s.FFX_PINS.values()),
+                             s.FFX_LICENSE[3])
 
     def test_off_fetches_nothing(self):
         for windows in (True, False):
@@ -348,7 +369,7 @@ class FfxTest(unittest.TestCase):
         nvidia = ('NVIDIA GeForce RTX 4090',)
         self.run_ffx(devices=nvidia, fsr4=False)
         st = state.load(self.dest)
-        st['steps']['ffx'] = {'key': 'amd gate', 'release': '1.0', 'skipped': 'no_amd', 'files': {}}
+        st['steps']['ffx'] = {'key': self.old_windows_key(), 'release': '0.2.0', 'skipped': 'no_amd', 'files': {}}
         state.save(self.dest, st)
         self.assertEqual(self.run_ffx(devices=nvidia).rec['installed'], self.steps.FFX_VERSION)
 
@@ -514,7 +535,7 @@ class FfxTest(unittest.TestCase):
         self.assertFalse(self.run_ffx().ran)
         (self.dest / self.loader).unlink()
         r = self.run_ffx()
-        self.assertEqual(sorted(self.fetched), ['license.md', 'loader.dll'])
+        self.assertEqual(self.fetched, ['loader.dll'])
         self.assertEqual((self.dest / self.loader).read_bytes(), b'loader')
         self.assertEqual((self.dest / self.upscaler).read_bytes(), b'mine')
 
@@ -730,6 +751,18 @@ class Fsr3Test(unittest.TestCase):
             self.assertEqual(self.run_fsr3().warnings, ['warn.fsr3_failed'])
         self.assertEqual(self.run_fsr3().warnings, [])
         self.assertEqual(self.target.read_bytes(), b'fsr3 rebuilt')
+
+
+class FfxTextTest(unittest.TestCase):
+    def test_the_step_names_what_it_gets(self):   # Windows: both; Linux: FSR 4, since FSR 3 comes with the release
+        from unittest import mock
+        from installer import events, guilogic
+        for windows in (True, False):
+            with mock.patch.object(events, 'ffx_windows', lambda: windows):
+                for texts in (events.load_catalog(), guilogic.load_texts('en'), guilogic.load_texts('ru')):
+                    for i in ('step.ffx', 'warn.ffx_failed'):
+                        self.assertIn('AMD FSR 4', texts[i])
+                        self.assertEqual('FSR 3' in texts[i], windows, texts[i])
 
 
 class Fsr3LayoutTest(unittest.TestCase):
