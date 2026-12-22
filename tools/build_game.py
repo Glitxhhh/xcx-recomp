@@ -478,14 +478,20 @@ def ninja_file(gen, out, mods, pool_depth, skip=(), prebuilt=False, runtime_lib=
     ]
     objs = {}
     pgo_dep = f' | {ninja_path(PGO_INPUT)}' if PGO_INPUT else ''
+    gen_edges = []
     for mod, files in mods.items():
         objs[mod] = []
         for f in files:
             o = out / 'obj' / mod / (f.stem + '.o')
             if not prebuilt:
-                lines.append(f'build {ninja_path(o)}: cc_gen {ninja_path(f)}{pgo_dep}')
-                lines.append('  pool = gen')
+                sz = f.stat().st_size if f.is_file() else 0
+                gen_edges.append((-sz, mod, f, o))
             objs[mod].append(o)
+    # Schedule the heaviest generated chunks first so Ninja doesn't leave a giant straggler running alone at the tail.
+    gen_edges.sort(key=lambda e: e[0])
+    for _, _, f, o in gen_edges:
+        lines.append(f'build {ninja_path(o)}: cc_gen {ninja_path(f)}{pgo_dep}')
+        lines.append('  pool = gen')
     rt = []
     sources = runtime_sources(skip)
     lua_libs = {'lauxlib.c', 'lbaselib.c', 'lstrlib.c', 'ltablib.c', 'lmathlib.c'}

@@ -232,14 +232,64 @@ def damaged_merge_input(hactool, hactool_keys, environment, base, update, base_n
                       f'damaged or incomplete. Copy them again from their source and retry; see {shown(log_path)}')
 
 
-def merge_update_romfs(base, update, keys_path, hactool, output, logs, phase=lambda name: say(MERGE_PHASES[name])):
-    """extract_update_romfs.merge() without its Darwin-only bounded view of the base: the base Program NCA is copied out.
+def find_builder(hactool=None):
+    """Return the path to the Rust xcx-builder binary if built/bundled, else None."""
+    exe = 'xcx-builder.exe' if os.name == 'nt' else 'xcx-builder'
+    candidates = []
+    if hactool:
+        candidates.append(Path(hactool).parent / exe)
+    candidates.append(ROOT / 'toolchain' / 'builder' / exe)
+    candidates.append(ROOT / 'tools' / 'xcx_builder' / 'target' / 'release' / exe)
+    for c in candidates:
+        if c.is_file():
+            return c
+    return None
 
-    Needs room for both Program NCAs (about 17 GB together) and the merged image (about 17 GB). phase(name) is called
-    as each part of MERGE_PHASES starts.
+
+def _run_builder_merge(builder, base, update, keys_path, output, log_path, phase, progress=None):
+    """Run Rust xcx-builder merge-romfs in place (no 14.5 GB base NCA copy, parallel IVFC + SHA-256)."""
+    phase('merge')
+    cmd = [str(builder), 'merge-romfs', '--base', str(base), '--update', str(update),
+           '--keys', str(keys_path), '--output', str(output), '--progress']
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding='utf-8',
+                            errors='replace')
+    err_lines = []
+    for line in proc.stderr:
+        s = line.strip()
+        if s.startswith('{') and '"event":"progress"' in s:
+            if progress:
+                try:
+                    ev = json.loads(s)
+                    progress(int(ev['done']), int(ev['total']))
+                except (ValueError, KeyError):
+                    pass
+        elif s:
+            err_lines.append(s)
+    out_text = proc.stdout.read()
+    code = proc.wait()
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    log_path.write_text('\n'.join(err_lines + [out_text]).strip() + '\n', encoding='utf-8')
+    if code != 0:
+        detail = err_lines[-1] if err_lines else f'exit {code}'
+        if DAMAGE.search(detail):
+            raise DamagedFile(base, detail)
+        raise ValueError(f'xcx-builder merge failed ({detail}); see {shown(log_path)}')
+
+
+def merge_update_romfs(base, update, keys_path, hactool, output, logs, phase=lambda name: say(MERGE_PHASES[name]),
+                       progress=None):
+    """Merge base + update RomFS into output/romfs.bin and output/index.json.
+
+    Uses the parallel Rust xcx-builder in place when available (no 14.5 GB base NCA copy and single-pass
+    IVFC + SHA-256 verification), falling back to hactool when xcx-builder is absent.
     """
     if output.exists():
         shutil.rmtree(output)
+    log_path = logs / f'merge_romfs-{output.parent.name}.log'
+    builder = find_builder(hactool)
+    if builder is not None:
+        _run_builder_merge(builder, base, update, keys_path, output, log_path, phase, progress=progress)
+        return
     tickets, inputs = program_ncas(base, update, keys_path)
     sections = [i for i in range(4) if inputs[1][2][0x400 + i * 512 + 4] == 4]
     require(len(sections) == 1, 'Expected one BKTR section')

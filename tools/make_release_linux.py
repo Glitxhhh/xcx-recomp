@@ -279,6 +279,10 @@ def build_bin(out, llvm, sysroot):
     hac = WORK / 'hactool-linux'
     build_hactool_linux(llvm, sysroot, hac)
     shutil.copy2(hac / 'hactool', b / 'hactool')
+    builder = mr.MAIN_ROOT / 'toolchain' / 'builder' / 'xcx-builder'
+    if builder.is_file():
+        shutil.copy2(builder, b / 'xcx-builder')
+        (b / 'xcx-builder').chmod(0o755)
     xl = WORK / 'xlate-linux'
     build_xlate_linux(llvm, sysroot, xl)
     shutil.copy2(xl / 'xcx_xlate', b / 'xcx_xlate')

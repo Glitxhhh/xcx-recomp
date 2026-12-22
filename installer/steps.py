@@ -852,7 +852,9 @@ class Extract(Step):
 
         watch.start()
         try:
-            extract.merge_update_romfs(base, update, keys, ctx.layout.hactool, romfs, logs, phase=phase)
+            on_prog = lambda d, t: ctx.reporter.progress('extract', 'merge', d, t, 'bytes')
+            extract.merge_update_romfs(base, update, keys, ctx.layout.hactool, romfs, logs,
+                                       phase=phase, progress=on_prog)
         except extract.DamagedFile as e:
             raise InstallError('check.input_damaged', input='base' if e.path == base else 'update', path=str(e.path),
                                detail=e.detail) from None
