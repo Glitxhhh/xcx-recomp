@@ -37,6 +37,8 @@ TESTS = [
     (['tests/spin_waits_test.py', '-v'], BOTH, [], 'tools/spin_waits.py on hand-assembled loops'),
     (['tests/hide_malware_comments_test.py', '-v'], BOTH, [],
      'tools/hide_malware_comments.py: which comments it hides, its calls to GitHub, what its workflow may do'),
+    (['tests/discord_feed_test.py', '-v'], BOTH, [],
+     'tools/discord_feed.py: its posts for made-up issues, releases and merges, what its workflow may do'),
     (['tests/installer_test.py', '-v'], BOTH, [], "the installer's bookkeeping with fake steps"),
     (['tests/installer_shortcuts_test.py', '-v'], LINUX, [r'gio is unavailable'], 'Linux game shortcuts'),
     (['tests/installer_update_test.py', '-v'], BOTH, [],
