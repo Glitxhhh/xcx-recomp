@@ -28,7 +28,7 @@ from .shaders import has_shaders  # noqa: F401  (the window's Rebuild box)
 
 TEXT = Path(__file__).resolve().parent / 'text'
 UI_LANGUAGES = ('en', 'ru')
-STEP_ORDER = ('check', 'extract', 'lift', 'compile', 'prepare', 'dlss', 'ffx', 'cleanup')
+STEP_ORDER = ('check', 'extract', 'lift', 'compile', 'prepare', 'dlss', 'ffx', 'fsr3', 'cleanup')
 # message parameter -> catalog id prefix of the names that replace its raw values
 PARAM_NAMES = {'lang': 'lang.', 'known': 'lang.', 'step': 'step.', 'input': 'param.input.'}
 LANG_RU = 0x19   # primary language id of Russian in a Windows LANGID
@@ -126,7 +126,7 @@ class Form:
     lang: str = ''
     dest: str = ''
     dlss: bool = False     # download nvngx_dlss.dll (installer/steps.py, Dlss)
-    fsr4: bool = False     # the FidelityFX library for upscaler = fsr4 (installer/steps.py, Ffx)
+    fsr4: bool = False     # the FidelityFX libraries, FSR 4 and on Windows 3.1 (installer/steps.py, Ffx)
     prepare_shaders: str = 'now'   # now, background or off (installer/steps.py, Prepare); the window's default too
     prepare_again: bool = False           # --prepare-again (not with off)
 

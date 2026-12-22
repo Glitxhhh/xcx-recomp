@@ -17,7 +17,8 @@ Release (docs/installer.md "Release layout"), root = the unpacked folder:
 
 Linux release (the AppImage's folder, docs/installer.md "Linux release"): python/bin/python3 (python-build-standalone,
 with tkinter), llvm/ with clang, lld and llvm-ar plus llvm/sysroot (the glibc headers and libraries the game links
-against), runtime/deps/ with include/ and the static Opus, libvpx and zstd, bin/ without .exe and with libSDL3.so.0.
+against), runtime/deps/ with include/ and the static Opus, libvpx and zstd, bin/ without .exe and with libSDL3.so.0 and
+libffx_fsr3_vk.so (FSR3_SO).
 
 Dev mode, root = a repository checkout (no python/python.exe): build/py314-embed/py/python.exe (the embeddable
 Python the release ships, with the same packages), else this Python; toolchain/llvm-mingw-*/ and toolchain/deps-mingw;
@@ -40,6 +41,8 @@ UCRT = Path(r'C:\msys64\ucrt64\bin')
 SUPPORTED = ('2.0.0',)   # updates the installer builds; the check identifies the player's by hash
 BASE = '1.0.0'           # the base game's version, checked by hash too
 GAME_EXE = 'xcx' + EXE   # the game's name in the install folder
+FSR3_SO = 'libffx_fsr3_vk.so'   # FSR 3.1 for Linux, built with the release (tools/make_release_linux.py build_fsr3lib)
+FFX_LICENSE_FILE = 'AMD-FidelityFX-SDK-license.md'   # its licence text, in the release's and the install's licenses/
 APP_ID = 0x0100453019AA8000   # XCX DE; its add-on content has title ids APP_ID + 0x1000 + index
 TOOLS_FALLBACK = Path(__file__).resolve().parent.parent.parent.parent / 'totk-pc-recomp'
 
@@ -68,6 +71,8 @@ class Layout:
     ini_example: Path | None = None
     temp: Path | None = None
     sysroot: Path | None = None       # Linux release: what the game links against, instead of the host's
+    fsr3_lib: Path | None = None      # Linux release: FSR3_SO, copied beside the game (installer/steps.py Fsr3)
+    ffx_license: Path | None = None   # Linux release: AMD's licence, copied with it
 
     @property
     def clang(self):
@@ -94,8 +99,7 @@ class Layout:
                 self.clang,
                 *((self.deps / 'include', self.deps / 'lib') if self.deps else ()), self.runtime, self.runtime_lib, self.ninja,
                 self.hactool, self.xlate, *self.dlls, *(self.expected(v) for v in (BASE, *SUPPORTED))]
-        if self.sysroot:
-            need.append(self.sysroot)
+        need += [p for p in (self.sysroot, self.fsr3_lib, self.ffx_license) if p]
         return [str(p) for p in need if not p.exists()]
 
 
@@ -128,7 +132,9 @@ def release_layout(root):
         # Linux: None, the install folder's .setup-temp (installer/cli.py): the AppImage is mounted read-only, and on
         # a Steam Deck /home is often too full for the generated C while the install folder is on the SD card
         temp=root / 'temp' if WIN else None,
-        sysroot=None if WIN else root / 'llvm' / 'sysroot')
+        sysroot=None if WIN else root / 'llvm' / 'sysroot',
+        fsr3_lib=None if WIN else root / 'bin' / FSR3_SO,
+        ffx_license=None if WIN else root / 'licenses' / FFX_LICENSE_FILE)
 
 
 def dev_layout(root):

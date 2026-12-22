@@ -285,9 +285,11 @@ class App:
         self.label(f, 'ui.dlss_help', wraplength=600, justify='left').pack(anchor='w', padx=(22, 0))
         self.fsr4_var = tk.BooleanVar(value=True)
         fsr4 = ttk.Checkbutton(f, variable=self.fsr4_var)
-        self.bind_text(fsr4, 'text', 'ui.fsr4')
+        # Windows: AMD's DLLs hold FSR 3.1 too, for any GPU. Linux: the box is FSR 4 alone, for AMD's
+        box = 'ui.ffx' if os.name == 'nt' else 'ui.fsr4'
+        self.bind_text(fsr4, 'text', box)
         fsr4.pack(anchor='w', pady=(8, 0))
-        self.label(f, 'ui.fsr4_help', wraplength=600, justify='left').pack(anchor='w', padx=(22, 0))
+        self.label(f, box + '_help', wraplength=600, justify='left').pack(anchor='w', padx=(22, 0))
         self.update_hint = ttk.Label(f, wraplength=620, justify='left')
         self.update_hint.pack(anchor='w', pady=(8, 0))
         self.extracted_hint.pack(anchor='w', pady=(8, 0))
@@ -701,7 +703,8 @@ class App:
 # ---- self test ---------------------------------------------------------------------------------------------------
 
 SAMPLE_START = {'type': 'start', 'release': 'selftest', 'mode': 'install', 'dest': 'Z:/selftest/XCX', 'log': 'D:\\log.txt',
-                'steps': ['check', 'extract', 'lift', 'compile', 'prepare', 'dlss', 'ffx', 'cleanup']}
+                'steps': ['check', 'extract', 'lift', 'compile', 'prepare', 'dlss', 'ffx', 'fsr3',
+                          'cleanup']}
 SAMPLE_RUN = [
     SAMPLE_START,
     {'type': 'plan', 'run': ['check', 'extract'], 'skip': {}},
