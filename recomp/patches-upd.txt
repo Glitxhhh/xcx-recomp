@@ -23,13 +23,14 @@ site xcx60 main 13baa34 72a79108 @page:x8 b9404108
 # measured frame time (frame_rate.c, the real-time step); waiting that long would hold every frame to the slowest
 # recent one. x8 is reloaded before its next use.
 site xcx60 main 13a9af4 1e210800 @page:x8 bd404900
-# The title screen's material animation: each frame main+0x972d18 copies the render scene's step (1.0, 0 while held)
-# to its +0x890, a factor of the material step +0x89c = +0x890 * +0x898, so above 30 fps the lights on the title's Skell
-# ran fast. In the world the materials measured (the sea, a Skell) already advance in real time, and with the step scaled
-# there too the sea ran at half speed at 60 fps; where their rate takes the frame time is not traced. So the factor is the
-# page's +0x7c: 30 / frame rate at the title, 1.0 in the world (frame_rate.c). The scene's +0x894, read by the sky below,
-# stays as set. x8 is reloaded next and s1 is unused in the function.
-site xcx60 main 972dc8 bd089260 @page:x8 bd407d01 1e210800 bd089260
+# Render scene material/animation step (main+0x972d18, issue #665): each frame main+0x972d18 copies the render scene's
+# step (1.0, 0 while held) to its +0x890, which main+0x971710 / main+0x971f08 multiply by +0x898 into +0x89c. Every
+# model material/shader/scene animator consumes [CModelInstance+0xfc] * [RenderScene+0x89c], while scene-only weather,
+# grass, LOD, and post-effect consumers read [RenderScene+0x89c] directly. Scaling +0x890 globally by page[+0x4c]
+# (30 / frame rate) scales title, world, cutscene, menu, and VFX models uniformly once per frame while keeping every
+# ModelObj+0x344 / CModelInstance+0xfc as an unscaled gameplay-speed multiplier (1.0 normal, 0.0 paused, 0.5 slow-mo).
+# The scene's +0x894, read by the sky/LUT crossfades, stays as set. x8 is reloaded next and s16 is unused here.
+site xcx60 main 972dc8 bd089260 @page:x8 bd404d10 1e300800 bd089260
 # The game's frame-rate pick, flag ? 60.0 : 30.0, then stored with its reciprocal (1.0.1 +0xa2ee5c): both arms the
 # limit, the page's +0x44 (x9 is free here: the next use loads it).
 site xcx60 main a1f05c 1e27d001 @page:x9 bd404521
@@ -44,15 +45,31 @@ site xcx60 main 56d40 72a7a108 @page:x8 b9404108
 site xcx60 main a1f37c f9402e60 @page:x8 bd407900 bd007e60 bd409661 1e210800 bd008260 f9402e60
 
 # The game's frame update (main+0x1e287c, a virtual reached through main+0x1e2b44) passes its step, one per frame, on
-# to the field, battle and event updates. Most turn it into time themselves; three count it as 30 fps frames, so above
-# 30 fps they ran fast (battle timing prompts): their step is s8 * the patch page's +0x4c (30 / frame rate), as the
-# 1.0.1 mod's constant 0.5 at 60 fps (1.0.1 +0x1e24a0, +0x1e24dc, +0xeb108). x9 is free at each: a call follows.
+# to the field, battle and event updates. Most turn it into time themselves; main+0x1e28e0 counts it as 30 fps frames
+# (battle timing prompts), so its step is s8 * page[+0x4c] (30 / frame rate), as the 1.0.1 mod's constant 0.5 at 60 fps
+# (1.0.1 +0x1e24a0). x9 is free here: a call follows. main+0xeb408 (1.0.1 +0xeb108) only feeds ModelObj+0x344 via
+# main+0x1f4870 -> main+0x1f1710 -> main+0x18dcf4/0x1fa470 and is left unscaled now that RenderScene+0x89c is scaled
+# globally at main+0x972dc8. main+0x1e291c (1.0.1 +0x1e24dc) feeds the VFX worker clock via main+0xa164b0 ->
+# main+0x13cc714 and is left unscaled so the VFX worker can split particle vs 3D-model steps below.
 site xcx60 main 1e28e0 1e204100 @page:x9 bd404d20 1e200900
-site xcx60 main 1e291c 1e204100 @page:x9 bd404d20 1e200900
-site xcx60 main eb408 1e204100 @page:x9 bd404d20 1e200900
+
+# VFX worker clock split (main+0x2896c0, main+0x280130): main+0x289728 reads the unscaled game step from main+0x271ff0
+# (main+0x13cc78c) and stores it to both [main+0x1d81470] (particle physics/emitters) and [main+0x1d81474] (read by the
+# 6 direct VFX CModelInstance+0xfc setters at 2826a0/2861f0/286450/286770/2870a0/287414 and the particle rotation getter
+# main+0x280130). Split the paired store at main+0x289734 so [main+0x1d81470] holds the scaled step s0 * page[+0x4c]
+# while [main+0x1d81474] keeps the unscaled step s0 (so VFX 3D models are scaled once by RenderScene+0x89c rather than
+# twice), redirect main+0x280130 (main+0x280134) to read [main+0x1d81470] (preserving both live scaling and exact 1.0f
+# during emitter spawn pre-warm at main+0x286820 (in main+0x286680), which saves, forces to 1.0f, and restores both floats together; note
+# under disabled-by-default xcx60m, the branch after main+0x289748 (testing main+0x13a288c) halves [main+0x1d81470] as well), and read unscaled [x22, #4]
+# ([main+0x1d81474]) in the pause/resume model loop at main+0x289abc while keeping scaled s9 intact for main+0x289ad8.
+# x8/s1 at 289734 and s1 at 289abc are dead caller-saved scratch registers; x22 holds main+0x1d81470 throughout the
+# 289a78..289ac0 loop; none of the replacements modify NZCV.
+site xcx60 main 289734 2d0002c0 @page:x8 bd404d01 1e210801 2d0002c1
+site xcx60 main 280134 bd447500 bd447100
+site xcx60 main 289abc 1e200920 bd4006c1 1e200820
 
 # Cutscene choices (issue #233): the event clock's frame (+0x14 of the object at [main+0x26d4d48]) advances by the
-# event step, 30 fps frames (30 * the frame time, main+0xeb408), so unless that step is exact in binary (1, 1/2, 1/4:
+# event step, 30 fps frames (30 * the frame time, main+0x2dcb14), so unless that step is exact in binary (1, 1/2, 1/4:
 # frame times of 1/30, 1/60, 1/120 s) the frame picks up fractions (the measured frame time, a limit of 90 or 144) and
 # a script wait (evt.wait, main+0x3e1710, done once the frame reaches its target) ends a little past its target, say
 # at 90.07. The next line's end (the frame then + its length, main+0x2e5f10) carries the fraction; when the line
@@ -564,6 +581,21 @@ site xcx60 main 246f58 1e270100 1e270100 @page:x8 bd404d02 1e220800
 # unused across the tail-dispatch br x1.
 site xcx60 main 1c6e88 1e211800 1e211800 @page:x9 bd404d30 1e300800
 site xcx60 main 1c8434 1e211800 1e211800 @page:x9 bd404d30 1e300800
+# Skybox / fog / light weather blender (main+0x988adc): rem already decrements by scaled RenderScene+0x89c (from
+# main+0x972dc8), so replace the hardcoded 1.0f numerator in all three step / rem blends (988b50, 988b80, 988bb4) with
+# [x1, #0x89c] directly, and change the staged first-stage threshold at 988b48..988b4c from rem - 60 < 1.0f
+# (fcmp s3, s1; b.mi #12) to rem - 60 <= 0.0f (fcmp s3, #0.0; b.le #12) so fractional high-fps steps in (60, 61)
+# interpolate cleanly instead of snapping early (and paused step == 0 avoids 0/0 NaN at rem == 60.0f). Durations
+# loaded by main+0x988bd4 are whole 30 Hz frame counts, so at 30 fps rem steps through integers and never lands in
+# (0, 1); at high fps repeated fractional subtractions can leave a tiny positive residual 0 < rem < step on the final
+# step, so 988b80 clamps step / rem to <= 1.0f via fminnm (matching the existing clamps after 988b50 and 988bb4) to
+# prevent color overshoot. s2 feeds the following fdiv at 988b50 and is dead after 988b80 and 988bb4; x1 holds
+# RenderScene throughout.
+site xcx60 main 988b48 1e212060 1e202068
+site xcx60 main 988b4c 54000064 5400006d
+site xcx60 main 988b50 1e2e1002 bd489c22
+site xcx60 main 988b80 1e201843 bd489c22 1e201843 1e2e1002 1e227863
+site xcx60 main 988bb4 1e201820 bd489c22 1e201840
 
 # Grass distance (runtime/grass.c, XCX_GRASS_DISTANCE). runtime/grass.c writes three floats to the patch page: +0x100
 # the scale, +0x104 the fine window (30 m x scale; 30 m with Far grass Lighter) and +0x108 the minimum range (30 m x
