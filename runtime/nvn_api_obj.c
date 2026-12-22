@@ -219,14 +219,22 @@ NVN_API(nvnTextureInitialize) {
     o->pool_flags = pool_ok ? (uint16_t)p->flags : 0;
     o->mem = pool_ok ? (uint8_t *)((uintptr_t)p->mem + (uint64_t)s->off) : NULL;
     if (!o->in_pool) {
-        static volatile int32_t n_oob;
-        if (plat_inc32(&n_oob) <= 16) {
-            const char *why = !p ? "null pool"
-                            : p->magic != NVN_POOL_MAGIC ? "uninitialized pool"
-                            : !p->mem ? "pool without storage"
-                            : s->off < 0 ? "negative offset"
-                            : (uint64_t)s->off > p->size ? "offset past pool end"
-                            : "storage exceeds pool";
+        static const char *const reasons[6] = {
+            "null pool",
+            "uninitialized pool",
+            "pool without storage",
+            "negative offset",
+            "offset past pool end",
+            "storage exceeds pool",
+        };
+        static volatile int32_t n_oob[6];
+        int why_i = !p ? 0
+                  : p->magic != NVN_POOL_MAGIC ? 1
+                  : !p->mem ? 2
+                  : s->off < 0 ? 3
+                  : (uint64_t)s->off > p->size ? 4
+                  : 5;
+        if (plat_inc32(&n_oob[why_i]) <= 16) {
             char at[160];
             uint64_t lr = c->x[30];
             ldr_describe(lr >= 4 ? lr - 4 : lr, at, (int)sizeof at);
@@ -234,7 +242,7 @@ NVN_API(nvnTextureInitialize) {
                    "pool %p (mem=%p size=%#llx flags=%#x) + off=%#llx -> mem=%p; "
                    "treating as GPU-only without host storage access",
                    (void *)o, o->d.width, o->d.height, o->d.format, o->d.flags, (unsigned long long)o->L.size,
-                   s->pkg_data ? " pkg_data skipped" : "", why, at, (void *)p,
+                   s->pkg_data ? " pkg_data skipped" : "", reasons[why_i], at, (void *)p,
                    pool_ok ? (void *)p->mem : NULL, pool_ok ? (unsigned long long)p->size : 0ull,
                    (unsigned)o->pool_flags, (unsigned long long)s->off, (void *)o->mem);
         }
