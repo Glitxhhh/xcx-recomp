@@ -31,6 +31,8 @@ WINDOWS = ('win32',)
 TESTS = [
     (['tests/pr_checks_test.py', '-v'], BOTH, [], 'tools/pr_checks.py on a scratch repository'),
     (['tests/hactool_log_test.py', '-v'], BOTH, [], "tools/extract.py's reading of hactool's merge log"),
+    (['tests/extract_test.py', '-v'], BOTH, [],
+     "tools/extract.py's XCX manifest loading, base ExeFS-only handling and upd cache discovery"),
     (['tests/wide_fit_test.py', '-v'], BOTH, [], 'Ultrawide interface fit'),
     (['tests/tex_trim_test.py', '-v'], BOTH, [],
      'Texture trim thresholds and headroom'),

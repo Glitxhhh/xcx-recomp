@@ -1,11 +1,11 @@
 """Run a build of the game headless on a copy of the user's profile with a backed-up save and scripted input.
 
-The user's profile (build/profile) is never written: each run copies it to <exe dir>/prof-<tag>, swaps in the save
+The user's profile (default build/profile; pass --profile for build/profile-upd or another folder) is never written: each run copies it to <exe dir>/prof-<tag>, swaps in the save
 backup, and deletes the copy afterwards. The log records how many other xcx.exe and ninja.exe processes ran, because
 timings taken next to them are not comparable.
 
-    python tools/run_game.py build/v143 --save <backup> --seconds 15 --tag idle --env XCX_TRACE=perf
-    python tools/run_game.py build/v143 --save <backup> --script <input.txt> --seconds 18 --tag fight --quiet \
+    python tools/run_game.py build/upd --save <backup> --seconds 15 --tag idle --env XCX_TRACE=perf
+    python tools/run_game.py build/upd --save <backup> --script <input.txt> --seconds 18 --tag fight --quiet \
         --env XCX_TRACE=perf,sched
 
 <backup> is a folder of build/save-backup; --script defaults to tools/input/load_save.txt (title screen to the first
