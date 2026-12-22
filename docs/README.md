@@ -79,8 +79,9 @@ Each page covers one group of settings in the F1 menu: what each option does and
 
 ### Lua mods *(experimental)*
 
-Add your own settings, buttons and status text to F1 > Mods with just two text files. Lua mods are tested on Linux; Windows testing is still to come. Start with the
-[mod-author guide](mods/README.md).
+Add your own settings and buttons to F1 > Mods, react to what happens in the game and give the player items, with just
+two text files. Lua mods run on Windows and Linux; the parts that react to the game need a build newer than release
+0.2.0. Start with the [mod-author guide](mods/README.md).
 
 | Page | What it covers |
 |---|---|

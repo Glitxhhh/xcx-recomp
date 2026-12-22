@@ -68,6 +68,7 @@ void rt_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 void vk_queue_lock(void);
 void vk_queue_unlock(void);
 void res_sizes(unsigned out[2], unsigned scene[2]);
+int res_output_fits(unsigned w, unsigned h);
 double frame_step_limit_hz(void);
 void gfx_fit_rect(int cw, int ch, int dw, int dh, int out[4]);
 const char *vk_upscale_mode(void);   // vk_upscale.c: the mode the upscaler last ran in ("DLAA", "Native AA", "Quality", ...); NULL while off
@@ -635,20 +636,24 @@ static int size_add(int (*sz)[2], int n, int w, int h) {
     return n + 1;
 }
 
-static void row_sizes(const char *key, UiTextId label, UiTextId desc, const int (*sizes)[2], int count, bool fit) {
+static void row_sizes(const char *key, UiTextId label, UiTextId desc, const int (*sizes)[2], int count, bool fit,
+                      bool check_rt) {
     int sz[MAX_SIZES][2], n = 0, mw = 0, mh = 0, cw = 0, ch = 0;
     int have = gfx_window_monitor_size(&mw, &mh);
     for (int i = 0; i < count; i++) {
         int w = sizes[i][0], h = sizes[i][1];
         if (fit && have && (w > mw || h > mh) && !(w == 1920 && h == 1080)) continue;
+        if (check_rt && !res_output_fits((unsigned)w, (unsigned)h)) continue;
         n = size_add(sz, n, w, h);
     }
     for (size_t i = 0; have && i < sizeof kWideSizes / sizeof *kWideSizes; i++) {
         int w = kWideSizes[i][0], h = kWideSizes[i][1];
         if (!same_shape(w, h, mw, mh) || (fit && (w > mw || h > mh))) continue;
+        if (check_rt && !res_output_fits((unsigned)w, (unsigned)h)) continue;
         n = size_add(sz, n, w, h);
     }
-    if (have && mw <= 7680 && mh <= 4320) n = size_add(sz, n, mw, mh);   // resolution.c's limit
+    if (have && mw <= 7680 && mh <= 4320 && (!check_rt || res_output_fits((unsigned)mw, (unsigned)mh)))
+        n = size_add(sz, n, mw, mh);   // resolution.c's limit
     if (sscanf(cfg_value(key), "%dx%d", &cw, &ch) == 2) n = size_add(sz, n, cw, ch);
     char vals[MAX_SIZES][24], shown[MAX_SIZES][32];
     const char *pv[MAX_SIZES], *pn[MAX_SIZES];
@@ -663,13 +668,13 @@ static void row_sizes(const char *key, UiTextId label, UiTextId desc, const int 
 
 static void row_window_size(void) {
     row_sizes("XCX_WINDOW_SIZE", UI_MENU_WINDOW_SIZE, UI_MENU_WINDOW_SIZE_DESC, kWindowSizes,
-              sizeof kWindowSizes / sizeof *kWindowSizes, true);
+              sizeof kWindowSizes / sizeof *kWindowSizes, true, false);
 }
 
 // The game resolution (resolution.c).
 static void row_output_res(void) {
     row_sizes("XCX_OUTPUT_RES", UI_MENU_OUTPUT_RES, UI_MENU_OUTPUT_RES_DESC, kOutputSizes,
-              sizeof kOutputSizes / sizeof *kOutputSizes, false);
+              sizeof kOutputSizes / sizeof *kOutputSizes, false, true);
 }
 
 static void row_render_scale(void) {
@@ -731,9 +736,11 @@ static void row_game_lang(void) {
 // The frame limit (frame_rate.c): unset, the older fps60 = 0 still means 30. The monitor choice shows the rate it gives.
 static void row_fps_limit() {
     // 40 and 45: the Steam Deck's screen runs at 40 to 60 Hz (the OLED to 90); 40 divides 40 and 120 Hz evenly
-    static const char *const vals[] = {"30", "40", "45", "60", "90", "120", "144", "display"};
-    static const UiTextId ids[] = {UI_MENU_FPS_30, UI_MENU_FPS_40,  UI_MENU_FPS_45,  UI_MENU_FPS_60,
-                                   UI_MENU_FPS_90, UI_MENU_FPS_120, UI_MENU_FPS_144, UI_MENU_FPS_DISPLAY};
+    // A 144 Hz screen can show each frame twice at 72 FPS, a 240 Hz screen three times at 80 FPS.
+    static const char *const vals[] = {"30", "40", "45", "60", "72", "80", "90", "120", "144", "display"};
+    static const UiTextId ids[] = {UI_MENU_FPS_30, UI_MENU_FPS_40, UI_MENU_FPS_45,  UI_MENU_FPS_60,  UI_MENU_FPS_72,
+                                   UI_MENU_FPS_80, UI_MENU_FPS_90, UI_MENU_FPS_120, UI_MENU_FPS_144, UI_MENU_FPS_DISPLAY};
+    static_assert(sizeof ids / sizeof *ids == sizeof vals / sizeof *vals);
     enum { N = sizeof vals / sizeof *vals };
     const char *names[N];
     for (int i = 0; i < N; i++) names[i] = menu_text(ids[i]);

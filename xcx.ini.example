@@ -17,13 +17,14 @@
 # Changes while the game runs take effect at once.
 # window_size = 1920x1080
 # fullscreen = 0
-# Game resolution (640x360 to 7680x4320). Wide sizes such as 3440x1440 and 5120x1440 widen the 3D view.
+# Game resolution (640x360 up to sizes that fit the 2 GiB render-target heap, e.g. 5120x2880; larger sizes fall back
+# to the largest fitting size of the same shape). Wide sizes such as 3440x1440 and 5120x1440 widen the 3D view.
 # The game resolution and interface fit take effect after restarting.
 # output_res = 1920x1080
 # Keep the interface in proportion above 16:9. Set to 0 for a stretched interface. This does not change
 # the field of view. Use picture_fit = keep to preserve the frame when the window has a different shape.
 # ui_fit = 1
-# Frame rate limit: 30, 40, 45, 60, 90, 120, 144, any whole rate from 30 to 360, or display (the refresh rate of the
+# Frame rate limit: 30, 40, 45, 60, 72, 80, 90, 120, 144, any whole rate from 30 to 360, or display (the refresh rate of the
 # window's monitor). Above 60 is experimental and needs realtime = 1. Changes while the game runs take effect at once.
 # fps_limit = 60
 # Start the next frame earlier at the cap. Can add a frame of input lag. Live.
@@ -314,9 +315,12 @@
 # Low memory supplies defaults for tex_released_mib (16) and tex_vram_pressure (75%).
 # Explicit values, including zero, take precedence when those settings are available.
 # low_memory = 0
+# Linux only. Store large shader pool copies in CPU-visible VRAM on discrete GPUs with a compatible
+# heap of at least 8 GiB. Saves system RAM at the cost of VRAM and can slow CPU reads. Restart to apply.
+# shadow_vram = 0
 # The keys of this section and of [diagnostics] are for testing and troubleshooting, and take effect at the next start.
-# The Advanced tab of the settings menu (F1) shows all of them except zstd_native, zstd_check, state_log and
-# tutorials.
+# The Advanced tab of the settings menu (F1) shows all of them except shadow_vram, zstd_native, zstd_check,
+# state_log and tutorials.
 
 # Scheduling.
 # A thread waiting for a virtual core interrupts the owner when it runs game code: 1 = on, 2 = priority inheritance

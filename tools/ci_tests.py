@@ -45,6 +45,7 @@ TESTS = [
     (['tests/fence_writeback_test.py', '-v'], BOTH, [], 'Fence writeback policy and render streak'),
     (['tests/installer_game_test.py', '-v'], BOTH, [], 'sorting game files by content, on synthetic NSPs'),
     (['tests/installer_nsz_test.py', '-v'], BOTH, [], 'NSZ back to NSP, on synthetic NCAs'),
+    (['tests/installer_nup_test.py', '-v'], BOTH, [], '.nup game files read in place, on synthetic packages'),
     (['tests/installer_fsr4up_test.py', '-v'], BOTH, [r'the release toolchain', r'a shell script stands in',
                                                        r'XCX_SETUP_RELEASE names no', r'the fsr4up-vk source archive',
                                                        r'symbolic links need a privilege',

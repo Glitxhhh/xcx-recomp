@@ -70,12 +70,14 @@ typedef struct PoolRec {
     uint64_t fl_lo, fl_hi;             // flush_lock: nvnMemoryPoolFlushMappedRange bytes not copied yet (fl_hi 0: none)
     // Shadow storage (POOL_IMPORT in shadow mode, "shadow storage" below): buf is a host-visible copy of the guest pages.
     VmaAllocation salloc;
+    uint8_t direct;   // immutable after publication, read by the fence thread
     uint8_t *smap;                     // its mapping; offsets as in buf (from import_lo)
     uint32_t sgen;                     // gen_lock: every page write stamped up to this generation is in the shadow
     volatile uint8_t stouched;         // on the touched list: the GPU may use it in the submission being recorded
 } PoolRec;
 
 static void mirror_forget(PoolRec *r);   // pool_lock exclusive: off the mirrored list
+static int shadow_vram;   // large shader pools may use CPU-visible VRAM instead of cached system RAM
 static int shadow_on;                    // shadow mode: imported pools get shadow storage instead (vk_mem_class_log)
 static int shadow_pool(VkCtx *c, PoolRec *r, uint64_t addr, uint64_t size);
 static void shadow_touch(PoolRec *r);
@@ -731,6 +733,15 @@ static uint32_t snap_at[SNAP_REGIONS];      // epoch of the region's last snapsh
 static uint8_t snap_untracked[SNAP_REGIONS];
 static uint64_t n_snap_checks, n_snap_calls, n_snap_untracked;
 
+static void note_freeze_candidate(uint64_t rk) {   // gen_lock held exclusively
+    if (freeze_idle && ww_ep - reg_last[rk] >= (uint32_t)freeze_idle &&
+        ww_ep - reg_tried[rk] >= (uint32_t)freeze_idle) {
+        reg_tried[rk] = ww_ep;
+        if (nfcand == cfcand) grow((void **)&fcand, &cfcand, sizeof *fcand);
+        fcand[nfcand++] = (uint32_t)rk;
+    }
+}
+
 // gen_lock held exclusively. Queries the regions r0..r1 that were not snapped in epoch, one query per run of them;
 // returns the number of queries.
 static uint64_t snap_regions(uint64_t r0, uint64_t r1, uint32_t epoch) {
@@ -757,12 +768,7 @@ static uint64_t snap_regions(uint64_t r0, uint64_t r1, uint32_t epoch) {
         calls++;
         for (uint64_t j = r; j <= k; j++) {
             snap_at[j] = epoch, snap_untracked[j] = (uint8_t)!tracked;
-            if (tracked && freeze_idle && ww_ep - reg_last[j] >= (uint32_t)freeze_idle &&
-                ww_ep - reg_tried[j] >= (uint32_t)freeze_idle) {
-                reg_tried[j] = ww_ep;
-                if (nfcand == cfcand) grow((void **)&fcand, &cfcand, sizeof *fcand);
-                fcand[nfcand++] = (uint32_t)j;
-            }
+            if (tracked) note_freeze_candidate(j);
         }
         r = k + 1;
     }
@@ -889,6 +895,7 @@ static PoolRec **stouch;                          // shadow_lock: pools resolved
 static int nstouch, cstouch;
 static SRange *spend;                             // shadow_lock: GPU writes recorded and not copied back yet
 static int nspend, cspend;
+static uint64_t s_direct_pending, s_direct_written, s_direct_ticks;   // uncached shadow reads under shadow_lock
 static int64_t s_live_n, s_live_bytes;            // shadow_lock
 static uint64_t s_syncs, s_copied, s_queries, s_untracked, s_wb_bytes, s_ticks, s_noted, s_base_bytes, s_base_max;   // shadow_lock: since the last log
 
@@ -903,12 +910,51 @@ static int shadow_pool(VkCtx *c, PoolRec *r, uint64_t addr, uint64_t size) {
                                   .requiredFlags = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
                                   .preferredFlags = VK_MEMORY_PROPERTY_HOST_CACHED_BIT};
     VmaAllocationInfo info;
-    VkResult res = vmaCreateBuffer(c->vma, &bi, &ai, &r->buf, &r->salloc, &info);
+    int candidate = shadow_vram && (r->flags & NVN_MEMORY_POOL_FLAGS_SHADER_CODE) && size >= (16ull << 20);
+    VkResult res = VK_ERROR_FEATURE_NOT_PRESENT;
+    if (candidate) {
+        uint32_t host = 0, local = 0;
+        for (uint32_t i = 0; i < c->mem_props.memoryTypeCount; i++) {
+            const VkMemoryType *type = &c->mem_props.memoryTypes[i];
+            const VkMemoryHeap *heap = &c->mem_props.memoryHeaps[type->heapIndex];
+            if ((type->propertyFlags & ai.requiredFlags) != ai.requiredFlags) continue;
+            if (!(heap->flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) &&
+                !(type->propertyFlags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT))
+                host |= 1u << i;
+            else if ((type->propertyFlags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) && heap->size >= (8ull << 30))
+                local |= 1u << i;
+        }
+        // Only opt in when a retry can exclude every local heap, including small BAR windows.
+        // As in mirror_create, leave an eighth of the budget free and respect XCX_VRAM_LIMIT.
+        if (host) ai.memoryTypeBits = host;
+        uint64_t used, budget;
+        int exact;
+        if (host && local && vk_mem_vram(&used, &budget, &exact) && used <= budget - budget / 8 &&
+            n <= budget - budget / 8 - used) {
+            VmaAllocationCreateInfo device = ai;
+            device.memoryTypeBits = local;
+            device.requiredFlags |= VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
+            // VMA 3.4 checks the budget in CalcMemTypeParams before it promotes large allocations to dedicated.
+            device.flags |= VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT | VMA_ALLOCATION_CREATE_WITHIN_BUDGET_BIT;
+            res = vmaCreateBuffer(c->vma, &bi, &device, &r->buf, &r->salloc, &info);
+        }
+    }
+    if (res != VK_SUCCESS) res = vmaCreateBuffer(c->vma, &bi, &ai, &r->buf, &r->salloc, &info);
     if (res != VK_SUCCESS) {
         rt_log("vk: pool %#llx+%#llx: shadow allocation failed (%d)", (unsigned long long)addr, (unsigned long long)size,
                (int)res);
         r->buf = VK_NULL_HANDLE, r->salloc = NULL;
         return 0;
+    }
+    if (candidate) {
+        const VkMemoryType *type = &c->mem_props.memoryTypes[info.memoryType];
+        // vk_mem_resolve already binds this buffer and queues shadow_sync_pool. A second
+        // device buffer would duplicate the whole pool and require another set of uploads.
+        if (type->propertyFlags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) r->direct = 1;
+        if (rt_trace & RT_TRACE_PERF)
+            rt_log("mem: %.1f MiB shader shadow: %s, type %u flags %#x, heap %u flags %#x", n / 1048576.0,
+                   r->direct ? "VRAM" : "host", info.memoryType, type->propertyFlags, type->heapIndex,
+                   c->mem_props.memoryHeaps[type->heapIndex].flags);
     }
     r->smap = info.pMappedData;
     plat_mutex_lock(&gen_lock);
@@ -1001,6 +1047,11 @@ static void shadow_sync_pool(PoolRec *r) {
         while (b < hi && !mem_frozen(b)) b = b + (1ull << REG_SHIFT) < hi ? b + (1ull << REG_SHIFT) : hi;
         s_queries++;
         if (!query_stamp(a, b, g)) tracked = 0;
+        else if (r->direct) {
+            // A direct shadow bypasses mirror_sync and its snapshot. Keep feeding
+            // idle regions to freeze_pass so every submit need not scan the entire pool.
+            for (uint64_t j = a >> REG_SHIFT; j <= (b - 1) >> REG_SHIFT; j++) note_freeze_candidate(j);
+        }
         a = b;
     }
     uint32_t since = r->sgen;
@@ -1054,7 +1105,9 @@ void vk_mem_gpu_pending(uint64_t addr, uint64_t size) {
     if (r && r->smap && addr >= r->import_lo && addr + size <= r->import_hi && (base = malloc(size))) {
         // Agreed so far: the shadow where no pending range covers the bytes (the last sync or write-back made both
         // sides equal there), else what the pending ones hold
+        uint64_t start = r->direct && (rt_trace & RT_TRACE_PERF) ? qpc() : 0;
         memcpy(base, r->smap + (addr - r->import_lo), size);
+        if (start) s_direct_pending += size, s_direct_ticks += qpc() - start;
         for (int k = 0; k < nspend; k++) {
             uint64_t p = spend[k].lo > addr ? spend[k].lo : addr, q = spend[k].hi < addr + size ? spend[k].hi : addr + size;
             if (spend[k].base && p < q) memcpy(base + (p - addr), spend[k].base + (p - spend[k].lo), q - p);
@@ -1079,6 +1132,7 @@ void vk_gpu_written(uint64_t addr, uint64_t size) {
             if (spend[i].lo == addr && spend[i].hi == addr + size) me = i;
         if (r && r->smap && addr >= r->import_lo && addr + size <= r->import_hi) {
             mem_thaw(addr, size);
+            uint64_t start = r->direct && (rt_trace & RT_TRACE_PERF) ? qpc() : 0;
             uint8_t *g = (uint8_t *)(uintptr_t)addr;
             const uint8_t *s = r->smap + (addr - r->import_lo), *base = me >= 0 ? spend[me].base : NULL;
             if (!base || !memcmp(g, base, size)) {
@@ -1088,6 +1142,7 @@ void vk_gpu_written(uint64_t addr, uint64_t size) {
                 for (uint64_t x = 0; x < size; x++)
                     if (g[x] == base[x]) g[x] = s[x], spend_agree(addr + x, addr + x + 1, s + x);
             }
+            if (start) s_direct_written += size, s_direct_ticks += qpc() - start;
             s_wb_bytes += size;
         }
         if (me >= 0) free(spend[me].base), spend[me] = spend[--nspend];
@@ -1106,6 +1161,11 @@ static void shadow_log(uint64_t frame) {
            (unsigned long long)frame, (long long)s_live_n, s_live_bytes / 1048576.0, (unsigned long long)s_syncs,
            (unsigned long long)s_queries, s_copied / 1048576.0, (unsigned long long)s_untracked, s_wb_bytes / 1048576.0,
            qpc_ms(s_ticks), nspend, (unsigned long long)s_noted, s_base_bytes / 1048576.0, (unsigned long long)s_base_max);
+    if (shadow_vram)
+        rt_log("mem: VRAM shadow reads at frame %llu: %llu bytes pending, %llu bytes written back, %.3f ms",
+               (unsigned long long)frame, (unsigned long long)s_direct_pending, (unsigned long long)s_direct_written,
+               qpc_ms(s_direct_ticks));
+    s_direct_pending = s_direct_written = s_direct_ticks = 0;
     s_syncs = s_queries = s_copied = s_untracked = s_wb_bytes = s_ticks = s_noted = s_base_bytes = s_base_max = 0;
     plat_mutex_unlock(&shadow_lock);
 }
@@ -1321,6 +1381,8 @@ static void mirror_mode(int discrete) {
     shadow_on = sh && *sh && strcmp(sh, "0");
 #else
     shadow_on = !sh || !*sh || strcmp(sh, "0");
+    const char *vram = cfg_get("XCX_SHADOW_VRAM");
+    shadow_vram = vram && !strcmp(vram, "1") && discrete;
 #endif
     if (shadow_on) rt_log("mem: shadow storage: CPU-visible pools are host-visible copies of guest memory, not imports%s",
                           sh && *sh ? " (XCX_SHADOW)" : "");
@@ -1875,25 +1937,16 @@ static int eager_query_range(uint64_t qa, uint64_t qb, uint32_t g) {   // gen_lo
     }
 }
 
-static void eager_note_fcand(uint64_t rk) {   // gen_lock held exclusively
-    if (freeze_idle && ww_ep - reg_last[rk] >= (uint32_t)freeze_idle &&
-        ww_ep - reg_tried[rk] >= (uint32_t)freeze_idle) {
-        reg_tried[rk] = ww_ep;
-        if (nfcand == cfcand) grow((void **)&fcand, &cfcand, sizeof *fcand);
-        fcand[nfcand++] = (uint32_t)rk;
-    }
-}
-
 static void eager_flush_run(uint64_t run0, uint64_t run1, uint32_t g, int *nbad) {   // gen_lock held exclusively
     if (eager_query_range(run0 << SNAP_SHIFT, (run1 + 1) << SNAP_SHIFT, g)) {
-        for (uint64_t rk = run0; rk <= run1; rk++) eager_note_fcand(rk);
+        for (uint64_t rk = run0; rk <= run1; rk++) note_freeze_candidate(rk);
         return;
     }
     // A gap-merged query can return UINT64_MAX (e.g. unwatched reservation boundary): fall back per 2 MiB region.
     for (uint64_t rk = run0; rk <= run1; rk++) {
         if (mem_frozen(rk << SNAP_SHIFT)) continue;
         if (eager_query_range(rk << SNAP_SHIFT, (rk + 1) << SNAP_SHIFT, g)) {
-            eager_note_fcand(rk);
+            note_freeze_candidate(rk);
         } else {
             if (*nbad == ce_bad) grow((void **)&e_bad, &ce_bad, sizeof *e_bad);
             e_bad[(*nbad)++] = rk;
@@ -2683,6 +2736,7 @@ static void coverage_log(uint64_t frame) {
 
 void vk_mem_use(VkMemSpan *sp, uint64_t bytes, int remainder) {
     PoolRec *r = sp->pool;
+    if (r->direct) return;   // already device-local, synchronized by vk_mem_shadow_sync
     if (r->mstate == MS_NONE) {
         // A transfer can write the imported buffer before its first binding. The prologue runs before
         // that transfer, and a CPU snapshot can also miss a write from a previous submission still in
