@@ -21,7 +21,7 @@ Report problems as issues, following [CONTRIBUTING.md](CONTRIBUTING.md). Ideas a
 
 - Native code, not emulation
 - Update 2.0.0 and the Exploration Support Package add-on content
-- XCX-Setup: builds the game from your own NSP files and `prod.keys`
+- XCX-Setup: builds the game from your own `.nup` with the 2.0.0 update (no keys needed), or your NSP files and `prod.keys`
 - In-game settings menu (F1) and performance overlay (F10)
 - HDR10 output with peak, game and HUD brightness settings
 - Keyboard, mouse and gamepad
@@ -41,7 +41,7 @@ Please include the language, the setting and the wording you suggest.
 
 ## Experimental source mods
 
-This feature branch supports explicitly enabled Lua source packages, settings/actions in F1/Esc → Mods, optional trusted native providers and one checked Online-menu shortcut to the existing Mods page. Start with the [mod-author guide](docs/mods/README.md). Linux candidate tests are recorded in the [reviewer guide](docs/review/lua-mod-support.md); native Windows acceptance for these additions is pending. This is separate from emulator asset mods and does not expose gameplay APIs or game-native content windows.
+You can write mods in Lua, on Windows and Linux, with no compiler: settings and buttons in F1/Esc → Mods, a shortcut in the game's Online menu and, in builds newer than release 0.2.0, mods that react to what happens in the game and give the player items. Start with the [mod-author guide](docs/mods/README.md). These are separate from mods that replace or add game files.
 
 ## Planned
 
@@ -101,6 +101,7 @@ Loading can take longer and some scenes may stutter. Total memory still depends 
 - [simonwjackson](https://github.com/simonwjackson): Linux builds from folders with special characters in their path
 - [ShannoonRuaaa](https://github.com/ShannoonRuaaa): Low memory mode, the frame queue, Vulkan memory diagnostics and screen-space ray ambient occlusion
 - [HK47196](https://github.com/HK47196): Wayland HDR10 surface format fix
+- [ulvvi](https://github.com/ulvvi): Overdrive music: the idea, and where the game starts the Overdrive theme
 
 Each setting in the F1 menu names who added it under its description; the Credits tab lists the people above, the authors whose mods the mod library lists, the projects below and the community cheat list's authors.
 

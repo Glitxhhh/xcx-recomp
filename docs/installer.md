@@ -19,6 +19,14 @@ holds only the game; the installer and its tools stay outside it.
    a Play screen while the folder holds a finished build of its release ([command-line.md](command-line.md),
    "XCX-Setup"). The source NSP or XCI can be deleted.
 
+On Linux, after a successful install or on the Play screen, **Create desktop shortcut** and **Add to applications menu**
+each create a launcher for the installed `xcx` in its game folder. Neither runs automatically. The first uses
+the desktop folder reported by `xdg-user-dir` (or an existing `~/Desktop` if the tool is missing). Some desktops
+also require you to allow launching the new file. The second uses `$XDG_DATA_HOME/applications` (by default
+`~/.local/share/applications`). Setup copies its icon beside the game so it stays available after Setup closes.
+Existing files are left alone. If you move the game, remove the old
+`xcx-recomp.desktop` entry before creating its replacement.
+
 ![The Setup window working through its steps with a progress bar.](images/installer-run.webp)
 *Setup running its steps*
 
@@ -40,6 +48,8 @@ The install folder (`main.c` `portable_paths()` reads this layout; it stays port
   logs/                          xcx.log of the last run, xcx.1.log to xcx.4.log of the runs before it
   shader and pipeline caches     prepared by the setup
   xcx-install.json              what built this folder: release version, input hashes, finished steps
+  whats-new.json                 the "What's new" data of this version, only when the package carried notes for it;
+                                 every setup run rewrites or removes it ("Making a release")
 ```
 
 ## Updating the port
@@ -299,6 +309,84 @@ Setup's look (`installer/theme.py`) takes the colors of the F1 menu (`runtime/ui
 
 A canceled or failed setup resumes from the last finished step (`xcx-install.json`).
 
+## Updating from the game
+
+The game can update itself ([in-game-updates.md](in-game-updates.md)): it downloads the newer release into
+`<game>/update/setup-<version>/` (unpacked on Windows, the AppImage on Linux) and, after it quits, runs that release's
+CLI on its own folder (`installer/update.py`).
+The player's game files are not needed while the new release expects the same ones (the extraction's key is
+unchanged); when it does need them, the helper stops in the check, before any step changes the folder, and the player
+runs Setup by hand. RecompLauncher updates its games itself, so under it (`RECOMPLAUNCHER` set) every one of these
+options refuses, with exit code 2, and writes nothing.
+
+```
+python -m installer --apply-update --dest GAME [--wait-pid PID] [--relaunch] [--progress-lines]
+python -m installer --stage DIR --dest GAME [--watch-pid PID] [--jobs N] [--progress-lines]
+python -m installer --apply-staged DIR --dest GAME [--wait-pid PID] [--relaunch]
+python -m installer --rollback --dest GAME [--wait-pid PID] [--relaunch]
+```
+
+- `--apply-update`, `--apply-staged` and `--rollback` first wait for the game: for `--wait-pid` to end (up to ten
+  minutes), then for the folder's exe to be released (up to a minute more). Every check comes after that wait, so even a
+  quick refusal never relaunches the game while the old one is still closing. Then they copy `profile/` to
+  `update/save-backups/<old version>-<UTC stamp>/`, keeping the newest three; a rerun of the same release on a profile
+  with the same contents makes no new one.
+- `--apply-update`: the update in place. Runs the steps as an update with the options the folder's last run used (DLSS,
+  FSR 4, the shader choice; the language from `xcx.ini`). Once it succeeds, a build kept by an earlier
+  `--apply-staged` is dropped, and so is `update/staged` when it was staged for this folder: both were made from the
+  build it replaced.
+- `--stage DIR`: builds the release into `DIR` while the game may still run, at the lowest scheduling priority. `DIR`
+  is on the install disk, outside the install's inputs and the helper's own folders; `GAME/update/staged` is the usual
+  place. It links to the install's `romfs/`, `exefs/`, `aoc/`, `mods/` and `profile/` (junctions on Windows, symlinks
+  elsewhere) instead of copying them; the build bakes their real paths into the exe. It starts from copies of
+  `xcx-install.json`, `xcx.ini` and the downloaded DLSS and FidelityFX libraries, so nothing is fetched again, and
+  prepares the shaders as "background" (the game translates them at its next start; the player's own choice is kept in
+  `xcx-stage.json` and goes back into the record at the swap). Nothing outside `GAME/update/` changes (an empty
+  `profile/` is made when there is none, for its path). A disk without folder links (FAT32, exFAT) is refused before
+  anything is made (`update.stage_no_links`); `--apply-update` still works there. A staging run that stopped resumes
+  where it stopped, and one whose preparation was cut short starts over. `xcx-stage.json` in `DIR` names the install,
+  the release it was staged from and, once the build finished, the release it holds. A staging run stops, as canceled
+  (exit 5) and ready to resume, when `GAME/update/stage.stop` appears (the game writes it when the player loads a save)
+  or, with `--watch-pid`, when that process ends: it ends the tools it runs at once (so their memory goes back) and
+  leaves the stop file for the game to remove. On Linux the tools are ended by session, compiles included, and each
+  tool's session gets the lowest autogroup weight as well as nice 19. `--jobs N` caps the lift's and the compile's
+  parallel jobs below each tool's own choice by cores and memory (`gen.py` and `build_game.py --max-jobs`; the game
+  passes a quarter of the processor's threads while the player plays). A staging run sizes the lift and the compile by
+  the physical memory free as each starts (`gen.py` and `build_game.py --free-memory`), since the game holds part of
+  it; other runs size the lift by the memory the system can still commit and the compile by the installed RAM.
+- `--apply-staged DIR`: swaps the staged build in by renames, a matter of seconds. Each top-level entry the staged
+  build made (`xcx.exe`, its DLLs, `romfs-index.bin`, the translator, the shader seed, `licenses/`, `build-cache/`,
+  `xcx-install.json` last, ...) replaces `GAME`'s; the replaced ones go to `update/previous/`, whose `manifest.json`
+  lists the names. `xcx.ini`, the inputs and everything the player made stay; `xcx.ini`'s language is the one it holds
+  at the swap. When the staging did not finish, was staged from another build than the one in place, read other game
+  files than the install holds now (the extraction's or add-on content's key differs), or sits on another disk, the
+  release is installed in place instead, as `--apply-update` does: the game asked for it as it closed.
+- `--rollback`: swaps `update/previous/` back in the same way; the build it replaces becomes `update/previous/`, so a
+  second rollback undoes the first. One build back only, and refused when that build was made for other game files
+  (`update.previous_stale`), or was not kept by the swap that brought in the build now in place.
+- A swap writes each rename to `update/swap.json` before it makes it. A rename that fails, or a cancel, puts back the
+  ones done before it at once (every one is tried). A swap cut short by a crash or power loss is undone by the next run
+  of an action that waits for the game, or finished when only storing `previous/` was left; `--stage` refuses until
+  then (`update.swap_pending`). When the install's record changed since (the swap got as far as the new record, or
+  Setup rebuilt the folder by hand), the journal is dropped instead, since the folder holds a whole build.
+- Each run writes `GAME/update/result.json`: `ok`, `action`, `from` and `to` (releases), `error` (a message id of
+  `installer/text/en.json`, empty on success), `params` (the message's parameters, when it has any), `intact` (the
+  build that was there is still in place), `exit`, `finished`. Builds also write the launcher's progress lines
+  (`--progress-lines`' format) to `GAME/update/progress.txt`; stdout carries the usual events. `--relaunch` starts the
+  game, detached, after a success and after a failure that left the old build intact, never after a refusal or a
+  cancel that came while it waited for the game.
+- One helper runs per install at a time: `update/helper.lock` is locked by the operating system for the helper's life
+  (the lock goes with the process, also when it is killed), and a second helper exits 2 without writing a result. The
+  actions that wait for the game first wait for the lock while the `--wait-pid` process still runs (up to ten minutes)
+  and a minute after, so the helper the game starts as it quits goes on once its own background build has stopped,
+  also one that stops only with the game. On a file system without such locks the helper runs unlocked,
+  with a warning.
+  `--stage` takes neither `--wait-pid` nor `--relaunch`, and only `--stage` takes `--watch-pid` and `--jobs`; under
+  `--play` `--wait-pid` and `--relaunch` still go to the game. None of the four
+  takes `--lang`, `--prepare-shaders` or `--dlss-file`: an update keeps the folder's own choices.
+- Exit codes: 0 done, 2 refused (RecompLauncher, the game still running, another helper running, a swap to undo
+  first), 3 needs the game files (run Setup by hand), 4 failed (see `intact`), 5 canceled.
+
 ## Command line
 
 `installer/` (stdlib only; `installer/layout.py` maps the release folder and, in a repository, the dev toolchain):
@@ -329,11 +417,17 @@ python -m installer --base FILE --update FILE --keys FILE --lang CODE --dest DIR
   `tools/data/romfs-files-xcx-<version>.json` (the SHA-256 of each path, size and SHA-256 of each file, written from a
   verified extraction by `tools/romfs_files.py`) and packed into a new `romfs.bin`: `xcx.exe` reads the RomFS only at the
   offsets of its index, so the image need not be the cartridge's byte for byte.
+- A `.nup` (`installer/nup.py`, the NUP container of [github.com/a55uka/nup](https://github.com/a55uka/nup)): `--game
+  FILE`, or the file as `--base`, recognised by its contents. One unencrypted file with the base game, its update and
+  its add-on content, so no update file or keys are needed. It is read in place as an extracted game: the ExeFS of
+  its newest update is written to the temp folder and checked by hash, the base game's RomFS files with the updates'
+  laid over them go through the loose-file check and packing, and each add-on content's RomFS goes to `aoc/<index>/`.
+  An `--update` file is not used with it; add-on content given with `--dlc` still is, with the keys.
 - stdout: one JSON event per line, types `start`, `plan`, `step` (started, done, skipped), `progress` (step, phase,
   done/total/unit), `space` (bytes needed and free on the install disk and the temp disk), `warning`, `error`, `end` (`installer/events.py`). Messages are ids with parameters;
   `installer/text/en.json` holds their English text. The human-readable log goes to `<temp>/logs/`.
-- Exit codes: 0 done, 1 failed, 2 bad command line, 3 canceled. The window cancels with Ctrl+Break to the
-  installer's process group.
+- Exit codes: 0 done, 1 failed, 2 bad command line, 3 canceled (the update options have their own, "Updating from
+  the game"). The window cancels with Ctrl+Break to the installer's process group.
 - Each step records a key over its inputs (runner.py). A step with the recorded key and intact output is skipped, so
   resume and update are one rule; output kept from another release is re-hashed first.
 - Peak space on the install disk is about 36 GiB, not 22: the extraction copies both Program NCAs (16.3 GiB) next to
@@ -344,7 +438,8 @@ python -m installer --base FILE --update FILE --keys FILE --lang CODE --dest DIR
   (`installer/play.py`, [command-line.md](command-line.md)). English or Russian, chosen from the Windows display language, switchable in the
   window; every sentence is an id in `installer/text/<en|ru>.json`. A folder with `xcx-install.json` needs only the
   folder. An extracted game folder as the base game (`Form.extracted_game`, `installer/extracted.py` find) goes to the
-  CLI as `--base FOLDER` without `--update`; a folder that is no extracted game is refused in the form.
+  CLI as `--base FOLDER` without `--update`, and so does a `.nup` (`Form.nup_game`); a folder that is no extracted game
+  is refused in the form.
   `--selftest [--shots DIR]` builds every screen in both languages and closes itself. `--mods-index FILE|URL` gives
   the Mods window another library index (format 2 or 3; an `https://` link or a file), to try entries before they are
   published; the window says so in the warning color while one is in use.
@@ -354,6 +449,8 @@ python -m installer --base FILE --update FILE --keys FILE --lang CODE --dest DIR
   a fake game started from the window's and the CLI's `--play`.
 - `tests/installer_test.py`: bookkeeping with fake steps. `tests/installer_e2e.py`: a dev-mode run with the files of
   `config.local.toml`.
+- `tests/installer_update_test.py`: updating from the game ("Updating from the game"), every option with fake steps,
+  and the swap's failure paths.
 
 ## Release layout
 
@@ -371,6 +468,7 @@ bin/                  xcx_xlate.exe, hactool.exe, SDL3.dll, libopus-0.dll, ninja
 data/                 expected hashes; no shader list (XCX's seed is the census, tools/shader_census.py)
 THIRD_PARTY_NOTICES.md
 xcx.ini.example, VERSION  the default ini; the release string (the repository's VERSION plus the commit)
+release-notes.json   the "What's new" data, only in a package built from the tag v<VERSION> ("Making a release")
 ```
 
 - SDL3 comes from the upstream release, not MSYS2: MSYS2's DLL imports the LGPL libiconv.
@@ -455,9 +553,16 @@ test tag>` prints what the build adds since that tag, for its "New since" notes;
 
 For a release (which branch, and what goes into a patch: [releasing.md](releasing.md)):
 
-1. On the release branch (`release-X.Y`), bump `VERSION`, run `python tools/gather_changelog.py --release <VERSION>`, commit and push.
+1. On the release branch (`release-X.Y`), bump `VERSION`, run `python tools/gather_changelog.py --release <VERSION>`
+   (with `--highlights <PR>,<PR>` for the What's new highlights: a run without `--release` lists the proposals),
+   commit and push.
    The script prints the release notes from the `changelog/<PR>.md` files (grouped by area, in the release notes'
-   order), adds them to the top of `CHANGELOG.md` and deletes the gathered files ([changelog/README.md](../changelog/README.md)).
+   order), adds them to the top of `CHANGELOG.md`, writes `release-notes.json` (the "What's new" data) and deletes the
+   gathered files ([changelog/README.md](../changelog/README.md)). Commit `release-notes.json` with the rest: the
+   packages built from the tag carry it, and Setup's cleanup step writes `whats-new.json` into the game folder from it
+   (`installer/whats_new.py`). A release without the file, or with an older release's file, still builds and installs
+   as before: Setup writes no `whats-new.json` for a version the notes do not match. Test builds (`test-*` tags) carry
+   no notes.
 2. Tag that commit `v<VERSION>` and push the tag. A tag that differs from `VERSION` stops the run. A passing run
    creates a draft release with the three packages and generated notes; put the printed notes above them and edit.
 3. Prove the packages locally. `--prove` reads `generated/upd`, `build/extracted/upd` and `build/upd/shaders`, which are

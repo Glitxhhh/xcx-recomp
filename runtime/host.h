@@ -312,7 +312,10 @@ int movie_playing(void);                                   // a pre-rendered mov
 void voice_lang_init(void);                               // after rt_patches_init: the voice patch sets of XCX_VOICE_LANG
 void voice_lang_tick(void);                               // at every present: XCX_VOICE_LANG sets the game's voice option
 // ---- game resolution (resolution.c): XCX_OUTPUT_RES, XCX_RENDER_SCALE
-uint64_t res_heap_extra_bytes(void);                       // added to the application pool (mem_init), 2 MiB steps
+uint64_t res_heap_extra_bytes(void);                       // added to the application pool (mem_init), 16 MiB steps
+int res_output_fits(unsigned w, unsigned h);               // 1 when output size fits inside the guest's < 2 GiB GPU root heap
+void res_pool_check(uint64_t app_pool, uint64_t def_pool); // mem_init: validate explicit XCX_APP_POOL against planned RT growth
+void res_pool_bad(const char *val);                        // mem_init: defer invalid XCX_APP_POOL fatal until res_init()
 uint64_t res_heap_extra_kib(void);                         // added to the HeapDef texture heap and its parent; 0 = none
 int res_heapdef_build(const void *in, size_t n, void **out, size_t *out_n);   // the HeapDef table (.byml.zs) with
                                                            // the grown heaps, malloc'd; 0 = cannot (logged)
@@ -367,6 +370,7 @@ int online_mode(void);                                      // the mode in effec
 int online_owner(int opt);                                  // OWN_* of an OPT_* option
 int sim_owns(int opt);                                      // we answer that option this run
 int online_coop_available(void);                            // a co-op add-on registered (online_route.c)
+int online_addon_serves_squad(void);                        // it serves Quick Assignment and squad tasks (online_route.c)
 // A co-op add-on (docs/sim-online/coop.md): one call at start, before the Online mode applies (from its mod's load, or
 // native code before rt_boot); a later call is logged and ignored. The mode then routes to the add-on only the options
 // it registered; the squad screen's card hooks (jmars125/xcx-recomp#420) reach its handlers through online_addon().
@@ -490,6 +494,7 @@ int sim_roster_contribute(double dt, uint64_t task, const unsigned left[5], cons
 void frame_step_init(void);                                // after rt_patches_init: the real-time step's first value
 int frame_step_realtime(void);                             // the real-time step is on: presents ignore the interval
 int frame_rate_paced(void);                                // XCX: the game runs at the frame limit (frame_rate.c)
+int frame_rate_unlock_disabled(void);                      // XCX 2.0.0: xcx60 unlock was disabled at boot
 uint64_t frame_step_cap_ns(void);                          // with the real-time step: the shortest frame in ns
 double frame_step_limit_hz(void);                         // the frame rate the limit gives (overlay); 0 unknown
 // Restarts the game (the F1 Mods tab's Restart now): starts a copy that waits for this process to end, then closes
@@ -498,6 +503,10 @@ double frame_step_limit_hz(void);                         // the frame rate the 
 int rt_restart_game(void);
 // 1 once rt_restart_game has started the copy (the Restart buttons are disabled from then on).
 int rt_restart_started(void);
+// 1 when nothing has started a copy yet, and from now on nothing will (the Restart buttons are disabled): the in-game
+// update takes the quit for Setup's helper, which starts the game again itself. 0 when a restart is under way.
+int rt_restart_claim(void);
+void rt_restart_release(void);   // gives a claim back (what took it started nothing)
 int64_t frame_step_world_us(void);                         // game time since the loaded save's first frame, -1 before
                                                            // (XCX_FPS_LIMIT, live)
 uint64_t frame_step_ticks(void);                           // game time since the first present in 60 Hz ticks (input scripts)
@@ -511,6 +520,7 @@ int rt_ab(void);
 int rt_knob(const char *name, const char *def);
 int rt_knob_n(const char *name, int def);
 #define RT_KNOB_ON(mode) ((mode) == 2 ? rt_ab() : (mode))
+void frame_step_game_tick(void);                           // main simulation thread: advance the shared 30 Hz pulse at page[+0x90]
 void frame_step_present(uint64_t display_ns, int interval); // nvnQueuePresentTexture: the frame's display time and
                                                            // present interval (60 Hz ticks)
 // ---- Battle results (battle_results.c): XCX_BATTLE_RESULTS
