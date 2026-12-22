@@ -37,8 +37,8 @@ from .gui_mods import ModsWindow
 from . import layout as layouts
 from . import recent
 from .shaders import CHOICES as SHADER_CHOICES   # the shader box's entries, in order
-from .guilogic import (DONE, FAILED, PENDING, RUNNING, SKIPPED, UI_LANGUAGES, Catalog, Form, Model, Process,
-                       amount, default_game_language, describe_event, has_shaders, parse_line, time_left,
+from .guilogic import (DONE, FAILED, PENDING, RUNNING, SKIPPED, STEP_ORDER, UI_LANGUAGES, Catalog, Form, Model,
+                       Process, amount, default_game_language, describe_event, has_shaders, parse_line, time_left,
                        windows_ui_language)
 
 POLL_MS = 100
@@ -703,8 +703,7 @@ class App:
 # ---- self test ---------------------------------------------------------------------------------------------------
 
 SAMPLE_START = {'type': 'start', 'release': 'selftest', 'mode': 'install', 'dest': 'Z:/selftest/XCX', 'log': 'D:\\log.txt',
-                'steps': ['check', 'extract', 'lift', 'compile', 'prepare', 'dlss', 'ffx', 'fsr3',
-                          'cleanup']}
+                'steps': list(STEP_ORDER)}
 SAMPLE_RUN = [
     SAMPLE_START,
     {'type': 'plan', 'run': ['check', 'extract'], 'skip': {}},
