@@ -476,6 +476,22 @@ class StageTest(Bed):
         self.assertEqual(self.cli('0.2.1', '--rollback', '--dest', str(self.game)), 0)
         self.assertEqual(notes.read_text(), 'notes 0.2.0')
 
+    def test_a_staged_release_brings_its_own_notes(self):
+        notes = self.game / 'whats-new.json'
+        notes.write_text('notes 0.2.0')
+        seen = self.game / 'update' / 'whats-new-seen.txt'   # the game's record of the version it last started on
+        seen.parent.mkdir(exist_ok=True)
+        seen.write_text('0.2.0')
+        self.assertEqual(self.stage(), 0)
+        staged = self.game / 'update' / 'staged'
+        (staged / 'whats-new.json').write_text('notes 0.2.1')   # as steps.Cleanup writes them into the build
+        self.assertEqual(notes.read_text(), 'notes 0.2.0')   # the installed version's until the switch
+        self.assertEqual(self.cli('0.2.1', '--apply-staged', str(staged), '--dest', str(self.game)), 0)
+        self.assertEqual(notes.read_text(), 'notes 0.2.1')
+        self.assertEqual(seen.read_text(), '0.2.0')   # left alone: the new version's first start shows its notes
+        self.assertEqual(self.cli('0.2.1', '--rollback', '--dest', str(self.game)), 0)
+        self.assertEqual(notes.read_text(), 'notes 0.2.0')
+
     def test_apply_staged_updates_in_place_without_a_usable_stage(self):
         # the game asked for the release as it closed: without a staging it can use, the long way installs it
         staged = self.game / 'update' / 'staged'

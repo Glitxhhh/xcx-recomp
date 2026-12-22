@@ -51,6 +51,7 @@ CREDIT_CONTRIBUTOR("h-a-forster", "A large CPU saving on Linux: each thread asks
 CREDIT_CONTRIBUTOR("simonwjackson", "Linux builds from folders with special characters in their path")
 CREDIT_CONTRIBUTOR("ShannoonRuaaa", "Low memory mode, the frame queue, Vulkan memory diagnostics and screen-space ray ambient occlusion")
 CREDIT_CONTRIBUTOR("HK47196", "Wayland HDR10 surface format fix")
+CREDIT_CONTRIBUTOR("ulvvi", "Overdrive music: the idea, and where the game starts the Overdrive theme")
 
 CREDIT_PROJECT("TotK Recomp", "Valiantsin Dzerakh")
 CREDIT_PROJECT("Ryujinx", "the Ryujinx team")

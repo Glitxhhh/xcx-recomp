@@ -38,3 +38,9 @@ int mod_runtime_event(ModRuntime *runtime, ModCancelled cancelled);
 int mod_runtime_actions(ModRuntime *runtime,ModCancelled cancelled);
 int mod_runtime_action(ModRuntime *runtime,const ModAction *action);
 void mod_runtime_stop(ModRuntime *runtime);
+// Author mode (the MOD_AUTHOR_MODE setting; docs/lua-mods.md, "Author mode"): before mod_runtime_start, a seed other
+// than 0 turns it on for that runtime. It does what the rules leave open, on purpose: the order between mods shuffled
+// at each event, events held back a while, each Lua state started again at each save load, only the floor of steps per
+// listener, and gaps in e.seq. 0 turns it off.
+void mod_runtime_author(unsigned seed);
+int mod_runtime_author_on(void);   // the mode the running runtime started with (the Mods tab's line)
