@@ -279,7 +279,7 @@
  "ui.mods": "Mods",
  "ui.mods_need_install": "Pick the install folder of the game (the one with {game_exe}) first, then choose Mods.",
  "mods.title": "XCX Recomp mods",
- "mods.intro": "Mods in {dest}\\mods. Game-file mods switch while the game runs and apply the next time it loads the file; Lua mods apply when the game starts. Your saves are not touched.",
+ "mods.intro": "Mods in {folder}. Game-file mods switch while the game runs and apply the next time it loads the file; Lua mods apply when the game starts. Your saves are not touched.",
  "mods.custom_index": "Custom mod library: {source}. Its entries come from there, not from the XCX Recomp library, and no one has checked them.",
  "mods.kind_romfs": "Game files",
  "mods.kind_lua": "Lua",

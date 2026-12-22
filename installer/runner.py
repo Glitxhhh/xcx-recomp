@@ -126,7 +126,9 @@ def run_steps(steps, ctx):
                  skip={s.id: ctx.reasons[s.id] for s in steps if not ctx.runs[s.id]})
         for s in steps:
             if not ctx.runs[s.id]:
-                rep.step(s.id, 'skipped', reason=s.idle(ctx, ctx.record(s.id) or {}) or ctx.reasons[s.id])
+                why = s.idle(ctx, ctx.record(s.id) or {})
+                # 'failed' is an earlier run's: this one did not start the step and has no warning to explain it
+                rep.step(s.id, 'skipped', reason=why if why and why != 'failed' else ctx.reasons[s.id])
                 continue
             current = s.id
             if not s.always and 'complete' in ctx.state:

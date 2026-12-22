@@ -114,6 +114,7 @@ RUNTIME_LAYOUT = ROOT / 'tools' / 'runtime-layout'   # build_game.py --gen of li
 # The runtime libraries a release ships, by build_game.py --cpu: the installer picks by the host's x86-64 level
 RUNTIME_LIBS = (('x86-64-v3', 'libxcxrt.a'), ('x86-64-v2', 'libxcxrt-v2.a'))
 RUNTIME_SUFFIXES = {'.h', '.inc', '.ico', '.ttf'}   # .ico, .ttf: the installer window's icon and font
+FONT_LICENSE = 'ui/fonts/LICENSE-Roboto.txt'   # in runtime/, ships next to the font
 
 VERSION_TAG = 'upd'   # installer/layout.py version_tag: the generated/ and build/extracted/ name of 2.0.0
 EXPECTED = 'expected-xcx-2.0.0.json'
@@ -444,6 +445,7 @@ def runtime_lib(out, llvm):
         if p.suffix in RUNTIME_SUFFIXES and p.is_file():
             (rt / p.relative_to(ROOT / 'runtime')).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(p, rt / p.relative_to(ROOT / 'runtime'))
+    shutil.copy2(ROOT / 'runtime' / FONT_LICENSE, rt / FONT_LICENSE)
     from build_game import INSTALL_SIDE
     for name in sorted(INSTALL_SIDE):
         shutil.copy2(ROOT / 'runtime' / name, rt / name)

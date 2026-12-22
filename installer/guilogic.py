@@ -338,6 +338,8 @@ def describe_event(cat, e):
     """One log line for an event, in the window language."""
     kind = e['type']
     if kind == 'step':
+        if e.get('reason') == 'failed':   # it ran and only warned: not "skipped"
+            return f'{cat("step." + e["step"])}: {skip_text(cat, "failed")}'
         text = f'{cat("step." + e["step"])}: {cat("ui.state_" + e["state"])}'
         if 'seconds' in e:
             text += f' ({cat("ui.seconds", n=format(e["seconds"], ".1f"))})'

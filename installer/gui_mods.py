@@ -41,6 +41,7 @@ class ModsPage:
         self.entries = []
         self.notes = []          # normalise's lines for the list on its way
         self.busy = self.changing = False
+        self.fetched = False     # the library was read: opening the page again reads only the folder
         self.results = queue.Queue()
         self.rows = {}           # row id -> its entry, or ('part', entry, part row)
         self.shown = {}          # row id -> its ListRow
@@ -60,7 +61,7 @@ class ModsPage:
         self.title = ui.Group(right, self.desk)
         self.title.pack(fill='x')
         intro = ui.Words(right, self.desk, tone=theme.DIM, font='small')   # packed first: the description shrinks
-        app.bind_text(intro, 'text', 'mods.intro', dest=str(self.dest))
+        app.bind_text(intro, 'text', 'mods.intro', folder=str(self.dest / 'mods'))
         intro.pack(side='bottom', fill='x', pady=(p(12), 0))
         self.status = ui.Words(right, self.desk, font='button')
         self.status.pack(side='bottom', fill='x', pady=(p(12), 0))
@@ -146,6 +147,10 @@ class ModsPage:
                     self.busy = True
                     self.set_status(self.cat('mods.downloading', done=value[0] >> 20, total=max(1, value[1] >> 20)))
                     continue
+                if kind == 'offline':   # the installed mods are still being read
+                    self.busy = True
+                    self.set_status(self.cat('mods.offline'), error=True)
+                    continue
                 if kind == 'notes':   # normalise's lines; shown once the list they belong to arrives
                     self.busy = True
                     self.notes = value
@@ -189,11 +194,20 @@ class ModsPage:
         def work():
             try:
                 index = mods.fetch_index(self.index_source)
+                self.fetched = True
             except mods.ModError:
                 index = []   # offline: still list and switch the installed mods
-                self.results.put(('error', mods.ModError('mods.offline')))
+                self.results.put(('offline', None))
+            self.changing = True   # reading the folder can move mods in it (mods.normalise): the window waits for it
             return self.listed(index)
         self.run(self.cat('mods.loading'), work, changing=False)
+
+    def reopen(self):
+        """The page is opened again: mods may have been put in the folder, or an update changed what fits."""
+        if self.fetched:
+            self.run(self.cat('mods.loading'), self.reload_now)
+        else:
+            self.load()
 
     # ---- list ----------------------------------------------------------------------------------------------------
 
@@ -245,7 +259,8 @@ class ModsPage:
             self.shown = {}
             for iid, look in looks:
                 w = ui.ListRow(self.list.inner, self.desk, lambda i=iid: self.pick(i),
-                               lambda on, i=iid: self.open_entry(i, on), tall=look['indent'] == 0)
+                               lambda on, i=iid: self.open_entry(i, on), tall=look['indent'] == 0,
+                               on_enter=self.to_buttons)
                 w.pack(fill='x', pady=(0, self.look.px(6)))
                 self.shown[iid] = w
         for iid, look in looks:
@@ -263,6 +278,16 @@ class ModsPage:
             self.root.update_idletasks()   # the first list arrived: from the footer to its first row
             self.desk.move_to(self.first())
         self.listed_once = bool(self.shown)
+        self.refresh_selection()   # the selected mod's state may be another one now
+
+    def to_buttons(self):
+        """Enter on a row: to the first button that does something with it. The cursor picks each row it passes, so
+        walking down to the buttons would end with the last row picked. False when no button can be used."""
+        for key in ('install', 'toggle', 'remove', 'page'):
+            if self.buttons[key].enabled:
+                self.desk.move_to(self.buttons[key])
+                return True
+        return False
 
     def pick(self, iid):
         if iid != self.picked:

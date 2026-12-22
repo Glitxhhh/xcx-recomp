@@ -21,8 +21,8 @@ holds only the game; the installer and its tools stay outside it.
    a Play screen while the folder holds a finished build of its release ([command-line.md](command-line.md),
    "XCX-Setup"). The source NSP or XCI can be deleted.
 
-On Linux, after a successful install or on the Play screen, **Create desktop shortcut** and **Add to applications menu**
-each create a launcher for the installed `xcx` in its game folder. Neither runs automatically. The first uses
+On Linux, the **Play** tab has **Create desktop shortcut** and **Add to applications menu**, which each
+create a launcher for the installed `xcx` in its game folder. Neither runs automatically. The first uses
 the desktop folder reported by `xdg-user-dir` (or an existing `~/Desktop` if the tool is missing). Some desktops
 also require you to allow launching the new file. The second uses `$XDG_DATA_HOME/applications` (by default
 `~/.local/share/applications`). Setup copies its icon beside the game so it stays available after Setup closes.
@@ -60,7 +60,7 @@ The window follows the game's F1 menu: the same colours and font (`runtime/ui/me
 corners, one bright cursor, and rows of arrow, value, arrow in place of tick boxes. `installer/theme.py` holds the
 colours, fonts and shapes, `installer/widgets.py` the controls drawn with them, `installer/gui.py` and
 `installer/gui_mods.py` the pages: Setup, Build, Mods and Play. Everything works from the keyboard: arrows, Tab, Enter
-and Escape.
+and Escape, Page Up and Page Down for the log. On the Mods tab, Enter on a mod goes to its buttons.
 
 **Window Style** in the options picks one of three looks, remembered with the paths in `setup.json`. **F1 Menu**, the
 default, is the F1 menu's plain slate. **Xenoblade X** follows the game's own menus: slate header bands, rows without
@@ -240,7 +240,7 @@ installs and updates. Both also read a mod's own descriptions there (`descriptio
 `description.zh-Hans`), and neither removes a mod the build ships, which the game lists in `mods/builtin-mods.txt`
 ([builtin-mods.md](builtin-mods.md)). Its list holds 64 mods; past that, the tab says how many are not listed.
 
-Setup's look (`installer/theme.py`) takes the colors of the F1 menu (`runtime/ui/menu.cpp`, `style_init`).
+Setup's look is described in "The window's look" above.
 
 ## Setup steps
 
@@ -452,8 +452,8 @@ python -m installer --base FILE --update FILE --keys FILE --lang CODE --dest DIR
 - Peak space on the install disk is about 36 GiB, not 22: the extraction copies both Program NCAs (16.3 GiB) next to
   the merged RomFS (15.9 GiB) before it deletes them. The check computes the exact figure.
 - Window (`python -m installer.gui`, `installer/gui.py` draws, `installer/guilogic.py` decides): form, step list with
-  progress, space line, collapsible log, Cancel (Ctrl+Break to the CLI's process group, then it waits for the exit),
-  finish screen with Open folder and Play; a Play screen first when Setup finds a finished build of its release
+  progress, space line, live log, Cancel (Ctrl+Break to the CLI's process group, then it waits for the exit),
+  the result on the same Build tab with Open folder and Play; the Play tab first when Setup finds a finished build of its release
   (`installer/play.py`, [command-line.md](command-line.md)). English or Russian, chosen from the Windows display language, switchable in the
   window; every sentence is an id in `installer/text/<en|ru>.json`. A folder with `xcx-install.json` needs only the
   folder. An extracted game folder as the base game (`Form.extracted_game`, `installer/extracted.py` find) goes to the

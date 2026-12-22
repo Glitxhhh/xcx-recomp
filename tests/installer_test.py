@@ -762,6 +762,43 @@ class KeysTest(unittest.TestCase):
         self.assertEqual(self.inputs_error(''), 'check.keys_no_header_key')
 
 
+class IdleTest(unittest.TestCase):
+    """Why a step ends as skipped (Step.idle)."""
+
+    def ctx(self, **options):
+        return SimpleNamespace(options=SimpleNamespace(**options))
+
+    def test_prepare(self):
+        from installer.steps import Prepare
+        now = self.ctx(prepare_shaders='now')
+        self.assertEqual(Prepare().idle(self.ctx(prepare_shaders='off'), {}), 'off')
+        self.assertEqual(Prepare().idle(now, {'seed_sha256': 'x', 'prepared': True}), '')
+        self.assertEqual(Prepare().idle(now, {'seed_sha256': 'x', 'prepared': False}), 'failed')
+        self.assertEqual(Prepare().idle(now, {}), 'failed')
+
+    def test_dlss(self):
+        from installer.steps import Dlss
+        self.assertEqual(Dlss().idle(self.ctx(dlss=False), {'installed': True}), 'off')
+        self.assertEqual(Dlss().idle(self.ctx(dlss=True), {'installed': True}), '')
+        self.assertEqual(Dlss().idle(self.ctx(dlss=True), {'failed': True}), 'failed')
+
+    def test_add_on_content(self):
+        from installer.steps import Dlc
+        self.assertEqual(Dlc().idle(self.ctx(), {'indices': []}), 'not_needed')
+        self.assertEqual(Dlc().idle(self.ctx(), {'indices': [1]}), '')
+
+    def test_a_kept_failure_is_up_to_date_on_the_next_run(self):
+        class Once(runner.Step):
+            id = 'prepare'
+
+            def run(self, ctx):
+                return {'failed': True}
+        with tempfile.TemporaryDirectory() as tmp:
+            bed = Bed(Path(tmp))
+            self.assertEqual(bed.skipped(bed.run(steps=lambda: [Once()])), {'prepare': 'failed'})
+            self.assertEqual(bed.skipped(bed.run(steps=lambda: [Once()])), {'prepare': 'current'})
+
+
 class PrepareTest(unittest.TestCase):
     """#223: a new release's translator, rebuilt from the same sources, keeps the shader cache; another one clears it."""
 

@@ -397,6 +397,16 @@ class CatalogTest(unittest.TestCase):
 BREAK_CHILD = 'import time\nprint("ready", flush=True)\ntime.sleep(60)\n'
 
 
+class LogLineTest(unittest.TestCase):
+    def test_a_failed_step_is_not_called_skipped(self):
+        cat = Catalog('en')
+        line = describe_event(cat, {'type': 'step', 'step': 'dlss', 'state': 'skipped', 'reason': 'failed'})
+        self.assertTrue(line.endswith('did not finish'), line)
+        self.assertNotIn('skipped', line)
+        self.assertIn('skipped (turned off)',
+                      describe_event(cat, {'type': 'step', 'step': 'dlss', 'state': 'skipped', 'reason': 'off'}))
+
+
 class CancelTest(unittest.TestCase):
     def test_ctrl_break_ends_the_process_group(self):
         p = Process([sys.executable, '-c', BREAK_CHILD])
@@ -423,6 +433,197 @@ class SmokeTest(unittest.TestCase):
         r = subprocess.run([sys.executable, '-m', 'installer.gui', '--selftest'], cwd=ROOT, timeout=120,
                            capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr[-2000:])
+
+
+class WindowTest(unittest.TestCase):
+    """The window itself, with stand-ins for the setup process, the game and the mod library."""
+
+    def setUp(self):
+        try:
+            import tkinter
+            from installer import gui
+        except ImportError as e:
+            self.skipTest(str(e))
+        self.gui = gui
+        gui.fix_tcl_paths()
+        layout = gui.layouts.find()
+        try:
+            self.root = tkinter.Tk()
+        except tkinter.TclError as e:
+            self.skipTest(str(e))   # no display
+        self.root.attributes('-alpha', 0)
+        self.raised = []
+        self.root.report_callback_exception = lambda *e: self.raised.append(e)
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(self.end)
+        self.app = gui.App(self.root, 'en', layout, remember=False)
+        self.settle()
+
+    def end(self):
+        if self.alive():
+            self.root.destroy()
+        self.assertEqual(self.raised, [])
+
+    def alive(self):
+        import tkinter
+        try:
+            return bool(self.root.winfo_exists())
+        except tkinter.TclError:
+            return False
+
+    def settle(self, until=lambda: False, seconds=0.3):
+        """Runs the window's events for a while, or until until() is true."""
+        end = time.monotonic() + seconds
+        while time.monotonic() < end and self.alive() and not until():
+            self.root.update()
+            time.sleep(0.005)
+
+    def folder(self, name):
+        d = Path(self.tmp.name) / name
+        d.mkdir()
+        (d / self.gui.GAME_EXE).write_bytes(b'')
+        return d
+
+    def running(self):
+        """A run that goes on until .code is set."""
+        import queue
+        p = SimpleNamespace(lines=queue.Queue(), code=None, cancelled=0)
+        p.poll = lambda: p.code
+
+        def cancel():
+            p.cancelled += 1
+        p.cancel = cancel
+        self.app.process = p
+        self.app.show('run')
+        self.root.after(10, self.app.poll)
+        return p
+
+    def mods_page(self, folder, entries=()):
+        page = self.gui.ModsPage(self.app, folder, load=False)
+        self.app.vars['dest'].set(str(folder))
+        self.app.put_mods(page)
+        page.show(list(entries))
+        page.fetched = True
+        self.app.show('mods')
+        self.settle()
+        return page
+
+    @staticmethod
+    def mod(id, enabled=False):
+        return {'id': id, 'name': id, 'kind': 'romfs', 'installed': True, 'enabled': enabled, 'update': False}
+
+    # An open question runs the window's events itself (wait_variable) and returns only once it is answered, so what
+    # happens under it is put on timers; stuck() answers it when nothing else did.
+
+    def stuck(self):
+        self.was_stuck = True
+        if self.alive() and self.app.desk.dialog:
+            self.app.desk.dialog.close()
+
+    def test_a_run_that_ends_under_a_question_closes_it(self):
+        p, seen, self.was_stuck = self.running(), [], False
+        self.root.after(50, self.app.ask_cancel)
+        self.root.after(400, lambda: (seen.append(self.app.desk.dialog is not None), setattr(p, 'code', 0)))
+        guard = self.root.after(8000, self.stuck)
+        self.settle(lambda: self.app.screen == 'finish', 10)
+        self.root.after_cancel(guard)
+        self.assertEqual((seen, self.was_stuck), ([True], False))
+        self.assertEqual((self.app.desk.dialog, self.app.process, self.app.screen), (None, None, 'finish'))
+        self.assertEqual(p.cancelled, 0)
+
+    def test_closing_twice_while_canceling_ends_the_window(self):
+        p, seen, self.was_stuck = self.running(), [], False
+        self.root.after(50, self.app.on_close)
+        self.root.after(400, lambda: self.app.desk.dialog.close(True))
+        # the second close asks nothing
+        self.root.after(800, lambda: (self.app.on_close(), seen.append((p.cancelled, self.app.desk.dialog))))
+        self.root.after(1000, lambda: setattr(p, 'code', 3))
+        self.root.after(8000, self.stuck)
+        self.settle(lambda: False, 10)   # until the window is gone
+        self.assertEqual((seen, self.was_stuck, self.alive()), ([(1, None)], False, False))
+
+    def test_another_folder_keeps_the_page_that_still_installs(self):
+        page = self.mods_page(self.folder('a'))
+        page.busy = page.changing = True
+        self.app.show('form')
+        self.app.vars['dest'].set(str(self.folder('b')))
+        self.app.open_mods()
+        self.assertIs(self.app.mods, page)
+        self.assertTrue(self.app.mods_busy())
+        page.busy = page.changing = False
+
+    def test_the_buttons_follow_a_switched_mod(self):
+        page = self.mods_page(self.folder('a'), [self.mod('one')])
+        self.assertEqual(page.buttons['toggle'].text, 'Turn on')
+        page.busy = True
+        page.results.put(('then', (page.show, [self.mod('one', True)])))
+        page.take_results()
+        self.assertEqual(page.buttons['toggle'].text, 'Turn off')
+
+    def test_enter_on_a_mod_goes_to_its_buttons(self):
+        page = self.mods_page(self.folder('a'), [self.mod(n) for n in ('one', 'two', 'three', 'four')])
+        row = page.shown['two']
+        self.app.desk.move_to(row)
+        self.settle()
+        row.press(None)
+        self.settle()
+        self.assertEqual((page.picked, self.app.desk.at), ('two', page.buttons['toggle']))
+
+    def test_the_mods_folder_is_read_again_when_the_tab_opens(self):
+        from unittest import mock
+        folder = self.folder('a')
+        page = self.mods_page(folder)
+        self.app.show('form')
+        with mock.patch.object(self.gui.ModsPage, 'listed', lambda _self, _index: [self.mod('dropped')]):
+            self.app.open_mods()
+            self.settle(lambda: 'dropped' in page.shown, 5)
+        self.assertIn('dropped', page.shown)
+        self.assertIs(self.app.mods, page)
+
+    def test_the_window_waits_while_the_mods_folder_is_read(self):
+        import threading
+        from unittest import mock
+        reading, go = threading.Event(), threading.Event()
+
+        def listed(_self, _index):
+            reading.set()
+            go.wait(10)
+            return []
+        page = self.mods_page(self.folder('a'))
+        offline = mock.Mock(side_effect=self.gui.ModsPage.run.__globals__['mods'].ModError('mods.offline'))
+        with mock.patch.object(self.gui.ModsPage, 'listed', listed), mock.patch('installer.mods.fetch_index', offline):
+            page.load()
+            self.assertTrue(reading.wait(5))
+            self.settle()   # the offline line arrives before the list and must not end the job
+            self.assertTrue(self.app.mods_busy())
+            go.set()
+            self.settle(lambda: not page.busy, 5)
+        self.assertFalse(self.app.mods_busy())
+
+    def test_start_says_what_is_missing(self):
+        from installer import widgets
+        self.assertEqual(self.app.form_error.text, '')
+        self.app.start()
+        self.settle()
+        for w in self.app.frames['form'].winfo_children():   # a focus event reaches the areas around the row too
+            self.app.desk.mark(w)
+        self.assertIn(self.app.cat('ui.need_base'), self.app.form_error.text)
+        self.assertEqual(self.app.form_rows['base'].state, 'Missing')
+        self.assertIsInstance(self.app.form_rows['base'], widgets.FileRow)
+
+    def test_rebuild_follows_the_folders_shader_choice(self):
+        from unittest import mock
+        folder = self.folder('a')
+        self.app.remember = True
+        with mock.patch.object(self.gui, 'has_shaders', lambda _dest: True), \
+                mock.patch.object(self.gui.recent, 'from_folder', lambda _dest: {}), \
+                mock.patch.object(self.gui.recent, 'recorded_shaders', lambda _dest: choice[0]):
+            for choice in (['off'], ['now']):
+                self.app.vars['dest'].set(str(folder))
+                self.app.fill_from_folder()
+                self.assertEqual(self.app.again_row.enabled, choice[0] != 'off')
+        self.app.remember = False
 
 
 def make_fixture():

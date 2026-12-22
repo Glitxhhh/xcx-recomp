@@ -449,6 +449,9 @@ class App:
         self.log = ui.Log(frame, self.desk, height=8, width=20, wrap='word', state='disabled', font=self.look.fonts['log'],
                           relief='flat', borderwidth=0, highlightthickness=0, padx=p(16), pady=p(12), spacing3=p(4), takefocus=0)
         self.log.bind('<Button-1>', lambda _e: self.log.focus_set())   # so Ctrl+C copies what is selected
+        self.log.bind('<Configure>', lambda _e: self.log.see('end'))   # the result's text makes the log shorter
+        for key, by in (('<Prior>', -1), ('<Next>', 1)):
+            self.root.bind(key, lambda _e, n=by: self.scroll_log(n))
         scroll = ui.Bar(frame, self.desk, self.log)
         scroll.under = theme.LOG
         self.log.configure(yscrollcommand=scroll.put)
@@ -526,6 +529,7 @@ class App:
         for name in FILES:
             word, tone = self.file_state(name, getattr(form, name).strip(), problems, game or nup, form.dlc.strip())
             self.form_rows[name].set(state=word, tone=tone)
+        self.form_error.set(text='')   # it was about the form as it was
         self.help_text.set(text=self.cat(self.help_id))
         self.fill_shaders()   # Rebuild follows the install folder
         self.refresh_tabs()
@@ -561,6 +565,7 @@ class App:
         shaders = recent.recorded_shaders(dest)   # a rerun keeps the shader choice the folder was set up with
         if shaders:
             self.shader_row.set(key=shaders)
+            self.fill_shaders()
 
     def pick_file(self, name):
         types = [(self.cat('ui.type_game'), '*.nup *.nsp *.xci *.nsz *.xcz'), (self.cat('ui.type_all'), '*.*')]
@@ -590,6 +595,7 @@ class App:
         form = self.form()
         problems = form.problems()
         if problems:
+            self.refresh_form()   # a window just opened shows no "Missing" yet
             rows = self.problem_rows()
             if rows:
                 self.desk.move_to(rows[0].entry)
@@ -642,7 +648,9 @@ class App:
             pass
         code = self.process.poll()
         self.refresh_run()
-        if code is None:
+        if code is None or self.desk.dialog:
+            if code is not None:   # the open question is about a run that is over: it closes before the page changes
+                self.desk.dialog.close()
             self.root.after(POLL_MS, self.poll)
             return
         self.model.finish(code)
@@ -728,6 +736,11 @@ class App:
             self.log.see('end')
             self.log.configure(state='disabled')
 
+    def scroll_log(self, by):
+        """Page Up and Page Down on the Build tab; a log with the focus scrolls by itself."""
+        if self.screen in ('run', 'finish') and not self.desk.dialog and self.root.focus_get() is not self.log:
+            self.log.yview_scroll(by, 'pages')
+
     def ask_cancel(self):
         if ui.ask(self.desk, self.cat('ui.confirm_stop'), self.cat('ui.stop_setup'), self.cat('ui.keep_running'),
                   safe=True):
@@ -743,7 +756,7 @@ class App:
         if self.desk.dialog:   # closing the window answers an open question with no
             self.desk.dialog.close()
             return
-        if self.mods_busy():
+        if self.mods_busy() or self.closing:   # closing: the run is being canceled, and the window goes with it
             return
         if self.process:
             if not ui.ask(self.desk, self.cat('ui.confirm_cancel'), self.cat('ui.stop_setup'),
@@ -852,7 +865,11 @@ class App:
             self.need_install()
             return
         if self.mods is None or str(self.mods.dest) != str(Path(dest)):
+            if self.mods_busy():   # the page of the other folder still installs: it stays until that is done
+                return
             self.put_mods(ModsPage(self, dest, index=self.run_args.get('mods_index')))
+        else:
+            self.mods.reopen()
         self.show('mods')
 
     def put_mods(self, page):
@@ -1024,8 +1041,8 @@ def selftest(layout, shots=None):
         app.desk.move_to(app.dlss_row)
         shot(f'form-{tag}')
         app.start()   # missing files: shows the problems
-        steps.append(app.form_error.text)
         shot(f'problems-{tag}')
+        steps.append(app.form_error.text)   # after shot(): the events of the cursor's move must not clear it
         app.clear_log()
         app.build_step_rows(app.model.steps)
         app.refresh_finish()

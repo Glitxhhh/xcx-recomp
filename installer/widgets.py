@@ -61,7 +61,8 @@ class Desk:
         self.mark(widget)
 
     def mark(self, widget):
-        if not getattr(widget, 'can_focus', None) or (self.dialog and not str(widget).startswith(str(self.dialog.win))):
+        # a focus event also reaches the areas around a control, which cannot take the cursor
+        if not getattr(widget, 'can_focus', None) or not widget.can_focus() or (self.dialog and not str(widget).startswith(str(self.dialog.win))):
             return
         old, self.at = self.at, widget
         if old is not widget:
@@ -74,7 +75,7 @@ class Desk:
             area = area.master
         if area:
             area.see(getattr(widget, 'row', widget))
-        if self.on_mark:
+        if self.on_mark and old is not widget:
             self.on_mark(widget)
 
     def still(self):
@@ -407,7 +408,7 @@ class Row(Drawn):
 
     def second(self, h):
         """The middle of the second line; higher in the game style, whose cursor has a thicker edge inside the row."""
-        return round(h * (.685 if self.look.game else .74))
+        return round(h * (.70 if self.look.game else .74))
 
     def draw_name(self, left, right, h, _fill):
         text, font = self.look.fit(self.name, 'text', right - left)
@@ -415,7 +416,7 @@ class Row(Drawn):
         if not self.tall:
             self.create_text(left, h // 2, anchor='w', text=text, font=font, fill=color)
             return
-        self.create_text(left, round(h * (.30 if self.look.game else .31)), anchor='w', text=text, font=font, fill=color)
+        self.create_text(left, round(h * (.25 if self.look.game else .31)), anchor='w', text=text, font=font, fill=color)
         if self.sub:
             text, font = self.look.fit(self.sub, 'small', right - left)
             self.create_text(left, self.second(h), anchor='w', text=text, font=font,
@@ -502,9 +503,10 @@ class ChoiceRow(Row):
 class ListRow(Row):
     """A row of a list: it can be picked, and opened when it has rows under it (opened is None when it has none)."""
 
-    def __init__(self, parent, desk, on_pick, on_open=None, lit=False, tall=True):
+    def __init__(self, parent, desk, on_pick, on_open=None, lit=False, tall=True, on_enter=None):
+        """on_enter: what Enter does instead of a click's work; it returns False when there was nothing to do."""
         super().__init__(parent, desk, tall=tall, lit=lit)
-        self.opened, self.on_pick, self.on_open = None, on_pick, on_open
+        self.opened, self.on_pick, self.on_open, self.on_enter = None, on_pick, on_open, on_enter
         self.pressable()
         self.bind('<Left>', lambda _e: self.open(False))
         self.bind('<Right>', lambda _e: self.open(True))
@@ -517,6 +519,8 @@ class ListRow(Row):
             self.on_open(on)
 
     def press(self, event):
+        if event is None and self.on_enter and self.on_enter():
+            return
         if self.opened is not None:
             self.open(not self.opened)
         elif event is None:

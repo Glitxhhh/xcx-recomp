@@ -906,6 +906,9 @@ class Dlc(Step):
     holds some it keeps what an earlier run extracted."""
     id = 'dlc'
 
+    def idle(self, ctx, record):
+        return '' if record.get('indices') else 'not_needed'   # no add-on content was given, now or before
+
     def key(self, ctx):
         files, aoc = dlc_inputs(ctx), nup_aoc(ctx)
         if not files and not aoc:   # nothing chosen: whatever is recorded stays current
