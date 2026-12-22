@@ -312,7 +312,10 @@ int movie_playing(void);                                   // a pre-rendered mov
 void voice_lang_init(void);                               // after rt_patches_init: the voice patch sets of XCX_VOICE_LANG
 void voice_lang_tick(void);                               // at every present: XCX_VOICE_LANG sets the game's voice option
 // ---- game resolution (resolution.c): XCX_OUTPUT_RES, XCX_RENDER_SCALE
-uint64_t res_heap_extra_bytes(void);                       // added to the application pool (mem_init), 2 MiB steps
+uint64_t res_heap_extra_bytes(void);                       // added to the application pool (mem_init), 16 MiB steps
+int res_output_fits(unsigned w, unsigned h);               // 1 when output size fits inside the guest's < 2 GiB GPU root heap
+void res_pool_check(uint64_t app_pool, uint64_t def_pool); // mem_init: validate explicit XCX_APP_POOL against planned RT growth
+void res_pool_bad(const char *val);                        // mem_init: defer invalid XCX_APP_POOL fatal until res_init()
 uint64_t res_heap_extra_kib(void);                         // added to the HeapDef texture heap and its parent; 0 = none
 int res_heapdef_build(const void *in, size_t n, void **out, size_t *out_n);   // the HeapDef table (.byml.zs) with
                                                            // the grown heaps, malloc'd; 0 = cannot (logged)
@@ -367,6 +370,7 @@ int online_mode(void);                                      // the mode in effec
 int online_owner(int opt);                                  // OWN_* of an OPT_* option
 int sim_owns(int opt);                                      // we answer that option this run
 int online_coop_available(void);                            // a co-op add-on registered (online_route.c)
+int online_addon_serves_squad(void);                        // it serves Quick Assignment and squad tasks (online_route.c)
 // A co-op add-on (docs/sim-online/coop.md): one call at start, before the Online mode applies (from its mod's load, or
 // native code before rt_boot); a later call is logged and ignored. The mode then routes to the add-on only the options
 // it registered; the squad screen's card hooks (jmars125/xcx-recomp#420) reach its handlers through online_addon().

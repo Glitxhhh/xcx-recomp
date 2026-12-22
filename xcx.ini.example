@@ -21,14 +21,15 @@
 # Changes while the game runs take effect at once.
 # window_size = 1920x1080
 # fullscreen = 0
-# Game resolution (640x360 to 7680x4320; rounded down to even dimensions). Wide sizes such as 3440x1440 and 5120x1440
-# widen the 3D view. The game resolution and interface fit take effect after restarting.
+# Game resolution (640x360 up to sizes that fit the 2 GiB render-target heap, e.g. 5120x2880; larger sizes fall back
+# to the largest fitting size of the same shape). Wide sizes such as 3440x1440 and 5120x1440 widen the 3D view.
+# The game resolution and interface fit take effect after restarting.
 # output_res = 1920x1080
 # Keep the interface in proportion above 16:9. Set to 0 for a stretched interface. This does not change
 # the field of view. Use picture_fit = keep to preserve the frame when the window has a different shape.
 # ui_fit = 1
-# Frame rate limit: 30, 40, 45, 60, 90, 120, 144, any whole rate from 30 to 360, or display (the refresh rate of the
-# window's monitor; 60 when unknown or below 30, capped at 360). Changes while the game runs take effect at once.
+# Frame rate limit: 30, 40, 45, 60, 72, 80, 90, 120, 144, any whole rate from 30 to 360, or display (the refresh rate
+# of the window's monitor; 60 when unknown or below 30, capped at 360). Changes while the game runs take effect at once.
 # fps_limit = 60
 # Start the next frame earlier at the cap. Can add a frame of input lag. Live.
 # frame_queue = 0
@@ -88,9 +89,11 @@
 # also runs DLSS on the 3D scene in place of the game's FXAA: DLAA when rendered at full resolution (dynamic
 # render_scale may drop below it), DLSS upscaling below; the window scaling stays FSR 1. fsr4 does the same with
 # AMD FSR 4 (Radeon RX 9000, 7000 and 6000 cards; amd_fidelityfx_loader_vk.dll and amd_fidelityfx_upscaler_vk.dll next
-# to xcx.exe, amd_fidelityfx_upscaler_vk.so next to xcx on Linux): Native AA at full resolution, FSR 4 upscaling below;
-# elsewhere the game keeps its FXAA. Switching away from (or back to) the backend started with works live; switching to
-# an uninitialized dlss or fsr4 backend takes effect after a restart.
+# to xcx.exe, amd_fidelityfx_upscaler_vk.so next to xcx on Linux): Native AA at full resolution, FSR 4 upscaling below.
+# fsr3 runs AMD FSR 3.1 instead, on most graphics cards and lighter than FSR 4 (the same DLLs on Windows,
+# libffx_fsr3_vk.so next to xcx on Linux). Where the one chosen cannot run the game keeps its FXAA. Switching away from
+# (or back to) the backend started with works live; switching to an uninitialized dlss, fsr4 or fsr3 backend takes
+# effect after a restart.
 # upscaler = fsr
 # sharpness = 80
 # Anisotropic filtering: 0 keeps the game's own level; 2, 4, 8 or 16 (menu steps) force it on mipmapped textures with
@@ -212,6 +215,9 @@
 # of the F1 menu then say so. Nothing is sent but the request. off: no check. Never under RecompLauncher, which keeps
 # the game up to date itself.
 # update_check = daily
+# What's new after an update (the Game tab, group Updates): 1 (default) shows the new version's highlights, notes and
+# contributors once, at the title screen, on the first start after an update. 0: never.
+# whats_new = 1
 
 [audio]
 # Volume in percent (0 to 100), on top of the game's own. Changes while the game runs take effect at once.
@@ -229,6 +235,10 @@
 # big_fights keeps the field's music playing through ordinary fights; Tyrants, bosses, scripted fights and enemies with a
 # track of their own keep theirs. Takes effect with the next fight. Game version 2.0.0 only.
 # battle_music = original
+# Whether Overdrive brings in its own theme (the Sound tab's Overdrive music). original (default) is the game's own: the
+# Overdrive theme comes in over the fight's music. battle_track lets the fight's music play on through Overdrive. Takes
+# effect with the next Overdrive. Game version 2.0.0 only.
+# overdrive_music = original
 
 [input]
 # Gamepad motion controls (0 = off) and vibration (0 = off).
@@ -321,10 +331,13 @@
 # blocks (XCX_VRAM_HEADROOM). Also supplies a default of 75% for tex_vram_pressure; explicit values, including zero,
 # take precedence. May increase shader loading time and stutter.
 # low_memory = 0
+# Linux only. Store large shader pool copies in CPU-visible VRAM on discrete GPUs with a compatible
+# heap of at least 8 GiB. Saves system RAM at the cost of VRAM and can slow CPU reads. Restart to apply.
+# shadow_vram = 0
 # The keys of this section and of [diagnostics] are for testing and troubleshooting, and take effect at the next start
 # (except tutorials in [diagnostics], which is live). The Advanced tab of the settings menu (F1) shows them except
-# vma_block_mib, mem_reserve_mib, split_us, wb_fence_limit, state_log and tutorials (ap_first_us shows only when
-# async_preempt is 1, and mirror_cow only when replay_async = 1).
+# shadow_vram, vma_block_mib, mem_reserve_mib, split_us, wb_fence_limit, state_log and tutorials (ap_first_us shows only
+# when async_preempt is 1, and mirror_cow only when replay_async = 1).
 
 # Scheduling.
 # A thread waiting for a virtual core interrupts the owner when it runs game code: 1 = on, 2 = priority inheritance
@@ -460,6 +473,10 @@
 # Freeze report: crash.txt (kind freeze) when no frame is presented for this many seconds while the window is visible
 # and in focus; the game keeps running. 0 to 120, 0 off.
 # freeze_report = 15
+# Lua mod author mode: Lua mods hear events in a shuffled order between mods, held back a while, with gaps in e.seq
+# and only the floor of steps per game event handler, and each script starts again at every save load
+# (docs/lua-mods.md, "Author mode"). For mod authors; restart required.
+# mod_author_mode = 0
 # Tutorials of the recomp's own features in the game's tip window: 0 opens none by itself (each is only listed in
 # System > Gameplay Tips, as with the game's New Tips Screen setting off), for automated runs. Default: 1. Read at
 # start and live.
