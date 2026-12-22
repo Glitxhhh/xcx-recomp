@@ -401,6 +401,7 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_MENU_FPS_90] = "90 FPS", [UI_MENU_FPS_120] = "120 FPS", [UI_MENU_FPS_144] = "144 FPS",
     // the monitor's refresh rate; printf format with the rate in Hz when it is known
     [UI_MENU_FPS_DISPLAY] = "Monitor rate", [UI_MENU_FPS_DISPLAY_HZ] = "Monitor rate (%.0f Hz)",
+    [UI_MENU_FPS_UNLOCK_OFF] = "Frame rate unlock is off until restart.",
     [UI_MENU_CUTSCENE_FPS] = "Cutscene frame rate",
     [UI_MENU_CUTSCENE_FPS_DESC] = "30 fps: every cutscene at 30, as on the console. Mixed: most in-game cutscenes at the "
                                   "frame rate limit, the rest and videos at 30. Limit: every cutscene at the limit "
@@ -1198,6 +1199,7 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MENU_FPS_60] = "60 FPS", [UI_MENU_FPS_72] = "72 FPS", [UI_MENU_FPS_80] = "80 FPS",
     [UI_MENU_FPS_90] = "90 FPS", [UI_MENU_FPS_120] = "120 FPS", [UI_MENU_FPS_144] = "144 FPS",
     [UI_MENU_FPS_DISPLAY] = "Как у монитора", [UI_MENU_FPS_DISPLAY_HZ] = "Как у монитора (%.0f Гц)",
+    [UI_MENU_FPS_UNLOCK_OFF] = "Разблокировка FPS выключена до перезапуска.",
     [UI_MENU_CUTSCENE_FPS] = "Частота кадров в роликах",
     [UI_MENU_CUTSCENE_FPS_DESC] = "30 кадров: все ролики в 30, как на консоли. Смешанно: большинство игровых роликов с "
                                   "ограничением частоты кадров, остальные и видео в 30. Ограничение: все ролики с "
@@ -1801,6 +1803,7 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_FPS_144] = "144 FPS",
     [UI_MENU_FPS_DISPLAY] = "显示器刷新率",
     [UI_MENU_FPS_DISPLAY_HZ] = "显示器刷新率（%.0f Hz）",
+    [UI_MENU_FPS_UNLOCK_OFF] = "帧率解锁在重启前保持关闭。",
     [UI_MENU_CUTSCENE_FPS] = "过场动画帧率",
     [UI_MENU_CUTSCENE_FPS_DESC] = "30 fps：所有过场动画均为 30，与主机版一致。混合：多数游戏内过场按帧率上限，其余过场和影片为 30。上限：所有过场都按帧率上限（实验性）。重启后生效。",
     [UI_MENU_CUTSCENE_30] = "30 fps",

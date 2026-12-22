@@ -308,6 +308,7 @@ static const char *const text_ja[UI_TEXT_COUNT] = {
     [UI_MENU_FPS_144] = "144 FPS",
     [UI_MENU_FPS_DISPLAY] = "モニターのリフレッシュレート",
     [UI_MENU_FPS_DISPLAY_HZ] = "モニターレート (%.0f Hz)",
+    [UI_MENU_FPS_UNLOCK_OFF] = "フレームレート上限解除は再起動するまで無効です。",
     [UI_MENU_CUTSCENE_FPS] = "イベントのフレームレート",
     [UI_MENU_CUTSCENE_FPS_DESC] = "30 fps: コンソール上で30ですべてのカットシーン。 ミックス:フレームレート制限、残り、30の動画でほとんどのゲーム内カットセン。 限界:限界(実験的)のあらゆるカツネ。 再起動後に適用されます。",
     [UI_MENU_CUTSCENE_30] = "30 fps",

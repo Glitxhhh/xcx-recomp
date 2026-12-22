@@ -317,6 +317,7 @@ static const char *const text_de[UI_TEXT_COUNT] = {
     [UI_MENU_FPS_144] = "144 FPS",
     [UI_MENU_FPS_DISPLAY] = "Monitor-Rate",
     [UI_MENU_FPS_DISPLAY_HZ] = "Monitorrate (%.0f Hz)",
+    [UI_MENU_FPS_UNLOCK_OFF] = "Bildraten-Entsperrung ist bis zum Neustart aus.",
     [UI_MENU_CUTSCENE_FPS] = "Bildrate der Zwischensequenzen",
     [UI_MENU_CUTSCENE_FPS_DESC] = "30 fps: alle Zwischensequenzen mit 30 fps wie auf der Konsole. Gemischt: die meisten nutzen das Spiellimit, die übrigen und Videos laufen mit 30 fps. Limit: alle nutzen das Spiellimit (experimentell). Neustart erforderlich.",
     [UI_MENU_CUTSCENE_30] = "30 fps",
