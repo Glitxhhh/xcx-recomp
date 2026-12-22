@@ -165,6 +165,35 @@ them only through the added row, warps 600 m: the owner's load took 3.0 s (count
 owner's battles: the owner's world went down (2)` and `the copies here of the owner's party left its battles: the owner's
 world went down (4)`, all counters 0 after it.
 
+### A copy defeated (10d)
+
+The death handler (main+0x1a4204, event 0x2f) tells the game "this enemy was defeated" (main+0xef690(enemy data id, 0,
+0), the call at main+0x1a4264). The quest manager's kill receiver (main+0xd5c74) and the squad and segment receivers
+hear of a kill only from that call. The online mission's trackers among them (main+0x16faa8, through main+0x1715ec)
+send their new count as a record of category 1 (type 0x26, main+0x456bd8), which a session does not queue
+(`rt_coop_record_queue`), so a joiner's count stays on its own game and the owner cannot count it again (followed
+through the four receivers of slot +0x128 in the review of #714). For a network copy (actor +0xd0 bit 6) the handler
+skips the call (main+0x1a424c), because in a mission the copy's own game, the host's, makes it. A joiner's enemies are
+all copies of the owner's, so its quests never counted a kill. The handler then gives this game its rewards only if it
+was in the battle: the enemy's battle flags (+0xb6, bit 5) and the combat manager's participation (the object at
+main+0x1d55678, +0x2e8).
+
+On a joined game, right after the call that follows the skip (main+0x1a426c, which both ways reach), a copy that passes
+those two tests is told defeated with the same call and arguments, once (`rt_coop_enemy_defeated`, runtime/
+coop_enemies.c). A game that did not fight gets neither the rewards nor the count, as in a mission. The owner's own
+enemies are not copies, and its handler makes the call itself. The earlier split-screen mod made the same call for a
+copy (its V251) and counted and completed a kill mission on both games.
+
+In the game (`scirpos-accepted`, the mission "Squashing Scirpos", five native scirpos, enemy 4032, counted in 8-bit
+flag 386; `XCX_DEV_STATE_TRACE=1` logs the flag store's changes, and a temporary readout logged each call of the kill
+receiver):
+
+| Run | Joiner | Owner |
+|---|---|---|
+| `r10d2` | in three kills: the receiver called for each (4032, 4025, 4032); flag 386 0 to 1 to 2 | four kills; flag 386 0 to 1 to 2 |
+
+The owner's fourth kill was its own: the joiner was not in the battle, and got no call, no count and no reward.
+
 ### A fight before the rest of step 10
 
 Battle starts, deaths and rewards across games are the rest of step 10. Until then a fight is each game's own, apart
@@ -175,19 +204,17 @@ from the hits above:
   ([provider.md](provider.md)); a tyrant it kills goes through the same handler (not shown). In the game (`fk1`) the
   owner fought one of its shared enemies beside the joiner, and the fight ran and ended as offline; its result window
   was not captured. 4b's runs showed a kill in a session paying 125 base experience and its spoils.
-- **Quests, on every game, in any session.** The quest manager asks main+0xcff68 before it counts a kill and before its
-  update looks at the running quests, and that answers 0 while the game's online session is ready, as in a mission. So
-  while a room lasts no game counts a kill for a quest, and running quests are not checked or completed; after the end
-  they are again. This is from the code and the two-player mod's readout (its V249: the manager's pass over the running
-  quests never ran in a session); it is so since 4b. In the mod, answering "no session" to that one caller (return
-  address main+0xcff80), and letting a copy's death make the game's own "enemy defeated" call (main+0xef690, skipped for
-  a copy at main+0x1a424c), counted and completed an accepted kill mission on both games (automated runs); that comes
-  with step 10.
+- **Quests.** The quest manager asks main+0xcff68 before it counts a kill and before its update looks at the running
+  quests, and that asks the game's session test (main+0x45e710), which says yes while a room lasts, as in a mission,
+  where quests are the mission's. Since 4b the answer table says no to that caller (return address main+0xcff80,
+  [provider.md](provider.md)), so each game's quest manager works on its own save during a room as offline (run
+  `r10d2`: the owner's count of an accepted kill mission rose at its kills). A joiner's quests hear of the kills of
+  copies through 10d (below).
 - **A joiner and the owner's enemies.** A joiner's hits reach the owner's enemy (10a), and with 10c the owner's game
   keeps the enemy in the fight and a joiner's kill rewards both (above); before 10c the owner's game released the enemy
   within seconds. Before 10a nothing reached it: in the game (`fk2`) the joiner fought a copy for 85 s, its TP rising,
-  while the copy's HP bar stayed full and the owner's game showed no fight. Until 10d a joiner's kill gives no quest
-  count, and no tyrant of the owner's is marked defeated in the joiner's save.
+  while the copy's HP bar stayed full and the owner's game showed no fight. With 10d a joiner's kill counts for its
+  quests; whether a tyrant the joiner kills is marked defeated in its save is not shown.
 - **Joining during a fight.** The main menu, where the Online screen is, does not open in a battle (+ opens the battle's
   item list, `fk1`), and `coop_start` joins when a save loads, so a game joins out of battle and retires no enemy it is
   fighting. Not shown: an owner in a battle when a game joins.

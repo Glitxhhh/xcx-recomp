@@ -666,6 +666,7 @@ static struct {
     uint64_t append_list[4], append_handle[4], append_kind[4], append_propagate[4];
     uint32_t rows[20];              // the list's rows, as the game keeps them: a handle once, at most 20
     unsigned row_count, counter;    // and the owner's player's battle counter, one for each row that names it
+    unsigned defeats, defeated;     // main+0xef690: "this enemy was defeated", and the last enemy data id told
 } foe;
 static uint64_t foe_object_at(unsigned i) { return GAME(FOES_AT) + FOE_OBJECT_BYTES * (uint64_t)i + 0x20; }
 static uint64_t foe_list(void) { return GAME(FOES_AT + 0x40000); }
@@ -815,6 +816,10 @@ static int foe_call(Cpu *c, uint64_t fn, const uint64_t *a, uint64_t x8, uint64_
     *result = 0;
     if (!foe.on) return 0;
     switch (fn) {
+    case 0xef690:           // the game's "this enemy was defeated"
+        CHECK(!a[1] && !a[2], "the defeat call's other arguments");
+        foe.defeats++, foe.defeated = (unsigned)a[0];
+        return 1;
     case 0x52050:           // an enemy's AI adds a row to its list of who fights it
         if (foe.appends < 4) {
             unsigned i = foe.appends;
@@ -2541,6 +2546,32 @@ static void enemies(void) {
     steps(1);
     fight.x[30] = GAME(0x4cd10), foe.appends = 0;
     CHECK(!rt_coop_enemy_engage(&fight) && !foe.appends, "a joined game's fight took a row of ours");
+    // a copy dies in the death handler: told defeated when this game was in its battle, as an enemy of its own is
+    {
+        uint64_t dying = GAME(FOES_AT + 0x5d000), combat = GAME(FOES_AT + 0x5d800), at = GAME(FOES_AT + 0x5dc00);
+        put64(GAME(0x1d55678), at), put64(at, combat), put32(combat + 0x2e8, 4);
+        put32(dying + 0xd0, 1u << 6), put8(dying + 0xb6, 0x20), put32(dying + 0x28c, 4032);
+        Cpu death = {0};
+        death.x[0] = dying, death.x[19] = 77;
+        foe.defeats = 0;
+        rt_coop_enemy_defeated(&death);
+        CHECK(foe.defeats == 1 && foe.defeated == 4032 && death.x[0] == dying && death.x[19] == 77,
+              "a copy this game fought: %u calls, data %u", foe.defeats, foe.defeated);
+        put8(dying + 0xb6, 0);
+        rt_coop_enemy_defeated(&death);
+        CHECK(foe.defeats == 1, "a copy whose battle this game was not in was told defeated");
+        put8(dying + 0xb6, 0x20), put32(combat + 0x2e8, 0);
+        rt_coop_enemy_defeated(&death);
+        CHECK(foe.defeats == 1, "a copy was told defeated without the combat manager's participation");
+        put32(combat + 0x2e8, 4), put32(dying + 0xd0, 0);
+        rt_coop_enemy_defeated(&death);
+        CHECK(foe.defeats == 1, "an enemy of this game's own was told defeated twice");
+        put32(dying + 0xd0, 1u << 6);
+        death.x[0] = 0;
+        rt_coop_enemy_defeated(&death);
+        CHECK(foe.defeats == 1, "a death without an actor");
+        death.x[0] = dying;
+    }
     CHECK(!coop_actor((uint32_t)get64(own + 0x130)) && foe.retired >= 1 && log_has("give way to the owner's"),
           "the joining game's own enemy stayed");
     unsigned retired = foe.retired;
