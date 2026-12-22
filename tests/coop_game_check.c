@@ -422,7 +422,8 @@ static uint64_t object_new(unsigned station, int mine) {
 static int64_t owners(uint64_t object) { return (int64_t)get64(object - 0x18) + 1; }
 
 // ---- Skells: their objects (type 5) stand at SKELL_OBJECT + the station, and their actors in an entry's +0x10
-enum { SKELL_OBJECT = 50 };
+enum { SKELL_OBJECT = 50, SKELL_MODELS_AT = 0x5f90000, SKELL_MODEL_BYTES = 0x2000 };
+static unsigned skell_models;
 static struct {
     int made, built, may_fly, loaded, states, received_quiet;
     uint8_t descriptor_fly;
@@ -431,8 +432,9 @@ static uint64_t skell_object(unsigned station) { return object_at(SKELL_OBJECT +
 static uint64_t skell_in(unsigned e, uint64_t object) {    // a Skell stands in the entry
     uint64_t a;
     uint32_t handle = actor_new(&a);
-    put64(a, GAME(0x1c33200)), put8(a + 0xb4, 4), put8(a + 0x28e, (uint8_t)e), put64(a + 0x1f0, a + 0x300);
-    put32(a + 0x300 + 0x21c, 199), put64(a + 0x300 + 0x1ab8, 1);
+    uint64_t model = GAME(SKELL_MODELS_AT) + SKELL_MODEL_BYTES * (uint64_t)(skell_models++ % 16);
+    put64(a, GAME(0x1c33200)), put8(a + 0xb4, 4), put8(a + 0x28e, (uint8_t)e), put64(a + 0x1f0, model);
+    put32(model + 0x21c, 199), put64(model + 0x1ab8, 1);
     if (object) put64(a + 0x1c8, object), put64(a + 0x1d0, object - 0x20), put32(a + 0xd0, 1u << 6);
     put32(entry_at(e) + 0x10, handle);
     return a;
@@ -1607,6 +1609,13 @@ static void skells(void) {
           coop_u64(skell_at(e3), 0x1c8) == skell_object(3), "both Skells stand: %d", sk.built);
     CHECK(log_has("the Skell of station 2 stands in party entry") && log_has("the Skell of station 3 stands"),
           "the log: %s", logged);
+
+    // a Skell whose object was read before its player had an entry here, and that sends nothing more (parked)
+    put8(skell_object(3) + 0x1d8, 0);
+    actor_gone(get32(entry_at(e3) + 0x10)), put32(entry_at(e3) + 0x10, 0);
+    steps(2);
+    CHECK(get8(skell_object(3) + 0x1d8) == e3 && coop_u64(skell_at(e3), 0x1c8) == skell_object(3),
+          "a parked Skell read early gets its entry and stands: %u", get8(skell_object(3) + 0x1d8));
 
     // this game's Skell is destroyed: the others are told it is gone, and told again when it is back
     actor_gone(get32(entry_at(0) + 0x10));

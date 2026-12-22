@@ -943,7 +943,11 @@ static void skells_update(Cpu *c) {
         uint16_t state = 0;
         coop_read(object + OBJECT_STATE, &state, sizeof state);
         if (!built && state != 2) {
+            // A parked Skell sends nothing after its first record, which may have come before its player had an entry
+            // here: the entry is given here too, with the same setter as after a read.
             int8_t entry = -1;
+            if (coop_read(object + OBJECT_ENTRY, &entry, 1) && entry != (int)p->entry)
+                coop_call(c, COOP_MAIN(0x438378), object, p->entry, 0, 0, 0);
             if (busy || !clear || !coop_read(object + OBJECT_ENTRY, &entry, 1) || entry != (int)p->entry ||
                 !(record_mode(p->entry) & MODE_OTHER))
                 continue;
