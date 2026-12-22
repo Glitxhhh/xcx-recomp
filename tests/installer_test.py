@@ -296,7 +296,17 @@ class FfxTest(unittest.TestCase):
         warnings = [e['id'] for e in events if e['type'] == 'warning']
         errors = [e['id'] for e in events if e['type'] == 'error']
         ran = any(e['type'] == 'step' and e['step'] == 'ffx' and e['state'] == 'started' for e in events)
-        return SimpleNamespace(result=result, rec=rec, warnings=warnings, errors=errors, ran=ran)
+        end = ([{'state': ''}] + [e for e in events if e['type'] == 'step' and e['step'] == 'ffx'])[-1]
+        return SimpleNamespace(result=result, rec=rec, warnings=warnings, errors=errors, ran=ran,
+                               end=(end['state'], end.get('reason')))
+
+    def test_the_step_ends_as_what_happened(self):
+        """Done only when the library is there: an unticked, unfit or failed one says so (the window shows it)."""
+        self.assertEqual(self.run_ffx(fsr4=False).end, ('skipped', 'off'))
+        self.assertEqual(self.run_ffx(fsr4=False).end, ('skipped', 'off'))   # current, and still off
+        self.assertEqual(self.run_ffx(devices=('NVIDIA GeForce RTX 4090',)).end, ('skipped', 'no_amd'))
+        self.assertEqual(self.run_ffx().end, ('done', None))
+        self.assertEqual(self.run_ffx().end, ('skipped', 'current'))
 
     def test_no_amd_gpu_is_current_and_lets_a_run_go_on_while_the_game_runs(self):
         nvidia = ('NVIDIA GeForce RTX 4090',)
@@ -470,6 +480,7 @@ class FfxTest(unittest.TestCase):
         self.run_ffx(windows=False)
         self.assertTrue(self.run_ffx(windows=False, fsr4=False).ran)
         self.assertFalse(self.run_ffx(windows=False, fsr4=False).ran)   # unticked is current
+        self.assertEqual(self.run_ffx(windows=False, fsr4=False).end, ('skipped', 'off'))
         r = self.run_ffx(windows=False)
         self.assertEqual((r.warnings, r.rec['installed']), ([], self.steps.FFX_VERSION))
         self.assertFalse(self.run_ffx(windows=False).ran)

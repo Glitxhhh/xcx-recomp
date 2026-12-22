@@ -240,6 +240,7 @@ class Model:
         self.release = ''
         self.log_path = ''
         self.dest = ''
+        self.reasons = {}            # step id -> why it was skipped
         self.current = None          # step id running
         self.phase = None
         self.done = self.total = None
@@ -263,7 +264,7 @@ class Model:
         elif kind == 'plan':
             for s, reason in (e.get('skip') or {}).items():
                 if s in self.states and self.states[s] == PENDING:
-                    self.states[s] = SKIPPED
+                    self.states[s], self.reasons[s] = SKIPPED, reason
         elif kind == 'step':
             s, state = e.get('step'), e.get('state')
             if s not in self.states:
@@ -277,6 +278,8 @@ class Model:
                 self.current = None if self.current == s else self.current
             elif state == 'skipped':
                 self.states[s] = SKIPPED
+                self.reasons[s] = e.get('reason') or self.reasons.get(s, '')
+                self.current = None if self.current == s else self.current
         elif kind == 'progress':
             if e.get('step') in self.states and self.states[e['step']] == PENDING:
                 self.states[e['step']] = RUNNING
@@ -324,6 +327,13 @@ class Model:
                    temp_free=gib(sp.get('temp_free', 0)))
 
 
+def skip_text(cat, reason):
+    """Why a step was skipped, in the window language; the reason itself when the catalog lacks it."""
+    id = f'ui.skip_{reason}'
+    text = cat(id)
+    return reason if text == id else text
+
+
 def describe_event(cat, e):
     """One log line for an event, in the window language."""
     kind = e['type']
@@ -332,7 +342,7 @@ def describe_event(cat, e):
         if 'seconds' in e:
             text += f' ({cat("ui.seconds", n=format(e["seconds"], ".1f"))})'
         elif e.get('reason'):
-            text += f' ({e["reason"]})'
+            text += f' ({skip_text(cat, e["reason"])})'
         return text
     if kind == 'progress':
         text = cat(f'phase.{e["step"]}.{e["phase"]}')

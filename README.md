@@ -2,7 +2,7 @@
 
 <a href="https://recomplauncher.com/game/xcx-recomp"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
 
-**XCX Recomp** is a static recompilation of *Xenoblade Chronicles X: Definitive Edition* (Nintendo Switch, 2025) into a native Windows x86-64 application ([docs/architecture.md](docs/architecture.md)). It is a fork of [TotK Recomp](https://github.com/valentderah/totk-pc-recomp) by Valiantsin Dzerakh.
+**XCX Recomp** is a static recompilation of *Xenoblade Chronicles X: Definitive Edition* (Nintendo Switch, 2025) into a native x86-64 application for Windows and Linux ([docs/architecture.md](docs/architecture.md)). It is a fork of [TotK Recomp](https://github.com/valentderah/totk-pc-recomp) by Valiantsin Dzerakh.
 
 > [!IMPORTANT]
 > **No game files are included.** You need your own legally obtained copy of *Xenoblade Chronicles X: Definitive Edition*, dumped from your own console: the base game and the 2.0.0 update (the add-on content is optional). Instructions for obtaining those files will not be provided.
@@ -11,7 +11,7 @@
 
 ## Status
 
-Early development. New Game, cutscenes and gameplay run on Windows with sound, text and the menu, at 60 fps by
+Early development. New Game, cutscenes and gameplay run on Windows and Linux, the Steam Deck included, with sound, text and the menu, at 60 fps by
 default (30 to 360 in the settings; above 60 is experimental).
 
 Report problems as issues, following [CONTRIBUTING.md](CONTRIBUTING.md). Ideas and feature requests go to
@@ -21,7 +21,7 @@ Report problems as issues, following [CONTRIBUTING.md](CONTRIBUTING.md). Ideas a
 
 - Native code, not emulation
 - Update 2.0.0 and the Exploration Support Package add-on content
-- XCX-Setup: builds the game from your own `.nup` with the 2.0.0 update (no keys needed), or your NSP files and `prod.keys`
+- XCX-Setup for Windows and Linux: builds the game from your own `.nup` with the 2.0.0 update (no keys needed), or your NSP files and `prod.keys`
 - In-game settings menu (F1) and performance overlay (F10)
 - HDR10 output with peak, game and HUD brightness settings
 - Keyboard, mouse and gamepad
@@ -45,21 +45,43 @@ You can write mods in Lua, on Windows and Linux, with no compiler: settings and 
 
 ## Planned
 
-- Linux and the Steam Deck
 - Mods made for emulators: unpack a mod into a `mods` folder
 - Custom aspect ratios, including ultrawide
 - VRR
 
 ## Installing
 
-Requirements: Windows 10 or later, an x86-64 CPU with AVX2, a GPU with Vulkan 1.3 and `VK_EXT_external_memory_host`, about 36 GiB free during setup (20 GiB after). On a CPU without AVX2 but with SSE4.2 and POPCNT (most since Intel Nehalem, 2008, and AMD Bulldozer, 2011), Setup builds a slower version of the game by itself.
+You need:
+
+- **Windows:** Windows 10 or later
+- **Linux:** kernel 6.7 or later and glibc 2.34 or later (Ubuntu 22.04, Debian 12, Fedora 35, SteamOS 3 or newer have that glibc; check the kernel with `uname -r`)
+- **Both:** an x86-64 CPU with AVX2, a GPU with Vulkan 1.3 and `VK_EXT_external_memory_host`, and about 36 GiB free during setup (20 GiB after)
+
+On a CPU without AVX2 but with SSE4.2 and POPCNT (most since Intel Nehalem, 2008, and AMD Bulldozer, 2011), Setup builds a slower version of the game by itself.
+
+### Windows
 
 1. Download `XCX-Setup-<version>-windows.zip` from [Releases](../../releases/latest) and unpack it.
 2. Start `XCX-Setup.exe`. If SmartScreen warns about an unsigned app, choose *More info*, then *Run anyway*.
 3. Pick your game files, the language and an install folder, and press *Start*. The setup builds the game once.
 4. Press *Play*, or start `xcx.exe` from the install folder. Started again, `XCX-Setup.exe` opens on *Play* while the build is current.
 
-To update, run a newer `XCX-Setup.exe` on the same folder; saves and settings are kept. Settings are in the in-game menu and in `xcx.ini` ([xcx.ini.example](xcx.ini.example) lists every key), or for one run on the command line (`xcx.exe --fullscreen --set fps_limit=40`, [docs/command-line.md](docs/command-line.md)). Controls: [docs/controls.md](docs/controls.md). Started from [RecompLauncher](https://recomplauncher.com), the game reports Recomp Achievements ([docs/achievements.md](docs/achievements.md)).
+### Linux and Steam Deck
+
+1. Download `XCX-Setup-<version>-linux.AppImage` from [Releases](../../releases/latest). On a Steam Deck, do this in Desktop Mode.
+2. Make it executable (its *Properties > Permissions*, or `chmod +x`) and start it.
+3. Pick your game files, the language and an install folder, and press *Start*. The setup builds the game once.
+4. Press *Play*, or start `xcx` from the install folder. *Create desktop shortcut* and *Add to applications menu* on the *Play* tab make a launcher for it.
+
+If AppImages don't run on your system, unpack `XCX-Setup-<version>-linux.tar.gz` and start `xcx-setup` in it. Use the Linux version on Linux, not the Windows one through Proton. Steam Deck settings: [docs/steam-deck.md](docs/steam-deck.md).
+
+### Updating
+
+Download the newer Setup for your system, start it, pick the same install folder and press *Start*. On Linux, make the new AppImage executable first. Saves and settings are kept, and steps that did not change are skipped.
+
+### Settings and more
+
+Settings are in the in-game menu and in `xcx.ini` ([xcx.ini.example](xcx.ini.example) lists every key), or for one run on the command line (`xcx.exe --fullscreen --set fps_limit=40`, on Linux `./xcx` with the same options, [docs/command-line.md](docs/command-line.md)). Controls: [docs/controls.md](docs/controls.md). Started from [RecompLauncher](https://recomplauncher.com), the game reports Recomp Achievements ([docs/achievements.md](docs/achievements.md)).
 
 On RecompLauncher, a new release shows on the game's GitHub page right away, and the launcher offers it as an update once its store has checked it. *Install Anyway* gets it sooner, but pauses the launcher's automatic updates for the game until you're back on the newest version.
 

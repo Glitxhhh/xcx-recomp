@@ -6,15 +6,17 @@ holds only the game; the installer and its tools stay outside it.
 
 ## What the player does
 
-1. Downloads `XCX-Setup-<version>-windows.zip` from GitHub Releases (none is published yet), unpacks it anywhere and
-   starts `XCX-Setup.exe`.
+1. Downloads Setup from GitHub Releases: on Windows `XCX-Setup-<version>-windows.zip`, unpacks it anywhere and starts
+   `XCX-Setup.exe`; on Linux `XCX-Setup-<version>-linux.AppImage`, makes it executable and starts it ("Linux release").
 2. Picks:
    - the base game (XCI or NSP) and the 1.2.1 or 1.4.3 update (NSP), or the same compressed (XCZ, NSZ);
    - their `prod.keys`;
    - or, in place of those files, a game they already extracted (Folder... next to the base game): `exefs/` and the
      RomFS of the updated game. It needs no update file, and `prod.keys` only for add-on content (issue #175);
    - the game language and the install folder.
-3. Waits for the setup, one time. The window shows each step and its progress.
+3. Waits for the setup, one time. The **Build** tab shows each step, its progress and the log. A step ends as Done only
+   when it did its work; one that was turned off, does not fit the graphics card or is up to date says Skipped and why
+   (`installer/runner.py` `Step.idle`).
 4. Plays: **Play** on the finish screen, `xcx.exe` from the install folder, or `XCX-Setup.exe` again, which opens on
    a Play screen while the folder holds a finished build of its release ([command-line.md](command-line.md),
    "XCX-Setup"). The source NSP or XCI can be deleted.
@@ -35,7 +37,7 @@ The install folder (`main.c` `portable_paths()` reads this layout; it stays port
 ```
 <install folder>/
   xcx.exe, SDL3.dll, libopus-0.dll, xcx_xlate.exe
-  nvngx_dlss.dll                 NVIDIA DLSS, downloaded by the setup's DLSS step when the player keeps it ticked
+  nvngx_dlss.dll                 NVIDIA DLSS, downloaded by the setup's DLSS step when the player keeps it on
   amd_fidelityfx_loader_vk.dll, amd_fidelityfx_upscaler_vk.dll   AMD FidelityFX (FSR 4) for upscaler = fsr4,
                                  downloaded by the setup's FidelityFX step on an AMD GPU (Linux:
                                  amd_fidelityfx_upscaler_vk.so, fsr4up-vk built there by that step)
@@ -51,6 +53,23 @@ The install folder (`main.c` `portable_paths()` reads this layout; it stays port
   whats-new.json                 the "What's new" data of this version, only when the package carried notes for it;
                                  every setup run rewrites or removes it ("Making a release")
 ```
+
+## The window's look
+
+The window follows the game's F1 menu: the same colours and font (`runtime/ui/menu_look.h`, Roboto), plates with cut
+corners, one bright cursor, and rows of arrow, value, arrow in place of tick boxes. `installer/theme.py` holds the
+colours, fonts and shapes, `installer/widgets.py` the controls drawn with them, `installer/gui.py` and
+`installer/gui_mods.py` the pages: Setup, Build, Mods and Play. Everything works from the keyboard: arrows, Tab, Enter
+and Escape.
+
+**Window Style** in the options picks one of three looks, remembered with the paths in `setup.json`. **F1 Menu**, the
+default, is the F1 menu's plain slate. **Xenoblade X** follows the game's own menus: slate header bands, rows without
+plates and a glowing cursor whose corners stick out. It is drawn in code, with no picture from the game, and keeps
+Roboto, since the game's font can't be shipped. **Glass** has a blue tone over a soft backdrop, which is computed at the
+window's size with numpy; without numpy the window takes the F1 menu's look.
+
+`python -m installer.gui --selftest --shots DIR` opens every page in every style and both languages, saves a picture of each
+(on Windows without needing the window in front; needs Pillow) and fails when a part of a page is missing.
 
 ## Updating the port
 
@@ -83,8 +102,8 @@ keeps `profile/`. Saves carry over both ways: 1.4.3 converts a 1.2.1 save on loa
 
 ## Mods
 
-![Setup's Mods window listing library mods and installed mods.](images/installer-mods.webp)
-*Setup's Mods window*
+![Setup's Mods page listing library mods and installed mods.](images/installer-mods.webp)
+*Setup's Mods page*
 
 **Mods** (on the first screen and the finish screen) opens the mod manager for the install folder in the form
 (`installer/gui_mods.py` over `installer/mods.py`; `python -m installer.mods --dest DIR ...` is the same from a
@@ -179,7 +198,7 @@ what is in `mods/`:
   `mods/<id>/romfs/` is left as it is, so there the names must be spelled as the game opens them on Linux; a mod an
   older Setup or game moved keeps its `mod.json` where that left it (`mods/<id>/<folder>/mod.json`): move it up by hand.
   A folder neither manager can use (no `romfs` folder, two of them, another game's title ID, a Lua mod with a folder
-  name that is not an id, a zip) gets a line saying why, in the F1 Mods tab and in Setup's Mods window.
+  name that is not an id, a zip) gets a line saying why, in the F1 Mods tab and in Setup's Mods page.
   `installer/mods.py` and `runtime/mod_library.c` both carry these rules (`normalise`); `tests/mods_manager_test.py`
   checks they agree.
 - An enabled game-file mod whose `mod.json` requires a capability the build lacks or has off is not loaded; the Mods
@@ -269,13 +288,13 @@ Setup's look (`installer/theme.py`) takes the colors of the F1 menu (`runtime/ui
    `xcx.exe`. A relative folder is taken from the folder of `xcx.exe`, in the game too, so a game started from another
    folder uses the same cache. Rebuild while the game runs
    stops at Check with "close the game" (1.); a read-only folder says so instead.
-6. **DLSS** (the window's tick box, on by default, or `--dlss`; Windows with an NVIDIA RTX GPU): download
+6. **DLSS** (the window's NVIDIA DLSS row, on by default, or `--dlss`; Windows with an NVIDIA RTX GPU): download
    `nvngx_dlss.dll` from NVIDIA's own DLSS SDK repository (github.com/NVIDIA/DLSS, a pinned tag, NVIDIA RTX SDK
    license) into the install folder and check its size and SHA-256 (`steps.py`, `Dlss`). The release does not ship
    the library; NGX loads it from the folder of xcx.exe for `upscaler = dlss`. A DLSS library already in the folder (a
    newer one the player put there) is kept. Without an RTX GPU the step only logs and does nothing; a failed download
    warns, the game runs without DLSS, and the next run of the setup tries again.
-7. **FidelityFX** (the window's tick box "Get AMD FSR 4 for AMD Radeon graphics cards", on by default, or `--fsr4`;
+7. **FidelityFX** (the window's AMD FSR 4 row, on by default, or `--fsr4`;
    `steps.py`, `Ffx`): the library the game loads for `upscaler = fsr4`, into the install folder. The release carries
    nothing from AMD; the step fetches it as the DLSS step fetches NVIDIA's. It runs only when the name of one of the
    Vulkan devices the check found contains "AMD" or "Radeon" (which of them FSR 4 runs on, the game learns from the
@@ -301,7 +320,7 @@ Setup's look (`installer/theme.py`) takes the colors of the F1 menu (`runtime/ui
    it is kept, with a warning, and the other DLL is still fetched. A failed download or build warns: the game runs
    without FSR 4 (the upscaler setting keeps the game's FXAA and the log says why), and the next run of the setup
    tries again. The step's key is the option and the pins, so a release with new ones fetches again; a library
-   deleted from the folder comes back on the next run. To remove the libraries, untick the box (or leave out `--fsr4`)
+   deleted from the folder comes back on the next run. To remove the libraries, turn the row off (or leave out `--fsr4`)
    and run the setup, then delete them (`amd_fidelityfx_*` in the install folder): with the step off, the setup leaves
    them where they are and fetches nothing. An install made by RecompLauncher cannot do this: the launcher always
    passes `--fsr4`, so on a PC with an AMD GPU deleted libraries come back at the next setup run it starts.
@@ -401,7 +420,7 @@ python -m installer --base FILE --update FILE --keys FILE --lang CODE --dest DIR
   a folder holding the base game, the update and the add-on content in place of `--base`, `--update` and `--dlc`,
   and sorts the files by content (`installer/game_files.py`); `--lang auto` keeps the language already in `xcx.ini`;
   `--dlss-file PATH` copies a DLSS library, only NVIDIA's release the download takes (`DLSS_SHA256`), instead of
-  downloading one; `--fsr4` runs the FidelityFX step (step 7) as the window's box does, ticked by default there;
+  downloading one; `--fsr4` runs the FidelityFX step (step 7) as the window's row does, on by default there;
   `--progress-lines` prints `progress 0.4 Text` lines instead of JSON events. Empty values
   (`--dlc=`, `--update=`, a launcher's optional input left empty) count as not given.
 - `--play` (`installer/play.py`): once the folder holds a finished build of this release, start the game and wait for
@@ -441,7 +460,7 @@ python -m installer --base FILE --update FILE --keys FILE --lang CODE --dest DIR
   CLI as `--base FOLDER` without `--update`, and so does a `.nup` (`Form.nup_game`); a folder that is no extracted game
   is refused in the form.
   `--selftest [--shots DIR]` builds every screen in both languages and closes itself. `--mods-index FILE|URL` gives
-  the Mods window another library index (format 2 or 3; an `https://` link or a file), to try entries before they are
+  the Mods page another library index (format 2 or 3; an `https://` link or a file), to try entries before they are
   published; the window says so in the warning color while one is in use.
 - `tests/installer_gui_test.py`: event model, form, catalogs, cancel, the self-closing window and one end-to-end run
   of the CLI in `--verify` mode (needs `build/install-test` and `build/extracted/v121`; see its docstring).

@@ -1210,6 +1210,11 @@ class Prepare(Step):
     --prepare-again deletes the shader cache and the list on purpose, to prepare everything afresh."""
     id = 'prepare'
 
+    def idle(self, ctx, record):
+        if self.mode(ctx) == 'off':
+            return 'off'
+        return 'failed' if not record.get('seed_sha256') or record.get('prepared') is False else ''
+
     def key(self, ctx):
         layout = ctx.layout
         # dlc: the census reads the add-on content too, so adding some writes the seed again
@@ -1414,6 +1419,10 @@ class Dlss(Step):
 
     id = 'dlss'
 
+    def idle(self, ctx, record):
+        on = getattr(ctx.options, 'dlss', False) or getattr(ctx.options, 'dlss_file', None)
+        return super().idle(ctx, record) if on else 'off'
+
     def key(self, ctx):
         given = getattr(ctx.options, 'dlss_file', None)
         if given:
@@ -1528,6 +1537,10 @@ class Ffx(Step):
         if ffx_windows():
             return list(FFX_PINS)
         return [fsr4up().FSR4UP_SO]
+
+    def idle(self, ctx, record):
+        on = getattr(ctx.options, 'fsr4', False) or getattr(ctx.options, 'fsr4_any_gpu', False)
+        return super().idle(ctx, record) if on else 'off'
 
     def key(self, ctx):   # ffx-2: the record changed ('kept' was True, now the names), so an older one runs again
         o = ctx.options

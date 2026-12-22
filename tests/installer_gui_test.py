@@ -136,6 +136,20 @@ class ModelTest(unittest.TestCase):
         self.assertEqual(m.states['check'], PENDING)
 
 
+class StyleTest(unittest.TestCase):
+    """The window's style is remembered beside the paths and neither save drops the other's part."""
+
+    def test_the_style_and_the_paths_are_kept_together(self):
+        import tempfile
+        from unittest import mock
+        from installer import recent, theme
+        self.assertEqual(theme.STYLES[0], 'f1')   # the default
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(recent, 'path', lambda: Path(d) / 'setup.json'):
+            recent.write(recent.path(), {'dest': d})
+            recent.save_style('game')
+            self.assertEqual({k: recent.read()[k] for k in ('dest', 'style')}, {'dest': d, 'style': 'game'})
+
+
 class RunStatesTest(unittest.TestCase):
     OK = [START, {'type': 'plan', 'run': ['check', 'extract'], 'skip': {'lift': 'current', 'compile': 'current',
                                                                      'prepare': 'current', 'cleanup': 'not_needed'}},
@@ -156,6 +170,11 @@ class RunStatesTest(unittest.TestCase):
         self.assertEqual(m.result, 'ok')
         self.assertIsNone(m.error)
         self.assertEqual({m.states[s] for s in m.steps}, {DONE, SKIPPED})
+
+    def test_a_step_that_was_turned_off_ends_skipped_with_its_reason(self):
+        m = fold(START, {'type': 'step', 'step': 'dlss', 'state': 'started'},
+                 {'type': 'step', 'step': 'dlss', 'state': 'skipped', 'reason': 'off'})
+        self.assertEqual((m.states['dlss'], m.reasons['dlss'], m.current), (SKIPPED, 'off', None))
 
     def test_a_new_run_keeps_nothing_of_the_failed_one(self):
         m = fold(*self.FAILED)
@@ -302,6 +321,26 @@ class FormTest(unittest.TestCase):
     def _mkdir(path):
         path.mkdir(parents=True, exist_ok=True)
         return path
+
+
+class FileStateTest(unittest.TestCase):
+    """The word at the end of a file's row in the window (App.file_state)."""
+
+    def setUp(self):
+        try:
+            from installer.gui import App
+        except ImportError as e:
+            self.skipTest(str(e))   # a Python without tkinter
+        self.word = lambda *a: App.file_state(SimpleNamespace(cat=lambda id, **_: id), *a)[0]
+
+    def test_a_whole_game_needs_no_update_and_no_keys(self):
+        for name in ('update', 'keys'):
+            self.assertEqual(self.word(name, '', [], True, ''), 'ui.file_unneeded')
+            self.assertEqual(self.word(name, 'x', [], False, ''), 'ui.file_found')
+
+    def test_add_on_content_beside_it_needs_the_keys(self):
+        self.assertEqual(self.word('keys', '', ['ui.need_keys'], True, 'dlc.nsp'), 'ui.file_missing')
+        self.assertEqual(self.word('keys', 'prod.keys', [], True, 'dlc.nsp'), 'ui.file_found')
 
 
 class CatalogTest(unittest.TestCase):
