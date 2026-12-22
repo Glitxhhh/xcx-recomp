@@ -1671,14 +1671,15 @@ static void tab_cheats(float scale) {
 // ---- Advanced: the testing and troubleshooting keys, the bug report helpers and the reset of every setting
 static bool g_modal;   // the reset confirmation is open: B and Esc close it, not the menu; L / R stay on the page
 
-// A thread count with no fixed default: Automatic (unset), then the common counts.
-static void row_threads(const char *key, UiTextId label, UiTextId desc) {
+// A worker count with no fixed default: Automatic (unset), then the common counts up to max_count.
+static void row_threads(const char *key, UiTextId label, UiTextId desc, int max_count) {
     static const char *const vals[] = {"", "1", "2", "4", "6", "8", "12", "16", "24", "32", "48", "64"};
-    enum { N = sizeof vals / sizeof *vals };
-    const char *names[N];
-    names[0] = menu_text(UI_MENU_AUTO);
-    for (int i = 1; i < N; i++) names[i] = vals[i];
-    opt_choice_list(key, label, vals, names, N, desc);
+    static const int nums[] = {0, 1, 2, 4, 6, 8, 12, 16, 24, 32, 48, 64};
+    enum { MAX = sizeof vals / sizeof *vals };
+    const char *names[MAX];
+    int n = 0;
+    for (int i = 0; i < MAX && nums[i] <= max_count; i++) names[n++] = i ? vals[i] : menu_text(UI_MENU_AUTO);
+    opt_choice_list(key, label, vals, names, n, desc);
 }
 
 // A free-text key shown as Off (unset) / On (value set): On writes on_value, any set value reads as On.
@@ -2000,9 +2001,9 @@ static void tab_advanced(float scale) {
     static const UiTextId skip[] = {UI_MENU_PIPE_SKIP_STRICT, UI_MENU_PIPE_SKIP_ANY, UI_MENU_PIPE_SKIP_FULLSCREEN};
     opt_choice("XCX_PIPE_SKIP", UI_MENU_PIPE_SKIP, skip, 3, UI_MENU_PIPE_SKIP_DESC);
     opt_toggle("XCX_LIB_PREBUILD", UI_MENU_LIB_PREBUILD, UI_MENU_LIB_PREBUILD_DESC);
-    row_threads("XCX_LIB_PREBUILD_THREADS", UI_MENU_LIB_PREBUILD_THREADS, UI_MENU_LIB_PREBUILD_THREADS_DESC);
+    row_threads("XCX_LIB_PREBUILD_THREADS", UI_MENU_LIB_PREBUILD_THREADS, UI_MENU_LIB_PREBUILD_THREADS_DESC, 16);
     opt_toggle("XCX_PIPE_PREBUILD", UI_MENU_PIPE_PREBUILD, UI_MENU_PIPE_PREBUILD_DESC);
-    row_threads("XCX_PREWARM_XLATE", UI_MENU_PREWARM_XLATE, UI_MENU_PREWARM_XLATE_DESC);
+    row_threads("XCX_PREWARM_XLATE", UI_MENU_PREWARM_XLATE, UI_MENU_PREWARM_XLATE_DESC, 32);
     static const UiTextId dyn[] = {UI_MENU_AUTO, UI_MENU_OFF, UI_MENU_ON};   // unset (the driver decides), 0, 1
     opt_choice("XCX_GPL", UI_MENU_GPL, dyn, 3, UI_MENU_GPL_DESC);
     opt_toggle("XCX_SHADER_PREPARE", UI_MENU_SHADER_PREPARE, UI_MENU_SHADER_PREPARE_DESC);
@@ -2027,6 +2028,8 @@ static void tab_advanced(float scale) {
     opt_toggle("XCX_TEX_ALIAS", UI_MENU_TEX_ALIAS, UI_MENU_TEX_ALIAS_DESC);
 
     opt_group(UI_MENU_GROUP_FIXES);
+    if (rt_game_version != 121)   // 1.2.1 return-address check only (nvn_api_core.c); upd has rt_game_version 0
+        opt_disable_next(UI_MENU_NEEDS_GAME_121);
     opt_toggle("XCX_LOD_GUARD", UI_MENU_LOD_GUARD, UI_MENU_LOD_GUARD_DESC);
     opt_toggle("XCX_FIX_C0", UI_MENU_FIX_C0, UI_MENU_FIX_C0_DESC);
     opt_toggle("XCX_FIX_ZERO", UI_MENU_FIX_ZERO, UI_MENU_FIX_ZERO_DESC);
@@ -2050,7 +2053,7 @@ static void tab_advanced(float scale) {
     opt_group(UI_MENU_GROUP_DIAG);
     row_set_or_not("XCX_TRACE", UI_MENU_TRACE, UI_MENU_TRACE_DESC, "perf");
     opt_toggle("XCX_FLIGHT", UI_MENU_FLIGHT, UI_MENU_FLIGHT_DESC);
-    opt_slider("XCX_FLIGHT_SPIKE_MS", UI_MENU_FLIGHT_SPIKE_MS, 20, 1000, UI_MENU_FLIGHT_SPIKE_MS_DESC, 10, "%.0f");
+    opt_slider("XCX_FLIGHT_SPIKE_MS", UI_MENU_FLIGHT_SPIKE_MS, 0, 1000, UI_MENU_FLIGHT_SPIKE_MS_DESC, 10, "%.0f");
     opt_slider("XCX_FREEZE_REPORT", UI_MENU_FREEZE_REPORT, 0, 120, UI_MENU_FREEZE_REPORT_DESC, 5, "%.0f");
     opt_toggle("XCX_MOD_AUTHOR_MODE", UI_MENU_MOD_AUTHOR, UI_MENU_MOD_AUTHOR_DESC);   // docs/lua-mods.md, "Author mode"
     static char rec_path[600];   // the recording goes beside the log
