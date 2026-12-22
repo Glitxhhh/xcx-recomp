@@ -91,10 +91,28 @@ Both can be on at once (Hybrid: Quick Assignment, then the add-on's squad), and 
 simulated one: `SESSION_SIM`. So an add-on asks `online_ext_on()` for "is my session on" (1 from
 `online_ext_session(1)` to `online_ext_session(0)`), and doesn't test for `SESSION_EXT`.
 
-Three of the game's answers read `online_session()` (`sim_connected`, `sim_user_ok`, `sim_squad_seconds_left` in
+Three of the game's answers read `online_session()` (`rt_sim_connected`, `sim_user_ok`, `sim_squad_seconds_left` in
 `runtime/sim_online.c`): the online manager's "connected" and "same user" queries and the squad's time left. They say
 yes for either side's squad, so in Hybrid the game sees "in a squad" whichever side holds it, and doesn't post "squad
 will be disbanded" notices to an add-on's squad.
+
+The game asks "connected" (`main+0x4dd310`) of two objects of its online manager (`mgr = *(*(main+0x1e0cc48) + 0x78)`):
+the squad (`*(mgr+0xce0)`) and the co-op room (`*(mgr+0xcf0)`, the 4-player play session). Being in a squad doesn't
+open a room, so `rt_sim_connected` answers yes for the squad (and, logged once, for any object that is neither).
+The room hears the game's own answer, which is no while no room is open. While an add-on's session is on (`session_answers_on`), the
+room hears what the squad hears (yes while in a squad): what a real room should answer its callers there is not traced
+yet. The log names each object, caller and answer once:
+`sim online: connected? the room from main+0x45ea6c: the game's answer`.
+
+The callers in `room_no_callers` (`runtime/sim_online.c`) hear no in every squad, an add-on's too, whatever room is open. One is the barracks' room
+check, the per-frame update at `main+0x1197ac` of a global state object (its call returns to `main+0x1197c8`). A yes
+there sets the object's online bits, and with them set the BLADE Barracks shows the room's defaults instead of the
+player's own room, and changes made at the Customization Center's console don't show. The other is the Mode condition
+of the game's condition sets (`FLD_GameCondition` type 12, checked in `main+0xc89f0`; its call returns to
+`main+0xc8e40`). A yes there hides the mission objects that ask for "not connected", such as the Skell wreckage of the
+normal mission Data Miner. `rt_sim_connected` matches both callers by their return address; "same user" and the time left
+have no such exceptions. In Co-op, and with Online Off, the patch set is off and the game's own code answers these
+callers like any other.
 
 **The add-on's side of the contract.** Call `online_ext_session(1)` when your session starts (once players can see each
 other, after a pending `join`) and `online_ext_session(0)` when it ends, whichever way it ends. `online_ext_on()` then
@@ -106,7 +124,7 @@ game's own code, so a provider of yours is not asked them:
 
 | Question | Where | Our answer while your session is on |
 |---|---|---|
-| "Connected?" | `main+0x4dd310` (`sim_connected`) | yes. It also feeds `main+0x45ea58` (through the one-line wrapper `main+0x4dfacc`), "connected, and the online object's 64-bit field at `+0x92b0` is non-zero", which five places ask (`main+0x1576e0`, `0x1579f8`, `0x163360`, `0x395ad8`, `0x92906c`). That field is not ours: your session has to make it non-zero. |
+| "Connected?" | `main+0x4dd310` (`rt_sim_connected`, an entry hook) | yes, except to the barracks' room check (the caller returning to `main+0x1197c8`) and the Mode condition (returning to `main+0xc8e40`), which always hear no ("The session: who holds the squad" above). The function also feeds `main+0x45ea58` (through the one-line wrapper `main+0x4dfacc`), "connected, and the online object's 64-bit field at `+0x92b0` is non-zero", which five places ask (`main+0x1576e0`, `0x1579f8`, `0x163360`, `0x395ad8`, `0x92906c`). That field is not ours: your session has to make it non-zero. |
 | "Logged in?" | `main+0x4e3ae4`, our patch on its second instruction `main+0x4e3ae8` (`sim_logged_in`) | yes, with or without your session: Connect to Server is simulated online's in both modes (the routing table above). |
 
 In Co-op the patch set is off and the game's own code asks your provider.
