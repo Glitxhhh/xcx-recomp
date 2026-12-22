@@ -61,6 +61,8 @@ TESTS = [
      'tools/beard_manifest.py: the manifest text, reading it back with its refusals, writing it in one step'),
     (['tests/beard_mod_test.py', '-v'], BOTH, [],
      'tools/beard_mod.py: counts, checking a finished mod, environment check, archive reader (on a made-up archive), writing a mod'),
+    (['tests/creator_facial_hair_icons_test.py', '-v'], BOTH, [],
+     "tools/creator_facial_hair_icons.py: its plans, cut-out, palette PNGs and margin check on made-up pictures"),
     (['tests/worktree_test.py', '-v'], BOTH, [], "tools/worktree.py's links and the repository's .gitignore"),
     (['tests/target_lines_test.py', '-v'], BOTH, [], 'the fighter reader and the Target lines arcs on a fake game memory'),
     (['tests/build_game_rules_test.py', '-v'], BOTH, [], "tools/build_game.py's rules that take many files"),
