@@ -310,7 +310,7 @@ Setup's look (`installer/theme.py`) takes the colors of the F1 menu (`runtime/ui
    them where they are and fetches nothing. An install made by RecompLauncher cannot do this: the launcher always
    passes `--fsr4`, so deleted libraries come back at the next setup run it starts (on Linux only with an
    AMD GPU).
-8. **FSR 3.1** (Linux only; `steps.py`, `Fsr3`): copy the release's `libffx_fsr3_vk.so` (1.4 MB), which the game loads
+8. **FSR 3.1** (Linux only; `steps.py`, `Fsr3`): copy the release's `libffx_fsr3_vk.so` (about 1 MB), which the game loads
    for `upscaler = fsr3`, beside the game and AMD's licence into `licenses/`. No option, no download, on every GPU. As in
    step 7, a library there that neither this release nor the last run put there is the player's and is kept, with a
    warning, and a failed copy warns and is tried again on the next run. A deleted library comes back. Windows has no
