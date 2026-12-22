@@ -60,9 +60,42 @@ The owner's enemies are the shared ones; a game that joined shows copies of them
   the body no longer holds it, as for a player ([players.md](players.md)). On a game that joined the copies are retired
   with the game's own request, and its placements' updates run again and spawn its own enemies.
 
-### A fight before step 10
+### The action pool (10a)
 
-Hits, battle starts, deaths and rewards across games are step 10. Until then a fight is each game's own:
+What one game's actors do in a fight reaches the others as records of category 2: a hit (`0x20506`: target, source,
+control word), attacks and Arts, battle counters (subtype 5) and a death (`0x2e`, then `0x2f` with its records, then
+`0x33`). The game queues them per station (main+0x4568d0) and the controller's update (main+0x45fd50) hands the
+batches to the pool's publisher (main+0x457900: main+0x456e50 per station, then the reliable ones by main+0x45d694)
+only while the controller's byte +0x10e9 is set, as in a mission; otherwise main+0x4579b0 discards them
+(main+0x457240). A hook at that function's entry (`rt_coop_record_publish`, runtime/coop_players.c) calls the
+publisher instead while a session of the add-on runs. The byte stays clear, so nothing else of a mission runs, and
+category 1 still never leaves (main+0x4568d0, [players.md](players.md)). The receiving game takes the records at
+main+0x44139c, each case finding its actor (main+0x1f57d0) and dropping a record whose actor it does not have.
+
+In the game (`r10a2`, the owner standing idle, the joiner attacking a shared enemy, a temporary readout of the owner's
+enemy objects' HP at +0x264): the joiner's hit showed 99 on the enemy's tail, and the owner's enemy went from 61605
+to 61507 HP. No other enemy of the owner's lost HP. The joiner's battle then ended within a few seconds: the owner's
+game releases an enemy whose own side is not in the battle (main+0x4c3a8), which the engagement of 10c changes.
+
+More runs on `scirpos-accepted`, each with temporary readouts (a copy's HP at +0x264 on the joiner, the calls asking
+whether a defeated enemy gives experience and class points, and character record 0's experience +0x7c and class word
++0x2f6, as main+0x34a8c0 returns it):
+
+| Run | Who fights | Joiner | Owner |
+|---|---|---|---|
+| `r10a4`, `r10a5` | both | the copy's HP follows the owner's enemy down to 0; the experience and class point calls once; its own Battle Spoils window | the same calls once; Battle Spoils |
+| `r10a6` | the owner, the joiner stands by | sees the fight (damage numbers, Arts) and the copy dies; no reward call | the reward calls once |
+| `r10a7` | both, then the joiner saves from its menu | experience 4753 to 4760, class word +1; the save written | the same values |
+| `r10a8` | the joiner loads that save | experience 4760 and the class word as saved | its fresh copy of the save: 4753 |
+
+Each game pays its own player from its own death handler and writes it to its own save: the copy's death record makes
+the joiner's handler run, and a game that took no part in the fight gets nothing, the original's rule for a mission.
+The items in the Battle Spoils window were taken but not checked in the save. A kill by the joiner alone needs 10c.
+
+### A fight before the rest of step 10
+
+Battle starts, deaths and rewards across games are the rest of step 10. Until then a fight is each game's own, apart
+from the hits above:
 
 - **The owner's enemies on the owner** are its own bodies: the network spawn gives them an object, they are not copies.
   Its kill runs the game's death handler as offline, with experience and spoils through the answers of 4b
@@ -77,10 +110,11 @@ Hits, battle starts, deaths and rewards across games are step 10. Until then a f
   address main+0xcff80), and letting a copy's death make the game's own "enemy defeated" call (main+0xef690, skipped for
   a copy at main+0x1a424c), counted and completed an accepted kill mission on both games (automated runs); that comes
   with step 10.
-- **A joiner and the owner's enemies.** A joiner can target a copy and fight it, but nothing it does reaches the owner's
-  enemy before step 10. In the game (`fk2`) the joiner fought a copy for 85 s, its TP rising, while the copy's HP bar
-  stayed full and the owner's game showed no fight. So a joiner gets no kill of the owner's enemies, no reward and no
-  quest count for them, and no tyrant of the owner's is marked defeated in its save.
+- **A joiner and the owner's enemies.** A joiner's hits reach the owner's enemy (10a), but the owner's game releases
+  the enemy within seconds, as above. Before 10a nothing reached it: in the game (`fk2`) the joiner fought a copy for
+  85 s, its TP rising, while the copy's HP bar stayed full and the owner's game showed no fight. So until 10c and 10d a
+  joiner gets no kill of the owner's enemies, no reward and no quest count for them, and no tyrant of the owner's is
+  marked defeated in its save.
 - **Joining during a fight.** The main menu, where the Online screen is, does not open in a battle (+ opens the battle's
   item list, `fk1`), and `coop_start` joins when a save loads, so a game joins out of battle and retires no enemy it is
   fighting. Not shown: an owner in a battle when a game joins.
