@@ -18,6 +18,9 @@ int coop_enemies_register(void);        // once; 0 without memory
 void coop_enemies_begin(uint64_t controller, unsigned self, unsigned owner);
 // Each update while the session is up; actor: this game's player, 0 while it is not in the world.
 void coop_enemies_update(Cpu *c, uint64_t actor);
+// A joined game hears that the owner's world went down (a load, a game over): its player leaves the owner's battles,
+// whose rows are gone with that world (coop_enemies.c).
+void coop_enemies_owner_down(Cpu *c, uint64_t actor);
 // The end: the owner's enemies keep their bodies and lose their objects, a joining game's copies are retired. 1 when
 // done; attached: the game's session still holds the objects.
 int coop_enemies_end(Cpu *c, int attached);
