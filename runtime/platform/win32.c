@@ -629,6 +629,34 @@ void plat_file_mkdir_p(const char *path) {
     CreateDirectoryW(tmp, NULL);
 }
 
+typedef struct {
+    const char *path;
+    uint64_t *size;
+    uint8_t *data;
+} FileRead;
+
+static void CALLBACK read_second(PTP_CALLBACK_INSTANCE instance, void *arg, PTP_WORK work) {
+    (void)instance;
+    (void)work;
+    FileRead *r = arg;
+    r->data = plat_file_read(r->path, r->size);
+}
+
+uint8_t *plat_file_read_pair(const char *first, uint64_t *first_size, const char *second, uint64_t *second_size,
+                             uint8_t **other) {
+    FileRead r = {second, second_size, NULL};
+    PTP_WORK work = CreateThreadpoolWork(read_second, &r, NULL);
+    if (work) SubmitThreadpoolWork(work);
+    uint8_t *data = plat_file_read(first, first_size);
+    if (work) {
+        // Both paths and the result belong to the caller. Join even when the first read failed.
+        WaitForThreadpoolWorkCallbacks(work, FALSE);
+        CloseThreadpoolWork(work);
+    } else if (data) r.data = plat_file_read(second, second_size);
+    *other = r.data;
+    return data;
+}
+
 uint8_t *plat_file_read(const char *path, uint64_t *size) {
     wchar_t w[WPATH];
     if (!widen(path, w, WPATH)) return NULL;
