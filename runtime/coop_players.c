@@ -13,6 +13,9 @@
 #define OBJECT_VTABLE COOP_MAIN(0x1c55b88)
 #define INTERFACE_VTABLE COOP_MAIN(0x1c55fe8)
 #define CHARACTER_VTABLE COOP_MAIN(0x1c33200)
+// A Skell's network object (type 5), which the interface makes with its own function (its +0x220).
+#define SKELL_VTABLE COOP_MAIN(0x1c553c8)
+#define SKELL_MAKE COOP_MAIN(0x446770)
 enum {
     CONTROLLER_ENVIRONMENT = 0x8, CONTROLLER_OWN_PASS = 0x10e9, CONTROLLER_INTERFACE = 0x10f0,
     CONTROLLER_COMMANDS = 0x83f8, ENVIRONMENT_COMMANDS = 0xc98,
@@ -22,7 +25,8 @@ enum {
     ACTOR_SINE = 0x30, ACTOR_COSINE = 0x38, ACTOR_PLACE = 0x50, ACTOR_YAW = 0x64, ACTOR_TYPE = 0xb4, ACTOR_FLAGS = 0xd0,
     ACTOR_CLEANUP = 0xd6, ACTOR_HANDLE = 0x130, ACTOR_EQUIPMENT = 0x180, ACTOR_HOLDER = 0x1c8, ACTOR_NETWORK = 0x1d8,
     ACTOR_ENTRY = 0x28e,
-    TYPE_CHARACTER = 2,
+    TYPE_CHARACTER = 2, TYPE_SKELL = 4,
+    SKELL_POSTED = 0x1bb0, DESCRIPTOR_MAY_FLY = 0x35,
     MODE_PLAYER = 1, MODE_FOLLOWER = 2, MODE_OTHER = 0x20,    // RECORD_MODE
     FLAG_ACTIVE = 1u << 5, FLAG_REMOTE = 1u << 6, FLAG_GOING = 1u << 16,
 };
@@ -91,8 +95,25 @@ typedef struct {
     CoopPair object;
     uint32_t handle;                    // the character the object is tied to; 0: none
     int made;                           // its network part was made here
+    unsigned posted;                    // where the object keeps the state it last posted: OBJECT_POSTED or SKELL_POSTED
 } Tie;
 static Tie own;
+static Tie own_skell;                   // this game's player's Skell and its object
+static uint16_t own_skell_shown;        // the state its object had while the Skell stood; 0 while it is shown
+// The other players' Skells, by station: the object of each one's Skell, held with an owner's reference.
+typedef struct {
+    CoopPair object;
+    int built;                          // its Skell has stood here: a new world asks for it again
+    uint32_t leftover;                  // this game's own Skell that was asked to go from the entry, and when
+    uint64_t leftover_ms;
+} Received;
+static Received received[STATIONS + 1];
+// A received Skell's object goes as a received player's does (done): the session lets go of it, then our reference.
+static void skell_drop(Cpu *c, Received *r, int attached) {
+    if (attached) coop_call(c, COOP_MAIN(0xbae8b0), r->object.object, 0, 0, 0, 0);
+    coop_shared_release(c, &r->object);
+    memset(r, 0, sizeof *r);
+}
 static int dressed;                     // the game builds this game's player again with other gear
 // On the owner's game: the objects of its companions, by party entry, and who each one was given as.
 static struct {
@@ -110,6 +131,9 @@ static void clear(void) {
     memset(bodies, 0, sizeof bodies);
     atomic_store(&held_now, 0);
     memset(&own, 0, sizeof own);
+    memset(&own_skell, 0, sizeof own_skell);
+    own_skell_shown = 0;
+    memset(received, 0, sizeof received);
     memset(companions, 0, sizeof companions);
     dressed = 0;
     world = 0;
@@ -558,6 +582,11 @@ int coop_players_leave(Cpu *c, unsigned station, uint64_t actor, int attached, i
     int all = 1;
     BODY_EACH(b)
         if (b->station == station && b->state != AWAY && !body_leave(c, b, actor, attached, late)) all = 0;
+    // The station's Skell goes with it: the game removes it through the station's lookups (main+0x446664), and only
+    // our reference is left to let go.
+    if (all && station <= STATIONS && received[station].object.object) {
+        skell_drop(c, &received[station], attached);
+    }
     return all;
 }
 
@@ -582,8 +611,12 @@ static void looks_tell(Cpu *c) {
 }
 
 // The game's own function makes the object of the character in `entry`, with the descriptor an online mission gives for
-// a member of its party: party entry, place, heading.
-static int object_make(Cpu *c, CoopPair *to, unsigned entry, uint64_t actor) {
+// a member of its party: party entry, place, heading. A Skell's object is made the same way, with the interface's
+// function for type 5 (`maker`), and its descriptor also says whether the Skell may fly (`may_fly`, +0x35), which the
+// object keeps (+0x619) and the other games' copy is built with: without it the copy can neither fly nor show its
+// driving animations.
+static int object_make_with(Cpu *c, CoopPair *to, unsigned entry, uint64_t actor, uint64_t maker, uint64_t vtable,
+                            uint8_t may_fly) {
     uint64_t interface = coop_u64(controller, CONTROLLER_INTERFACE), out = coop_address(&scratch->out);
     float place[3], sine, cosine;
     if (coop_u64(interface, 0) != INTERFACE_VTABLE || !coop_read(actor + ACTOR_PLACE, place, sizeof place) ||
@@ -596,14 +629,18 @@ static int object_make(Cpu *c, CoopPair *to, unsigned entry, uint64_t actor) {
     memcpy(scratch->descriptor + 0x10, place, sizeof place);
     memcpy(scratch->descriptor + 0x20, &heading, sizeof heading);
     scratch->descriptor[0x34] = 1;
+    scratch->descriptor[DESCRIPTOR_MAY_FLY] = may_fly;
     scratch->out = (CoopPair){0, 0};
-    coop_call(c, COOP_MAIN(0x446720), interface, coop_address(scratch->descriptor), 0, 0, out);
+    coop_call(c, maker, interface, coop_address(scratch->descriptor), 0, 0, out);
     // the game gives a weak reference: ours is an owner's
     CoopPair made = scratch->out;
-    if (coop_u64(made.object, 0) != OBJECT_VTABLE || !coop_shared_lock(c, made.control)) return 0;
+    if (coop_u64(made.object, 0) != vtable || !coop_shared_lock(c, made.control)) return 0;
     *to = made;
     coop_shared_unwatch(c, &scratch->out);
     return 1;
+}
+static int object_make(Cpu *c, CoopPair *to, unsigned entry, uint64_t actor) {
+    return object_make_with(c, to, entry, actor, COOP_MAIN(0x446720), OBJECT_VTABLE, 0);
 }
 
 // Gives the character the network part that a mission's characters have, with the game's own steps.
@@ -633,7 +670,7 @@ static int tie(Cpu *c, Tie *t, uint64_t actor, uint32_t handle, int player) {
     memcpy((void *)(uintptr_t)(actor + ACTOR_HOLDER), &t->object, sizeof t->object);
     if (t->handle) {                    // another character: the others get the whole object once more
         uint32_t none = 0;
-        memcpy((void *)(uintptr_t)(t->object.object + OBJECT_POSTED), &none, sizeof none);
+        memcpy((void *)(uintptr_t)(t->object.object + (t->posted ? t->posted : OBJECT_POSTED)), &none, sizeof none);
     }
     t->handle = handle;
     return 1;
@@ -653,13 +690,16 @@ static void untie(Cpu *c, Tie *t, uint64_t actor) {
 // The object's own update, which in a mission the online controller runs. It compares the state with the last one it
 // posted an event for, and sends the whole object while they differ. It writes that word only together with the event,
 // which only a mission posts, so it is written here.
+static void posted_follow(uint64_t object, unsigned at) {
+    uint16_t state = 0;
+    if (coop_read(object + OBJECT_STATE, &state, sizeof state) && coop_u32(object, at) != state) {
+        uint32_t posted = state;
+        memcpy((void *)(uintptr_t)(object + at), &posted, sizeof posted);
+    }
+}
 static void object_update(Cpu *c, uint64_t object) {
     coop_call(c, COOP_MAIN(0x43e140), object, 0, 0, 0, 0);
-    uint16_t state = 0;
-    if (coop_read(object + OBJECT_STATE, &state, sizeof state) && coop_u32(object, OBJECT_POSTED) != state) {
-        uint32_t posted = state;
-        memcpy((void *)(uintptr_t)(object + OBJECT_POSTED), &posted, sizeof posted);
-    }
+    posted_follow(object, OBJECT_POSTED);
 }
 
 // In an online mission the controller updates all objects itself.
@@ -681,6 +721,62 @@ static void own_update(Cpu *c, uint64_t actor) {
         world++;
     }
     object_update(c, own.object.object);
+}
+
+// ---- this game's player's Skell
+// The Skell in this game's party entry 0, the game's own actor class with actor type 4. None while the player has no
+// Skell (none yet, or destroyed until the Barracks repairs it): then nothing is made and nothing waits for one.
+static uint64_t own_skell_actor(void) {
+    uint64_t actor = coop_actor(coop_u32(PARTY, ENTRY_SKELL));
+    if (coop_u64(actor, 0) != CHARACTER_VTABLE || coop_u8(actor, ACTOR_TYPE) != TYPE_SKELL) return 0;
+    return actor;
+}
+
+// In a mission the setup makes each player's Skell object right after the player's (main+0x16c268): the same here, once
+// the player's object is tied. The Skell's own update (main+0x437af0) then tells the others what it does, and the state
+// it last posted (+0x1bb0) follows the state as the player's does, or a parked Skell sends its whole record of about
+// 1.3 KB on every update.
+// The object's state (+0x64) through the interface's own setter (main+0x447610), as the game does for its own Skell
+// (main+0x130340): 2 says the Skell is gone, and the other games' update of their copy then retires it; the state it had
+// builds it again.
+static void skell_state(Cpu *c, uint16_t state) {
+    scratch->out = own_skell.object;
+    coop_call(c, COOP_MAIN(0x447610), coop_u64(controller, CONTROLLER_INTERFACE), 5, coop_address(&scratch->out),
+              state, 0);
+    scratch->out = (CoopPair){0, 0};
+}
+
+static void own_skell_update(Cpu *c) {
+    uint64_t actor = own_skell_actor();
+    if (!actor) {
+        // the Skell this object stood for is gone (destroyed, or another world without it): the others are told so
+        uint16_t state = 0;
+        if (own_skell.object.object && !own_skell_shown && coop_read(own_skell.object.object + OBJECT_STATE, &state,
+                                                                     sizeof state) && state != 2) {
+            own_skell_shown = state;
+            own_skell.handle = 0;
+            skell_state(c, 2);
+            rt_log("coop: this game's Skell is gone: the others are told");
+        }
+        if (own_skell.object.object) coop_call(c, COOP_MAIN(0x437af0), own_skell.object.object, 0, 0, 0, 0);
+        return;
+    }
+    if (own_skell_shown) {
+        skell_state(c, own_skell_shown);
+        own_skell_shown = 0;
+        rt_log("coop: this game's Skell is back: the others are told");
+    }
+    if (!own_skell.object.object) {
+        // whether this game's player may fly a Skell yet: the mission setup's own question for its descriptor
+        uint8_t may_fly = (uint8_t)(coop_call(c, COOP_MAIN(0x173ac4), 0, 0, 0, 0, 0) & 1);
+        if (!object_make_with(c, &own_skell.object, 0, actor, SKELL_MAKE, SKELL_VTABLE, may_fly)) return;
+        own_skell.posted = SKELL_POSTED;
+        rt_log("coop: this game's Skell has its object (may fly: %u)", may_fly);
+    }
+    uint32_t handle = coop_u32(actor, ACTOR_HANDLE);
+    if (own_skell.handle != handle && !tie(c, &own_skell, actor, handle, 0)) return;
+    coop_call(c, COOP_MAIN(0x437af0), own_skell.object.object, 0, 0, 0, 0);
+    posted_follow(own_skell.object.object, SKELL_POSTED);
 }
 
 // ---- the owner's companions
@@ -750,6 +846,127 @@ static void companions_update(Cpu *c) {
     }
 }
 
+// ---- the other players' Skells
+// After another game's Skell object was read (main+0x438580). The object names the entry its Skell has in its own game,
+// 0 for that game's player; here the player stands in the entry this game gave it, and the class's own setter
+// (main+0x438378) gives the object that entry before the game builds anything from it. The object is held from its first
+// read. The game goes on with the read either way.
+int rt_coop_skell_read(Cpu *c) {
+    if (!atomic_load_explicit(&on, memory_order_acquire) || thread != plat_thread_id()) return 0;
+    uint64_t object = c->x[0], station = coop_u64(object, OBJECT_STATION);
+    int8_t entry = -1;
+    if (coop_u64(object, 0) != SKELL_VTABLE || coop_u8(object, OBJECT_OWN) || !station || station > STATIONS ||
+        station == own_station || !coop_read(object + OBJECT_ENTRY, &entry, 1))
+        return 0;
+    Received *r = &received[station];
+    if (!r->object.object) {
+        if (entry) return 0;                    // a companion's Skell (step 11e)
+        uint64_t control = coop_u64(object, OBJECT_CONTROL);
+        Cpu saved = *c;
+        int held = coop_shared_lock(c, control);
+        *c = saved;
+        if (!held) return 0;
+        r->object = (CoopPair){object, control};
+        rt_log("coop: the Skell of station %u has its object here", (unsigned)station);
+    }
+    if (r->object.object != object) return 0;
+    const Body *p = player_of((unsigned)station);
+    if (p->entry && entry != (int)p->entry) {
+        Cpu saved = *c;
+        coop_call(c, COOP_MAIN(0x438378), object, p->entry, 0, 0, 0);
+        *c = saved;
+    }
+    return 0;
+}
+
+// A Skell of this game's own that still stands in an entry another player now holds: the game gives a new Skell the heap
+// group of a model whose owner's name no party entry has any more (main+0xb7370), and this one's entry has the other
+// player's name now, so its group would be taken while it still stands, and the build stops on a weapon rig with no
+// skeleton. It is asked to go first (main+0x1ef7e0), and the build waits for it, 5 s at most. 1 when none is left.
+static int leftover_gone(Cpu *c, Received *r, unsigned entry, uint64_t actor) {
+    uint16_t at = 0;
+    uint32_t handle = coop_u32(PARTY, ENTRY_SKELL + ENTRY_SIZE * entry);
+    int leftover = actor && coop_u64(actor, 0) == CHARACTER_VTABLE && coop_u8(actor, ACTOR_TYPE) == TYPE_SKELL &&
+                   coop_read(actor + ACTOR_ENTRY, &at, sizeof at) && at == entry && !coop_u64(actor, ACTOR_HOLDER) &&
+                   !coop_u64(actor, ACTOR_HOLDER + 8) && !(coop_u32(actor, ACTOR_FLAGS) & (FLAG_REMOTE | FLAG_GOING));
+    uint64_t now = plat_now_ms();
+    if (leftover && r->leftover != handle) {
+        r->leftover = handle, r->leftover_ms = now;
+        coop_call(c, COOP_MAIN(0x1ef7e0), actor, 0, 0, 0, 0);
+        rt_log("coop: party entry %u still has this game's own Skell: it is asked to go first", entry);
+        return 0;
+    }
+    if (leftover && now - r->leftover_ms < 5000) return 0;
+    r->leftover = 0;
+    return 1;
+}
+
+// Whether a Skell's model has loaded its files, the game's own question (main+0x1fb248): until then its heap group is not
+// settled, and a second Skell built meanwhile gets the same group.
+static int skell_loaded(Cpu *c, uint64_t actor) {
+    uint64_t model = coop_u64(actor, 0x1f0);
+    if (!model || !coop_u32(model, 0x21c) || !coop_u64(model, 0x1ab8)) return 0;
+    return (int)(coop_call(c, COOP_MAIN(0x1fb248), model, 0, 0, 0, 0) & 1);
+}
+
+// Each received Skell object's own update (main+0x437af0), which in a mission the controller runs for every object: for
+// an object of another game it publishes nothing, and it asks for the Skell's creation (event 0x4a) whenever the state
+// differs from the one it last posted. It posts only while the interface's events byte is set, which outside a mission
+// is clear, so it is set for that call only. A Skell is built after its player stands here and its entry's record is a
+// network member's (the game names a Skell's model from that record), and one at a time.
+static void skells_update(Cpu *c) {
+    uint64_t interface = coop_u64(controller, CONTROLLER_INTERFACE);
+    uint64_t actors[STATIONS + 1] = {0};
+    int busy = 0, clear = 1;
+    // First what holds a build back: a Skell that was built and has not loaded yet, or a Skell of this game's own still
+    // standing in any entry a received Skell goes to (its heap group would be free for any new Skell).
+    for (unsigned s = 1; s <= STATIONS; s++) {
+        Received *r = &received[s];
+        const Body *p = player_of(s);
+        uint64_t object = r->object.object;
+        if (!object || p->state != SHOWN || !p->entry) continue;
+        uint64_t actor = actors[s] = coop_actor(coop_u32(PARTY, ENTRY_SKELL + ENTRY_SIZE * p->entry));
+        uint16_t state = 0;
+        coop_read(object + OBJECT_STATE, &state, sizeof state);
+        if (actor && coop_u64(actor, ACTOR_HOLDER) == object) {
+            if (state != 2 && !skell_loaded(c, actor)) busy = 1;
+        } else if (state != 2 && !leftover_gone(c, r, p->entry, actor)) {
+            clear = 0;
+        }
+    }
+    for (unsigned s = 1; s <= STATIONS; s++) {
+        Received *r = &received[s];
+        const Body *p = player_of(s);
+        uint64_t object = r->object.object;
+        if (!object || p->state != SHOWN || !p->entry) continue;
+        int built = actors[s] && coop_u64(actors[s], ACTOR_HOLDER) == object;
+        uint16_t state = 0;
+        coop_read(object + OBJECT_STATE, &state, sizeof state);
+        if (!built && state != 2) {
+            int8_t entry = -1;
+            if (busy || !clear || !coop_read(object + OBJECT_ENTRY, &entry, 1) || entry != (int)p->entry ||
+                !(record_mode(p->entry) & MODE_OTHER))
+                continue;
+            uint16_t flags = 0;
+            if (r->built && coop_read(object + 0x66, &flags, sizeof flags)) {
+                // a new world: the object asks for its Skell again (flag bit 3)
+                *(volatile uint16_t *)(uintptr_t)(object + 0x66) = (uint16_t)(flags | 8);
+                r->built = 0;
+                rt_log("coop: the Skell of station %u is asked for again", s);
+            }
+            busy = 1;                           // this one is built now: the next waits until it has loaded
+        }
+        if (built && !r->built) {
+            r->built = 1;
+            rt_log("coop: the Skell of station %u stands in party entry %u", s, p->entry);
+        }
+        uint8_t events = coop_u8(interface, INTERFACE_EVENTS);
+        if (!events) *(volatile uint8_t *)(uintptr_t)(interface + INTERFACE_EVENTS) = 1;
+        coop_call(c, COOP_MAIN(0x437af0), object, 0, 0, 0, 0);
+        if (!events) *(volatile uint8_t *)(uintptr_t)(interface + INTERFACE_EVENTS) = 0;
+    }
+}
+
 // ---- once per update
 void coop_players_update(Cpu *c, uint64_t actor) {
     if (party_gone()) return;
@@ -757,6 +974,7 @@ void coop_players_update(Cpu *c, uint64_t actor) {
     if (!actor || !objects_ours()) return;
     own_update(c, actor);
     if (!own.handle) return;
+    own_skell_update(c);
     BODY_EACH(b) {
         // The owner no longer shows this companion: the session has let go of its object, which only ours holds now.
         if (b->from && b->object.object && (b->state >= LEAVING || coop_shared_owners(b->object) == 1)) {
@@ -766,6 +984,7 @@ void coop_players_update(Cpu *c, uint64_t actor) {
         }
         if (b->state != AWAY) step(c, b);
     }
+    skells_update(c);
     // after the players have taken their entries, so that an entry a player takes is not shown as a companion first
     if (own_station == owner_station) companions_update(c);
 }
@@ -778,6 +997,19 @@ int coop_players_end(Cpu *c, uint64_t actor, int attached, int late) {
         if (!coop_players_leave(c, s, actor, attached, late)) left = 1;
     if (left) return 0;
     for (unsigned e = 1; e < ENTRIES; e++) companion_drop(c, e, attached);
+    for (unsigned s = 1; s <= STATIONS; s++)
+        if (received[s].object.object) skell_drop(c, &received[s], attached);
+    if (own_skell.object.object) {
+        // the Skell's object goes the way its own state says a Skell goes, then as the player's object does
+        uint64_t skell = coop_actor(own_skell.handle);
+        if (skell) untie(c, &own_skell, skell);
+        if (attached) {
+            skell_state(c, 2);
+            coop_call(c, COOP_MAIN(0xbae8b0), own_skell.object.object, 0, 0, 0, 0);
+        }
+        coop_shared_release(c, &own_skell.object);
+        memset(&own_skell, 0, sizeof own_skell);
+    }
     if (own.object.object) {
         if (own.handle && !actor && !late && coop_actor(own.handle)) return 0;
         if (actor) untie(c, &own, actor);

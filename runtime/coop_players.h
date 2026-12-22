@@ -36,6 +36,7 @@ unsigned coop_players_shown(void);      // the stations whose player stands in t
 // After the game read an update of another game's player or companion object (recomp/coop_hooks.py): 1 to leave out
 // the game's own step after the read, which the next read then does.
 int rt_coop_player_read(Cpu *c);
+int rt_coop_skell_read(Cpu *c);         // after a Skell's object was read (main+0x438580): its party entry here
 // Before the game queues a record for the other games: 1 to leave it out.
 int rt_coop_record_queue(Cpu *c);
 int rt_coop_record_publish(Cpu *c);

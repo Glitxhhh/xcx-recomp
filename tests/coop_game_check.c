@@ -421,6 +421,64 @@ static uint64_t object_new(unsigned station, int mine) {
 }
 static int64_t owners(uint64_t object) { return (int64_t)get64(object - 0x18) + 1; }
 
+// ---- Skells: their objects (type 5) stand at SKELL_OBJECT + the station, and their actors in an entry's +0x10
+enum { SKELL_OBJECT = 50 };
+static struct {
+    int made, built, may_fly, loaded, states, received_quiet;
+    uint8_t descriptor_fly;
+} sk;
+static uint64_t skell_object(unsigned station) { return object_at(SKELL_OBJECT + station); }
+static uint64_t skell_in(unsigned e, uint64_t object) {    // a Skell stands in the entry
+    uint64_t a;
+    uint32_t handle = actor_new(&a);
+    put64(a, GAME(0x1c33200)), put8(a + 0xb4, 4), put8(a + 0x28e, (uint8_t)e), put64(a + 0x1f0, a + 0x300);
+    put32(a + 0x300 + 0x21c, 199), put64(a + 0x300 + 0x1ab8, 1);
+    if (object) put64(a + 0x1c8, object), put64(a + 0x1d0, object - 0x20), put32(a + 0xd0, 1u << 6);
+    put32(entry_at(e) + 0x10, handle);
+    return a;
+}
+static uint64_t skell_at(unsigned e) { return coop_actor(get32(entry_at(e) + 0x10)); }
+static uint64_t skell_arrives(unsigned station) {   // another game's player's Skell object, as the session makes it
+    uint64_t o = object_new(SKELL_OBJECT + station, 0);
+    put64(o, GAME(0x1c553c8)), put64(o + 0x28, station), put8(o + 0x64, 1);
+    return o;
+}
+static int skell_call(Cpu *c, uint64_t fn, const uint64_t *a, uint64_t x8, uint64_t *result) {
+    *result = 0;
+    switch (fn) {
+    case 0x446770: {
+        CHECK(a[0] == GAME(INTERFACE_AT) && get32(a[1] + 8) == 0 && get8(a[1] + 0x34) == 1, "the Skell's description");
+        uint64_t o = object_new(SKELL_OBJECT, 1);
+        put64(o, GAME(0x1c553c8)), put8(o + 0x619, get8(a[1] + 0x35)), put8(o + 0x64, 1);
+        sk.made++, sk.descriptor_fly = get8(a[1] + 0x35);
+        put64(o - 0x10, 1);
+        put64(x8, o), put64(x8 + 8, o - 0x20);
+        return 1;
+    }
+    case 0x173ac4: *result = (uint64_t)sk.may_fly; return 1;
+    case 0x1fb248: *result = (uint64_t)sk.loaded; return 1;
+    case 0x438378: put8(a[0] + 0x1d8, (uint8_t)a[1]); return 1;
+    case 0x447610:
+        CHECK(a[1] == 5, "a Skell's state for type %u", (unsigned)a[1]);
+        put16(get64(a[2]) + 0x64, (uint16_t)a[3]), sk.states++;
+        return 1;
+    case 0x437af0: {        // a received object asks for its Skell while its state is not the one it posted
+        uint64_t o = a[0];
+        if (get8(o + 0x30)) return 1;
+        if (!get8(GAME(INTERFACE_AT) + 0x21)) { sk.received_quiet++; return 1; }
+        uint16_t flags = get16(o + 0x66);
+        if (flags & 8) put16(o + 0x66, flags & ~8u), put32(o + 0x1bb0, 0);
+        uint16_t state = get16(o + 0x64);
+        if (state != get32(o + 0x1bb0)) {
+            put32(o + 0x1bb0, state);
+            if (state == 1) skell_in(get8(o + 0x1d8), o), sk.built++;
+        }
+        return 1;
+    }
+    default: return 0;
+    }
+}
+
 // The game's calls about the party and the players' objects. 0: not one of them.
 static int party_call(Cpu *c, uint64_t fn, const uint64_t *a, uint64_t x8, uint64_t *result) {
     *result = 0;
@@ -529,6 +587,7 @@ uint64_t rt_call(Cpu *c, uint64_t fn, int n, ...) {
     uint64_t result;
     if (foe_call(c, fn - MOD_MAIN_BASE, a, x8, &result)) return result;
     if (party_call(c, fn - MOD_MAIN_BASE, a, x8, &result)) return result;
+    if (skell_call(c, fn - MOD_MAIN_BASE, a, x8, &result)) return result;
     if (world_call(c, fn - MOD_MAIN_BASE, a, &result)) return result;
     if (lift_call(fn - MOD_MAIN_BASE, a, &result)) return result;
     switch (fn - MOD_MAIN_BASE) {
@@ -1487,6 +1546,84 @@ static void three_players(void) {
           (int64_t)get64(object_at(OWN_OBJECT) - 0x10) < 0, "this game's own object is still there");
     save_of(after);
     CHECK(!memcmp(before, after, sizeof after), "the save's party list after it");
+    CHECK(blocks == had, "%d blocks left", blocks - had);
+}
+
+static int read_skell(unsigned station) {
+    Cpu reader = {0};
+    reader.x[0] = skell_object(station);
+    return rt_coop_skell_read(&reader);
+}
+static uint64_t entry_of(unsigned station) {
+    for (unsigned e = 1; e < 4; e++)
+        if (holder(e) == object_at(station)) return e;
+    return 0;
+}
+static void skells(void) {
+    int had = blocks;
+    memset(&sk, 0, sizeof sk);
+    party_reset(0);
+    sk.may_fly = 1;
+    uint64_t own = skell_in(0, 0);                      // this game's player has a Skell
+    players_room(2);
+    uint64_t o = skell_object(0);
+    CHECK(sk.made == 1 && sk.descriptor_fly == 1 && get8(o + 0x619) == 1, "this game's Skell's object: %d %u", sk.made,
+          sk.descriptor_fly);
+    CHECK(coop_u64(own, 0x1c8) == o && log_has("this game's Skell has its object (may fly: 1)"), "its Skell is tied");
+    put16(o + 0x64, 5);
+    steps(1);
+    CHECK(get32(o + 0x1bb0) == 5 && sk.made == 1, "the state it last posted follows its state: %u", get32(o + 0x1bb0));
+
+    // the other two players arrive and stand here, then their Skells' objects
+    for (unsigned s = 2; s <= 3; s++) arrives(s), read_player(s);
+    steps(6);
+    for (int i = 0; i < 12; i++) {
+        for (unsigned s = 2; s <= 3; s++) read_player(s);
+        steps(3);
+    }
+    CHECK(coop_players_shown() == 0xc, "shown %#x", coop_players_shown());
+    unsigned e2 = (unsigned)entry_of(2), e3 = (unsigned)entry_of(3);
+    CHECK(e2 && e3 && e2 != e3, "their entries: %u %u", e2, e3);
+    uint64_t leftover = skell_in(e2, 0);                // a Skell of this game's own still stands in one of them
+    uint32_t leftover_handle = get32(leftover + 0x130);
+    for (unsigned s = 2; s <= 3; s++) {
+        skell_arrives(s);
+        CHECK(!read_skell(s), "the read goes on");
+    }
+    CHECK(get8(skell_object(2) + 0x1d8) == e2 && get8(skell_object(3) + 0x1d8) == e3, "their entries here");
+    CHECK(owners(skell_object(2)) == 2 && owners(skell_object(3)) == 2, "held from the first read");
+    steps(1);
+    CHECK(!sk.built && log_has("still has this game's own Skell: it is asked to go first"), "the leftover first: %s",
+          logged);
+    steps(6);
+    CHECK(!coop_actor(leftover_handle) || sk.built, "the leftover went");
+    for (int i = 0; i < 8 && !sk.built; i++) steps(1);
+    CHECK(sk.built == 1 && !sk.received_quiet, "one Skell built: %d (%d quiet updates)", sk.built, sk.received_quiet);
+    steps(6);
+    CHECK(sk.built == 1, "the second waits while the first loads: %d", sk.built);
+    sk.loaded = 1;
+    steps(2);
+    CHECK(sk.built == 2 && coop_u64(skell_at(e2), 0x1c8) == skell_object(2) &&
+          coop_u64(skell_at(e3), 0x1c8) == skell_object(3), "both Skells stand: %d", sk.built);
+    CHECK(log_has("the Skell of station 2 stands in party entry") && log_has("the Skell of station 3 stands"),
+          "the log: %s", logged);
+
+    // this game's Skell is destroyed: the others are told it is gone, and told again when it is back
+    actor_gone(get32(entry_at(0) + 0x10));
+    steps(1);
+    CHECK(get16(o + 0x64) == 2 && log_has("this game's Skell is gone"), "gone: state %u", get16(o + 0x64));
+    steps(3);
+    CHECK(sk.states == 1, "told once: %d", sk.states);
+    uint64_t again = skell_in(0, 0);
+    steps(1);
+    CHECK(get16(o + 0x64) == 5 && coop_u64(again, 0x1c8) == o && log_has("this game's Skell is back"),
+          "back: state %u", get16(o + 0x64));
+
+    // the room ends: every object is let go
+    coop_game_room(0, 0);
+    steps(15);
+    CHECK(!owners(o) && !owners(skell_object(2)) && !owners(skell_object(3)), "the Skells' objects after the end: "
+          "%lld %lld %lld", (long long)owners(o), (long long)owners(skell_object(2)), (long long)owners(skell_object(3)));
     CHECK(blocks == had, "%d blocks left", blocks - had);
 }
 
@@ -3055,6 +3192,7 @@ int main(void) {
     failing();
     too_much();
     three_players();
+    skells();
     other_looks();
     one_request();
     interrupted();
