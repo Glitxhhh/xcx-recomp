@@ -2125,6 +2125,24 @@ static void world_state(void) {
             CHECK(counted == 3 && !get32(me + 0x2c0), "the count after the owner's place was not taken: %u", counted);
             world_says(1, 20, 12 * 60, 4), steps(2);
         }
+        // the copies here of the owner's party (its player in entry 3 with a Skell, a companion in entry 1) leave the
+        // owner's battles with this game's player; an empty entry is left alone
+        {
+            uint64_t ally = place(1, 0), boss = place(3, 0), skell;
+            put32(entry_at(3) + 0x10, actor_new(&skell));
+            put32(me + 0x2c0, 1), put32(ally + 0x2c0, 1), put32(boss + 0x2c0, 2), put32(skell + 0x2c0, 1);
+            unsigned before = counted;
+            world_downs(1, 21, 12 * 60, 4, 8), steps(2);
+            CHECK(counted == before + 4 && !get32(me + 0x2c0) && !get32(ally + 0x2c0) && !get32(boss + 0x2c0) &&
+                  !get32(skell + 0x2c0) && !counted_published &&
+                  log_has("the copies here of the owner's party left its battles: the owner's world went down (4)"),
+                  "the owner's party's copies after its world went down: %u calls, %u %u %u", counted - before,
+                  get32(ally + 0x2c0), get32(boss + 0x2c0), get32(skell + 0x2c0));
+            world_downs(1, 22, 12 * 60, 4, 9), steps(2);
+            CHECK(counted == before + 4, "copies in no battle were counted");
+            put32(entry_at(1) + 0xc, 0), put32(entry_at(3) + 0xc, 0), put32(entry_at(3) + 0x10, 0);
+            counted = before;
+        }
         // a record's change of this game's player's count (main+0x441550): as the game makes it; after this game's
         // world went down and its player came back with fewer, as many releases as it lost change nothing, and none
         // takes the count below 0; another caller and another actor are left as they are
@@ -2155,7 +2173,7 @@ static void world_state(void) {
         // the owner's world going down also forgets the rows the old character had
         change.x[0] = me, put32(me + 0x2c0, 1), steps(1);
         world(0), steps(2), put32(me + 0x2c0, 0), world(1), steps(25);
-        world_downs(1, 21, 12 * 60, 4, 8), steps(2);
+        world_downs(1, 23, 12 * 60, 4, 10), steps(2);
         put32(me + 0x2c0, 1);
         change.x[2] = (uint32_t)-1, rt_coop_enemy_counted(&change);
         CHECK((int32_t)change.x[2] == -1, "a row was left out after the owner's world went down");
