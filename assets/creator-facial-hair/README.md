@@ -20,7 +20,7 @@ texture or mask of the game is copied or mixed in.
   behind soft hair are removed.
 - The cell is the area average of a crop of the shot, so nothing is enlarged.
 
-Each face has its own camera angle and crop for mustaches and for beards, chosen so that the eyes, nose, mouth and chin
+Each face has its own camera angle and crop for mustaches and for beards, chosen so that the nose, mouth and chin
 fall where the game's cells have them and every whole style stays inside the cell. A beard's strip along the jaw may
 leave the cell at the left, as it does in the game's own beard cell.
 
