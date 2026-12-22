@@ -194,7 +194,8 @@ class MenuText(unittest.TestCase):
     def test_battle_music_texts(self):
         t = tables()
         for name in ('text_en', 'text_ru'):
-            for key in ('UI_MENU_BATTLE_MUSIC', 'UI_MENU_BATTLE_MUSIC_DESC', 'UI_MENU_BATTLE_MUSIC_BIG'):
+            for key in ('UI_MENU_BATTLE_MUSIC', 'UI_MENU_BATTLE_MUSIC_DESC', 'UI_MENU_BATTLE_MUSIC_BIG',
+                        'UI_MENU_OVERDRIVE_MUSIC', 'UI_MENU_OVERDRIVE_MUSIC_DESC', 'UI_MENU_OVERDRIVE_MUSIC_KEEP'):
                 self.assertIn(key, t[name], f'{name} lacks {key}')
 
     def test_day_length_texts(self):

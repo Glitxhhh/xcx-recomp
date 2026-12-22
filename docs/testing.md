@@ -313,6 +313,9 @@ in a shell or a system setting that a game started by hand also sees, or that ga
   taken), and `accepted=clear` empties the list so the `accept=` lines after it refill it in their order (all three
   2.0.0 only, as the `data:` lines). A file holds up to 16384 settings (comments and blank lines not counted), room for
   a whole save's non-zero values.
+- The barracks network console writes `screen: barracks console opened` to the log once each time it opens (with the
+  test hooks on, 2.0.0 only; `runtime/dev_warp.c`, `rt_dev_console_command`), so a run can wait for it with
+  `run_game.py --expect`. A refused press (the red toast) writes nothing: no line within the wait means refused.
 - `XCX_DEV_GRANT=<file>` (`runtime/dev_grant.c`): once per run, when the player has been in the field for 3 s after the
   first save load (the n-th time the field comes up with `XCX_DEV_GRANT_LOADS=<n>`, for a plan that saves and loads that
   save first; each earlier load is logged, and any time the field goes down counts, a map jump too; a value that is not
@@ -526,6 +529,7 @@ function that applies a weather change (a few times per area, not per frame):
 | `boot.c`, start-up | once | before the time and weather pins, the world probe, the draw tools, the debug traces, the dev grant, the save metadata and the perf stepper start |
 | `boot.c`, the run's end (`--seconds`, a plan's end) | once | before waiting for the save metadata's dumps |
 | `dev_warp.c`, `rt_dev_warp_frame` (2.0.0 game only) | every game frame update | before the dev grant |
+| `dev_warp.c`, `rt_dev_console_command` (2.0.0 game only) | the barracks console's first script command, a few times per console opened | the function's first statement; the call itself is one `rt_dev_console_command(c)` at the command's entry |
 | `fs_host.c`, a save's commit | each save the game writes | before noting it for the save metadata |
 | `ui/menu.cpp`, the overlay's update | every frame | before the perf log (and the stepper's run test that turns it on) |
 | ImGui's item code (`IMGUI_ENABLE_TEST_ENGINE`) | each menu item, while the overlay is drawn | ImGui's own `TestEngineHookItems` flag, which only a plan with `padpress` lines sets |

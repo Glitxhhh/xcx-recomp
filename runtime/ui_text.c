@@ -150,6 +150,7 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_MODS_RESTART_NO] = "Cancel",
     [UI_MODS_RESTART_FAILED] = "The game could not be started again. Close it and start it yourself.",
     [UI_MODS_LIST_WRITE_FAILED] = "The list of mods could not be written; it is unchanged (the log says why).",
+    [UI_MODS_AUTHOR_MODE] = "Author mode is on: Lua mods run under the harshest conditions the game allows (Advanced > Diagnostics).",
     [UI_MODS_CHANGED_UPDATED] = "updated after the game started",
     [UI_MODS_CHANGED_ON] = "turned on after the game started",
     [UI_CHEATS_LIST] = "Show",
@@ -262,12 +263,13 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_MENU_UPSCALER_DESC] = "How the picture is scaled when the window is larger than the game resolution. FSR keeps "
                               "edges and detail sharper than bilinear. Bilinear + sharpen scales bilinearly and then "
                               "sharpens like FSR, for less GPU time than FSR, and also sharpens at the game "
-                              "resolution. NVIDIA DLSS (RTX cards) and AMD FSR 4 (Radeon "
-                              "RX 9000, 7000 and 6000 cards) also replace the game's anti-aliasing: native "
-                              "anti-aliasing (DLAA, FSR 4 Native AA) at a render scale of Game or 100, upscaling at "
-                              "75, 67 or 50. Switching to or from DLSS or FSR 4 takes effect after a restart.",
+                              "resolution. NVIDIA DLSS (RTX cards), AMD FSR 4 (Radeon RX 9000, 7000 and 6000 cards) "
+                              "and AMD FSR 3 (most graphics cards, lighter than FSR 4) also replace the game's "
+                              "anti-aliasing: native anti-aliasing (DLAA, FSR Native AA) at a render scale of Game or "
+                              "100, upscaling at 75, 67 or 50. "
+                              "Switching to or from DLSS, FSR 4 or FSR 3 takes effect after a restart.",
     [UI_MENU_UPSCALER_FSR] = "AMD FSR 1", [UI_MENU_UPSCALER_BILINEAR] = "Bilinear",
-    [UI_MENU_UPSCALER_DLSS] = "NVIDIA DLSS", [UI_MENU_UPSCALER_FSR4] = "AMD FSR 4",
+    [UI_MENU_UPSCALER_DLSS] = "NVIDIA DLSS", [UI_MENU_UPSCALER_FSR4] = "AMD FSR 4", [UI_MENU_UPSCALER_FSR3] = "AMD FSR 3",
     [UI_MENU_UPSCALER_RCAS] = "Bilinear + sharpen",
     [UI_MENU_PICTURE_FIT] = "Picture shape",
     [UI_MENU_PICTURE_FIT_DESC] = "When the window's shape differs from the game resolution's (a 16:9 game on the Steam "
@@ -395,7 +397,8 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_MENU_FPS_LIMIT_DESC] = "The most frames per second the game draws; the game's clock follows it. Above 60 is "
                                "experimental.",
     [UI_MENU_FPS_30] = "30 FPS", [UI_MENU_FPS_40] = "40 FPS", [UI_MENU_FPS_45] = "45 FPS",
-    [UI_MENU_FPS_60] = "60 FPS", [UI_MENU_FPS_90] = "90 FPS", [UI_MENU_FPS_120] = "120 FPS", [UI_MENU_FPS_144] = "144 FPS",
+    [UI_MENU_FPS_60] = "60 FPS", [UI_MENU_FPS_72] = "72 FPS", [UI_MENU_FPS_80] = "80 FPS",
+    [UI_MENU_FPS_90] = "90 FPS", [UI_MENU_FPS_120] = "120 FPS", [UI_MENU_FPS_144] = "144 FPS",
     // the monitor's refresh rate; printf format with the rate in Hz when it is known
     [UI_MENU_FPS_DISPLAY] = "Monitor rate", [UI_MENU_FPS_DISPLAY_HZ] = "Monitor rate (%.0f Hz)",
     [UI_MENU_CUTSCENE_FPS] = "Cutscene frame rate",
@@ -423,6 +426,10 @@ static const char *const text_en[UI_TEXT_COUNT] = {
                                   "ordinary fights; Tyrants, bosses and other special fights keep their own. Takes effect with the "
                                   "next fight.",
     [UI_MENU_BATTLE_MUSIC_BIG] = "Big fights only",
+    [UI_MENU_OVERDRIVE_MUSIC] = "Overdrive music",
+    [UI_MENU_OVERDRIVE_MUSIC_DESC] = "Whether Overdrive brings in its own theme. Keep battle track lets the fight's music play on "
+                                     "through Overdrive. Takes effect with the next Overdrive.",
+    [UI_MENU_OVERDRIVE_MUSIC_KEEP] = "Keep battle track",
     [UI_MENU_OPERATION_MODE] = "Console mode",
     [UI_MENU_OPERATION_MODE_DESC] = "Whether the game thinks it runs docked or handheld.",
     [UI_MENU_MODE_DOCKED] = "Docked", [UI_MENU_MODE_HANDHELD] = "Handheld",
@@ -683,6 +690,8 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_MENU_TRACE] = "Performance log", [UI_MENU_TRACE_DESC] = "Writes frame timings to a file.",
     [UI_MENU_FLIGHT] = "Flight recorder",
     [UI_MENU_FLIGHT_DESC] = "Keeps a short history and saves it when a frame freezes.",
+    [UI_MENU_MOD_AUTHOR] = "Lua mod author mode",
+    [UI_MENU_MOD_AUTHOR_DESC] = "For mod authors: Lua mods hear events in a shuffled order between mods, later, with gaps in their numbers and only the smallest step budget, and each script starts again at every save load. A mod that works here relies only on what the game promises.",
     [UI_MENU_FLIGHT_SPIKE_MS] = "Freeze threshold (ms)",
     [UI_MENU_FLIGHT_SPIKE_MS_DESC] = "Frame time that counts as a freeze.",
     [UI_MENU_FREEZE_REPORT] = "Freeze report (s)",
@@ -815,6 +824,11 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_UPD_CARD_READY] = "XCX Recomp %s is ready",
     [UI_UPD_CARD_READY_LINE] = "Switches in seconds when you quit",
     [UI_UPD_CARD_READY_PRESS] = "Press %s to update now",
+    [UI_WN_TITLE] = "What's new in %s",
+    [UI_WN_TRY] = "Try it",
+    [UI_WN_THANKS] = "Thanks to the people who made %s",
+    [UI_WN_ROW] = "What's new after an update",
+    [UI_WN_ROW_DESC] = "On: the first time the game starts after an update, the title screen opens a window with the new version's highlights, the people who made it and every change. A highlight that adds a setting has Try it, which takes you to that setting. It shows once per version and needs no connection.\n\nOff: never.",
 };
 
 static const char *const text_ru[UI_TEXT_COUNT] = {
@@ -940,6 +954,7 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MODS_RESTART_NO] = "Отмена",
     [UI_MODS_RESTART_FAILED] = "Не удалось запустить игру заново. Закройте её и запустите сами.",
     [UI_MODS_LIST_WRITE_FAILED] = "Не удалось записать список модов, он остался прежним (причина в журнале).",
+    [UI_MODS_AUTHOR_MODE] = "Включён режим автора: Lua-моды работают в самых жёстких условиях, которые допускает игра (Дополнительно > Диагностика).",
     [UI_MODS_CHANGED_UPDATED] = "обновлён после запуска игры",
     [UI_MODS_CHANGED_ON] = "включён после запуска игры",
     [UI_CHEATS_LIST] = "Показать",
@@ -1054,12 +1069,12 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MENU_UPSCALER_DESC] = "Как растягивается картинка, когда окно больше разрешения игры. FSR чётче билинейного. "
                               "«Билинейное + резкость» растягивает билинейно и добавляет резкость как в FSR, "
                               "за меньшее время GPU, чем FSR, и повышает резкость и при разрешении игры. "
-                              "NVIDIA DLSS (карты RTX) и AMD FSR 4 (карты Radeon RX 9000, 7000 и 6000) также "
-                              "заменяют сглаживание игры: собственное сглаживание (DLAA, FSR 4 Native AA) при масштабе "
-                              "«Как в игре» или 100, апскейл при 75, 67 или 50. Переход на DLSS или FSR 4 и обратно — "
-                              "после перезапуска.",
+                              "NVIDIA DLSS (карты RTX), AMD FSR 4 (карты Radeon RX 9000, 7000 и 6000) и AMD FSR 3 "
+                              "(большинство карт, легче FSR 4) также заменяют сглаживание игры: собственное (DLAA, FSR "
+                              "Native AA) при масштабе «Как в игре» или 100, апскейл при 75, 67 или 50. "
+                              "Смена DLSS, FSR 4 или FSR 3 — после перезапуска.",
     [UI_MENU_UPSCALER_FSR] = "AMD FSR 1", [UI_MENU_UPSCALER_BILINEAR] = "Билинейное",
-    [UI_MENU_UPSCALER_DLSS] = "NVIDIA DLSS", [UI_MENU_UPSCALER_FSR4] = "AMD FSR 4",
+    [UI_MENU_UPSCALER_DLSS] = "NVIDIA DLSS", [UI_MENU_UPSCALER_FSR4] = "AMD FSR 4", [UI_MENU_UPSCALER_FSR3] = "AMD FSR 3",
     [UI_MENU_UPSCALER_RCAS] = "Билинейное + резкость",
     [UI_MENU_PICTURE_FIT] = "Пропорции картинки",
     [UI_MENU_PICTURE_FIT_DESC] = "Когда форма окна отличается от формы разрешения игры (игра 16:9 на экране Steam Deck "
@@ -1180,7 +1195,8 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MENU_FPS_LIMIT_DESC] = "Наибольшее число кадров в секунду; часы игры идут по нему. Выше 60 — экспериментальный "
                                "режим.",
     [UI_MENU_FPS_30] = "30 FPS", [UI_MENU_FPS_40] = "40 FPS", [UI_MENU_FPS_45] = "45 FPS",
-    [UI_MENU_FPS_60] = "60 FPS", [UI_MENU_FPS_90] = "90 FPS", [UI_MENU_FPS_120] = "120 FPS", [UI_MENU_FPS_144] = "144 FPS",
+    [UI_MENU_FPS_60] = "60 FPS", [UI_MENU_FPS_72] = "72 FPS", [UI_MENU_FPS_80] = "80 FPS",
+    [UI_MENU_FPS_90] = "90 FPS", [UI_MENU_FPS_120] = "120 FPS", [UI_MENU_FPS_144] = "144 FPS",
     [UI_MENU_FPS_DISPLAY] = "Как у монитора", [UI_MENU_FPS_DISPLAY_HZ] = "Как у монитора (%.0f Гц)",
     [UI_MENU_CUTSCENE_FPS] = "Частота кадров в роликах",
     [UI_MENU_CUTSCENE_FPS_DESC] = "30 кадров: все ролики в 30, как на консоли. Смешанно: большинство игровых роликов с "
@@ -1205,6 +1221,10 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MENU_BATTLE_MUSIC_DESC] = "Когда бой меняет музыку. «Только крупные бои»: в обычных боях продолжает играть музыка "
                                   "местности, у тиранов, боссов и в особых боях остаётся своя. Действует со следующего боя.",
     [UI_MENU_BATTLE_MUSIC_BIG] = "Только крупные бои",
+    [UI_MENU_OVERDRIVE_MUSIC] = "Музыка овердрайва",
+    [UI_MENU_OVERDRIVE_MUSIC_DESC] = "Звучит ли во время овердрайва его собственная тема. «Оставить музыку боя»: музыка боя "
+                                     "продолжает играть во время овердрайва. Действует со следующего овердрайва.",
+    [UI_MENU_OVERDRIVE_MUSIC_KEEP] = "Оставить музыку боя",
     [UI_MENU_OPERATION_MODE] = "Режим консоли",
     [UI_MENU_OPERATION_MODE_DESC] = "Игра считает, что консоль в док-станции или в портативном режиме.",
     [UI_MENU_MODE_DOCKED] = "В док-станции", [UI_MENU_MODE_HANDHELD] = "Портативный",
@@ -1467,6 +1487,8 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MENU_TRACE] = "Журнал производительности", [UI_MENU_TRACE_DESC] = "Пишет время кадров в файл.",
     [UI_MENU_FLIGHT] = "Запись последних кадров (для отчёта о фризе)",
     [UI_MENU_FLIGHT_DESC] = "Хранит короткую историю и сохраняет её, когда кадр подвисает.",
+    [UI_MENU_MOD_AUTHOR] = "Режим автора Lua-модов",
+    [UI_MENU_MOD_AUTHOR_DESC] = "Для авторов модов: Lua-моды получают события в случайном порядке между модами, позже, с пропусками в номерах и с наименьшим запасом шагов, а каждый скрипт запускается заново при каждой загрузке сохранения. Мод, который здесь работает, полагается только на то, что игра обещает.",
     [UI_MENU_FLIGHT_SPIKE_MS] = "Порог подвисания (мс)",
     [UI_MENU_FLIGHT_SPIKE_MS_DESC] = "Время кадра, которое считается подвисанием.",
     [UI_MENU_FREEZE_REPORT] = "Отчёт о зависании (с)",
@@ -1598,6 +1620,11 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_UPD_CARD_READY] = "XCX Recomp %s готова",
     [UI_UPD_CARD_READY_LINE] = "Переключится за секунды при выходе",
     [UI_UPD_CARD_READY_PRESS] = "Нажмите %s, чтобы обновить сейчас",
+    [UI_WN_TITLE] = "Что нового в %s",
+    [UI_WN_TRY] = "Попробовать",
+    [UI_WN_THANKS] = "Спасибо всем, кто сделал %s",
+    [UI_WN_ROW] = "Что нового после обновления",
+    [UI_WN_ROW_DESC] = "Вкл.: при первом запуске после обновления титульный экран откроет окно с главным в новой версии, её авторами и всеми изменениями. У новинки с настройкой есть кнопка «Попробовать», которая откроет эту настройку. Окно показывается один раз для каждой версии и не требует подключения.\n\nВыкл.: никогда.",
 };
 
 static const char *const text_zh_hans[UI_TEXT_COUNT] = {
@@ -1676,11 +1703,12 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_ANISO_8X] = "8x",
     [UI_MENU_ANISO_16X] = "16x",
     [UI_MENU_UPSCALER] = "超分辨率",
-    [UI_MENU_UPSCALER_DESC] = "窗口大于游戏分辨率时画面的放大方式。FSR 比双线性更好地保留边缘和细节。NVIDIA DLSS（RTX 显卡）和 AMD FSR 4（Radeon RX 9000、7000、6000 显卡）还会替代游戏抗锯齿：渲染比例为游戏或 100 时用原生抗锯齿（DLAA、FSR 4 Native AA），为 75、67 或 50 时放大。切换到或离开 DLSS、FSR 4 需重启后生效。",
+    [UI_MENU_UPSCALER_DESC] = "窗口大于游戏分辨率时画面的放大方式。FSR 比双线性更好地保留边缘和细节。NVIDIA DLSS（RTX 显卡）、AMD FSR 4（Radeon RX 9000、7000、6000 显卡）和 AMD FSR 3（大多数显卡，比 FSR 4 更轻量）还会替代游戏抗锯齿：渲染比例为游戏或 100 时用原生抗锯齿（DLAA、FSR Native AA），为 75、67 或 50 时放大。切换到或离开 DLSS、FSR 4、FSR 3 需重启后生效。",
     [UI_MENU_UPSCALER_FSR] = "AMD FSR 1",
     [UI_MENU_UPSCALER_BILINEAR] = "双线性",
     [UI_MENU_UPSCALER_DLSS] = "NVIDIA DLSS",
     [UI_MENU_UPSCALER_FSR4] = "AMD FSR 4",
+    [UI_MENU_UPSCALER_FSR3] = "AMD FSR 3",
     [UI_MENU_PICTURE_FIT] = "画面适配",
     [UI_MENU_PICTURE_FIT_DESC] = "当窗口比例与游戏分辨率不一致时（例如 16:9 的游戏运行在 Steam Deck 的 16:10 屏幕上），用黑边保持画面比例，或拉伸铺满整个窗口。",
     [UI_MENU_PICTURE_FIT_KEEP] = "保持（黑边）",
@@ -1766,6 +1794,8 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_FPS_40] = "40 FPS",
     [UI_MENU_FPS_45] = "45 FPS",
     [UI_MENU_FPS_60] = "60 FPS",
+    [UI_MENU_FPS_72] = "72 FPS",
+    [UI_MENU_FPS_80] = "80 FPS",
     [UI_MENU_FPS_90] = "90 FPS",
     [UI_MENU_FPS_120] = "120 FPS",
     [UI_MENU_FPS_144] = "144 FPS",
@@ -2411,6 +2441,11 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_UPD_CARD_READY] = "XCX Recomp %s 已就绪",
     [UI_UPD_CARD_READY_LINE] = "退出游戏时几秒内切换",
     [UI_UPD_CARD_READY_PRESS] = "按 %s 立即更新",
+    [UI_WN_TITLE] = "%s 的新内容",
+    [UI_WN_TRY] = "试试看",
+    [UI_WN_THANKS] = "感谢制作 %s 的各位",
+    [UI_WN_ROW] = "更新后显示新内容",
+    [UI_WN_ROW_DESC] = "开：更新后首次启动游戏时，标题画面会打开一个窗口，介绍新版本的亮点、参与制作的人员以及所有更改。带有设置的亮点有“试试看”，可直接跳到该设置。每个版本只显示一次，无需联网。\n\n关：从不显示。",
 };
 
 #include "i18n/de.inc"

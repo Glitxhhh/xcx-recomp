@@ -42,8 +42,9 @@ still there when they are turned on again.
   `all_or_nothing` and `game_versions` make the mod load whole or not at all, and only on the game builds it names
   ([mod-all-or-nothing.md](mod-all-or-nothing.md)).
   `id` defaults to the folder's name; like folder ids it is lower case letters, digits, `.`, `_` and `-`, at most 63
-  bytes. Names are at most 95 bytes, with no quote, backslash or control character (UTF-8 is fine). `regions` lists
-  the map regions that are the mod's own land (see "Leaving a mod's land"), up to 16, by the numbers they were given; a
+  bytes. Pick `author.mod` (`techno.ice-shelf`) for a new mod, so it doesn't share a folder and its saved values with
+  another author's mod; a published mod keeps the ID it has. Names are at most 95 bytes, with no quote, backslash or
+  control character (UTF-8 is fine). `regions` lists the map regions that are the mod's own land (see "Leaving a mod's land"), up to 16, by the numbers they were given; a
   region's `set` names the region set its field objects are in ([regions.md](regions.md), "Region sets"), of which the
   mod state keeps nothing. `type` is the game's flag type (the first argument of its flag test). A flag with an
   `answer` is answered by the runtime and never stored ([mod-flag-answers.md](mod-flag-answers.md)). A mod.json that breaks
