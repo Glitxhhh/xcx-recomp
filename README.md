@@ -41,7 +41,7 @@ Please include the language, the setting and the wording you suggest.
 
 ## Experimental source mods
 
-This feature branch supports explicitly enabled Lua source packages, settings/actions in F1/Esc → Mods, optional trusted native providers and one checked Online-menu shortcut to the existing Mods page. Start with the [mod-author guide](docs/mods/README.md). Linux candidate tests are recorded in the [reviewer guide](docs/review/lua-mod-support.md); native Windows acceptance for these additions is pending. This is separate from emulator asset mods and does not expose gameplay APIs or game-native content windows.
+You can write mods in Lua, on Windows and Linux, with no compiler: settings and buttons in F1/Esc → Mods, a shortcut in the game's Online menu and, in builds newer than release 0.2.0, mods that react to what happens in the game and give the player items. Start with the [mod-author guide](docs/mods/README.md). These are separate from mods that replace or add game files.
 
 ## Planned
 
