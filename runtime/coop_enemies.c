@@ -472,6 +472,10 @@ int rt_coop_enemy_engage(Cpu *c) {
 //   (+0x2c0 at 1 to the end, its battle view kept; runs r10d1, r10d4, r10d6 after a game over, r10db after a warp). The
 //   owner's game tells the others each time its world goes down (coop_game.c, TYPE_WORLD), and the count left is
 //   taken away then with the same call the records make.
+//   The same goes for the copies here of the owner's party (its player, its companions and their Skells, in this
+//   game's party entries 1 to 3): the owner's reset builds its own characters again with their counts at 0 and
+//   publishes no -1 for the old ones, so their copies here kept the +1 their records brought (r13c: the owner's player
+//   and companion at 1 to the end after the owner's warp). Their counts left are taken away at the same time.
 // - This game's: the player's character is built again with its count at 0, while the owner's rows that counted on
 //   the old one stay until the owner's enemies let them go; their -1 then takes the new one below 0 (r10dc, r10df:
 //   0xffffffff to the end). The count the old character had is kept as rows that are not this one's, and as many -1s
@@ -492,14 +496,30 @@ static void player_watch(uint64_t actor) {
     me.actor = actor, me.had = now, me.gone = 0;
 }
 
+static int32_t battles_leave(Cpu *c, uint64_t actor) {
+    int32_t left = actor ? (int32_t)coop_u32(actor, ACTOR_BATTLE_COUNT) : 0;
+    if (left > 0) coop_call(c, COOP_MAIN(0x1f0a30), actor, 0x20, (uint64_t)(uint32_t)-left, 0, 0);
+    return left > 0 ? left : 0;
+}
+
 void coop_enemies_owner_down(Cpu *c, uint64_t actor) {
     if (!here() || owner() || !actor) return;
-    int32_t left = (int32_t)coop_u32(actor, ACTOR_BATTLE_COUNT);
     me.old = 0;
-    if (left <= 0) return;
-    coop_call(c, COOP_MAIN(0x1f0a30), actor, 0x20, (uint64_t)(uint32_t)-left, 0, 0);
-    me.had = 0;
-    rt_log("coop: this game's player left the owner's battles: the owner's world went down (%d)", left);
+    int32_t left = battles_leave(c, actor);
+    if (left) {
+        me.had = 0;
+        rt_log("coop: this game's player left the owner's battles: the owner's world went down (%d)", left);
+    }
+    int32_t copies = 0;
+    for (unsigned i = 1; i < 4; i++)
+        for (unsigned k = 0; k < 2; k++) {
+            uint32_t handle = coop_u32(COOP_MAIN(0x1df58d0), 0xc + 0x14 * i + 4 * k);
+            uint64_t other = handle ? coop_actor(handle) : 0;
+            if (other && other != actor) copies += battles_leave(c, other);
+        }
+    if (copies)
+        rt_log("coop: the copies here of the owner's party left its battles: the owner's world went down (%d)",
+               copies);
 }
 
 void rt_coop_enemy_counted(Cpu *c) {
