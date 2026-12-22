@@ -17,8 +17,9 @@
 # Changes while the game runs take effect at once.
 # window_size = 1920x1080
 # fullscreen = 0
-# Game resolution: the size the game draws its picture and interface in (1280x720 to 7680x4320). Above 1920x1080 the
-# game's texture heap and memory pool grow with it. Read at start.
+# Game resolution: the size the game draws its picture and interface in (1280x720 up to sizes that fit the 2 GiB
+# render-target heap, e.g. 5120x2880; larger sizes fall back to the largest fitting size of the same shape). Above
+# 1920x1080 the game's texture heap and memory pool grow with it. Read at start.
 # output_res = 1920x1080
 # Frame rate limit: 30, 40, 45, 60, 90, 120, 144, any whole rate from 30 to 360, or display (the refresh rate of the
 # window's monitor). Above 60 is experimental and needs realtime = 1. Changes while the game runs take effect at once.

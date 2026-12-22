@@ -274,6 +274,26 @@ set viewsize XCX_VIEW_SIZE 0
 site viewsize main 972f84 b941a2a9 b941a2a9 511e012b 5ac0116b 53057d6b b943ca6c 4b09018c 1b0b7d8c 0b0c0129
 site viewsize main 972f8c 910692aa 910692aa b940014b 5110e16b 5ac0116b 53057d6b 910f326c cb0a018c 9b0b7d8c 8b0c014a
 
+# Render-target pool sizing above 1080p (resolution.c): main+0xec0 sizes the GPU root heap at 535 MiB (0x21700000) and
+# main+0x952f88 sizes the 0xa4 compressible RT pool inside it at 386 MiB (0x18200000). Above 1080p the scratch RT
+# allocation alone exceeds 386 MiB (439 MiB at 1440p, 861 MiB at 4K), so the guest allocator returns NULL, wraps its
+# 32-bit pool offset to 0xba240000, and places transient RTs at 0x500000000+ inside the alias region (#602, #717).
+# Off by default; resolution.c writes page +0x150 (GPU root) and +0x154 (0xa4 RT pool) and enables this set when the
+# resolution needs extra RT room (strictly under the guest allocator's signed 32-bit 2 GiB ceiling).
+# x8 is overwritten at main+0xec0; x15 is unused in main+0x952f10 while x10's low 32 bits already hold 0x03e00000.
+set rtpool XCX_RT_POOL 0
+site rtpool main ec0    52a42e08 @page:x8  b9415108
+site rtpool main 952f88 f2e3040a @page:x15 b94155ef aa0f814a
+
+# Guard NULL returns from the 0xa4 RT heap allocator (resolution.c): main+0x13e0bf0 is called by all 9 RT/display
+# allocation sites in main+0x954474..0x95fc34, none of which check for NULL before subtracting the pool base or calling
+# memset. Patching its single epilogue (ldp x29, x30, [sp], #0x50 at main+0x13e0cb0) adds one cbnz on the fast path;
+# on NULL it reloads the 32-bit heap handle from [sp, #-0x34] (stored at x29+0x1c before calling main+0x13dfdf0, which
+# never modifies it) and tail-calls the host guard at page +0x158. Off by default; resolution.c writes +0x158 and
+# enables it unless XCX_RT_GUARD=0.
+set rtguard XCX_RT_GUARD 0
+site rtguard main 13e0cb0 a8c57bfd a8c57bfd b5000020@6 b85cc3e1 @page:x8 f940ad08 d61f0100
+
 # Events count their time in 30 fps frames: each update adds a constant 1.0 where a step belongs, so above 30 fps
 # (Mixed or no cutscene limit) event cameras and actors ran fast and then jumped to the timeline's keyframes, and
 # subtitles and voice lines ended early (#106). Each site takes the patch page's +0x4c (30 / frame rate) instead:
