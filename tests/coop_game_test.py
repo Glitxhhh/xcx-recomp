@@ -43,7 +43,7 @@ class CoopGame(unittest.TestCase):
         # the check includes coop_game.c and coop_provider.c itself
         sources = [ROOT / 'tests' / 'coop_game_check.c', rt / 'coop_topic.c', rt / 'coop_start.c',
                    rt / 'coop_players.c', rt / 'coop_guest.c', rt / 'coop_world.c',
-                   rt / 'coop_lift.c', rt / 'coop_enemies.c']
+                   rt / 'coop_lift.c', rt / 'coop_enemies.c', rt / 'coop_bosses.c']
         for opt in ('-O0', '-O2'):
             # the layout the release build of the runtime has: an address it doesn't know fails here too
             subprocess.run([cc, opt, '-std=gnu11', '-D_GNU_SOURCE', '-Wall', '-Wno-unused-function',

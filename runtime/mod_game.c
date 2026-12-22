@@ -69,6 +69,8 @@ int mod_game_take(ModGameEvent *out) {
     return got;
 }
 
+uint64_t mod_game_now_ns(void) { return kern_now_ns(); }
+
 void mod_game_set_wake(void (*w)(void)) { atomic_store(&wake, w); }
 
 int mod_game_flag(const char *owner, const char *name, uint32_t value) { return mod_action_flag(owner, name, value); }

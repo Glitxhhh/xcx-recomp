@@ -25,7 +25,7 @@ import time
 import urllib.request
 from pathlib import Path
 
-from . import extracted, ini, nsz
+from . import extracted, ini, nsz, nup, whats_new
 from .layout import APP_ID, BASE, EXE, GAME_EXE, SUPPORTED, version_tag
 from .shaders import (CHOICES, CLEAR_MARK, PREPARED, SEED_FILES, clear_cache, prepared_intact,  # noqa: F401
                       prepared_missing, shader_cache)
@@ -178,16 +178,106 @@ def replace_file(src, dst):
         raise
 
 
+# The tools running now (run_tool), so a helper told to stop (installer/update.py, the in-game update's background
+# build) can end them at once instead of waiting for their next line of output
+RUNNING = set()
+RUNNING_LOCK = threading.Lock()
+# Set by a stage's watcher (update.StageWatch) before it ends the tools: a tool killed by it must not read as a failed
+# step, so run_tool then waits for the interrupt the watcher sends (KeyboardInterrupt: the run ends as canceled)
+STOPPING = threading.Event()
+
+
+def await_stop(seconds=5):
+    """The watcher's interrupt is on its way: let it arrive here (raises KeyboardInterrupt in any case)."""
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        time.sleep(0.05)
+    raise KeyboardInterrupt
+# At most this many parallel jobs for the lift and the compile (gen.py and build_game.py --max-jobs, under each tool's
+# own budget): set by the in-game update's background build for its run while the player plays (installer/update.py
+# --jobs), 0 otherwise. A value of this process only: no environment or file sets it.
+MAX_JOBS = 0
+
+
+def job_args():
+    """['--max-jobs', N] while MAX_JOBS is set, else []."""
+    return ['--max-jobs', str(MAX_JOBS)] if MAX_JOBS > 0 else []
+
+
+# The lift and the compile size their jobs from the physical memory free now (gen.py and build_game.py --free-memory)
+# instead of what the system can still commit and the installed RAM: set by the in-game update's background build for
+# its whole run, the title screen included, since the game holds part of the RAM. False otherwise; a value of this
+# process only.
+FREE_MEMORY = False
+
+
+def memory_args():
+    """['--free-memory'] while FREE_MEMORY is set, else []."""
+    return ['--free-memory'] if FREE_MEMORY else []
+
+
+def kill_running():
+    """End every tool run_tool has running now, with what it started (ninja, clang, workers)."""
+    with RUNNING_LOCK:
+        procs = list(RUNNING)
+    for proc in procs:
+        kill_tree(proc)
+
+
 def kill_tree(proc):
     if proc.poll() is not None:
         return
     if os.name == 'nt':
         subprocess.run(['taskkill', '/T', '/F', '/PID', str(proc.pid)], capture_output=True)
         return
-    try:   # run_tool starts each tool in a session of its own: the group holds ninja, clang and the game
+    try:   # run_tool starts each tool in a session of its own
         os.killpg(proc.pid, signal.SIGKILL)
     except OSError:
         proc.kill()
+    # ninja starts each compile in a process group of its own, inside the tool's session: those by session, again
+    # while any are left (a compiler driver may start its next process between the listing and its own kill)
+    for _ in range(5):
+        pids = session_pids(proc.pid)
+        if not pids:
+            break
+        for pid in pids:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except OSError:
+                pass
+
+
+def session_pids(sid):
+    """Linux: the processes of session sid (from /proc/<pid>/stat), [] elsewhere or when /proc can't be read."""
+    pids = []
+    try:
+        names = os.listdir('/proc')
+    except OSError:
+        return pids
+    for name in names:
+        if not name.isdigit():
+            continue
+        try:
+            with open(f'/proc/{name}/stat', 'rb') as f:
+                fields = f.read().rsplit(b')', 1)[1].split()   # after the command name, which may hold spaces
+            if int(fields[3]) == sid:   # state, ppid, pgrp, session
+                pids.append(int(name))
+        except (OSError, IndexError, ValueError):
+            pass
+    return pids
+
+
+# Set by a staged build (installer/update.py lower_priority): each tool's session, which run_tool makes, gets the
+# lowest autogroup weight too, as nice counts only inside a session where the kernel groups by session
+LOW = False
+
+
+def lower_session(pid):
+    if LOW and sys.platform.startswith('linux'):
+        try:
+            Path(f'/proc/{pid}/autogroup').write_text('19')
+        except OSError:
+            pass
 
 
 def linux_glibc():
@@ -222,19 +312,32 @@ def run_tool(ctx, step, script, args, parse=None, cwd=None):
     command = [str(ctx.layout.python), '-c', extract.RUN_SCRIPT, str(script), *map(str, args)]
     ctx.reporter.log('run ' + ' '.join(command[3:]))
     env = dict(os.environ, PYTHONUNBUFFERED='1', PYTHONIOENCODING='utf-8')
+    if STOPPING.is_set():   # no new tool once a stop was asked for (a fallback after a killed one, say)
+        await_stop()
     with open(log, 'w', encoding='utf-8', newline='\n') as out:
         proc = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, cwd=cwd or ctx.layout.root,
                                 env=env, text=True, encoding='utf-8', errors='replace', bufsize=1,
                                 start_new_session=os.name != 'nt')
         try:
+            with RUNNING_LOCK:
+                RUNNING.add(proc)
+            lower_session(proc.pid)
+            if STOPPING.is_set():   # started as the watcher took its list of tools: ended here instead
+                kill_tree(proc)
+                await_stop()
             for line in proc.stdout:
                 out.write(line)
                 if parse:
                     parse(line.rstrip())
             code = proc.wait()
+            if STOPPING.is_set():   # ended by the watcher, not by itself
+                await_stop()
         except BaseException:
             kill_tree(proc)
             raise
+        finally:
+            with RUNNING_LOCK:
+                RUNNING.discard(proc)
     ctx.reporter.log(f'{Path(script).name}: exit code {code}; output in {log}')
     return code, log
 
@@ -566,6 +669,9 @@ class Check(Step):
                 found = extract.identify_update(o.extracted['exefs'], versions)['version']
             except ValueError:
                 found = 'unknown'
+            if found not in SUPPORTED and o.extracted.get('nup'):
+                raise InstallError('check.nup_wrong_version', path=str(o.extracted['nup']),
+                                   wanted=' / '.join(SUPPORTED))
             if found not in SUPPORTED:
                 raise InstallError('check.exefs_wrong_version', path=str(o.extracted['exefs']),
                                    wanted=' / '.join(SUPPORTED))
@@ -716,10 +822,16 @@ class Extract(Step):
                                        sha256=report['romfs_sha256'][:16])
             else:
                 table = extracted.table_of(ctx.layout, game_version(ctx))
-                files = extracted.check_loose(found['loose'], table,
-                                              lambda d, t: rep.progress('extract', 'check_files', d, t, 'bytes'))
-                extracted.pack_loose(files, table, romfs, lambda d, t: rep.progress('extract', 'pack', d, t, 'bytes'))
-        ctx.state['inputs'] = {'extracted': str(found['exefs'].parent)}
+                try:
+                    files = extracted.check_loose(found['loose'], table,
+                                                  lambda d, t: rep.progress('extract', 'check_files', d, t, 'bytes'),
+                                                  found.get('files'))   # a .nup's, read in place (installer/nup.py)
+                    extracted.pack_loose(files, table, romfs,
+                                         lambda d, t: rep.progress('extract', 'pack', d, t, 'bytes'))
+                except nup.NupError as e:
+                    raise InstallError('check.input_damaged', input='game', path=str(found['nup']),
+                                       detail=str(e)) from None
+        ctx.state['inputs'] = {'extracted': str(found.get('nup') or found['exefs'].parent)}
         (dest / 'profile').mkdir(exist_ok=True)
         st = (romfs / 'romfs.bin').stat()
         return {'romfs_size': st.st_size, 'romfs_mtime_ns': st.st_mtime_ns}
@@ -768,6 +880,12 @@ def dlc_inputs(ctx):
     return [Path(p) for p in (getattr(ctx.options, 'dlc', None) or [])]
 
 
+def nup_aoc(ctx):
+    """{title id: {RomFS path: member}} of the add-on content in the .nup given as the game (installer/nup.py), else
+    none."""
+    return (getattr(ctx.options, 'extracted', None) or {}).get('aoc') or {}
+
+
 def dlc_record(f, path, keys):
     """(title id, NCA record) of the add-on content in an opened NSP. InstallError when it holds none of this game's."""
     try:
@@ -784,22 +902,51 @@ def dlc_record(f, path, keys):
 
 class Dlc(Step):
     """Extracts the RomFS of each add-on content file into aoc/<index>/, where xcx.exe mounts it (runtime/fs_host.c
-    mount_aoc). Without --dlc it keeps what an earlier run extracted."""
+    mount_aoc), and that of each add-on content in a .nup (installer/nup.py) as it is. Without --dlc or a .nup that
+    holds some it keeps what an earlier run extracted."""
     id = 'dlc'
 
     def key(self, ctx):
-        files = dlc_inputs(ctx)
-        if not files:   # nothing chosen: whatever is recorded stays current
+        files, aoc = dlc_inputs(ctx), nup_aoc(ctx)
+        if not files and not aoc:   # nothing chosen: whatever is recorded stays current
             return ctx.state.get('steps', {}).get('dlc', {}).get('key') or fingerprint('dlc-1')
-        return fingerprint('dlc-1', *(f'{p.name}:{p.stat().st_size}:{p.stat().st_mtime_ns}' for p in files))
+        parts = [f'{p.name}:{p.stat().st_size}:{p.stat().st_mtime_ns}' for p in files]
+        if aoc:
+            st = ctx.options.extracted['nup'].stat()
+            parts.append(f'nup:{st.st_size}:{st.st_mtime_ns}:{",".join(sorted(aoc))}')
+        return fingerprint('dlc-1', *parts)
 
     def current(self, ctx, record):
         return all((ctx.dest / 'aoc' / str(i)).is_dir() for i in record.get('indices', []))
 
     def run(self, ctx):
+        indices = self.run_nup(ctx)
+        return {'indices': sorted(set(indices + self.run_files(ctx)))}
+
+    @staticmethod
+    def run_nup(ctx):
+        """Write the RomFS of each add-on content of this game in the .nup to aoc/<index>/, as hactool does for an
+        NSP."""
+        rep, indices = ctx.reporter, []
+        for title_id, files in sorted(nup_aoc(ctx).items()):
+            index = aoc_index(title_id)
+            if index is None:
+                continue
+            out = ctx.dest / 'aoc' / str(index)
+            remove(out)
+            try:
+                nup.write_tree(files, out, lambda d, t: rep.progress('dlc', 'extract', d, t, 'bytes'))
+            except nup.NupError as e:
+                raise InstallError('check.input_damaged', input='game', path=str(ctx.options.extracted['nup']),
+                                   detail=str(e)) from None
+            rep.log(f'dlc: the .nup holds add-on content {index} ({title_id})')
+            indices.append(index)
+        return indices
+
+    def run_files(self, ctx):
         files, dest, rep = dlc_inputs(ctx), ctx.dest, ctx.reporter
         if not files:
-            return {'indices': []}
+            return []
         keys_path = Path(ctx.options.keys)
         keys = load_keys(keys_path)
         work = ctx.temp / 'dlc'
@@ -830,7 +977,7 @@ class Dlc(Step):
         finally:
             remove(hactool_keys)
         rep.progress('dlc', 'extract', len(files), len(files), 'files')
-        return {'indices': sorted(set(indices))}
+        return indices
 
 
 # ---- 3. lift
@@ -914,6 +1061,7 @@ class Lift(Step):
             else:
                 patches = ctx.temp / 'patches-cheats.txt'
         tables = ['--patches', patches] if patches.is_file() else []
+        args += job_args() + memory_args()
         code, log = run_tool(ctx, 'lift', layout.recomp / 'gen.py', args + tables, parse)
         if code and code != LIFT_EXIT_MEMORY and patches != plain:
             status.unlink(missing_ok=True)
@@ -985,7 +1133,8 @@ class Compile(Step):
             '--cpu', 'x86-64-v3' if self.v3(ctx) else 'x86-64-v2',
             '--version', version_tag(game_version(ctx)), '--expected', layout.expected(game_version(ctx)),
             '--exefs', dest / 'exefs', '--romfs', dest / 'romfs',
-            '--profile', dest / 'profile', *(['--pgo', pgo] if (pgo := layout.pgo(game_version(ctx))) else [])], parse)
+            '--profile', dest / 'profile', *(['--pgo', pgo] if (pgo := layout.pgo(game_version(ctx))) else []),
+            *job_args(), *memory_args()], parse)
         exe = build / ('xcx' + EXE)
         if code or not exe.is_file():
             raise InstallError('compile.failed', code=code, log=str(log))
@@ -1503,10 +1652,14 @@ class Cleanup(Step):
             raise InstallError('cleanup.ini_failed', detail=str(e)) from None
         ctx.state['lang'] = ctx.lang
         (dest / 'profile').mkdir(exist_ok=True)
+        try:
+            whats_new.write(ctx.layout, dest)   # the notes are optional: a failure here never fails the install
+        except (OSError, ValueError):
+            pass
         rep.progress('cleanup', 'temp', force=True)
         for stale in dest.glob('update-merge-*'):
             remove(stale)
-        for name in ('gen', 'build', 'check', 'dlc', 'ffx'):
+        for name in ('gen', 'build', 'check', 'dlc', 'ffx', 'nup'):
             remove(ctx.temp / name)
         return {}
 

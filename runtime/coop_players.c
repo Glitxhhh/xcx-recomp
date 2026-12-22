@@ -224,6 +224,35 @@ int rt_coop_member_free(Cpu *c) {
     return 0;
 }
 
+// The owner's Active Members screen refuses its avatar's entry. The press handler (main+0x89d2bc), in its first state
+// (state 0 at +0x58: an entry is being chosen), reads the chosen entry's kind from the screen's own copy of the party
+// records (+0x60, eight bytes apart; the record's +0x564, 1 for the avatar), and for kind 1 plays the game's refusal and
+// shows its notice instead of opening the reserve list. A pick in an entry another game's player holds would not stay
+// (list_keep puts the member back), so that entry is refused the same way: for this one call the copy says avatar, the
+// game's own handler runs, and the copy is put back. Every other state, entry, game and caller is the game's own.
+int rt_coop_member_pick(Cpu *c) {
+    enum { STATE = 0x58, KIND = 0x60, CHOSEN = 0x9c, AVATAR = 1 };
+    static int inside;
+    uint64_t screen = c->x[0];
+    uint16_t state = 1;
+    int16_t chosen = 0;
+    if (inside || !atomic_load_explicit(&on, memory_order_acquire) || own_station != owner_station ||
+        !coop_pointer(screen) || !coop_read(screen + STATE, &state, sizeof state) || state != 0 ||
+        !coop_read(screen + CHOSEN, &chosen, sizeof chosen))
+        return 0;
+    unsigned held = atomic_load_explicit(&held_now, memory_order_acquire);
+    if (chosen < 1 || chosen >= ENTRIES || !(held & 1u << chosen)) return 0;
+    uint8_t *kind = (uint8_t *)(uintptr_t)(screen + KIND + 8u * (unsigned)chosen);
+    uint8_t was = *kind;
+    *kind = AVATAR;
+    inside = 1;
+    coop_call(c, COOP_MAIN(0x89d2bc), screen, 0, 0, 0, 0);
+    inside = 0;
+    *kind = was;
+    rt_log("coop: Active Members refused party entry %d, which another player holds", chosen);
+    return 1;
+}
+
 // ---- the characters in an entry
 // Tells the character that stands in the entry to go, with the game's own removal. 0 when it cannot go yet.
 static int entry_clear(Cpu *c, Body *p) {
@@ -430,6 +459,20 @@ int rt_coop_record_queue(Cpu *c) {
         (header >> 16 & 7) != 1)
         return 0;
     c->x[0] = 0;
+    return 1;
+}
+
+// The action pool (step 10). Hits, attacks, Arts, battle counters and deaths are records of category 2 that the game
+// queues for the other games (main+0x4568d0). The controller's update (main+0x45fd50) hands the queued batches to the
+// pool's publisher (main+0x457900: each station's batch by main+0x456e50, then the reliable ones by main+0x45d694) only
+// while the controller's byte +0x10e9 is set, as in a mission; otherwise it calls main+0x4579b0, which discards them
+// (main+0x457240). In a session of the add-on the discard's entry calls the publisher instead and skips the discard:
+// the batches leave as the game made them, and the byte stays clear, so nothing else of a mission runs. The other
+// games take them as a mission's (main+0x44139c). Category 1 has not been queued (rt_coop_record_queue).
+int rt_coop_record_publish(Cpu *c) {
+    uint64_t pool = c->x[0];
+    if (!atomic_load_explicit(&on, memory_order_acquire) || thread != plat_thread_id() || !coop_pointer(pool)) return 0;
+    coop_call(c, COOP_MAIN(0x457900), pool, 0, 0, 0, 0);
     return 1;
 }
 

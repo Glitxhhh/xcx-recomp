@@ -23,13 +23,14 @@ site xcx60 main 13baa34 72a79108 @page:x8 b9404108
 # measured frame time (frame_rate.c, the real-time step); waiting that long would hold every frame to the slowest
 # recent one. x8 is reloaded before its next use.
 site xcx60 main 13a9af4 1e210800 @page:x8 bd404900
-# The title screen's material animation: each frame main+0x972d18 copies the render scene's step (1.0, 0 while held)
-# to its +0x890, a factor of the material step +0x89c = +0x890 * +0x898, so above 30 fps the lights on the title's Skell
-# ran fast. In the world the materials measured (the sea, a Skell) already advance in real time, and with the step scaled
-# there too the sea ran at half speed at 60 fps; where their rate takes the frame time is not traced. So the factor is the
-# page's +0x7c: 30 / frame rate at the title, 1.0 in the world (frame_rate.c). The scene's +0x894, read by the sky below,
-# stays as set. x8 is reloaded next and s1 is unused in the function.
-site xcx60 main 972dc8 bd089260 @page:x8 bd407d01 1e210800 bd089260
+# Render scene material/animation step (main+0x972d18, issue #665): each frame main+0x972d18 copies the render scene's
+# step (1.0, 0 while held) to its +0x890, which main+0x971710 / main+0x971f08 multiply by +0x898 into +0x89c. Every
+# model material/shader/scene animator consumes [CModelInstance+0xfc] * [RenderScene+0x89c], while scene-only weather,
+# grass, LOD, and post-effect consumers read [RenderScene+0x89c] directly. Scaling +0x890 globally by page[+0x4c]
+# (30 / frame rate) scales title, world, cutscene, menu, and VFX models uniformly once per frame while keeping every
+# ModelObj+0x344 / CModelInstance+0xfc as an unscaled gameplay-speed multiplier (1.0 normal, 0.0 paused, 0.5 slow-mo).
+# The scene's +0x894, read by the sky/LUT crossfades, stays as set. x8 is reloaded next and s16 is unused here.
+site xcx60 main 972dc8 bd089260 @page:x8 bd404d10 1e300800 bd089260
 # The game's frame-rate pick, flag ? 60.0 : 30.0, then stored with its reciprocal (1.0.1 +0xa2ee5c): both arms the
 # limit, the page's +0x44 (x9 is free here: the next use loads it).
 site xcx60 main a1f05c 1e27d001 @page:x9 bd404521
@@ -44,15 +45,31 @@ site xcx60 main 56d40 72a7a108 @page:x8 b9404108
 site xcx60 main a1f37c f9402e60 @page:x8 bd407900 bd007e60 bd409661 1e210800 bd008260 f9402e60
 
 # The game's frame update (main+0x1e287c, a virtual reached through main+0x1e2b44) passes its step, one per frame, on
-# to the field, battle and event updates. Most turn it into time themselves; three count it as 30 fps frames, so above
-# 30 fps they ran fast (battle timing prompts): their step is s8 * the patch page's +0x4c (30 / frame rate), as the
-# 1.0.1 mod's constant 0.5 at 60 fps (1.0.1 +0x1e24a0, +0x1e24dc, +0xeb108). x9 is free at each: a call follows.
+# to the field, battle and event updates. Most turn it into time themselves; main+0x1e28e0 counts it as 30 fps frames
+# (battle timing prompts), so its step is s8 * page[+0x4c] (30 / frame rate), as the 1.0.1 mod's constant 0.5 at 60 fps
+# (1.0.1 +0x1e24a0). x9 is free here: a call follows. main+0xeb408 (1.0.1 +0xeb108) only feeds ModelObj+0x344 via
+# main+0x1f4870 -> main+0x1f1710 -> main+0x18dcf4/0x1fa470 and is left unscaled now that RenderScene+0x89c is scaled
+# globally at main+0x972dc8. main+0x1e291c (1.0.1 +0x1e24dc) feeds the VFX worker clock via main+0xa164b0 ->
+# main+0x13cc714 and is left unscaled so the VFX worker can split particle vs 3D-model steps below.
 site xcx60 main 1e28e0 1e204100 @page:x9 bd404d20 1e200900
-site xcx60 main 1e291c 1e204100 @page:x9 bd404d20 1e200900
-site xcx60 main eb408 1e204100 @page:x9 bd404d20 1e200900
+
+# VFX worker clock split (main+0x2896c0, main+0x280130): main+0x289728 reads the unscaled game step from main+0x271ff0
+# (main+0x13cc78c) and stores it to both [main+0x1d81470] (particle physics/emitters) and [main+0x1d81474] (read by the
+# 6 direct VFX CModelInstance+0xfc setters at 2826a0/2861f0/286450/286770/2870a0/287414 and the particle rotation getter
+# main+0x280130). Split the paired store at main+0x289734 so [main+0x1d81470] holds the scaled step s0 * page[+0x4c]
+# while [main+0x1d81474] keeps the unscaled step s0 (so VFX 3D models are scaled once by RenderScene+0x89c rather than
+# twice), redirect main+0x280130 (main+0x280134) to read [main+0x1d81470] (preserving both live scaling and exact 1.0f
+# during emitter spawn pre-warm at main+0x286820 (in main+0x286680), which saves, forces to 1.0f, and restores both floats together; note
+# under disabled-by-default xcx60m, the branch after main+0x289748 (testing main+0x13a288c) halves [main+0x1d81470] as well), and read unscaled [x22, #4]
+# ([main+0x1d81474]) in the pause/resume model loop at main+0x289abc while keeping scaled s9 intact for main+0x289ad8.
+# x8/s1 at 289734 and s1 at 289abc are dead caller-saved scratch registers; x22 holds main+0x1d81470 throughout the
+# 289a78..289ac0 loop; none of the replacements modify NZCV.
+site xcx60 main 289734 2d0002c0 @page:x8 bd404d01 1e210801 2d0002c1
+site xcx60 main 280134 bd447500 bd447100
+site xcx60 main 289abc 1e200920 bd4006c1 1e200820
 
 # Cutscene choices (issue #233): the event clock's frame (+0x14 of the object at [main+0x26d4d48]) advances by the
-# event step, 30 fps frames (30 * the frame time, main+0xeb408), so unless that step is exact in binary (1, 1/2, 1/4:
+# event step, 30 fps frames (30 * the frame time, main+0x2dcb14), so unless that step is exact in binary (1, 1/2, 1/4:
 # frame times of 1/30, 1/60, 1/120 s) the frame picks up fractions (the measured frame time, a limit of 90 or 144) and
 # a script wait (evt.wait, main+0x3e1710, done once the frame reaches its target) ends a little past its target, say
 # at 90.07. The next line's end (the frame then + its length, main+0x2e5f10) carries the fraction; when the line
@@ -291,6 +308,26 @@ set viewsize XCX_VIEW_SIZE 0
 site viewsize main 972f84 b941a2a9 b941a2a9 511e012b 5ac0116b 53057d6b b943ca6c 4b09018c 1b0b7d8c 0b0c0129
 site viewsize main 972f8c 910692aa 910692aa b940014b 5110e16b 5ac0116b 53057d6b 910f326c cb0a018c 9b0b7d8c 8b0c014a
 
+# Render-target pool sizing above 1080p (resolution.c): main+0xec0 sizes the GPU root heap at 535 MiB (0x21700000) and
+# main+0x952f88 sizes the 0xa4 compressible RT pool inside it at 386 MiB (0x18200000). Above 1080p the scratch RT
+# allocation alone exceeds 386 MiB (439 MiB at 1440p, 861 MiB at 4K), so the guest allocator returns NULL, wraps its
+# 32-bit pool offset to 0xba240000, and places transient RTs at 0x500000000+ inside the alias region (#602, #717).
+# Off by default; resolution.c writes page +0x150 (GPU root) and +0x154 (0xa4 RT pool) and enables this set when the
+# resolution needs extra RT room (strictly under the guest allocator's signed 32-bit 2 GiB ceiling).
+# x8 is overwritten at main+0xec0; x15 is unused in main+0x952f10 while x10's low 32 bits already hold 0x03e00000.
+set rtpool XCX_RT_POOL 0
+site rtpool main ec0    52a42e08 @page:x8  b9415108
+site rtpool main 952f88 f2e3040a @page:x15 b94155ef aa0f814a
+
+# Guard NULL returns from the 0xa4 RT heap allocator (resolution.c): main+0x13e0bf0 is called by all 9 RT/display
+# allocation sites in main+0x954474..0x95fc34, none of which check for NULL before subtracting the pool base or calling
+# memset. Patching its single epilogue (ldp x29, x30, [sp], #0x50 at main+0x13e0cb0) adds one cbnz on the fast path;
+# on NULL it reloads the 32-bit heap handle from [sp, #-0x34] (stored at x29+0x1c before calling main+0x13dfdf0, which
+# never modifies it) and tail-calls the host guard at page +0x158. Off by default; resolution.c writes +0x158 and
+# enables it unless XCX_RT_GUARD=0.
+set rtguard XCX_RT_GUARD 0
+site rtguard main 13e0cb0 a8c57bfd a8c57bfd b5000020@6 b85cc3e1 @page:x8 f940ad08 d61f0100
+
 # Events count their time in 30 fps frames: each update adds a constant 1.0 where a step belongs, so above 30 fps
 # (Mixed or no cutscene limit) event cameras and actors ran fast and then jumped to the timeline's keyframes, and
 # subtitles and voice lines ended early (#106). Each site takes the patch page's +0x4c (30 / frame rate) instead:
@@ -401,11 +438,11 @@ site xcx60 main 2b969c 11000508 @page:x10 bd404d41 11000508 1e220100 1e211800 1e
 # main+0x26e280 advances a model's swinging parts by the time it is handed in s0. Two callers hand it a 30 fps frame:
 # an actor component's update (main+0x1afb68, from the virtual main+0x18da60) saves its per-frame step s0 into s8 at
 # main+0x1afba8 and uses s8 for both the [x20+0x2124] dynamics fade-in/fade-out weight (+0.2/-0.5 per frame) and the
-# s8 * 1/30 s solver step (main+0x1affc8), so scale s8 by page[+0x4c] once at main+0x1afba8 (x9 and s1 are dead; x8
+# s8 * 1/30 s solver step (main+0x1affc8), so scale s8 by page[+0x4c] once at main+0x1afba8 (x9 and s29 are dead; x8
 # is live for cbnz at 1afbac). A model's update (main+0x114ff4) steps each of its up to ten dynamics by a fixed 1/30 s
 # whenever its step is not 0 (main+0x1155f8); each 1/30 is the patch page's +0x78 instead, 1 / the frame rate shown
 # (1/30 s in a 30 fps cutscene, where +0x40 is 1/60 s with two vsyncs a frame). x8 only builds the constant at each.
-site xcx60 main 1afba8 1e204008 @page:x9 bd404d21 1e210808
+site xcx60 main 1afba8 1e204008 @page:x9 bd404d3d 1e3d0808
 site xcx60 main 115600 72a7a108 @page:x8 b9407908
 site xcx60 main 11562c 72a7a108 @page:x8 b9407908
 site xcx60 main 115658 72a7a108 @page:x8 b9407908
@@ -480,10 +517,10 @@ site xcx60 main 138a90 1e201828 @page:x9 bd404128 52a84e09 1e270121 1e210908 1e2
 # stiffening hair and coat chains above 30 fps. Scale wind, integration, and stiffness by scale = min(30.0 * s8, 1.0)
 # (matching 30 fps even on main+0x1aff94's dt = 1.0 call) and approximate per-frame damping d^scale as
 # d + (1 - d) * (1 - scale) via fmadd (bit-exact d at scale = 1.0). The scratch registers used at each site (s2-s3 at
-# 270114/270168/27018c, s5-s6 at 2702a8, s3-s4 at 27033c) are dead there.
+# 270114/270168, s2 and s16 at 27018c, s5-s6 at 2702a8, s3-s4 at 27033c) are dead there.
 site xcx60 main 270114 4f809020 1e27d002 1e280842 1e2e1003 1e237842 1e220800 4f809020
 site xcx60 main 270168 4e21d400 1e27d002 1e280842 1e2e1003 1e237842 4f821020
-site xcx60 main 27018c 4e21d400 1e27d002 1e280842 1e2e1003 1e237842 4f821020
+site xcx60 main 27018c 4e21d400 1e27d002 1e280842 1e2e1010 1e307842 4f821020
 site xcx60 main 2702a8 1e220821 1e27d005 1e2808a5 1e2e1006 1e2678a5 1e250842 1e220821
 site xcx60 main 27033c 4f829000 1e27d003 1e280863 1e2e1004 1e247863 1e233883 1e223884 1f030882 4f829000
 # Model dynamics 2D cloth / multi-bone-chain solver (main+0x2669a0): scale bind-pose pull-back
@@ -497,23 +534,28 @@ site xcx60 main 266ddc 4f819043 1e27d005 1e2908a5 1e2878a5 1e250821 4f819043
 site xcx60 main 266e34 1e270121 1e270121 1e27d005 1e2908a5 1e2878a5 1e250821
 # Character foot-IK EMAs and slip decay (main+0xa4b970): scale ground-height EMA (+0xa4 at main+0xa4c218), horizontal
 # slip decay (+0xf0 at main+0xa4c308), and blend-weight EMA (+0xa0 at main+0xa4c518) by page[+0x4c], clamped to 1.0
-# (s25) for sub-30 lag spikes while preserving >= 1.0 instant-snap defaults branchlessly via fcmge/bif. x8 and scratch
-# FP registers are dead at each site.
+# (s25) for sub-30 lag spikes while preserving w == 1.0 instant snaps and any out-of-range w > 1.0 coefficients
+# verbatim (matching unpatched formulas) branchlessly via fcmge/bif. x8 and scratch FP registers are dead at each site.
 site xcx60 main a4c218 1e2208a2 1e2208a2 @page:x8 bd404d06 1e260846 7e39e447 1e3978c6 2ee71cc2
 site xcx60 main a4c308 1e243b24 @page:x8 bd404d00 1e200880 7e39e485 1e397800 2ee51c04 1e243b24
 site xcx60 main a4c518 bd40cec3 bd40cec3 @page:x8 bd404d04 1e240864 7e39e465 1e397884 2ee51c83
 # Procedural bone-chain smoother (main+0x2447a0): computes w = 30 * dt * d and blends old * w + target * (1 - w), which
-# collapses smoothing as fps rises. Approximate d^(30 * dt) via branchless IEEE-754 log-linear interpolation (clamped
-# to [0, 1]; piecewise-linear per octave) so d = 0 instant snaps and small-d (0.1..0.3) smoothing rates stay close to
-# 30 fps across high fps. x8, x9, s5, and s6 are dead caller-saved scratch registers at both sites.
-site xcx60 main 2447dc 1e200840 1e2703e5 1e2e1006 1e256842 1e267842 1e260048 1e2600c9 4b090108 1e220105 1e2008a0
-site xcx60 main 2447f4 1e220800 1e220800 1e380008 1e2e1006 1e2600c9 0b090108 131f7d09 0a290108 1e270100 1e267800
-# Shared ground and Skell turn-lean / banking EMA helper (main+0x20cdd0, 16 callers in character/Skell movement): blends
-# target * (1 - alpha) + cur * alpha each frame with no frame time, snapping 4x fast at 120 fps. Scale the target
-# weight (1 - alpha) by page[+0x4c] (clamped to 1.0) while preserving (1 - alpha) >= 1.0 as an instant 1-frame snap,
-# and update alpha as alpha + ((1 - alpha) - w) so scale = 1.0 is bit-exact for all alpha. x9, s5, and s6 are
-# caller-saved and unused in main+0x20cdd0.
-site xcx60 main 20cdf0 1e223863 1e223863 @page:x9 bd404d25 1e2e1006 1e250865 1e2678a5 7e26e466 2ea61c65 1e253866 1e262842 1e2040a3
+# collapses smoothing as fps rises. At main+0x2447dc save dt (s16) and d (s17) while keeping the exact original d * dt
+# in s0; at main+0x2447f4 compute exact original w_orig = (d * dt) * 30.0f and scale = dt * 30.0f, evaluate d^scale via
+# branchless Hermite cubic exp2(scale * log2(d)) (< 0.24% max error across 60-360 fps), zero w when d <= 0 or dt <= 0
+# (preserving dt = 0 snaps from main+0x249d60 and d = 0 configs with zero leakage), clamp d >= 1.0 to 1.0 when dt > 0,
+# and select bit-exact w_orig when scale == 1.0f (30 fps and cutscenes). x8, x9, and s16-s22 are dead caller-saved
+# scratch registers before the main+0xa57f10 call at main+0x244830; NZCV is untouched.
+site xcx60 main 2447dc 1e200840 1e204010 1e204051 1e200840
+site xcx60 main 2447f4 1e220800 1e220800 1e220a10 1e2e1016 52a07008 1e270112 1e326a33 1e367a73 1e260268 53177d08 5101fd08 1e220112 1e260268 12005908 32091908 1e270113 1e363a73 529f58c8 72a7c4e8 1e270114 528a6508 72b7e368 1e270115 1f145674 52954768 72a7f708 1e270115 1f145674 1f144a72 1e300a52 1e2703f4 1e347a52 52b85f88 1e270114 1e346a52 1e300249 1e220134 1e343a53 53092129 529647e8 72a7b448 1e270114 529bd028 72a7cd08 1e270115 1f145674 528e4308 72a7e628 1e270115 1f145674 1f145a74 1e260288 0b090108 1e270114 1e367a94 5ea0ca32 5ea0ca13 0e331e52 0e321e94 5e36e612 2eb21c14 1e204280
+# Shared ground and Skell turn-lean / banking EMA helper (main+0x20cdd0, 16 callers in character/Skell movement,
+# including alpha = 0.5 at main+0x22c7c0): blends target * (1 - alpha) + cur * alpha each frame with no frame time.
+# Scale retention exponentially as alpha^scale (scale = page[+0x4c]) via branchless Hermite cubic
+# exp2(scale * log2(alpha)) (< 0.24% max error across 60-360 fps and convex [0, 1] on 15 fps hitches) for
+# 0 < alpha < 1 when scale != 1.0, preserve alpha verbatim at scale == 1.0 (0-ULP bit-exact at 30 fps and cutscenes)
+# and for alpha <= 0 (alpha == 0 instant snaps and < 0 extrapolation) or alpha >= 1, then compute w = 1 - alpha via
+# fsub s3, s3, s2. x9, x10, and s16-s21 are caller-saved and unused in main+0x20cdd0; NZCV is untouched.
+site xcx60 main 20cdf0 1e223863 @page:x9 bd404d30 52a07009 1e270132 1e326851 1e237a31 1e260229 53177d29 5101fd29 1e220132 1e260229 12005929 32091929 1e270131 1e233a31 529f58c9 72a7c4e9 1e270133 528a6509 72b7e369 1e270134 1f135233 52954769 72a7f709 1e270134 1f135233 1f134a32 1e300a52 1e247a52 52b85f89 1e270133 1e336a52 1e30024a 1e220153 1e333a51 5309214a 529647e9 72a7b449 1e270133 529bd029 72a7cd09 1e270134 1f135233 528e4309 72a7e629 1e270134 1f135233 1f130e33 1e260269 0b0a0129 1e270133 1e237a73 5ea0c854 7ea2e475 0e351e94 5e23e615 0e751e94 2eb41e62 1e223863
 # Actor ground/ledge contact classifier (main+0x246c30, shared by on-foot and Skell movement): at entry it stores the
 # actor's single-frame displacement length(cur_pos - prev_pos) at [sp, #8] (meters moved this frame, i.e. speed * dt)
 # and compares it against two fixed meter thresholds:
@@ -533,25 +575,42 @@ site xcx60 main 20cdf0 1e223863 1e223863 @page:x9 bd404d25 1e2e1006 1e250865 1e2
 # at main+0x246f84 on fall-through, and unused by main+0x20bdac on branch; NZCV is untouched before the fcmp at each site.
 site xcx60 main 246d28 1e270100 1e270100 @page:x8 bd404d02 1e220800
 site xcx60 main 246f58 1e270100 1e270100 @page:x8 bd404d02 1e220800
-# Broken-part / entity slot-6 gravity and state dispatcher (main+0x1c6e60, main+0x1c8408): multiply s0 by page[+0x78]
-# (1 / fps shown) instead of dividing by the global 30.0 float. x9 is caller-saved and dead at both sites.
-site xcx60 main 1c6e88 1e211800 @page:x9 bd407921 1e210800
-site xcx60 main 1c8434 1e211800 @page:x9 bd407921 1e210800
-# Open-world high-speed camera LOD / streaming trigger (main+0x3122c0) and its companion getter (main+0x312768): scale
-# the 15-frame lookahead debounce, ||dpos|| > 1.8 m/frame threshold, +1.0/-0.4 ramp steps, and counter thresholds
-# (119/88/89, plus main+0x312774's matching > 89 check read by mob/crowd streaming) by page[+0x4c] so high-speed camera
-# LOD drops and mob streaming throttling stay constant in real time and speed (m/s). x11, s7, and s16 are unused by the
-# original main+0x3122c0 (312638 and 31265c reuse w11 computed at 312634 and 312648); x9, s0, and s1 are dead at main+0x312774.
-site xcx60 main 312584 71003d3f @page:x11 bd404d67 1e25d010 1e271a07 1e2000eb 6b0b013f
+# Broken-part / entity slot-6 gravity and state dispatcher (main+0x1c6e60, main+0x1c8408): keep the original
+# fdiv s0, s0, s1 (s0 / 30.0f) and multiply by page[+0x4c] (30 / fps shown, exact 1.0f at 30 fps and in cutscenes)
+# so 30 fps is bit-exact (0 ULP) while high fps scales to s0 / fps. x9 and s16 are caller-saved scratch registers
+# unused across the tail-dispatch br x1.
+site xcx60 main 1c6e88 1e211800 1e211800 @page:x9 bd404d30 1e300800
+site xcx60 main 1c8434 1e211800 1e211800 @page:x9 bd404d30 1e300800
+# Skybox / fog / light weather blender (main+0x988adc): rem already decrements by scaled RenderScene+0x89c (from
+# main+0x972dc8), so replace the hardcoded 1.0f numerator in all three step / rem blends (988b50, 988b80, 988bb4) with
+# [x1, #0x89c] directly, and change the staged first-stage threshold at 988b48..988b4c from rem - 60 < 1.0f
+# (fcmp s3, s1; b.mi #12) to rem - 60 <= 0.0f (fcmp s3, #0.0; b.le #12) so fractional high-fps steps in (60, 61)
+# interpolate cleanly instead of snapping early (and paused step == 0 avoids 0/0 NaN at rem == 60.0f). Durations
+# loaded by main+0x988bd4 are whole 30 Hz frame counts, so at 30 fps rem steps through integers and never lands in
+# (0, 1); at high fps repeated fractional subtractions can leave a tiny positive residual 0 < rem < step on the final
+# step, so 988b80 clamps step / rem to <= 1.0f via fminnm (matching the existing clamps after 988b50 and 988bb4) to
+# prevent color overshoot. s2 feeds the following fdiv at 988b50 and is dead after 988b80 and 988bb4; x1 holds
+# RenderScene throughout.
+site xcx60 main 988b48 1e212060 1e202068
+site xcx60 main 988b4c 54000064 5400006d
+site xcx60 main 988b50 1e2e1002 bd489c22
+site xcx60 main 988b80 1e201843 bd489c22 1e201843 1e2e1002 1e227863
+site xcx60 main 988bb4 1e201820 bd489c22 1e201840
+# Open-world high-speed camera LOD / streaming trigger (main+0x3122c0): pace the two main-thread integer counters
+# ([main+0x26d8d74] 15-frame debounce at 312580, [main+0x26d8d7c] 0..120 counter at 312660 and saturating decrement at
+# 31268c) by page[+0x90] (frame_rate.c frame_step_game_tick) so the 15/119/88/89 thresholds and companion getter
+# main+0x312768 stay untouched and remain consistent across variable frame rates. All threshold checks (>= 15, < 119,
+# > 88, > 89) are inequalities so multi-tick hitches cannot skip triggers, and 119 + tick self-clamps on the next fast
+# frame. Scale the ||dpos|| > 1.8 m/frame threshold (312608) and +1.0/-0.4 ramp steps (312644, 3126a0) by page[+0x4c] so
+# speed and ramp timing stay real-time. 31268c computes max(w9 - tick, 0) + 1 so untouched 312690 (sub w9, w9, #1)
+# finishes at max(w9 - tick, 0). x11 and s7 are unused in main+0x3122c0; none of the integer sites modify NZCV
+# (preserving cmp w9, #0x58 across 312660).
+site xcx60 main 312580 1100052a @page:x11 b940916b 0b0b012a
 site xcx60 main 312608 1e270121 1e270121 @page:x11 bd404d67 1e270821
-site xcx60 main 312634 7101dd3f 52800eeb 1e230170 @page:x11 bd404d67 1e271a07 1e2000eb 6b0b013f
-site xcx60 main 312638 52800eea 2a0b03ea
 site xcx60 main 312644 1e282801 @page:x11 bd404d67 1e272801
-site xcx60 main 312648 7101613f 52800b0b 1e230170 @page:x11 bd404d67 1e271a07 1e2000eb 6b0b013f
-site xcx60 main 31265c 7101613f 6b0b013f
+site xcx60 main 312660 11000529 @page:x11 b940916b 0b0b0129
+site xcx60 main 31268c 1a9fc529 @page:x11 b940916b 4b0b0129 0aa97d29 11000529
 site xcx60 main 3126a0 1e270121 1e270121 @page:x11 bd404d67 1e270821
-site xcx60 main 3126f4 7101651f 52800b2b 1e230170 @page:x11 bd404d67 1e271a07 1e2000eb 6b0b011f
-site xcx60 main 312774 7101651f 52800b29 1e230120 @page:x9 bd404d21 1e211800 1e200009 6b09011f
 # Material / shader cubic Hermite spline loop wrap (main+0x98cb90): phase t ([x24]) already advances by the scaled
 # per-frame step s8, but the wrap checks t > (float)(end_frame - 1) and computes t = start_frame + (end_frame - t)
 # instead of t = start_frame + (t - end_frame). At 30 fps (step == 1.0) t hits end_frame exactly so end_frame - t == 0,
@@ -571,79 +630,66 @@ site xcx60 main 983074 bd407660 bd407660 @page:x8 bd404d01 1e210800
 site xcx60 main 984668 bd407680 bd407680 @page:x8 bd404d01 1e210800
 # Weather / environment parameter curve transitions (main+0x9b7d00 and its bitmask-filtered twin main+0x9b80a0):
 # both decrement remaining time rem ([x21+0x8] / [x16+0x8]) by [this+0xfc] * [RenderScene+0x89c] and then advance each
-# curve channel via cur += (target - cur) * min(1.0f / rem, 1.0f). For sky-dome, character, and Skell models,
-# [this+0xfc] is already scaled to page[+0x4c] (30 / fps) via main+0x1e291c -> main+0xa164b0 -> main+0x18dcf4 ->
-# main+0x1fa470 -> main+0xa1a9b8 -> main+0x964528 (while [RenderScene+0x89c] is 1.0f in the world and 30 / fps on the
-# title screen via main+0x972dc8), so the rem decrement is already scaled. Because the blend numerator stayed 1.0f
+# curve channel via cur += (target - cur) * min(1.0f / rem, 1.0f). [this+0xfc] is the unscaled gameplay-speed
+# multiplier while [RenderScene+0x89c] is already scaled globally to page[+0x4c] (30 / fps) via main+0x972dc8 across
+# world, cutscene, and title models, so the rem decrement is already scaled once. Because the blend numerator stayed 1.0f
 # instead of the step subtracted from rem, each frame at high fps still advanced fps/30 times too far toward target.
 # Replace 1.0f / rem with ([this+0xfc] * [[this+0x8]+0x89c]) / rem so the ramp telescopes linearly over real time while
-# keeping s1 = 1.0f for the existing fcmp/fmov clamp. x8 is dead (reloaded at 9b7dbc / 9b8160), s2 is dead before its
-# next write in the curve loop, and x19 / x20 hold this.
+# keeping s1 = 1.0f for the existing fcmp/fmov clamp; 9b7d9c..9b7da4 / 9b8140..9b8148 already guard rem == 0 (b.eq)
+# before the divide, so 0 / 0 cannot occur. x8 is dead (reloaded at 9b7dbc / 9b8160), s2 is dead before its next write
+# in the curve loop, and x19 / x20 hold this.
 site xcx60 main 9b7dac 1e201829 f9400668 bd40fe69 bd489d02 1e220929 1e201929
 site xcx60 main 9b8150 1e201829 f9400688 bd40fe89 bd489d02 1e220929 1e201929
 # Area / weather skybox and post-effect blender (main+0xeadb4 -> main+0x3fb7e4 -> main+0x3fb8c0): pass page[+0x78]
-# (1 / fps) on both the fixed 1/30 s mode==3 branch (eaf40) and the s8 / 30.0f branch (eaf74/eaf7c, switching fdiv by
-# 30.0f to fmul by 1 / fps so s8 == 0 pause is preserved). x8 and x10 are dead scratch registers.
+# (1 / fps) on the fixed 1/30 s mode==3 branch (eaf40), and keep the original fdiv s0, s8, s0 against 30.0f on the
+# s8 / 30.0f branch (eaf7c) before multiplying by page[+0x4c] (30 / fps) for 0-ULP 30 fps parity while preserving
+# s8 == 0 pause. x8, x10, and s1 (overwritten at eaf80) are dead scratch registers.
 site xcx60 main eaf40 72a7a108 @page:x8 b9407908
-site xcx60 main eaf74 1e27d000 @page:x10 bd407940
-site xcx60 main eaf7c 1e201900 1e200900
-# Map-light weather timer (main+0x982b40): scale raw RenderScene+0x89c by page[+0x4c] / page[+0x7c] (30 / fps in world,
-# 1.0 on the title screen so title lighting is not double-scaled). x11, s2, and s3 are dead here.
-site xcx60 main 982b80 bd489c20 bd489c20 @page:x11 bd404d62 bd407d63 1e220800 1e231800
-# Skybox / fog / light weather blender (main+0x988adc): scale the RenderScene+0x89c decrement (988aec) and all three
-# step / rem blend numerators (988b50, 988b80, 988bb4) by page[+0x4c] / page[+0x7c]. Durations loaded by main+0x988bd4
-# are whole 30 Hz frame counts, so at 30 fps rem steps through integers and never lands in (0, 1); at high fps repeated
-# fractional subtractions can leave a tiny positive residual 0 < rem < step on the final step, so 988b80 clamps
-# step / rem to <= 1.0f via fminnm (matching the existing clamps after 988b50 and 988bb4) to prevent color overshoot.
-# x10, s4, and s5 are dead scratch registers at each site.
-site xcx60 main 988aec bd489c20 bd489c20 @page:x10 bd404d44 bd407d45 1e240800 1e251800
-site xcx60 main 988b50 1e2e1002 bd489c22 @page:x10 bd404d44 bd407d45 1e240842 1e251842
-site xcx60 main 988b80 1e201843 bd489c22 @page:x10 bd404d44 bd407d45 1e240842 1e251842 1e201843 1e2e1004 1e247863
-site xcx60 main 988bb4 1e201820 bd489c22 @page:x10 bd404d44 bd407d45 1e240842 1e251842 1e201840
+site xcx60 main eaf7c 1e201900 1e201900 @page:x10 bd404d41 1e210800
 # LUT color-grading crossfades (main+0x976360, main+0x976b70): scale raw RenderScene+0x894 step by page[+0x4c].
 # x14/s3 at 976688 and x15/s3 at 976df4 are dead after the load.
 site xcx60 main 976688 bd4895c1 bd4895c1 @page:x14 bd404dc3 1e230821
 site xcx60 main 976df4 bd4895e1 bd4895e1 @page:x15 bd404de3 1e230821
-# DoF / auto-exposure step (main+0x9cf884): scale raw RenderScene+0x89c by page[+0x4c] / page[+0x7c]. x12, s1, and s2
-# are dead scratch registers.
-site xcx60 main 9cf89c 1e204008 @page:x12 bd404d81 bd407d82 1e210808 1e221908
-# Camera-motion speed, rotation cosine threshold, and EMA weights (main+0x96c150): divide the per-frame speed threshold
-# by page[+0x4c] (96c26c), scale the rotation cosine threshold 0.9999f -> 1 - (1 - 0.9999f) * page[+0x4c]^2 (96c270,
-# reusing s7 loaded by 96c26c), and scale both EMA weights by page[+0x4c] (96c2f0, 96c318). x12 and s0/s2/s7 are dead
+# Camera-motion speed, rotation cosine threshold, and EMA weights (main+0x96c150): divide the measured per-frame camera
+# displacement ([x19+0x68c]) by page[+0x4c] (96c26c) against the untouched 0.4f threshold, scale the rotation cosine
+# threshold 0.9999f -> 1 - (1 - 0.9999f) * page[+0x4c]^2 (96c270, reusing s7 loaded by 96c26c), and scale both EMA
+# weights (<= 0.30f, staying <= 0.60f on a 15 fps hitch) by page[+0x4c] (96c2f0, 96c318). x12 and s0/s2/s7 are dead
 # scratch registers; none of the sites modify NZCV flags (preserving cmp w8, #0 across 96c318).
 site xcx60 main 96c26c bd468e64 bd468e64 @page:x12 bd404d87 1e271884
 site xcx60 main 96c270 1e270101 1e270101 1e2e1000 1e213801 1e2708e2 1f028021
 site xcx60 main 96c2f0 1e233804 @page:x12 bd404d87 1e270842 1e233804
 site xcx60 main 96c318 1e270101 1e270101 @page:x12 bd404d87 1e270821
-# Time-of-day smoothing EMA (main+0x971710): scale the blend weight by page[+0x4c]. x12 and s5 are dead here.
+# Time-of-day smoothing EMA (main+0x971710): scale the 0.10f blend weight (<= 0.20f on a 15 fps hitch) by page[+0x4c].
+# x12 and s5 are dead here.
 site xcx60 main 971810 1e270104 1e270104 @page:x12 bd404d85 1e250884
-# Sun / lens-flare visibility EMA (main+0x9e5614): scale both fade-in (0.5f) and fade-out weights by page[+0x4c],
-# clamping the 0.5f * page[+0x4c] fade-in weight to <= 1.0f via fminnm. x10, s4, and s5 are dead here.
+# Sun / lens-flare visibility EMA (main+0x9e5614): scale both fade-in (0.5f, clamped <= 1.0f via fminnm) and fade-out
+# (0.20f, <= 0.40f on a 15 fps hitch) weights by page[+0x4c]. x10, s4, and s5 are dead here.
 site xcx60 main 9e5644 1e2c1003 1e2c1003 @page:x10 bd404d44 1e240842 1e240863 1e2e1005 1e257863
-# Sun-glare EMA (main+0x9d8830): scale the blend weight by page[+0x4c]. x10 and s19 are dead here.
+# Sun-glare EMA (main+0x9d8830): scale the 0.25f blend weight (<= 0.50f on a 15 fps hitch) by page[+0x4c]. x10 and s19
+# are dead here.
 site xcx60 main 9d8ae0 1e2a1004 1e2a1004 @page:x10 bd404d53 1e330884
-# Grass distance fades (main+0x997730): scale the RenderScene+0x89c multiplier by page[+0x4c] / page[+0x7c]. x10, s2,
-# and s3 are dead here.
-site xcx60 main 9977a8 1e270100 1e270100 @page:x10 bd404d42 bd407d43 1e220800 1e231800
-# Raw RenderScene+0x89c LOD fade callers of main+0x9eb670 (main+0x998340, main+0x9a1894): scale RenderScene+0x89c by
-# page[+0x4c] / page[+0x7c]. x8/s1-s2 at 9984b8 and x10/s1-s2 at 9a193c are dead scratch registers.
-site xcx60 main 9984b8 bd489c00 bd489c00 @page:x8 bd404d01 bd407d02 1e210800 1e221800
-site xcx60 main 9a193c bd489c00 bd489c00 @page:x10 bd404d41 bd407d42 1e210800 1e221800
-# Map prop/foliage LOD dither-fade u8 alpha (main+0x9eb8e0 fade-in, main+0x9eb8fc fade-out): callers pass w1 = 15 per
-# frame (17 frames = 0.57 s at 30 fps; 0.12 s at 144 fps) or 0xff for instant snap on camera cuts. Scale w1 by
-# round(max(1.0f, w1 * page[+0x4c])) while bypassing w1 == 0 and w1 == 0xff via flagless cbz/sub/fmaxnm (x10, w1, s0,
-# and s1 are caller-saved and dead after the add/sub; no NZCV flags are read or written).
-site xcx60 main 9eb8e8 0b010108 34000001@10 5103fc2a 3400000a@10 1e230020 @page:x10 bd404d41 1e210800 1e2e1001 1e216800 1e240001 0b010108
-site xcx60 main 9eb900 4b010108 34000001@10 5103fc2a 3400000a@10 1e230020 @page:x10 bd404d41 1e210800 1e2e1001 1e216800 1e240001 4b010108
+# Map prop/foliage LOD dither-fade u8 alpha (main+0x9eb8e0 fade-in, main+0x9eb8fc fade-out): called exclusively on the
+# render thread (main+0x9fa5a0 via main+0x9ad0a0/9ace70/9a95c8/980100, and main+0x9a2b60 via main+0x9a1690 vtable slot
+# 3 in main+0x980100); callers pass w1 = 15 per frame (17 frames = 0.57 s at 30 fps) or 0xff for instant snap on camera
+# cuts. Pace w1 using the render-thread Q32.32 30 Hz phase pair (page[+0xa0] old_q32, page[+0xa8] new_q32 from
+# frame_rate.c) as round(w1 * new_q32) - round(w1 * old_q32) in pure 64-bit integer arithmetic so rounding remainders
+# carry forward with zero FP ops and zero cumulative drift, while bypassing w1 == 0 and w1 == 0xff. Caller-saved
+# x10-x12 and w1 are dead after the add/sub; no NZCV flags are read or written.
+site xcx60 main 9eb8e8 0b010108 34000001@15 5103fc2a 3400000a@15 @page:x10 f940514b f940554c 2a0103e1 9b017d6b 9b017d8c 320103ea 8b0a016b 8b0a018c d360fd6b d360fd8c 4b0b0181 0b010108
+site xcx60 main 9eb900 4b010108 34000001@15 5103fc2a 3400000a@15 @page:x10 f940514b f940554c 2a0103e1 9b017d6b 9b017d8c 320103ea 8b0a016b 8b0a018c d360fd6b d360fd8c 4b0b0181 4b010108
 # Model AABB (main+0x98e2e0, 0.09f bit 0x2) and per-bone (main+0x9bcbcc, 0.04f bit 0x1) squared-displacement motion
 # flags: scale both squared-distance thresholds by min(page[+0x4c], 1.0)^2 so per-frame squared motion does not stall
 # below threshold at high fps while leaving the 25.0f teleport threshold unscaled. x8/s3-s4 at 98e6f4 and x11/s2-s3 at
 # 9bd044 are dead scratch registers.
 site xcx60 main 98e6f4 1e270102 1e270102 @page:x8 bd404d03 1e2e1004 1e247863 1e230863 1e230842
 site xcx60 main 9bd044 1e270161 1e270161 @page:x11 bd404d62 1e2e1003 1e237842 1e220842 1e220821
-# Occlusion query anti-flicker hysteresis (main+0x9e5c58): scale the 5-frame hold by 1 / min(page[+0x4c], 1.0) so delays
-# never shrink below 1x during lag spikes and keep real-time duration at high fps. x10, s0, and s1 are dead here.
-site xcx60 main 9e5d64 528000a9 @page:x10 bd404d40 1e2e1001 1e217800 1e229001 1e201820 1e200009
+# Occlusion query anti-flicker hysteresis (main+0x9e5c58, called exclusively on the render thread via main+0x99c6a0
+# vtable slot 3 in main+0x980100): leave the 5-frame hold initialization (9e5d64) untouched and subtract the
+# render-thread whole 30 Hz tick count page[+0xac] (frame_rate.c) instead of 1 at 9e5d84 so delays stay real-time
+# across variable frame rates with integer math. 9e5d8c (tbnz w9, #31) expires the hold and clears [x19+0xc] once
+# negative, so unsaturating subtraction below 0 is intentional (matching vanilla 0 - 1 = -1). x10 is dead here and no
+# NZCV flags are read.
+site xcx60 main 9e5d84 5100052a @page:x10 b940ad4a 4b0a012a
 
 # Grass distance (runtime/grass.c, XCX_GRASS_DISTANCE). runtime/grass.c writes three floats to the patch page: +0x100
 # the scale, +0x104 the fine window (30 m x scale; 30 m with Far grass Lighter) and +0x108 the minimum range (30 m x
