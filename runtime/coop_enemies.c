@@ -41,6 +41,7 @@ enum {
     RECORD_FLAGS = 0xc, RECORD_REMOVED = 2,
     ACTOR_SINE = 0x30, ACTOR_COSINE = 0x38, ACTOR_PLACE = 0x50, ACTOR_TYPE = 0xb4, ACTOR_FLAGS = 0xd0,
     ACTOR_CLEANUP = 0xd6, ACTOR_HANDLE = 0x130, ACTOR_HOLDER = 0x1c8, ACTOR_NETWORK = 0x1d8, ACTOR_BATTLE = 0x200,
+    ACTOR_BATTLE_COUNT = 0x2c0,
     ACTOR_DATA = 0x28c, BATTLE_HP = 0x250, BATTLE_LEVEL = 0x3e3e,
     TYPE_ENEMY = 5, FLAG_REMOTE = 1u << 6,
     // the list of remote enemies: its nodes (a handle each), the last node's index, the free stack's count
@@ -90,10 +91,20 @@ int coop_enemies_register(void) {
     return scratch != NULL;
 }
 
+// This game's player in the owner's battles, on a joined game (below, "this game's player in the owner's battles").
+static struct {
+    uint64_t actor;     // this game's player as last seen standing; 0: none yet
+    int32_t had;        // its count then
+    int gone;           // its world has gone down since
+    int32_t old;        // the owner's rows that counted on a character this game has built again since
+    unsigned told;      // log lines
+} me;
+
 void coop_enemies_begin(uint64_t of, unsigned self, unsigned owner) {
     memset(owned, 0, sizeof owned), memset(copies, 0, sizeof copies);
     owned_count = lines = built = promoted = 0;
     retired = 0;
+    memset(&me, 0, sizeof me);
     for (unsigned i = 0; i < COOP_ENEMIES_SPAWNED; i++) spawned[i].tried = 0;
     controller = of, own_station = self, owner_station = owner;
     thread = plat_thread_id();
@@ -427,7 +438,134 @@ static void copies_update(Cpu *c, uint64_t actor) {
     }
 }
 
+// ---- who fights an enemy (10c)
+// An enemy's AI keeps a list of the actors it is in battle with (AI +0x158: rows at +0x10, their count at +0xb0, at most
+// 20). Where it takes up a fight it adds the actor that attacked (main+0x52050(list, actor, kind 2, propagate 1) at
+// main+0x4cd0c, returning to main+0x4cd10), and the propagation (main+0x524dc) adds the attacker's party with it. While
+// the game's online session is up that propagation leaves this game's own player out: in a mission every player's game
+// adds its own. Here only the owner's game has the enemy, so when only another game's player fights it, the owner's
+// list has no player of the owner's, its combat manager is not a participant, and the game releases the enemy within
+// seconds (main+0x4c3a8 in world mode 0, run r10a2). On the owner, after the game's call, the same function adds the
+// owner's own player with kind 2 and no propagation, as the propagation does offline; it skips a row that is there and a
+// full list itself. The earlier split-screen mod does the same (its V237, played). The Skell's row waits for step 11.
+int rt_coop_enemy_engage(Cpu *c) {
+    if (c->x[30] != COOP_MAIN(0x4cd10) || !here() || !owner()) return 0;
+    uint64_t list = c->x[0];
+    uint64_t result = coop_call(c, COOP_MAIN(0x52050), list, c->x[1], c->x[2], c->x[3], 0);
+    uint32_t own = coop_u32(COOP_MAIN(0x1df58d0), 0xc);   // party entry 0's character
+    if (own) {
+        scratch->handle = own;
+        coop_call(c, COOP_MAIN(0x52050), list, coop_address(&scratch->handle), 2, 0, 0);
+    }
+    c->x[0] = result;
+    return 1;
+}
+
+// ---- this game's player in the owner's battles
+// An enemy's list of who fights it (AI +0x158) counts each row on its actor's battle counter (+0x2c0) with
+// main+0x1f0a30(actor, kind, delta, publish): +1 where a row is added (main+0x521c4), -1 where it is released
+// (main+0x527a8), published through the actor's network object. On a joined game every change of this game's player's
+// count comes from the owner's records (main+0x441550, unpublished): it counts the owner's rows that name this player.
+// A world that goes down on either game parts the two:
+// - The owner's: its world reset removes its copy of this game's player before the lists are cleared, and the release
+//   skips a row whose actor no longer resolves (main+0x52770); no -1 is made, and this game's player stays in battle
+//   (+0x2c0 at 1 to the end, its battle view kept; runs r10d1, r10d4, r10d6 after a game over, r10db after a warp). The
+//   owner's game tells the others each time its world goes down (coop_game.c, TYPE_WORLD), and the count left is
+//   taken away then with the same call the records make.
+//   The same goes for the copies here of the owner's party (its player, its companions and their Skells, in this
+//   game's party entries 1 to 3): the owner's reset builds its own characters again with their counts at 0 and
+//   publishes no -1 for the old ones, so their copies here kept the +1 their records brought (r13c: the owner's player
+//   and companion at 1 to the end after the owner's warp). Their counts left are taken away at the same time.
+// - This game's: the player's character is built again with its count at 0, while the owner's rows that counted on
+//   the old one stay until the owner's enemies let them go; their -1 then takes the new one below 0 (r10dc, r10df:
+//   0xffffffff to the end). The count the old character had is kept as rows that are not this one's, and as many -1s
+//   as there are such rows change nothing. A -1 that would take the count below 0 is left out too: the original adds
+//   it without a test, but on a joined game such a -1 can only be for a row whose +1 went to a character or a world
+//   that is gone.
+static void player_watch(uint64_t actor) {
+    if (!actor) {
+        me.gone = 1;
+        return;
+    }
+    int32_t now = (int32_t)coop_u32(actor, ACTOR_BATTLE_COUNT);
+    if (me.actor && (me.gone || actor != me.actor) && me.had > now) {
+        me.old += me.had - now;
+        rt_log("coop: this game's player was built again in %d of the owner's battles: their release is not counted",
+               me.had - now);
+    }
+    me.actor = actor, me.had = now, me.gone = 0;
+}
+
+static int32_t battles_leave(Cpu *c, uint64_t actor) {
+    int32_t left = actor ? (int32_t)coop_u32(actor, ACTOR_BATTLE_COUNT) : 0;
+    if (left > 0) coop_call(c, COOP_MAIN(0x1f0a30), actor, 0x20, (uint64_t)(uint32_t)-left, 0, 0);
+    return left > 0 ? left : 0;
+}
+
+void coop_enemies_owner_down(Cpu *c, uint64_t actor) {
+    if (!here() || owner() || !actor) return;
+    me.old = 0;
+    int32_t left = battles_leave(c, actor);
+    if (left) {
+        me.had = 0;
+        rt_log("coop: this game's player left the owner's battles: the owner's world went down (%d)", left);
+    }
+    int32_t copies = 0;
+    for (unsigned i = 1; i < 4; i++)
+        for (unsigned k = 0; k < 2; k++) {
+            uint32_t handle = coop_u32(COOP_MAIN(0x1df58d0), 0xc + 0x14 * i + 4 * k);
+            uint64_t other = handle ? coop_actor(handle) : 0;
+            if (other && other != actor) copies += battles_leave(c, other);
+        }
+    if (copies)
+        rt_log("coop: the copies here of the owner's party left its battles: the owner's world went down (%d)",
+               copies);
+}
+
+void rt_coop_enemy_counted(Cpu *c) {
+    if (!here() || owner() || c->x[30] != COOP_MAIN(0x441554) || !me.actor || c->x[0] != me.actor) return;
+    int32_t delta = (int32_t)(uint32_t)c->x[2], keep = delta;
+    int32_t have = (int32_t)coop_u32(me.actor, ACTOR_BATTLE_COUNT);
+    me.had = have + delta;      // also while its world is down: a change of the same character is not a new one
+    if (delta >= 0) return;
+    if (me.old > 0) {
+        int32_t t = -delta < me.old ? -delta : me.old;
+        me.old -= t, keep += t;
+    }
+    if (have + keep < 0) keep = -have;
+    if (keep == delta) return;
+    c->x[2] = (uint64_t)(uint32_t)keep;
+    me.had = have + keep;
+    if (me.told++ < 32)
+        rt_log("coop: the owner's release of %d row(s) of this game's player counts %d (count %d, %d older rows left)",
+               -delta, keep, have, me.old);
+}
+
+// ---- a copy's death (10d)
+// An enemy's death handler (main+0x1a4204, event 0x2f) tells the game "this enemy was defeated" (main+0xef690(enemy
+// data id, 0, 0), called at main+0x1a4264): the quest manager (main+0xd5c74) and the squad and segment receivers hear of
+// a kill only from that call. For a network copy (actor +0xd0 bit 6) the handler skips it (main+0x1a424c), because in a
+// mission the copy's own game, the host's, makes it. Here a joiner's enemies are all copies of the owner's, so its quests
+// would never count a kill. The handler then rewards this game only if it was in the battle: the enemy's battle flags
+// (+0xb6, bit 5) and the combat manager's participation (main+0x1d55678's object, +0x2e8). On a joined game, right after
+// the call that comes after the skip (main+0x1a426c, both ways reach it), a copy that passes those two tests is told
+// defeated with the same call and arguments, once, as the handler tells an enemy of its own; a game that did not fight
+// gets neither the rewards nor the count. The earlier split-screen mod made the same call for a copy (its V251).
+void rt_coop_enemy_defeated(Cpu *c) {
+    if (!here() || owner()) return;
+    uint64_t actor = c->x[0];         // main+0x48088's answer: the dying actor
+    uint16_t battle = 0, data = 0;
+    if (!actor || !(coop_u32(actor, ACTOR_FLAGS) & FLAG_REMOTE) || !coop_read(actor + 0xb6, &battle, 2) || !(battle & 0x20) ||
+        !coop_read(actor + 0x28c, &data, 2))
+        return;
+    uint64_t combat = coop_u64(coop_u64(COOP_MAIN(0x1d55678), 0), 0);
+    if (!combat || !coop_u32(combat, 0x2e8)) return;
+    coop_call(c, COOP_MAIN(0xef690), data, 0, 0, 0, 0);
+    if (lines++ < 32) rt_log("coop: a copy of the owner's enemy (%u) was defeated in this game's battle", data);
+}
+
 void coop_enemies_update(Cpu *c, uint64_t actor) {
+    if (here() && !owner()) player_watch(actor);
     if (!here() || !actor) return;
     coop_bosses_update(c);
     if (owner()) {

@@ -28,7 +28,12 @@ place.
 Two different saves stay together for hours, so the creator's game sends the two values itself, as a state message in
 the `WORLD` domain (domain 1, type 1: a u16 minute of the day and a u16 weather type, then, while the creator's player
 stands in the world, its place for the range below: u32 zone, f32 x, y, z), to each other game in the
-session, at once when the weather changes or the clock jumps, and once a second besides. It needs no answer: a newer one
+session, at once when the weather changes or the clock jumps, and once a second besides. A last byte, after the place
+or in its stead (so the message has 5 bytes of fields or 21), counts how many
+times the owner's world has gone down in the session (a load or a game over, once its player had stood in the world);
+it is sent at once when it changes, and a joined game's player then leaves the owner's battles
+([enemies.md](enemies.md), "A world that goes down"). A reader that knows no last byte takes the clock, the weather
+and the place. It needs no answer: a newer one
 replaces one that waits, and a game that joins late has it within a second. A `WORLD` message is taken only from the
 creator's station, which the pair's own key proves on `dtls` ([link.md](link.md)), and never by the creator.
 

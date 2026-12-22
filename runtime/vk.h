@@ -297,6 +297,8 @@ int vk_fix_zero(void);
 VkCommandBuffer vk_upload_begin(void);
 void vk_upload_end(void);
 void *vk_staging(VkDeviceSize size, VkBuffer *buf, VmaAllocation *alloc);
+// A mapped slice for a buffer-to-image copy inside vk_upload_begin/end. Add offset to each region.
+void *vk_staging_image(VkDeviceSize size, VkBuffer *buf, VkDeviceSize *offset);
 uint64_t vk_upload_flush(int wait);
 // Deferred destruction: freed once the upload batches recorded so far and the timeline value last noted have completed.
 void vk_defer_image(VkImage img, VmaAllocation alloc);   // alloc NULL: vkDestroyImage only

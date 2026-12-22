@@ -401,6 +401,7 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_MENU_FPS_90] = "90 FPS", [UI_MENU_FPS_120] = "120 FPS", [UI_MENU_FPS_144] = "144 FPS",
     // the monitor's refresh rate; printf format with the rate in Hz when it is known
     [UI_MENU_FPS_DISPLAY] = "Monitor rate", [UI_MENU_FPS_DISPLAY_HZ] = "Monitor rate (%.0f Hz)",
+    [UI_MENU_FPS_UNLOCK_OFF] = "Frame rate unlock is off until restart.",
     [UI_MENU_CUTSCENE_FPS] = "Cutscene frame rate",
     [UI_MENU_CUTSCENE_FPS_DESC] = "30 fps: every cutscene at 30, as on the console. Mixed: most in-game cutscenes at the "
                                   "frame rate limit, the rest and videos at 30. Limit: every cutscene at the limit "
@@ -441,6 +442,7 @@ static const char *const text_en[UI_TEXT_COUNT] = {
                                 "still moves it. Takes effect at once.",
     [UI_MENU_DAY_ORIGINAL] = "Original", [UI_MENU_DAY_STOPPED] = "Stopped", [UI_MENU_DAY_STEP] = "%s min (%sx)",
     [UI_MENU_NEEDS_GAME_200] = "Needs game version 2.0.0.",
+    [UI_MENU_NEEDS_GAME_121] = "Needs game version 1.2.1.",
     [UI_MENU_DAY_NO_CLOCK] = "Off for this session: the game's clock was not where expected.",
     [UI_MENU_DAWN_DUSK] = "Dawn and dusk",
     [UI_MENU_DAWN_DUSK_DESC] = "How the light changes at dawn and dusk. Original is the game's own, with quick steps at "
@@ -623,7 +625,7 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_MENU_PIPE_PREBUILD_DESC] = "At each start, builds again the pipelines this install has drawn before, so places you "
                                  "have been draw at once.",
     [UI_MENU_PREWARM_XLATE] = "Translator prewarm",
-    [UI_MENU_PREWARM_XLATE_DESC] = "Threads that, at each start, translate again the shaders met before that are missing from "
+    [UI_MENU_PREWARM_XLATE_DESC] = "Translator processes that, at each start, translate again the shaders met before that are missing from "
                                  "the shader cache (after a translator update); Automatic takes half the CPU threads, at "
                                  "most 16.",
     [UI_MENU_SHADER_PREPARE] = "Prepare shaders in the background",
@@ -657,7 +659,7 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_MENU_TEX_VRAM_PRESSURE] = "Texture memory threshold",
     [UI_MENU_TEX_VRAM_PRESSURE_DESC] = "When GPU memory use exceeds this percentage, clear released textures from the cache. Lower values may cause more reloads. Set to 0 to disable this check.",
     [UI_MENU_TEX_ALIAS] = "Texture aliasing", [UI_MENU_TEX_ALIAS_DESC] = "A new texture created over a live texture's memory starts with that content instead of empty.",
-    [UI_MENU_LOD_GUARD] = "LOD guard", [UI_MENU_LOD_GUARD_DESC] = "Prevents objects flashing in the wrong place or a flat far field for a frame, by waiting for the game to finish rewriting level-of-detail data before the GPU reads it.",
+    [UI_MENU_LOD_GUARD] = "LOD guard", [UI_MENU_LOD_GUARD_DESC] = "Prevents objects flashing in the wrong place or a flat far field for a frame, by waiting for the GPU to finish reading previously submitted level-of-detail data before the game rewrites it.",
     [UI_MENU_FIX_C0] = "Constant buffer fix",
     [UI_MENU_FIX_C0_DESC] = "Fills the driver-reserved constant bank c0 (storage sizes, dispatch size, point size, base instance) instead of reading zeros.",
     [UI_MENU_FIX_ZERO] = "Zero new GPU memory",
@@ -693,7 +695,7 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_MENU_MOD_AUTHOR] = "Lua mod author mode",
     [UI_MENU_MOD_AUTHOR_DESC] = "For mod authors: Lua mods hear events in a shuffled order between mods, later, with gaps in their numbers and only the smallest step budget, and each script starts again at every save load. A mod that works here relies only on what the game promises.",
     [UI_MENU_FLIGHT_SPIKE_MS] = "Freeze threshold (ms)",
-    [UI_MENU_FLIGHT_SPIKE_MS_DESC] = "Frame time that counts as a freeze.",
+    [UI_MENU_FLIGHT_SPIKE_MS_DESC] = "Frame time that counts as a freeze. 0 turns it off.",
     [UI_MENU_FREEZE_REPORT] = "Freeze report (s)",
     [UI_MENU_FREEZE_REPORT_DESC] = "Writes crash.txt when no frame appears for this long while the game is in focus. 0 turns it off.",
     [UI_MENU_INPUT_RECORD] = "Input recording",
@@ -1198,6 +1200,7 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MENU_FPS_60] = "60 FPS", [UI_MENU_FPS_72] = "72 FPS", [UI_MENU_FPS_80] = "80 FPS",
     [UI_MENU_FPS_90] = "90 FPS", [UI_MENU_FPS_120] = "120 FPS", [UI_MENU_FPS_144] = "144 FPS",
     [UI_MENU_FPS_DISPLAY] = "Как у монитора", [UI_MENU_FPS_DISPLAY_HZ] = "Как у монитора (%.0f Гц)",
+    [UI_MENU_FPS_UNLOCK_OFF] = "Разблокировка FPS выключена до перезапуска.",
     [UI_MENU_CUTSCENE_FPS] = "Частота кадров в роликах",
     [UI_MENU_CUTSCENE_FPS_DESC] = "30 кадров: все ролики в 30, как на консоли. Смешанно: большинство игровых роликов с "
                                   "ограничением частоты кадров, остальные и видео в 30. Ограничение: все ролики с "
@@ -1236,6 +1239,7 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MENU_DAY_ORIGINAL] = "Как в игре", [UI_MENU_DAY_STOPPED] = "Время остановлено",
     [UI_MENU_DAY_STEP] = "%s мин (%sx)",
     [UI_MENU_NEEDS_GAME_200] = "Нужна версия игры 2.0.0.",
+    [UI_MENU_NEEDS_GAME_121] = "Нужна версия игры 1.2.1.",
     [UI_MENU_DAY_NO_CLOCK] = "Выключено до перезапуска: часы игры не найдены.",
     [UI_MENU_DAWN_DUSK] = "Рассвет и закат",
     [UI_MENU_DAWN_DUSK_DESC] = "Как меняется свет на рассвете и закате. «Как в игре» — с резкими скачками в 05:00 и "
@@ -1419,7 +1423,7 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MENU_PIPE_PREBUILD_DESC] = "При каждом запуске заново собирает конвейеры, которые уже рисовались, чтобы знакомые места "
                                  "рисовались сразу.",
     [UI_MENU_PREWARM_XLATE] = "Прогрев транслятора",
-    [UI_MENU_PREWARM_XLATE_DESC] = "Потоки, которые при запуске переводят заново встреченные шейдеры, которых нет в кэше "
+    [UI_MENU_PREWARM_XLATE_DESC] = "Процессы транслятора, которые при запуске переводят заново встреченные шейдеры, которых нет в кэше "
                                  "(после обновления транслятора); «Автоматически» — половина потоков, не больше 16.",
     [UI_MENU_SHADER_PREPARE] = "Подготовка шейдеров в фоне",
     [UI_MENU_SHADER_PREPARE_DESC] = "Если установка не подготовила шейдеры, готовит шейдеры всей игры, в том числе ещё не "
@@ -1452,7 +1456,7 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MENU_TEX_VRAM_PRESSURE] = "Порог видеопамяти",
     [UI_MENU_TEX_VRAM_PRESSURE_DESC] = "При превышении этого процента видеопамяти освобождённые текстуры удаляются из кэша. Низкий порог может привести к частым загрузкам. 0 отключает проверку.",
     [UI_MENU_TEX_ALIAS] = "Наследование содержимого текстур", [UI_MENU_TEX_ALIAS_DESC] = "Новая текстура поверх памяти живой текстуры получает её содержимое, а не пустую.",
-    [UI_MENU_LOD_GUARD] = "Защита LOD", [UI_MENU_LOD_GUARD_DESC] = "Не даёт объектам мелькать не на своём месте, а дальнему плану — на кадр становиться плоским: ждёт, пока игра допишет данные уровней детализации, и только потом их читает GPU.",
+    [UI_MENU_LOD_GUARD] = "Защита LOD", [UI_MENU_LOD_GUARD_DESC] = "Не даёт объектам мелькать не на своём месте, а дальнему плану — на кадр становиться плоским: ждёт, пока GPU дочитает ранее отправленные данные уровней детализации, прежде чем игра их перезапишет.",
     [UI_MENU_FIX_C0] = "Исправление константного буфера",
     [UI_MENU_FIX_C0_DESC] = "Заполняет зарезервированный драйвером банк констант c0 (размеры хранилищ, размер запуска, размер точки, базовый экземпляр) вместо чтения нулей.",
     [UI_MENU_FIX_ZERO] = "Обнулять новую память GPU",
@@ -1490,7 +1494,7 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MENU_MOD_AUTHOR] = "Режим автора Lua-модов",
     [UI_MENU_MOD_AUTHOR_DESC] = "Для авторов модов: Lua-моды получают события в случайном порядке между модами, позже, с пропусками в номерах и с наименьшим запасом шагов, а каждый скрипт запускается заново при каждой загрузке сохранения. Мод, который здесь работает, полагается только на то, что игра обещает.",
     [UI_MENU_FLIGHT_SPIKE_MS] = "Порог подвисания (мс)",
-    [UI_MENU_FLIGHT_SPIKE_MS_DESC] = "Время кадра, которое считается подвисанием.",
+    [UI_MENU_FLIGHT_SPIKE_MS_DESC] = "Время кадра, которое считается подвисанием. 0 — выключить.",
     [UI_MENU_FREEZE_REPORT] = "Отчёт о зависании (с)",
     [UI_MENU_FREEZE_REPORT_DESC] = "Записывает crash.txt, если столько секунд нет нового кадра, пока игра в фокусе. 0 выключает.",
     [UI_MENU_INPUT_RECORD] = "Запись ввода",
@@ -1801,6 +1805,7 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_FPS_144] = "144 FPS",
     [UI_MENU_FPS_DISPLAY] = "显示器刷新率",
     [UI_MENU_FPS_DISPLAY_HZ] = "显示器刷新率（%.0f Hz）",
+    [UI_MENU_FPS_UNLOCK_OFF] = "帧率解锁在重启前保持关闭。",
     [UI_MENU_CUTSCENE_FPS] = "过场动画帧率",
     [UI_MENU_CUTSCENE_FPS_DESC] = "30 fps：所有过场动画均为 30，与主机版一致。混合：多数游戏内过场按帧率上限，其余过场和影片为 30。上限：所有过场都按帧率上限（实验性）。重启后生效。",
     [UI_MENU_CUTSCENE_30] = "30 fps",
@@ -1833,6 +1838,7 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_DAY_STOPPED] = "停止",
     [UI_MENU_DAY_STEP] = "%s 分钟（%s 倍）",
     [UI_MENU_NEEDS_GAME_200] = "需要游戏版本 2.0.0。",
+    [UI_MENU_NEEDS_GAME_121] = "需要游戏版本 1.2.1。",
     [UI_MENU_DAY_NO_CLOCK] = "本次运行已关闭：游戏时钟不在预期位置。",
     [UI_MENU_DAWN_DUSK] = "黎明与黄昏",
     [UI_MENU_DAWN_DUSK_DESC] = "黎明和黄昏时光线如何变化。原始为游戏自带，在 05:00 和 18:45 有突变。平滑保留时间点但去掉突变。平滑并延长还会拉长时间段：黎明 04:00 到 08:00，黄昏 17:00 到 21:00。立即生效。",
@@ -2067,7 +2073,7 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_PIPE_PREBUILD] = "管线预构建",
     [UI_MENU_PIPE_PREBUILD_DESC] = "提前构建已知的管线。",
     [UI_MENU_PREWARM_XLATE] = "翻译预热",
-    [UI_MENU_PREWARM_XLATE_DESC] = "启动时翻译已知着色器的线程数；自动取 CPU 线程数的一半，最多 16。",
+    [UI_MENU_PREWARM_XLATE_DESC] = "启动时翻译已知着色器的翻译进程数；自动取 CPU 线程数的一半，最多 16。",
     [UI_MENU_SHADER_PREPARE] = "后台准备着色器",
     [UI_MENU_SHADER_PREPARE_DESC] = "着色器尚未准备好时，在你游玩的同时准备整个游戏的着色器，包括还没遇到的，让物体不再延迟出现。会在角落显示进度。",
     [UI_MENU_SHADER_PREPARE_THREADS] = "后台着色器线程",
@@ -2103,7 +2109,7 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_TEX_ALIAS] = "纹理别名",
     [UI_MENU_TEX_ALIAS_DESC] = "在活动纹理所占内存上新建的纹理，起始内容为该纹理的内容而非空白。",
     [UI_MENU_LOD_GUARD] = "LOD 保护",
-    [UI_MENU_LOD_GUARD_DESC] = "在 GPU 读取前等待游戏写完细节层级数据，避免物体在错误位置闪烁或远处画面瞬间变平。",
+    [UI_MENU_LOD_GUARD_DESC] = "在游戏重写细节层级数据前等待 GPU 读完先前提交的数据，避免物体在错误位置闪烁或远处画面瞬间变平。",
     [UI_MENU_FIX_C0] = "常量缓冲区修复",
     [UI_MENU_FIX_C0_DESC] = "填入驱动保留的常量库 c0（存储大小、调度大小、点大小、基础实例），而不是读取零值。",
     [UI_MENU_FIX_ZERO] = "新 GPU 内存清零",
@@ -2141,7 +2147,7 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_FLIGHT] = "飞行记录器",
     [UI_MENU_FLIGHT_DESC] = "保留一小段历史记录，在画面卡住时保存。",
     [UI_MENU_FLIGHT_SPIKE_MS] = "卡顿阈值（毫秒）",
-    [UI_MENU_FLIGHT_SPIKE_MS_DESC] = "判定为卡顿的帧时间。",
+    [UI_MENU_FLIGHT_SPIKE_MS_DESC] = "判定为卡顿的帧时间。0 为关闭。",
     [UI_MENU_FREEZE_REPORT] = "冻结报告（秒）",
     [UI_MENU_FREEZE_REPORT_DESC] = "游戏在前台时，若这么久没有新画面，就写入 crash.txt。0 为关闭。",
     [UI_MENU_INPUT_RECORD] = "输入录制",

@@ -107,6 +107,29 @@ apart, from the record's +0x564; 1 is the avatar) and for kind 1 plays the game'
 holds, the hook at that handler marks the copy as the avatar's for one call of the game's own handler and puts it back;
 every other state, entry, caller and game is the handler's own.
 
+**In a fight (10b).** Once a fight's records leave the owner's game (the action pool,
+[enemies.md](enemies.md)), its companions' records reach the copies too: their attacks and Arts, and their behaviour
+requests (record 0x13). The receiving game's reader hands such a request to the copy's own agent, as a mission does for
+a monster's, and the agent runs the behaviour with its animations and actions. Its move tasks also give the actor a
+movement input of their own (main+0x1ee8ec(actor, target, speed); every caller is a behaviour task). A copy is already
+moved by its object, as a player's character is, and an online mission has no AI companion whose copy would get both.
+With both inputs the copy ran in place where it stood. On a game that is not the owner's, that call is left out for the
+character of a companion's copy (hook at the function's entry, `rt_coop_behaviour_move`); the agent still plays the
+behaviour. The earlier split-screen mod found the same (its V430).
+
+In the game (`scirpos-accepted`, the owner fights with one companion, the joiner stands by; a temporary readout of each
+party entry's animation every 500 ms by the game's reader main+0x1f81a0(actor part +0x1f8), the number the game puts
+into an actor record, 173 for a standing human):
+
+| Run | Build | The companion's copy on the joiner after the fight | The owner's companion |
+|---|---|---|---|
+| `r10b1` | 10a | runs in place, 212, in 151 of 282 samples while it stands | 173 to 179, never 212 |
+| `r10b7` | 10a and this | 173 to 176 while it stands; 210 to 198 once, walking to its place; its attacks and Arts | the same |
+| `r10b3` | the same, the owner changes a member (Active Members) | the new member's copy stands; 212 for about 4 s, walking | the same walk |
+
+The mod also kept a companion's event 0x7a out of the queue (its V348). A run with that rule and this one (`r10b6`)
+looked like `r10b7`, and that rule alone (`r10b2`) changed nothing, so it is not here.
+
 ## What stays the player's own
 
 - **The save.** A story member that is away stays in the save's party list. When the Active Members screen closes, the
@@ -123,9 +146,10 @@ member's record is put back without its character. The game shows the member whe
 
 ## Not in this piece
 
-Fights and Skells come with later pieces; travelling with the owner, its fast travels and its game over are in
-[world.md](world.md). A player who rides a Skell is not shown riding. A player's weapon files that the receiving game
-has never loaded are not loaded ahead: the game does that when it loads a mission.
+The rest of a fight (the enemy's list of who fights it, quests) and Skells come with later pieces; travelling with
+the owner, its fast travels and its game over are in [world.md](world.md). A player who rides a Skell is not shown
+riding. A player's weapon files that the receiving game has never loaded are not loaded ahead: the game does that when
+it loads a mission.
 
 ## What is tested
 

@@ -10,13 +10,14 @@ joining), the service's configuration (main+0x4df2a0) and "is the network there"
 messages go through the messaging service's three functions on a topic: its allocator (main+0x1017e50), subscribe
 (main+0x1017ce0) and publish (main+0xbef940).
 
-Five more are for the players (runtime/coop_players.c, docs/sim-online/players.md): the step after a player's object was
+Six more are for the players (runtime/coop_players.c, docs/sim-online/players.md): the step after a player's object was
 read (main+0x43ebbc), where another game's player is given its party entry here; the queue of records for the other
 games (main+0x4568d0), which an online mission's own state does not enter; the action pool's discard (main+0x4579b0),
-which hands the batches to the pool's publisher instead, as a mission does; the function that builds a party member again
-after a change of gear (main+0x12bae0), which only takes note that this game's player looks different; and the one that
-writes a save (main+0xffa4), before which the save's party list gets back the members that are away. And one for the
-owner's Active Members screen: "is this party member free" (main+0x1f8254), which the main menu asks of each entry's
+which hands the batches to the pool's publisher instead, as a mission does; a behaviour task's movement input for an
+actor (main+0x1ee8ec), which a companion's copy on a joined game does without; the function that builds a party
+member again after a change of gear (main+0x12bae0), which only takes note that this game's player looks different; and
+the one that writes a save (main+0xffa4), before which the save's party list gets back the members that are away. And
+one for the owner's Active Members screen: "is this party member free" (main+0x1f8254), which the main menu asks of each entry's
 character before it lets the player open the screen, and which a character another game drives cannot answer here. And
 one for the owner's fast travel (main+0x128bc0), which notes the skip travel id when the map asks for it (the call at
 main+0x562bcc), so the other games can make the same travel. And one for lifts: a lift platform's update (main+0x38fdc8), where the
@@ -31,6 +32,10 @@ another game notes the
 owner's enemies to build copies of. And one for bosses (runtime/coop_bosses.c): a spawner's condition method
 (main+0x383cd0), which answers "passes" on the owner's game for a spawner it asked for another game. And the owner's
 Active Members press handler (main+0x89d2bc), where an entry another game's player holds is refused as the avatar's is.
+And two for battles: the append to an enemy's list of who fights it
+(main+0x52050), where the owner's player joins a fight another game's player takes up (the call at main+0x4cd0c); and an
+actor's battle counter (main+0x1f0a30), where a joined game leaves out a record's release of a row that counted on a
+character of its player's that was built again (the call at main+0x441550).
 Each hook is at the function's entry, answers only for a session of the add-on's, and otherwise leaves the function as
 it is.
 
@@ -47,7 +52,8 @@ SHA256 = '0a9dbf1f3816dd0fab0a08883d538c74d9b9fd7d939cb29aaf0947d71a201026'
 UPDATE_CALL, UPDATE_TARGET = 0x45fd80, 0x4dd480
 LEFT_CALLS = {0x44663c: 0x174eec, 0x446664: 0x1751f8}   # a left station's character and Skell, by party entry
 OVER_CALL, OVER_TARGET = 0x446e78, 0x166ec8             # the end of a session, told to a part of the world
-CALLS = {UPDATE_CALL: UPDATE_TARGET, **LEFT_CALLS, OVER_CALL: OVER_TARGET}
+DEFEAT_CALL, DEFEAT_TARGET = 0x1a426c, 0x48088          # a death handler's actor, right after the defeat call or its skip
+CALLS = {UPDATE_CALL: UPDATE_TARGET, **LEFT_CALLS, OVER_CALL: OVER_TARGET, DEFEAT_CALL: DEFEAT_TARGET}
 HOOKS = {
     0x3bb5f0: 'if (rt_coop_start_host(c)) return;',
     0x3bbe90: 'if (rt_coop_start_join(c)) return;',
@@ -59,6 +65,7 @@ HOOKS = {
     0x43ebbc: 'if (rt_coop_player_read(c)) return;',
     0x4568d0: 'if (rt_coop_record_queue(c)) return;',
     0x4579b0: 'if (rt_coop_record_publish(c)) return;',
+    0x1ee8ec: 'if (rt_coop_behaviour_move(c)) return;',
     0x12bae0: 'rt_coop_player_dressed(c);',
     0xffa4: 'rt_coop_save(c);',
     0x1f8254: 'if (rt_coop_member_free(c)) return;',
@@ -72,6 +79,8 @@ HOOKS = {
     0x384f70: 'rt_coop_enemy_placed(c);',
     0x43b77c: 'rt_coop_enemy_read(c);',
     0x89d2bc: 'if (rt_coop_member_pick(c)) return;',
+    0x52050: 'if (rt_coop_enemy_engage(c)) return;',
+    0x1f0a30: 'rt_coop_enemy_counted(c);',
 }
 WORDS = {
     0x45fd50: 0xa9ba7bfd,     # stp x29, x30, [sp, #-0x60]!
@@ -80,6 +89,9 @@ WORDS = {
     0x44663c: 0x97f4ba2c,     # bl main+0x174eec
     0x446664: 0x97f4bae5,     # bl main+0x1751f8
     OVER_CALL: 0x97f48014,    # bl main+0x166ec8
+    0x1a424c: 0x373000e8,     # tbnz w8, #6, main+0x1a4268: a copy's death skips the defeat call
+    0x1a4264: 0x97fd2d0b,     # bl main+0xef690: the defeat call
+    DEFEAT_CALL: 0x97fa8f87,  # bl main+0x48088
     0x3bb5f0: 0xd10343ff,     # sub sp, sp, #0xd0
     0x3bbe90: 0xd10343ff,     # sub sp, sp, #0xd0
     0x4df2a0: 0xa9bf7bfd,     # stp x29, x30, [sp, #-0x10]!
@@ -90,6 +102,7 @@ WORDS = {
     0x43ebbc: 0xd100c3ff,     # sub sp, sp, #0x30
     0x4568d0: 0xa9bc7bfd,     # stp x29, x30, [sp, #-0x40]!
     0x4579b0: 0xa9bd7bfd,     # stp x29, x30, [sp, #-0x30]!
+    0x1ee8ec: 0xd10183ff,     # sub sp, sp, #0x60
     0x12bae0: 0xd10303ff,     # sub sp, sp, #0xc0
     0xffa4: 0xd10583ff,       # sub sp, sp, #0x160
     0x1f8254: 0xa9bf7bfd,     # stp x29, x30, [sp, #-0x10]!
@@ -106,6 +119,10 @@ WORDS = {
     0x384f70: 0xb40014a0,     # cbz x0, ...
     0x43b77c: 0x3944a008,     # ldrb w8, [x0, #0x128]
     0x89d2bc: 0xa9bd7bfd,     # stp x29, x30, [sp, #-0x30]!
+    0x52050: 0xf9405808,      # ldr x8, [x0, #0xb0]
+    0x4cd0c: 0x940014d1,      # bl main+0x52050: an enemy's AI takes up a fight, and returns to main+0x4cd10
+    0x1f0a30: 0xd10183ff,     # sub sp, sp, #0x60
+    0x441550: 0x97f6bd38,     # bl main+0x1f0a30: a record's change of a battle counter, which returns to main+0x441554
 }
 
 
@@ -135,6 +152,8 @@ def call(mod, address, target):
         return f'rt_coop_start_left(c); f_{target:x}(c);'
     if site == OVER_CALL:
         return f'if (!rt_coop_start_over(c)) f_{target:x}(c);'
+    if site == DEFEAT_CALL:
+        return f'f_{target:x}(c); rt_coop_enemy_defeated(c);'
     return f'f_{target:x}(c); rt_coop_controller_update(c, c->x[19]);'   # x19: the controller, kept by the callee
 
 
