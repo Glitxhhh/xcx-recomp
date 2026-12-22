@@ -199,7 +199,7 @@ python tools/run_game.py build/upd --plan tools/input/plans/stick_probe.txt --fa
 | `--timeout <s>` | Stop a run that never ends: default 1200 s with `--plan` (longer than one of the plan's own 900 s waits, so the game's line saying what it waited for usually comes first), none without. |
 | `--real-pad` | No virtual gamepad: the controllers, keyboard and mouse reach the run. |
 | `--mods` | Load the build's mod packages (`<build>/mods`, `XCX_MOD_DIR`). Without it the run gets an empty mod package folder, so the result does not depend on which packages are installed. Game-file mods already in the build's romfs index still apply. A run with `--seconds` or `--shot` loads no mod packages either way. |
-| `--show` | On Windows, open the window on top; by default it opens behind the other windows. On Linux it always opens in front. |
+| `--show` | Open the window on top, with sound at the settings' volume. By default it opens behind the other windows (on Linux it always opens in front) and is muted (`XCX_VOLUME=0`), whatever volume the settings file or the shell has; `--env XCX_VOLUME=100` gives such a run sound. The Volume row shows as set by the environment then: a plan that changes it needs `--show`. |
 
 The exit code is 124 when `--timeout` stopped the run, else the game's own when it is not 0 (on Linux, a game ended
 by signal n gives 128 + n, as in the shell), else 1 when a check failed, else 0. `--ini`, `--out`, `--real-pad` and
@@ -207,8 +207,8 @@ by signal n gives 128 + n, as in the shell), else 1 when a check failed, else 0.
 
 To run without the runner (under a debugger, say), set what it sets: `XCX_MENU_TEST_CAL` (the plan),
 `XCX_MENU_TEST_DIR` (the run folder), `XCX_INI` (the run's settings), `XCX_FAKE_PAD=1`, `XCX_INPUT_SCRIPT`,
-`XCX_ASSUME_FOCUS=1`, `XCX_BACKGROUND_WINDOW=1` and `XCX_MOD_DIR` (an empty folder), with `XCX_INPUT` unset, then start
-`xcx.exe --profile <a profile copy>` (`./xcx` on Linux) in the build folder.
+`XCX_ASSUME_FOCUS=1`, `XCX_BACKGROUND_WINDOW=1`, `XCX_VOLUME=0` and `XCX_MOD_DIR` (an empty folder), with
+`XCX_INPUT` unset, then start `xcx.exe --profile <a profile copy>` (`./xcx` on Linux) in the build folder.
 
 ## Suites
 
