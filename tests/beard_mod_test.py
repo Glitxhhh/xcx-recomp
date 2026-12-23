@@ -54,6 +54,39 @@ class Counts(unittest.TestCase):
             self.assertRegex(name, r'^fc1[1-8]\d{4}$')
 
 
+def chin_skin():
+    """A chin seen from the side: the front at z 0.06 above y 1.564, the underside sloping back and down to the neck at z 0.01."""
+    def quad(a, b):   # a strip across the head between two (y, z) places of its profile
+        p, q, r, t = (-0.05, a[0], a[1]), (0.05, a[0], a[1]), (0.05, b[0], b[1]), (-0.05, b[0], b[1])
+        return [(p, q, r), (p, r, t)]
+    return bm.Surface(quad((1.60, 0.06), (1.564, 0.06)) + quad((1.564, 0.06), (1.560, 0.01)) + quad((1.560, 0.01), (1.50, 0.01)))
+
+
+class UndersideShift(unittest.TestCase):
+    """A vertex under the chin that the beard's stretch moves down must not be placed by the foremost skin at its new height, which is the neck."""
+    UNDER = (0.0, 1.562, 0.035)   # half way along the underside
+    FRONT = (0.0, 0.7, 0.7)       # a skin normal that faces front enough for the front rule
+
+    def test_under_the_chin_neither_rule_reaches_back_to_the_neck(self):
+        self.assertIsNone(bm.front_z(chin_skin(), 0.0, 1.558, self.FRONT, True))
+        self.assertEqual(bm.depth_shift(chin_skin(), chin_skin(), self.UNDER, -0.004, True), 0.0)
+
+    def test_elsewhere_both_rules_apply(self):
+        self.assertAlmostEqual(bm.front_z(chin_skin(), 0.0, 1.558, self.FRONT, False), 0.01)
+        self.assertAlmostEqual(bm.depth_shift(chin_skin(), chin_skin(), self.UNDER, -0.004, False), -0.025)
+        self.assertIsNone(bm.front_z(chin_skin(), 0.0, 1.58, (0.0, -1.0, 0.0), False))
+
+    def test_the_underside_of_the_chin_but_not_of_the_lower_lip(self):
+        down = (0.0, -0.99, 0.08)
+        self.assertTrue(bm.under_chin(self.UNDER, down, 1.606))
+        self.assertFalse(bm.under_chin(self.UNDER, self.FRONT, 1.606))
+        self.assertFalse(bm.under_chin((0.0, 1.600, 0.06), down, 1.606))
+
+    def test_the_held_beards_are_the_ones_that_showed_a_flap(self):
+        cells = {(bm.HEADS.index(r), bm.DONORS_LOWER.index(d) + 1) for r, donors in bm.NO_UNDERSIDE_SHIFT.items() for d in donors}
+        self.assertEqual(cells, {(2, 1), (2, 4), (2, 6), (4, 1), (4, 6), (5, 1), (5, 2), (5, 4), (5, 8)})
+
+
 class CheckMod(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

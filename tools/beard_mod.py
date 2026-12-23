@@ -362,6 +362,34 @@ GOATEE = 'fc181060'    # the NPC goatee: see transplant
 REAR_DONORS = ('fc121001', 'fc121002', 'fc131003')
 REAR_START = 0.030
 REAR_END = -0.035
+# The beards that hung as a dark flap under the jaw: {recipient head: the donor heads of those beards} (faces 2, 4 and 5). The rules that place a
+# vertex by the foremost skin at its new height fail under the chin: a few millimetres lower, the foremost skin is the neck, which pushed vertices
+# back by up to 5 cm. These beards skip those rules there (front_z, depth_shift) and go to the nearest skin instead. The other borrowed beards keep
+# the rules, which show no flap on them and which their shapes were tuned with.
+NO_UNDERSIDE_SHIFT = {'fc121002': ('fc121001', 'fc131001', 'fc131003'), 'fc131001': ('fc121001', 'fc131003'),
+                      'fc131002': ('fc121001', 'fc121002', 'fc131001', 'fc181030')}
+UNDERSIDE_NY = -0.5    # the skin faces down where the y of its normal is below this
+UNDERSIDE_BELOW_LIP = 0.025  # and lies at least this far under the lower lip, whose own underside also faces down
+
+
+def under_chin(point, normal, lip):
+    """Whether a point of the donor, whose skin there has `normal`, lies under the chin or the jaw; `lip` is the height of the donor's lower lip."""
+    return normal[1] < UNDERSIDE_NY and point[1] < lip - UNDERSIDE_BELOW_LIP
+
+
+def front_z(skin_r, x, y, normal, under):
+    """The z of the recipient's foremost skin above (x, y), for a vertex whose donor skin (with `normal`) faces front; None where that rule does not
+    apply, and under the chin of the beards of NO_UNDERSIDE_SHIFT (`under`)."""
+    return front_depth(skin_r, x, y) if normal[2] > 0.3 and not under else None
+
+
+def depth_shift(skin_r, skin_d, point, dy, under):
+    """How far in z a point of the donor's skin moves when the shape goes dy up: the difference between the foremost skin of the recipient at the new
+    height and of the donor at the old one, at most 3 cm. 0 under the chin of the beards of NO_UNDERSIDE_SHIFT (`under`)."""
+    if under:
+        return 0.0
+    zr, zd = front_depth(skin_r, point[0], point[1] + dy), front_depth(skin_d, point[0], point[1])
+    return 0.0 if zr is None or zd is None else max(-0.03, min(0.03, zr - zd))
 
 
 def subdivide(verts, tris, levels):
@@ -550,16 +578,18 @@ def transplant(recipient, parts, aliases, material, cfg, w_in=None, add_tex=()):
         else:
             def dyf(y):
                 return dy
+        hold_underside = is_beard and D.name in NO_UNDERSIDE_SHIFT.get(R.name, ())
         for k in used:
             p = struct.unpack_from('<3f', raw_verts[k], 0)
             qd, nd, _ = wrap_d.nearest(p)
             off = sum((p[a] - qd[a]) * nd[a] for a in range(3))
             off = max(0.0, min(0.01, off)) + cfg.wrap
+            under = hold_underside and under_chin(p, nd, CHIN_Y + LIP_FROM_CHIN + MOUTH_B[D.name])
             # where the donor's skin faces front (the mouth and chin front) the vertex stays at its (x, y) and rides the recipient's surface
             # there: the nearest point would slide it into a crease of a differently shaped face. Elsewhere it goes to the nearest point. Between
             # the two (normal z 0.3 to 0.7) the two places are blended, so the shape has no step where one rule hands over to the other (a step
             # tore the beard open and the skin showed through)
-            zr = front_depth(skin_r, p[0], p[1] + dyf(p[1])) if nd[2] > 0.3 else None
+            zr = front_z(skin_r, p[0], p[1] + dyf(p[1]), nd, under)
             wt = 0.0
             if zr is not None:
                 t = min(1.0, max(0.0, (nd[2] - 0.3) / 0.4))
@@ -568,8 +598,7 @@ def transplant(recipient, parts, aliases, material, cfg, w_in=None, add_tex=()):
             if wt < 1.0:
                 qs = qd
                 if abs(dyf(qd[1])) > 0.0005:
-                    zr2, zd2 = front_depth(skin_r, qd[0], qd[1] + dyf(qd[1])), front_depth(skin_d, qd[0], qd[1])
-                    dz = 0.0 if zr2 is None or zd2 is None else max(-0.03, min(0.03, zr2 - zd2))
+                    dz = depth_shift(skin_r, skin_d, qd, dyf(qd[1]), under)
                     qs = (qd[0], qd[1] + dyf(qd[1]), qd[2] + dz)
                 qr, nr, _ = wrap_r.nearest(qs)
                 near = tuple(qr[a] + nr[a] * off for a in range(3))
