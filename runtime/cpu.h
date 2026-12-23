@@ -88,6 +88,7 @@ int rt_coop_topic_subscribe(Cpu *c);
 int rt_coop_topic_publish(Cpu *c);
 int rt_coop_player_read(Cpu *c);        // coop_players.c, the players in the world
 int rt_coop_skell_read(Cpu *c);         // coop_players.c, the players' Skells
+void rt_coop_skell_event(Cpu *c);       // coop_players.c, a Skell's events before it stands
 int rt_coop_record_queue(Cpu *c);
 int rt_coop_behaviour_move(Cpu *c);   // coop_players.c: a behaviour's movement input, left out for a companion's copy
 int rt_coop_record_publish(Cpu *c);   // main+0x4579b0: the action pool's batches go to its publisher (coop_players.c)
