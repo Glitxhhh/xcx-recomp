@@ -47,7 +47,9 @@ enum {
 // answers go the other way, the lifts, which every game sends to every other, and a joined game's bosses.
 enum {
     TYPE_WORLD = 1,         // u16 minute of the day, u16 weather type, then while the owner stands in the world its
-                            // place, u32 zone and f32 x, y, z; how things are now, repeated, not answered
+                            // place, u32 zone and f32 x, y, z, then u8 how many times the owner's world has gone down
+                            // (a load, a game over; counted on, from 0); how things are now, repeated, not answered
+                            // (a reader that knows no last byte takes the rest: 4 or 20 bytes without it, 5 or 21 with)
     TYPE_PLACE = 2,         // u32 zone, f32 x, y, z, facing: where the owner is, for a game that has joined; repeated
                             // with the owner's place of the moment until its answer
     TYPE_PLACE_HAVE = 3,    // the answer: this game travelled to the owner
@@ -119,6 +121,11 @@ static struct {
     uint32_t world_had;                     // the sequence of the last one taken
     int world_given;
     unsigned world_set;                     // how many times this game's clock or weather was set
+    // the owner's world going down: the count (on the owner, with the one sent last, whether its world is down and
+    // whether it has stood in the world in this session); on the others, the one taken, and whether this game's player
+    // still has to leave the owner's battles
+    uint8_t downs, downs_sent;
+    int down, stood, downs_given, down_due;
     // the owner: which stations still have to answer its place and its last fast travel, with the sequences asked for
     unsigned place_open, travel_open;
     uint32_t place_sequence[STATIONS + 1], travel_sequence, travel_id;
@@ -390,6 +397,7 @@ static void begin(Cpu *c, uint64_t controller, uint64_t now) {
     g.world_sent = g.world_tried = 0;
     g.world_had = 0;
     g.world_given = 0;
+    g.downs = g.downs_sent = 0, g.down = g.stood = g.downs_given = g.down_due = 0;
     g.place_open = g.travel_open = 0;
     g.place_given = g.travel_given = 0;
     g.place_done = 0;
@@ -481,6 +489,10 @@ static void world_share(Cpu *c, uint64_t actor, uint64_t now) {
     lifts_share(now);
     bosses_share(now);
     if (g.room.self == HOST) {
+        int down = !actor && g.stood;
+        if (down && !g.down) g.downs++;
+        g.down = down;
+        g.stood |= actor != 0;
         // From its own fast travel until that load has taken the world down and it stands again, the owner still reads
         // the place it left: it is left out, as while the owner is out of the world (the others have no range then).
         // A fast travel the game was asked for and did not carry out has no load: after ARRIVE_MS with the world still
@@ -493,19 +505,26 @@ static void world_share(Cpu *c, uint64_t actor, uint64_t now) {
         }
         CoopWorld w;
         if (!coop_world_read(&w)) return;
-        int changed = w.weather != g.world.weather || coop_world_clock_differs(w.minute, g.world.minute);
+        int changed = w.weather != g.world.weather || coop_world_clock_differs(w.minute, g.world.minute) ||
+                      g.downs != g.downs_sent;
         if (!changed && g.world_sent && now - g.world_sent < WORLD_MS) return;
         g.world = w;
         g.world_sent = now;
+        g.downs_sent = g.downs;
         g.sequence++;
-        uint8_t f[20] = {(uint8_t)w.minute, (uint8_t)(w.minute >> 8), (uint8_t)w.weather, (uint8_t)(w.weather >> 8)};
+        uint8_t f[21] = {(uint8_t)w.minute, (uint8_t)(w.minute >> 8), (uint8_t)w.weather, (uint8_t)(w.weather >> 8)};
         CoopPlace at;
         size_t size = 4;
         if (actor && !g.travel_loading && coop_world_place(&at) && at.zone)
             memcpy(f + 4, &at.zone, 4), memcpy(f + 8, at.p, 12), size = 20;
+        f[size++] = g.downs;    // the last byte, after the place or in its stead
         for (unsigned s = 1; s <= STATIONS; s++)
             if (g.seen[s]) domain_send(s, DOMAIN_WORLD, TYPE_WORLD, g.sequence, f, size);
         return;
+    }
+    if (g.down_due && actor) {
+        g.down_due = 0;
+        coop_enemies_owner_down(c, actor);
     }
     range_update(actor, now);
     if (!g.world_given || !actor || (g.world_tried && now - g.world_tried < WORLD_MS)) return;
@@ -749,6 +768,12 @@ static int take(Cpu *c, const Message *m) {
         if (m->bytes[1] == TYPE_WORLD && m->size >= HEADER + 4 &&
             (!g.world_given || (int32_t)(sequence - g.world_had) > 0)) {
             CoopWorld world = {(uint16_t)(f[0] | f[1] << 8), (uint16_t)(f[2] | f[3] << 8)};
+            // the count is the byte after the clock and weather (no place) or after the place: 5 or 21 bytes
+            size_t fields = m->size - HEADER, counted = fields >= 20 ? 20 : 4;
+            if (fields > counted) {
+                if (g.downs_given && f[counted] != g.downs) g.down_due = 1;
+                g.downs = f[counted], g.downs_given = 1;
+            }
             if (world.minute < COOP_WORLD_DAY) {
                 g.world = world;
                 g.world_had = sequence;

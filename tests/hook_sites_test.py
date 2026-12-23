@@ -213,6 +213,11 @@ class HookSites(unittest.TestCase):
             session_test.validate_patches(table)
         self.assertIsNotNone(hook_checks.refusal([session_test.SESSION_TEST]))
         session_test.validate_patches(SimpleNamespace(sites={'main': {session_test.SESSION_TEST + 4: None}}))
+        # the same for "connected?"
+        with self.assertRaises(ValueError):
+            session_test.validate_patches(SimpleNamespace(sites={'main': {session_test.CONNECTED: None}}))
+        self.assertIn(f'{session_test.CONNECTED:#x}', hook_checks.refusal([session_test.CONNECTED]))
+        session_test.validate_patches(SimpleNamespace(sites={'main': {session_test.CONNECTED + 4: None}}))
 
     def test_coop_hooks(self):
         self.check(coop_hooks)

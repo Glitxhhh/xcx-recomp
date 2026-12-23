@@ -23,19 +23,21 @@ from . import extracted
 from . import ini
 from . import nup
 from . import state as statefile
-from .events import render
+from .events import load_catalog, render
+from .layout import ffx_windows
 from .shaders import has_shaders  # noqa: F401  (the window's Rebuild box)
 
 TEXT = Path(__file__).resolve().parent / 'text'
 UI_LANGUAGES = ('en',)
-STEP_ORDER = ('check', 'extract', 'lift', 'compile', 'prepare', 'dlss', 'ffx', 'cleanup')
+STEP_ORDER = ('check', 'extract', 'lift', 'compile', 'prepare', 'dlss', 'ffx', *(() if ffx_windows() else ('fsr3',)),
+              'cleanup')   # until the run's own list arrives (steps.py all_steps)
 # message parameter -> catalog id prefix of the names that replace its raw values
 PARAM_NAMES = {'lang': 'lang.', 'known': 'lang.', 'step': 'step.', 'input': 'param.input.'}
 
 
 def load_texts(lang):
     path = TEXT / f'{lang}.json'
-    return json.loads(path.read_text(encoding='utf-8')) if path.is_file() else {}
+    return load_catalog(path) if path.is_file() else {}
 
 
 class Catalog:
@@ -120,7 +122,7 @@ class Form:
     lang: str = ''
     dest: str = ''
     dlss: bool = False     # download nvngx_dlss.dll (installer/steps.py, Dlss)
-    fsr4: bool = False     # the FidelityFX library for upscaler = fsr4 (installer/steps.py, Ffx)
+    fsr4: bool = False     # the FidelityFX libraries, FSR 4 and on Windows 3.1 (installer/steps.py, Ffx)
     prepare_shaders: str = 'now'   # now, background or off (installer/steps.py, Prepare); the window's default too
     prepare_again: bool = False           # --prepare-again (not with off)
 

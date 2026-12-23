@@ -42,7 +42,7 @@ from .gui_mods import ModsPage
 from . import layout as layouts
 from . import recent
 from .shaders import CHOICES as SHADER_CHOICES   # the shader box's entries, in order
-from .guilogic import (DONE, FAILED, PENDING, RUNNING, SKIPPED, Catalog, Form, Model, Process,
+from .guilogic import (DONE, FAILED, PENDING, RUNNING, SKIPPED, STEP_ORDER, Catalog, Form, Model, Process,
                        amount, default_game_language, describe_event, has_shaders, parse_line, skip_text, time_left,
                        windows_ui_language)
 
@@ -350,13 +350,15 @@ class App:
         self.group(right, 'ui.options')
         self.lang_touched = False
         rows = {}
+        # Windows: AMD's DLLs hold FSR 3.1 too, for most cards. Linux: the row is FSR 4 alone, for AMD's
+        ffx = 'ui.ffx' if layouts.ffx_windows() else 'ui.fsr4'
         for name, id, help_id, key, command in (
                 ('lang', 'ui.game_language', 'ui.lang_help', self.lang_code,
                  lambda _k: setattr(self, 'lang_touched', True)),
                 ('shader', 'ui.prepare_shaders', 'ui.shaders_help', 'now', lambda _k: self.fill_shaders()),
                 ('again', 'ui.prepare_again', 'ui.again_help', False, None),
                 ('dlss', 'ui.dlss', 'ui.dlss_help', True, None),
-                ('fsr4', 'ui.fsr4', 'ui.fsr4_help', True, None),
+                ('fsr4', ffx, ffx + '_help', True, None),
                 ('style', 'ui.style', 'ui.style_help', self.look.style, self.pick_style)):
             r = rows[name] = ui.ChoiceRow(right, self.desk, command, help_id)
             r.key = key
@@ -857,7 +859,7 @@ class App:
 # ---- self test ---------------------------------------------------------------------------------------------------
 
 SAMPLE_START = {'type': 'start', 'release': 'selftest', 'mode': 'install', 'dest': 'Z:/selftest/XCX', 'log': 'D:\\log.txt',
-                'steps': ['check', 'extract', 'lift', 'compile', 'prepare', 'dlss', 'ffx', 'cleanup']}
+                'steps': list(STEP_ORDER)}
 SAMPLE_RUN = [
     SAMPLE_START,
     {'type': 'plan', 'run': ['check', 'extract'], 'skip': {}},

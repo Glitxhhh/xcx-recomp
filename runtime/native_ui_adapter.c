@@ -130,13 +130,14 @@ extern uint64_t (*rt_native_ui_read64)(uint64_t); // defined below; the tests re
 // The screen is opened only for an add-on with ONLINE_ADDON_DETAILS, so the hooks below are reached only when the Online mode routes a card to it.
 static void details_label_apply(const char *label);   // defined with the message rows below
 static void details_label_restore(void);
-static void details_status_apply(Cpu *c, uint64_t view);
+static void details_timer_apply(Cpu *c, uint64_t view);
 static atomic_int details_open;
 static void details_screen(int open) { atomic_store(&details_open, open); mod_native_ui_details_screen(open); } // the adapter's flag and the mod side's: details_status is taken only while it is open
 static atomic_int details_closing; // set by the close hook: the screen is still fading out, so the hooks keep answering until the squad screen runs again
 static atomic_uint_fast64_t details_view;
 static int details_mode;
 static unsigned details_timer_calls, details_input_calls;
+static unsigned details_session; // the add-on's session seen while this screen is open (online_ext_generation), 0: none
 // The passcode the details screen showed last, and the add-on's session it belongs to (online_ext_generation): what a join for a session already up
 // shows again. A session can end and begin again between two looks of the adapter, so the number says whether it is still the same one. A code
 // shown while no session is up belongs to the next one (the add-on starts its session once players can see each other, often after the screen);
@@ -226,6 +227,7 @@ static void details_show(Cpu *c, uint64_t view, int create) {
     atomic_store(&details_closing, 0);
     details_screen(1);
     details_timer_calls = details_input_calls = 0;
+    details_session = online_ext_on() ? online_ext_generation() : 0;
     rt_log("native ui: Details screen opened (mode %d, %zu characters in the field)", details_mode, strlen(details_shown));
 }
 static int details_hook(unsigned id, Cpu *c) {
@@ -235,17 +237,22 @@ static int details_hook(unsigned id, Cpu *c) {
     switch (id) {
     case HOOK_DETAILS_ONLINE:
         if (caller != MAIN + 0x715c84) return 0;
-        c->x[0] = 1;
+        // No once that session has ended: the game's own code then shows its window and closes the screen. A screen that saw no
+        // session (a Lua add-on) keeps the yes, and so does the fade-out after a close.
+        if (!details_session && online_ext_on()) details_session = online_ext_generation();
+        c->x[0] = !open || !details_session || (online_ext_on() && online_ext_generation() == details_session);
         return 1;
     case HOOK_DETAILS_TIMER:
         if (caller != MAIN + 0x715ca4) return 0;
         if (details_timer_calls++ == 0) rt_log("native ui: Details countdown refresh replaced by the add-on's status text");
-        details_status_apply(c, c->x[0]); // c->x[0] is the Details view; no text from the add-on: the screen keeps its own
+        details_timer_apply(c, c->x[0]); // c->x[0] is the Details view; no text from the add-on: the screen keeps its own
         return 1;
     case HOOK_DETAILS_CLOSE: {
-        if (!open || caller != MAIN + 0x715d78) return 0;
+        // +715d78: after a button. +715c78: the game closes the screen itself, after its window for a squad that ended.
+        int by_game = caller == MAIN + 0x715c78;
+        if (!open || (!by_game && caller != MAIN + 0x715d78)) return 0;
         uint64_t view = c->x[19]; // the Details view (the caller's callee-saved register is still intact here)
-        unsigned button = readable_writable(view, 0x98) ? LD32(view + 0x70) : ~0u;
+        unsigned button = !by_game && readable_writable(view, 0x98) ? LD32(view + 0x70) : ~0u;
         uint64_t manager = message_manager();
         unsigned before = manager ? (unsigned)call(c, 0x928744, 1, manager, 0, 0) : ~0u;
         // Button 0 is the start button (the return button in the in-squad mode); button 1 is the leave button. The original's Confirm has just
@@ -272,9 +279,10 @@ static int details_hook(unsigned id, Cpu *c) {
         void (*handler)(void) = !addon ? NULL : button == 1 ? addon->leave : button == 0 && details_mode != ONLINE_ADDON_MODE_IN_SQUAD ? addon->start : NULL;
         if (button == 1) session_code_forget(); // Leave: the attempt is over, its code belongs to no later session
         if (handler) handler();
-        rt_log("native ui: Details closed by button %u (notice manager status was %u, %s; %s; %s)", button, before,
-               leaves ? "kept for the exit" : "cleared", exits ? "squad screen leaves (state 0x11)" : "squad screen returns",
-               handler ? "the add-on was asked" : "no handler for it");
+        if (by_game) rt_log("native ui: Details closed by the game (the session ended): squad screen returns");
+        else rt_log("native ui: Details closed by button %u (notice manager status was %u, %s; %s; %s)", button, before,
+                    leaves ? "kept for the exit" : "cleared", exits ? "squad screen leaves (state 0x11)" : "squad screen returns",
+                    handler ? "the add-on was asked" : "no handler for it");
         return 0; // the original close runs
     }
     }
@@ -498,16 +506,23 @@ static void busy_set(Cpu *c, int on) {
 // The details screen's timer: the label is a row of the message table, borrowed the way the toast row is and put back when the screen closes; the
 // countdown text is a pane the screen refreshes every frame from its own timer function, which the hook replaces: when the add-on sent a status text,
 // the same calls the original makes to fill the pane (a variant holding the text, the pane found by name in the screen's layout, the pane's text setter)
-// are made with that text.
+// are made with that text. A label that cannot be written to the row (another language, a modified table, too long) leaves the label pane empty, so the
+// add-on's countdown text does not sit beside the game's own label, which names a timer.
+static int details_label_empty; // this open: the label pane is emptied every frame, after the screen filled it from the row
 static void details_label_apply(const char *label) {
+    details_label_empty = 0;
     // The in-squad screen has no countdown of its own to show: with no label from the add-on it gets the short "in squad" (en, ru, zh-Hans),
     // in the language of the game (it sits beside the game's own texts; English for any other). It must fit the row, which keeps the original's byte length.
     if (!label[0] && details_mode == ONLINE_ADDON_MODE_IN_SQUAD) label = ui_text(UI_NATIVE_IN_SQUAD_LABEL);
     if (!label[0]) return;
     ensure_rows();
     unsigned k = MESSAGE_LABEL_ROW;
-    if (!row_copies[k]) { rt_log("native ui: Details label not set: the timer label row was not found"); return; }
-    if (strlen(label) > message_text_row(k)->length) { rt_log("native ui: Details label not set: it is longer than the timer label row"); return; }
+    const char *unset = !row_copies[k] ? "the timer label row was not found" : strlen(label) > message_text_row(k)->length ? "it is longer than the timer label row" : NULL;
+    if (unset) {
+        details_label_empty = 1;
+        rt_log("native ui: Details label left empty: %s", unset);
+        return;
+    }
     for (unsigned i = 0; i < row_copies[k]; i++) message_text_write((uint8_t *)(uintptr_t)row_at[k][i], message_text_row(k)->length, label);
     snprintf(row_text[k], sizeof row_text[k], "%s", label);
 }
@@ -520,19 +535,26 @@ static void details_label_restore(void) {
     row_text[k][0] = 0;
 }
 static _Alignas(16) uint8_t details_variant[0x80]; // the game's text variant (the original keeps it in a 0x48-byte stack frame)
-static void details_status_apply(Cpu *c, uint64_t view) {
+// The Details view's two timer panes, as the game's own code names them: the countdown's name is the one the countdown refresh (main+0x715e84)
+// passes to the pane lookup, the label's the one the text setup (main+0x715888) passes beside the timer label's message id.
+enum { PANE_TIMER_LABEL = 0x17ca38f, PANE_COUNTDOWN = 0x1784196 };
+static void details_pane_text(Cpu *c, uint64_t view, uint64_t name, const char *text) {
+    uint64_t variant = (uint64_t)(uintptr_t)details_variant;
+    call(c, 0x926058, 1, variant, 0, 0);                             // the variant, empty
+    call(c, 0x9262cc, 2, variant, (uint64_t)(uintptr_t)text, 0);     // ... holding the text
+    uint64_t pane = call(c, 0x55f16c, 2, view + 0x28, MAIN + name, 0); // the pane, found by name in the layout
+    uint64_t setter = call(c, 0x915110, 1, pane, 0, 0);
+    call(c, 0x9172a0, 2, setter, variant, 0);                        // the pane's text setter
+    call(c, 0x926214, 1, variant, 0, 0);                             // the variant released
+}
+static void details_timer_apply(Cpu *c, uint64_t view) {
     ModNativeDetails d;
     mod_native_ui_details(&d);
     // The in-squad screen with no status from the add-on shows an empty countdown, not the screen's own 00:00:00.
     const char *status = d.status[0] ? d.status : details_mode == ONLINE_ADDON_MODE_IN_SQUAD ? "" : NULL;
-    if (!status || !readable_writable(view, 0x30)) return;
-    uint64_t variant = (uint64_t)(uintptr_t)details_variant;
-    call(c, 0x926058, 1, variant, 0, 0);                                    // the variant, empty
-    call(c, 0x9262cc, 2, variant, (uint64_t)(uintptr_t)status, 0);          // ... holding the text
-    uint64_t pane = call(c, 0x55f16c, 2, view + 0x28, MAIN + 0x1784196, 0); // the countdown pane, found by name in the layout
-    uint64_t setter = call(c, 0x915110, 1, pane, 0, 0);
-    call(c, 0x9172a0, 2, setter, variant, 0);                               // the pane's text setter
-    call(c, 0x926214, 1, variant, 0, 0);                                    // the variant released
+    if ((!status && !details_label_empty) || !readable_writable(view, 0x30)) return;
+    if (status) details_pane_text(c, view, PANE_COUNTDOWN, status);
+    if (details_label_empty) details_pane_text(c, view, PANE_TIMER_LABEL, "");
 }
 // A session of the add-on is up (online_ext_on, the one writer: the add-on's online_ext_session) and the Online mode gives it the join card: the card
 // asks for no passcode, it goes to the add-on at once and the details screen opens for the session the player is in.

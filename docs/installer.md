@@ -38,9 +38,11 @@ The install folder (`main.c` `portable_paths()` reads this layout; it stays port
 <install folder>/
   xcx.exe, SDL3.dll, libopus-0.dll, xcx_xlate.exe
   nvngx_dlss.dll                 NVIDIA DLSS, downloaded by the setup's DLSS step when the player keeps it on
-  amd_fidelityfx_loader_vk.dll, amd_fidelityfx_upscaler_vk.dll   AMD FidelityFX (FSR 4) for upscaler = fsr4,
-                                 downloaded by the setup's FidelityFX step on an AMD GPU (Linux:
-                                 amd_fidelityfx_upscaler_vk.so, fsr4up-vk built there by that step)
+  amd_fidelityfx_loader_vk.dll, amd_fidelityfx_upscaler_vk.dll   AMD FidelityFX (FSR 4 and FSR 3.1) for
+                                 upscaler = fsr4 and fsr3, downloaded by the setup's FidelityFX step (Linux:
+                                 amd_fidelityfx_upscaler_vk.so, FSR 4 alone, fsr4up-vk built there by that step on an
+                                 AMD GPU)
+  libffx_fsr3_vk.so              Linux: FSR 3.1 for upscaler = fsr3, copied from the release by the FSR 3.1 step
   licenses/                      AMD-FidelityFX-SDK-license.md, with them; on Linux also fsr4up-vk-LICENSE and
                                  fsr4up-vk-THIRD_PARTY_NOTICES.md
   xcx.ini                       language; the other keys as commented defaults (xcx.ini.example)
@@ -294,13 +296,15 @@ Setup's look is described in "The window's look" above.
    the library; NGX loads it from the folder of xcx.exe for `upscaler = dlss`. A DLSS library already in the folder (a
    newer one the player put there) is kept. Without an RTX GPU the step only logs and does nothing; a failed download
    warns, the game runs without DLSS, and the next run of the setup tries again.
-7. **FidelityFX** (the window's AMD FSR 4 row, on by default, or `--fsr4`;
-   `steps.py`, `Ffx`): the library the game loads for `upscaler = fsr4`, into the install folder. The release carries
-   nothing from AMD; the step fetches it as the DLSS step fetches NVIDIA's. It runs only when the name of one of the
-   Vulkan devices the check found contains "AMD" or "Radeon" (which of them FSR 4 runs on, the game learns from the
-   library); otherwise it writes one log line and does nothing, and checks again on every setup run, so a GPU added
-   later gets it. `--fsr4-any-gpu` (command line only) runs it on any GPU, to test the game with the library on a GPU
-   without FSR 4.
+7. **FidelityFX** (the window's AMD row, on by default, or `--fsr4`; `steps.py`, `Ffx`): the library the game loads
+   for `upscaler = fsr4`, and on Windows for `fsr3` too, into the install folder. The step fetches AMD's files as the
+   DLSS step fetches NVIDIA's. On Windows (row "AMD FSR 4 and FSR 3") it runs on every GPU: the same DLL holds
+   FSR 4, for AMD GPUs, and FSR 3.1, for most. On Linux (row "AMD FSR 4") the library
+   holds FSR 4 alone, so the step runs only when the game would run on an AMD GPU: one of the Vulkan devices the check
+   found has "AMD" or "Radeon" in its name, an integrated one counting only on a PC without a discrete GPU (which of
+   them FSR 4 runs on, the game learns from the library). Otherwise it writes one log line and does nothing, and checks
+   again on every setup run, so a GPU added later gets it. `--fsr4-any-gpu` (command line only) runs it on any GPU
+   there, to test the game with the library on a GPU without FSR 4; on Windows it does what `--fsr4` does.
    - Windows: download AMD's signed `amd_fidelityfx_loader_vk.dll` and `amd_fidelityfx_upscaler_vk.dll` from the
      FidelityFX SDK repository at tag v2.4.0 (`Kits/FidelityFX/signedbin`, about 36 MB) and check each one's size
      and SHA-256; one already there with the pinned hash is not downloaded again.
@@ -312,19 +316,25 @@ Setup's look is described in "The window's look" above.
      clang against its sniper sysroot (`installer/fsr4up.py`). On a Ryzen 5 7600X the build takes about 10 s, plus the
      download (about 36 MB), and needs about 200 MB of temporary space. A release uses nothing from the system for it; a dev layout on Linux (a repository)
      builds with the system's clang, against `/` as the sysroot and `/usr/include`'s Vulkan headers.
-   The SDK's licence (both DLLs are under its MIT terms), downloaded first, goes to the folder's `licenses/` as
+   The SDK's licence (both DLLs are under its MIT terms), downloaded first unless the pinned copy is already there, goes to the folder's `licenses/` as
    `AMD-FidelityFX-SDK-license.md`; on Linux fsr4up-vk's `LICENSE` and `THIRD_PARTY_NOTICES.md` (its notices for the
    AMD code and data it carries) go there as `fsr4up-vk-LICENSE` and `fsr4up-vk-THIRD_PARTY_NOTICES.md`, and the build
    does not start when the source lacks them. The libraries are put in place last, so a failed download or build leaves
    the old ones. A library in the folder that is neither the pinned one nor what the last run installed is the player's:
    it is kept, with a warning, and the other DLL is still fetched. A failed download or build warns: the game runs
-   without FSR 4 (the upscaler setting keeps the game's FXAA and the log says why), and the next run of the setup
+   without the library (the upscaler setting keeps the game's FXAA and the log says why), and the next run of the setup
    tries again. The step's key is the option and the pins, so a release with new ones fetches again; a library
    deleted from the folder comes back on the next run. To remove the libraries, turn the row off (or leave out `--fsr4`)
    and run the setup, then delete them (`amd_fidelityfx_*` in the install folder): with the step off, the setup leaves
    them where they are and fetches nothing. An install made by RecompLauncher cannot do this: the launcher always
-   passes `--fsr4`, so on a PC with an AMD GPU deleted libraries come back at the next setup run it starts.
-8. **Clean up** the temp folder (generated C and objects, about 1.3 GB).
+   passes `--fsr4`, so deleted libraries come back at the next setup run it starts (on Linux only with an
+   AMD GPU).
+8. **FSR 3.1** (Linux only; `steps.py`, `Fsr3`): copy the release's `libffx_fsr3_vk.so` (about 1 MB), which the game loads
+   for `upscaler = fsr3`, beside the game and AMD's licence into `licenses/`. No option, no download, on every GPU. As in
+   step 7, a library there that neither this release nor the last run put there is the player's and is kept, with a
+   warning, and a failed copy warns and is tried again on the next run. A deleted library comes back. Windows has no
+   such step (step 7's DLLs hold FSR 3.1), and a repository has no library to copy.
+9. **Clean up** the temp folder (generated C and objects, about 1.3 GB).
 
 A canceled or failed setup resumes from the last finished step (`xcx-install.json`).
 
@@ -507,7 +517,8 @@ release-notes.json   the "What's new" data, only in a package built from the tag
 type-2 runtime: no libfuse2 needed on the host) and as `XCX-Setup-<version>-linux.tar.gz`, the same folder unpacked
 under `XCX-Setup/` with the start script `xcx-setup`, for a launcher that deploys it where an AppImage cannot run
 (a Flatpak sandbox has no FUSE). The player makes the AppImage executable and starts it; on a Steam Deck, from
-Desktop Mode. Building the release also needs Git, `make`, `pkg-config` and `file` (used by appimagetool).
+Desktop Mode. Building the release also needs Git, `make`, `pkg-config`, `file` (used by appimagetool) and
+`glslangValidator` (`glslang`; `glslang-tools` on Debian and Ubuntu; `spirv-val` checks the shaders when present).
 Use Xvfb for the installer selftests on a headless machine. The bundled Tcl/Tk 9.0.4 is rebuilt with
 Xft against the sniper sysroot so the window can use TrueType fonts. The setup builds the game into the folder they pick, as on Windows, and the game is `xcx` there with
 `libSDL3.so.0` beside it. The folder inside the AppImage:
@@ -525,7 +536,8 @@ llvm/                 LLVM 23 (clang, lld, llvm-ar) and llvm/sysroot: the files 
                       step's C++ build of fsr4up-vk
 runtime/              libxcxrt.a, libxcxrt-v2.a, headers, the install-side sources, xcx.png; deps/ with
                       the Vulkan headers, VMA and a static zstd
-bin/                  xcx_xlate, hactool, xcx-builder, ninja, libSDL3.so.0, xcx-unpack (RAR mods)
+bin/                  xcx_xlate, hactool, xcx-builder, ninja, libSDL3.so.0, xcx-unpack (RAR mods), libffx_fsr3_vk.so (FSR 3.1, built
+                      from AMD's open source by tools/fsr3lib/build.py; CI runs tests/fsr3_lib_check.c on it)
 ```
 
 - What we compile is built against the sniper sysroot (glibc 2.31): the game, hostcheck, hactool and the translator
@@ -603,7 +615,10 @@ For a release (which branch, and what goes into a patch: [releasing.md](releasin
 
 4. Install from both packages with real game files and play the build.
 5. Publish the draft (a person, on the release page or with `gh release edit v<VERSION> --draft=false --latest`), then
-   merge the release branch into `master` through a pull request ([releasing.md](releasing.md)).
+   merge the release branch into `master` through a pull request ([releasing.md](releasing.md)). Publishing also
+   posts the release to the Discord server's GitHub channel, once that is set up (`.github/workflows/discord-feed.yml`
+   runs `tools/discord_feed.py`; `python tools/discord_feed.py digest --dry-run` prints the channel's last daily list).
+   A release from a tag without that workflow is only in the next daily list there.
 
 Without Actions, the same two scripts build the packages locally; run `tools/build_builder.py` first, on Windows
 also `tools/build_hactool.py` and `tools/build_xlate.py` (the scripts copy their output).

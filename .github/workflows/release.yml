@@ -108,10 +108,15 @@ jobs:
       - run: python -m pip install -r tools/requirements-installer.txt   # for the next line
       - run: python tests/xcx_builder_test.py -v   # the xcx-builder this package ships
       - uses: ./.github/actions/software-vulkan
-      - run: sudo apt-get install -y make pkg-config
+      # glslang-tools compiles the shaders of libffx_fsr3_vk.so (tools/fsr3lib/build.py), spirv-tools checks each of them
+      - run: sudo apt-get install -y make pkg-config glslang-tools spirv-tools
       - run: >-
           xvfb-run -a python tools/make_release_linux.py --out build/release/XCX-Setup-linux
           --appimage build/release/${{ env.PACKAGE }} --tarball build/release/${{ env.TARBALL }}
+      # The FSR 3.1 library just built upscales known pictures on lavapipe (software-vulkan above; a runner has no GPU,
+      # so it is the one device), before anything is uploaded
+      - run: python tools/make_release_linux.py --out build/release/XCX-Setup-linux --check-fsr3-lib
+        timeout-minutes: 10
       - uses: actions/upload-artifact@v7
         with:
           name: ${{ env.PACKAGE }}

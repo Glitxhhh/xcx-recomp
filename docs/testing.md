@@ -118,6 +118,8 @@ shot result
 | `turn <degrees>\|@<yaw> [pitch]`, `turn relearn` | Turn the camera by an angle or to a yaw (pitch -90 to 90) with the fake pad's right stick; learn its stick directions again. `turn` and `spot` need `XCX_FAKE_PAD`. |
 | `time HH:MM` | Move the clock there (forward only, as `XCX_TIME_OF_DAY`). The plan goes on once the set holds and the light has followed (1.5 s after the write), or once it was logged `MISSED`, so a picture after it shows the new light; after 120 s without a usable clock the line is withdrawn (logged) and never applied later. |
 | `weather <row>\|clear\|game` | The next weather change applies that row (needs `XCX_WEATHER` set, which arms the weather patch). |
+| `face <0..6>` | The player's record names that base face of the player's gender, and the game copies the record into the player's party member, as when the world starts (2.0.0 only). The head on screen stays as it was until the model is built again: `warp` to another zone and back before the picture. Nothing is saved unless the plan saves the game. |
+| `facialhair <mustache> <beard>` | The player's model wears these styles of the facial hair head mod (0 none), in place of the picks file's line, from the next frames on; no warp needed, and it holds across warps. Needs the mod and a build with its hooks ([character-creator-beards.md](character-creator-beards.md)); the picks file is not written. |
 | `perf <label> [frames]` | Log the frame times of the last frames (1 to 120, default 30): average, 99th percentile, worst. Needs frame times: `XCX_PERF_LOG=1`, a stepper run or the overlay on. |
 | `perfstep start\|stop`, `perfstep wait [<seconds>]` | Start the perf stepper's run, or end the one that is on. The game acts at its next frame; the plan goes on once it has finished (the run on, or refused; the run ended, its settings back and the report written), at most 10 s later, and a request not taken by then is withdrawn. A `stop` before the game took a `start` withdraws the start, and one before an `XCX_PERF_STEP_AUTOSTART` run began withdraws that run. `wait` holds the plan until no run is on, asked for or still to start from `XCX_PERF_STEP_AUTOSTART`, at most that many seconds (0 to 101460; default 4 hours and a minute, plus the autostart's delay and 10 minutes when one is set). A line still waiting at its limit is logged and the plan goes on. |
 | `framedump` | A frame dump capture, as Ctrl+F12 (needs `XCX_DUMP_HOTKEY=1`; without it the line is logged as not done). The plan goes on at once: the capture starts once the one before it is written and is itself written a few frames later, so a `wait` after it keeps the run going until it is. |
@@ -199,7 +201,7 @@ python tools/run_game.py build/upd --plan tools/input/plans/stick_probe.txt --fa
 | `--timeout <s>` | Stop a run that never ends: default 1200 s with `--plan` (longer than one of the plan's own 900 s waits, so the game's line saying what it waited for usually comes first), none without. |
 | `--real-pad` | No virtual gamepad: the controllers, keyboard and mouse reach the run. |
 | `--mods` | Load the build's mod packages (`<build>/mods`, `XCX_MOD_DIR`). Without it the run gets an empty mod package folder, so the result does not depend on which packages are installed. Game-file mods already in the build's romfs index still apply. A run with `--seconds` or `--shot` loads no mod packages either way. |
-| `--show` | On Windows, open the window on top; by default it opens behind the other windows. On Linux it always opens in front. |
+| `--show` | Open the window on top, with sound at the settings' volume. By default it opens behind the other windows (on Linux it always opens in front) and is muted (`XCX_VOLUME=0`), whatever volume the settings file or the shell has; `--env XCX_VOLUME=100` gives such a run sound. The Volume row shows as set by the environment then: a plan that changes it needs `--show`. |
 
 The exit code is 124 when `--timeout` stopped the run, else the game's own when it is not 0 (on Linux, a game ended
 by signal n gives 128 + n, as in the shell), else 1 when a check failed, else 0. `--ini`, `--out`, `--real-pad` and
@@ -207,8 +209,8 @@ by signal n gives 128 + n, as in the shell), else 1 when a check failed, else 0.
 
 To run without the runner (under a debugger, say), set what it sets: `XCX_MENU_TEST_CAL` (the plan),
 `XCX_MENU_TEST_DIR` (the run folder), `XCX_INI` (the run's settings), `XCX_FAKE_PAD=1`, `XCX_INPUT_SCRIPT`,
-`XCX_ASSUME_FOCUS=1`, `XCX_BACKGROUND_WINDOW=1` and `XCX_MOD_DIR` (an empty folder), with `XCX_INPUT` unset, then start
-`xcx.exe --profile <a profile copy>` (`./xcx` on Linux) in the build folder.
+`XCX_ASSUME_FOCUS=1`, `XCX_BACKGROUND_WINDOW=1`, `XCX_VOLUME=0` and `XCX_MOD_DIR` (an empty folder), with
+`XCX_INPUT` unset, then start `xcx.exe --profile <a profile copy>` (`./xcx` on Linux) in the build folder.
 
 ## Suites
 

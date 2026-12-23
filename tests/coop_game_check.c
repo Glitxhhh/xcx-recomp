@@ -168,6 +168,8 @@ static int sent_state(unsigned station, unsigned type) {    // the index of the 
             return (int)i + 1;
     return 0;
 }
+static unsigned counted, counted_published;   // main+0x1f0a30's calls
+static int32_t counted_by;
 static int sent_world_type(unsigned station, unsigned type) {   // the index of the last one and 1; 0: none
     for (unsigned i = sent_count; i-- > 0;)
         if (sent[i].station == station && sent[i].kind == COOP_WIRE_STATE && sent[i].bytes[0] == DOMAIN_WORLD &&
@@ -191,7 +193,7 @@ static unsigned sent_world(unsigned station) {    // how many of the owner's clo
     unsigned n = 0;
     for (unsigned i = 0; i < sent_count; i++)
         n += sent[i].station == station && sent[i].kind == COOP_WIRE_STATE && sent[i].bytes[0] == DOMAIN_WORLD &&
-             sent[i].bytes[1] == TYPE_WORLD && sent[i].size == HEADER + 4;
+             sent[i].bytes[1] == TYPE_WORLD && (sent[i].size == HEADER + 5 || sent[i].size == HEADER + 21);
     return n;
 }
 
@@ -534,6 +536,10 @@ uint64_t rt_call(Cpu *c, uint64_t fn, int n, ...) {
         party.presses++, party.press_kind = get8(a[0] + 0x60 + 8 * (uint64_t)(int16_t)get16(a[0] + 0x9c));
         return 0;
     case 0x17329c0: control_release(c, a[0], 1); return 0;
+    case 0x1f0a30:          // an actor's battle counter changes (by w2), the change published with w3
+        counted++, counted_by = (int32_t)(uint32_t)a[2], counted_published = (unsigned)a[3];
+        put32(a[0] + 0x2c0, get32(a[0] + 0x2c0) + (uint32_t)a[2]);
+        return 0;
     case 0x457900:          // the action pool's publisher
         publishes++, published_pool = a[0];
         return 0;
@@ -656,6 +662,11 @@ static struct {
     int on;                         // the test's calls are answered here
     unsigned objects, battles, made, updates, built, retired, demoted, unregistered, parts_gone;
     uint64_t made_args[8], made_stack[2];
+    unsigned appends;               // main+0x52050: rows added to an enemy's list of who fights it
+    uint64_t append_list[4], append_handle[4], append_kind[4], append_propagate[4];
+    uint32_t rows[20];              // the list's rows, as the game keeps them: a handle once, at most 20
+    unsigned row_count, counter;    // and the owner's player's battle counter, one for each row that names it
+    unsigned defeats, defeated;     // main+0xef690: "this enemy was defeated", and the last enemy data id told
 } foe;
 static uint64_t foe_object_at(unsigned i) { return GAME(FOES_AT) + FOE_OBJECT_BYTES * (uint64_t)i + 0x20; }
 static uint64_t foe_list(void) { return GAME(FOES_AT + 0x40000); }
@@ -805,6 +816,27 @@ static int foe_call(Cpu *c, uint64_t fn, const uint64_t *a, uint64_t x8, uint64_
     *result = 0;
     if (!foe.on) return 0;
     switch (fn) {
+    case 0xef690:           // the game's "this enemy was defeated"
+        CHECK(!a[1] && !a[2], "the defeat call's other arguments");
+        foe.defeats++, foe.defeated = (unsigned)a[0];
+        return 1;
+    case 0x52050:           // an enemy's AI adds a row to its list of who fights it
+        if (foe.appends < 4) {
+            unsigned i = foe.appends;
+            foe.append_list[i] = a[0], foe.append_handle[i] = get32(a[1]), foe.append_kind[i] = a[2];
+            foe.append_propagate[i] = a[3];
+        }
+        foe.appends++;
+        {   // the game's append: a handle that is there, or a full list, adds nothing; a row counts on its actor
+            uint32_t h = get32(a[1]);
+            int there = 0;
+            for (unsigned i = 0; i < foe.row_count; i++) there |= foe.rows[i] == h;
+            if (!there && foe.row_count < 20) {
+                foe.rows[foe.row_count++] = h;
+                if (h == 0x00410007) foe.counter++;
+            }
+        }
+        return 1;
     case 0x443de8: {        // the interface makes the object of a body that stands: a weak reference in x8's pair
         memcpy(foe.made_args, a, sizeof foe.made_args);
         foe.made_stack[0] = get64(c->sp), foe.made_stack[1] = get64(c->sp + 8);
@@ -1007,6 +1039,19 @@ static void world_says(unsigned station, uint32_t sequence, unsigned minute, uns
                              (uint8_t)type, (uint8_t)(type >> 8)};
     memcpy(m + 4, &sequence, 4);
     coop_game_message(&members[station], COOP_WIRE_STATE, m, sizeof m);
+}
+static void world_downs(unsigned station, uint32_t sequence, unsigned minute, unsigned type, unsigned downs) {
+    uint8_t m[HEADER + 5] = {DOMAIN_WORLD, TYPE_WORLD, 0, 0, 0, 0, 0, 0, (uint8_t)minute, (uint8_t)(minute >> 8),
+                             (uint8_t)type, (uint8_t)(type >> 8), (uint8_t)downs};
+    memcpy(m + 4, &sequence, 4);
+    coop_game_message(&members[station], COOP_WIRE_STATE, m, sizeof m);
+}
+static int last_world(unsigned station) {     // the index of the owner's last clock and weather for that station, and 1
+    for (unsigned i = sent_count; i-- > 0;)
+        if (sent[i].station == station && sent[i].kind == COOP_WIRE_STATE && sent[i].bytes[0] == DOMAIN_WORLD &&
+            sent[i].bytes[1] == TYPE_WORLD)
+            return (int)i + 1;
+    return 0;
 }
 static void world_message(unsigned station, unsigned type, uint32_t sequence, const void *fields, size_t size) {
     uint8_t m[HEADER + 24] = {DOMAIN_WORLD, (uint8_t)type};
@@ -1612,6 +1657,20 @@ static void companions(void) {
     CHECK(log_has("the companion of station 1's entry 2 stands in party entry 2"), "%s", logged);
     // a companion's object names a story member here: it is the companion's, not another player's
     CHECK(get8(c1 + 0x1d8) == 1 && get8(p1 + 0x1d8) == 3, "the entries the objects were told");
+    // a behaviour's movement input is left out for a companion's copy, not for the other player or a Skell
+    uint64_t copy_actor = coop_actor(in_entry(1)), player_actor = coop_actor(in_entry(3));
+    {
+        put8(copy_actor + 0xb4, 2), put8(player_actor + 0xb4, 2);
+        Cpu move = {0};
+        move.x[0] = copy_actor, move.x[1] = 5;
+        CHECK(rt_coop_behaviour_move(&move) && !move.x[0], "a companion copy's movement input was handed over");
+        move.x[0] = player_actor;
+        CHECK(!rt_coop_behaviour_move(&move) && move.x[0] == player_actor,
+              "the other player's movement input was left out");
+        put8(copy_actor + 0xb4, 3), move.x[0] = copy_actor;
+        CHECK(!rt_coop_behaviour_move(&move) && move.x[0] == copy_actor, "an actor of another type was left out");
+        put8(copy_actor + 0xb4, 2);
+    }
     // another joiner's object that names an entry is no one's: only the owner has companions
     uint64_t stray = companion_arrives(3, 1);
     CHECK(read_object(stray) && owners(stray) == 1, "another joiner's companion was taken");
@@ -1626,6 +1685,12 @@ static void companions(void) {
     coop_game_room(0, 0);
     steps(30);
     CHECK(log_has("has ended after") && !held && !coop_players_shown(), "the end: %s", logged);
+    {
+        Cpu move = {0};
+        move.x[0] = copy_actor;
+        CHECK(!rt_coop_behaviour_move(&move) && move.x[0] == copy_actor,
+              "a movement input was left out after the session");
+    }
     CHECK(party.returned == 2 && !memcmp(data[1], (void *)(uintptr_t)data_at(1), 0x748) &&
           !memcmp(data[2], (void *)(uintptr_t)data_at(2), 0x748), "this game's members: %d back", party.returned);
     CHECK(!owners(c1) && !owners(c2) && !owners(p1), "an object is still held");
@@ -1757,39 +1822,39 @@ static void range(void) {
     uint32_t z = 0;
     float p[3] = {0};
     if (w) memcpy(&z, sent[w - 1].bytes + HEADER + 4, 4), memcpy(p, sent[w - 1].bytes + HEADER + 8, 12);
-    CHECK(w && sent[w - 1].size == HEADER + 20 && z == 1501 && p[0] == 10 && p[2] == 20, "the owner's place was not sent");
+    CHECK(w && sent[w - 1].size == HEADER + 21 && z == 1501 && p[0] == 10 && p[2] == 20, "the owner's place was not sent");
     CHECK(coop_game_range() == COOP_RANGE_NONE && !coop_game_return(), "the owner has a range");
     // the owner's fast travel: until its load has taken its world down and it stands again, its world message has no
     // place (it still reads the place it left)
     map_travel(7, 0x562bd0), steps(12);
     w = sent_world_type(2, TYPE_WORLD);
-    CHECK(w && sent[w - 1].size == HEADER + 4, "the owner's place was sent before its travel's load");
+    CHECK(w && sent[w - 1].size == HEADER + 5, "the owner's place was sent before its travel's load");
     world(0), steps(12);
     warp.zone = 1101, warp.p[0] = 50;
     world(1), steps(40);
     w = sent_world_type(2, TYPE_WORLD);
     if (w) memcpy(&z, sent[w - 1].bytes + HEADER + 4, 4), memcpy(p, sent[w - 1].bytes + HEADER + 8, 12);
-    CHECK(w && sent[w - 1].size == HEADER + 20 && z == 1101 && p[0] == 50, "the owner's place after its travel's load");
+    CHECK(w && sent[w - 1].size == HEADER + 21 && z == 1101 && p[0] == 50, "the owner's place after its travel's load");
     CHECK(menu_row && menu_row->shown && !menu_row->shown(), "the owner's Online list shows the row");
     // a fast travel the game did not carry out (no load comes): the place is left out for 15 s, then sent again
     map_travel(8, 0x562bd0), steps(140);
     w = sent_world_type(2, TYPE_WORLD);
-    CHECK(w && sent[w - 1].size == HEADER + 4, "the owner's place was sent 14 s into a travel without a load");
+    CHECK(w && sent[w - 1].size == HEADER + 5, "the owner's place was sent 14 s into a travel without a load");
     logged[0] = 0, steps(22);
     w = sent_world_type(2, TYPE_WORLD);
-    CHECK(w && sent[w - 1].size == HEADER + 20 && log_has("fast travel made no load in 15 s"),
+    CHECK(w && sent[w - 1].size == HEADER + 21 && log_has("fast travel made no load in 15 s"),
           "the owner's place stayed out after a travel without a load");
     // a session that ends during the owner's fast travel: the next one sends its place from the start
     map_travel(9, 0x562bd0), steps(12);
     w = sent_world_type(2, TYPE_WORLD);
-    CHECK(w && sent[w - 1].size == HEADER + 4, "the owner's place was sent before its second travel's load");
+    CHECK(w && sent[w - 1].size == HEADER + 5, "the owner's place was sent before its second travel's load");
     coop_game_room(0, 0);
     steps(30);
     sent_count = 0;
     players_room(2);
     steps(11);
     w = sent_world_type(2, TYPE_WORLD);
-    CHECK(w && sent[w - 1].size == HEADER + 20, "a travel of the last session kept the owner's place out of this one");
+    CHECK(w && sent[w - 1].size == HEADER + 21, "a travel of the last session kept the owner's place out of this one");
     coop_game_room(0, 0);
     steps(30);
     CHECK(!menu_row->shown(), "the Online list shows the row after the session");
@@ -1965,6 +2030,20 @@ static void world_state(void) {
     CHECK(sent_world(2) == two + 2 && sent_world(3) == three + 2, "a new weather was not sent at once");
     sky_is(20 * 60, 9), steps(1);
     CHECK(sent_world(2) == two + 3, "a jump of the clock was not sent at once");
+    // the owner's world goes down (a load, a game over): counted once each time, and sent at once
+    w = last_world(2);
+    CHECK(w && !sent[w - 1].bytes[HEADER + 4], "a world that has not gone down: %u", sent[w - 1].bytes[HEADER + 4]);
+    world(0), steps(1);
+    w = last_world(2);
+    CHECK(sent_world(2) == two + 4 && sent[w - 1].bytes[HEADER + 4] == 1 && sent_world(3) == three + 4,
+          "the owner's world went down: %u", sent[w - 1].bytes[HEADER + 4]);
+    steps(12);
+    w = last_world(2);
+    CHECK(sent[w - 1].bytes[HEADER + 4] == 1, "counted again while down: %u", sent[w - 1].bytes[HEADER + 4]);
+    world(1), steps(25), world(0), steps(1);
+    w = last_world(3);
+    CHECK(sent[w - 1].bytes[HEADER + 4] == 2, "down a second time: %u", sent[w - 1].bytes[HEADER + 4]);
+    world(1), steps(25);
     world_says(2, 99, 100, 1), steps(2);
     CHECK(!sky.clock_sets && !sky.weather_sets && sky_minute() == 20 * 60, "the owner took another game's clock");
     CHECK(!sky.clock_sets && !sky.weather_sets, "the owner set its own clock or weather");
@@ -2009,6 +2088,97 @@ static void world_state(void) {
     CHECK(sky.weather_sets == sets + 1, "not tried again after a second");
     sky.refuse = 0, steps(11);
     CHECK(sky_minute() == 12 * 60 && sky_weather() == 4, "taken at last");
+    // the owner's world goes down: its rows of this game's player are gone with it, and the count left goes, by the
+    // game's own change, not published; the first count heard, the same count again and a player in none change nothing
+    {
+        uint64_t me = coop_actor(get32(GAME(0x1df58d0) + 0xc));
+        CHECK(me != 0, "no player to count battles on");
+        put32(me + 0x2c0, 2), counted = 0;
+        world_downs(1, 11, 12 * 60, 4, 3), steps(2);
+        CHECK(counted == 0 && get32(me + 0x2c0) == 2, "the first count heard took the battles");
+        world_downs(1, 12, 12 * 60, 4, 4), steps(2);
+        CHECK(counted == 1 && counted_by == -2 && !counted_published && !get32(me + 0x2c0) &&
+              log_has("left the owner's battles: the owner's world went down (2)"), "the battles after the owner's "
+              "world went down: %u %d %u", counted, counted_by, get32(me + 0x2c0));
+        put32(me + 0x2c0, 1);
+        world_downs(1, 13, 12 * 60, 4, 4), world_says(1, 14, 12 * 60, 4), steps(2);
+        CHECK(counted == 1 && get32(me + 0x2c0) == 1, "the same count, or none, took the battles");
+        world(0), world_downs(1, 15, 12 * 60, 4, 5), steps(3);
+        CHECK(counted == 1, "taken while this game's player was not in the world");
+        world(1), steps(25);
+        CHECK(counted == 2 && !get32(me + 0x2c0), "not taken once the player stood again: %u", counted);
+        world_downs(1, 16, 12 * 60, 4, 6), steps(2);
+        CHECK(counted == 2, "a player in no battle was counted");
+        // with the owner's place in the message the count is the byte after it (21 bytes): the place is taken as
+        // the place, never as a count, and a message with a place and no count (20 bytes) changes nothing
+        {
+            uint8_t f[21] = {(uint8_t)(12 * 60), (uint8_t)(12 * 60 >> 8), 4, 0};
+            uint32_t zone = 1501;
+            float at[3] = {10, 7, 20};
+            memcpy(f + 4, &zone, 4), memcpy(f + 8, at, 12);
+            put32(me + 0x2c0, 1);
+            f[20] = 6, world_message(1, TYPE_WORLD, 17, f, 21), steps(2);
+            CHECK(counted == 2 && get32(me + 0x2c0) == 1, "a place beside the same count took the battles");
+            world_message(1, TYPE_WORLD, 18, f, 20), steps(2);
+            CHECK(counted == 2 && get32(me + 0x2c0) == 1, "a place without a count took the battles");
+            f[20] = 7, world_message(1, TYPE_WORLD, 19, f, 21), steps(2);
+            CHECK(counted == 3 && !get32(me + 0x2c0), "the count after the owner's place was not taken: %u", counted);
+            world_says(1, 20, 12 * 60, 4), steps(2);
+        }
+        // the copies here of the owner's party (its player in entry 3 with a Skell, a companion in entry 1) leave the
+        // owner's battles with this game's player; an empty entry is left alone
+        {
+            uint64_t ally = place(1, 0), boss = place(3, 0), skell;
+            put32(entry_at(3) + 0x10, actor_new(&skell));
+            put32(me + 0x2c0, 1), put32(ally + 0x2c0, 1), put32(boss + 0x2c0, 2), put32(skell + 0x2c0, 1);
+            unsigned before = counted;
+            world_downs(1, 21, 12 * 60, 4, 8), steps(2);
+            CHECK(counted == before + 4 && !get32(me + 0x2c0) && !get32(ally + 0x2c0) && !get32(boss + 0x2c0) &&
+                  !get32(skell + 0x2c0) && !counted_published &&
+                  log_has("the copies here of the owner's party left its battles: the owner's world went down (4)"),
+                  "the owner's party's copies after its world went down: %u calls, %u %u %u", counted - before,
+                  get32(ally + 0x2c0), get32(boss + 0x2c0), get32(skell + 0x2c0));
+            world_downs(1, 22, 12 * 60, 4, 9), steps(2);
+            CHECK(counted == before + 4, "copies in no battle were counted");
+            put32(entry_at(1) + 0xc, 0), put32(entry_at(3) + 0xc, 0), put32(entry_at(3) + 0x10, 0);
+            counted = before;
+        }
+        // a record's change of this game's player's count (main+0x441550): as the game makes it; after this game's
+        // world went down and its player came back with fewer, as many releases as it lost change nothing, and none
+        // takes the count below 0; another caller and another actor are left as they are
+        Cpu change = {0};
+        change.x[0] = me, change.x[30] = GAME(0x441554);
+        put32(me + 0x2c0, 1), steps(1);
+        change.x[2] = (uint32_t)-1, rt_coop_enemy_counted(&change);
+        CHECK((int32_t)change.x[2] == -1, "a release in a battle was changed: %d", (int32_t)change.x[2]);
+        put32(me + 0x2c0, 2), steps(1);
+        world(0), steps(2), put32(me + 0x2c0, 0), world(1), steps(25);
+        CHECK(log_has("built again in 2 of the owner's battles"), "the player built again: %s", logged);
+        change.x[2] = 1, rt_coop_enemy_counted(&change);
+        CHECK(change.x[2] == 1, "a new battle's row was changed");
+        put32(me + 0x2c0, 1);
+        int32_t made[4];
+        for (int i = 0; i < 4; i++) {
+            change.x[2] = (uint32_t)-1, rt_coop_enemy_counted(&change);
+            made[i] = (int32_t)change.x[2];
+            put32(me + 0x2c0, get32(me + 0x2c0) + (uint32_t)made[i]);
+        }
+        CHECK(made[0] == 0 && made[1] == 0 && made[2] == -1 && made[3] == 0 && !get32(me + 0x2c0),
+              "the releases after the player was built again: %d %d %d %d", made[0], made[1], made[2], made[3]);
+        put32(me + 0x2c0, 0);
+        change.x[2] = (uint32_t)-1, change.x[30] = GAME(0x441000), rt_coop_enemy_counted(&change);
+        CHECK((int32_t)change.x[2] == -1, "another caller's change was changed");
+        change.x[30] = GAME(0x441554), change.x[0] = me + 0x1000, rt_coop_enemy_counted(&change);
+        CHECK((int32_t)change.x[2] == -1, "another actor's change was changed");
+        // the owner's world going down also forgets the rows the old character had
+        change.x[0] = me, put32(me + 0x2c0, 1), steps(1);
+        world(0), steps(2), put32(me + 0x2c0, 0), world(1), steps(25);
+        world_downs(1, 23, 12 * 60, 4, 10), steps(2);
+        put32(me + 0x2c0, 1);
+        change.x[2] = (uint32_t)-1, rt_coop_enemy_counted(&change);
+        CHECK((int32_t)change.x[2] == -1, "a row was left out after the owner's world went down");
+        put32(me + 0x2c0, 0);
+    }
     coop_game_room(0, 0);
     steps(30);
     int at_end = sky.clock_sets + sky.weather_sets;
@@ -2321,6 +2491,40 @@ static void enemies(void) {
     put64(nearer + 0x1c8, 0), put64(nearer + 0x1d0, 0);
     steps(1), updates = foe.updates, steps(1);
     CHECK(foe.updates == updates + 2, "a removed object was updated");
+    // a fight taken up: after the game's own call the owner's player is added beside the attacker
+    uint32_t entry0 = get32(GAME(PARTY_AT + 0xc));
+    put32(GAME(PARTY_AT + 0xc), 0x00410007);
+    uint64_t list = GAME(FOES_AT + 0x5e000);
+    put32(GAME(FOES_AT + 0x5e100), 0x80420009);         // another game's player attacked
+    Cpu fight = {0};
+    fight.x[0] = list, fight.x[1] = GAME(FOES_AT + 0x5e100), fight.x[2] = 2, fight.x[3] = 1;
+    fight.x[30] = GAME(0x4cd10);
+    foe.appends = 0;
+    CHECK(rt_coop_enemy_engage(&fight) && foe.appends == 2 && foe.append_list[0] == list &&
+          foe.append_handle[0] == 0x80420009 && foe.append_kind[0] == 2 && foe.append_propagate[0] == 1 &&
+          foe.append_list[1] == list && foe.append_handle[1] == 0x00410007 && foe.append_kind[1] == 2 &&
+          !foe.append_propagate[1], "the fight's rows: %u, %llx kind %llu", foe.appends,
+          (unsigned long long)foe.append_handle[1], (unsigned long long)foe.append_kind[1]);
+    // the battle counter: the enemy takes the fight up again and again (58 times in run r10c2), one row stays
+    foe.row_count = foe.counter = 0;
+    for (int i = 0; i < 58; i++) rt_coop_enemy_engage(&fight);
+    CHECK(foe.row_count == 2 && foe.counter == 1, "rows %u, battle counter %u during the fight", foe.row_count,
+          foe.counter);
+    for (unsigned i = 0; i < foe.row_count; i++)      // the enemy dies: its AI clears the list (main+0x51fd0)
+        if (foe.rows[i] == 0x00410007) foe.counter--;
+    foe.row_count = 0;
+    CHECK(!foe.counter, "the battle counter after the fight: %u", foe.counter);
+    // a full list: the game adds nothing, and nothing of ours is counted
+    for (unsigned i = 0; i < 20; i++) foe.rows[i] = 0x80500000u + i;
+    foe.row_count = 20;
+    rt_coop_enemy_engage(&fight);
+    CHECK(foe.row_count == 20 && !foe.counter, "a full list took a row: %u, counter %u", foe.row_count, foe.counter);
+    foe.row_count = 0;
+    fight.x[30] = GAME(0x4c000), foe.appends = 0;
+    CHECK(!rt_coop_enemy_engage(&fight) && !foe.appends, "another caller's row was taken");
+    put32(GAME(PARTY_AT + 0xc), 0), fight.x[30] = GAME(0x4cd10);
+    CHECK(rt_coop_enemy_engage(&fight) && foe.appends == 1, "a row for no player of the owner's");
+    put32(GAME(PARTY_AT + 0xc), entry0);
     // the end: each enemy keeps its body and loses its object (the players' end takes its own player's part)
     unsigned parts = foe.parts_gone;
     coop_game_room(0, 0);
@@ -2329,6 +2533,8 @@ static void enemies(void) {
           foe.parts_gone == parts + 3 && !foe.retired && log_has("2 enemies of this game's keep their bodies"),
           "the owner's end: %u demoted, %u parts gone: %s", foe.demoted, foe.parts_gone, logged);
     CHECK(!foe_spawn(&network, 0x384bac) && !network, "a spawn after the end");
+    fight.x[30] = GAME(0x4cd10), foe.appends = 0;
+    CHECK(!rt_coop_enemy_engage(&fight) && !foe.appends, "a fight's row taken after the end");
 
     // a joining game: its own enemies give way, its placements make none, the owner's are built from their objects
     party_reset(0);
@@ -2338,6 +2544,34 @@ static void enemies(void) {
     joined_room(2, 1);
     put8(GAME(CTRL + 0x10e8), 0);
     steps(1);
+    fight.x[30] = GAME(0x4cd10), foe.appends = 0;
+    CHECK(!rt_coop_enemy_engage(&fight) && !foe.appends, "a joined game's fight took a row of ours");
+    // a copy dies in the death handler: told defeated when this game was in its battle, as an enemy of its own is
+    {
+        uint64_t dying = GAME(FOES_AT + 0x5d000), combat = GAME(FOES_AT + 0x5d800), at = GAME(FOES_AT + 0x5dc00);
+        put64(GAME(0x1d55678), at), put64(at, combat), put32(combat + 0x2e8, 4);
+        put32(dying + 0xd0, 1u << 6), put8(dying + 0xb6, 0x20), put32(dying + 0x28c, 4032);
+        Cpu death = {0};
+        death.x[0] = dying, death.x[19] = 77;
+        foe.defeats = 0;
+        rt_coop_enemy_defeated(&death);
+        CHECK(foe.defeats == 1 && foe.defeated == 4032 && death.x[0] == dying && death.x[19] == 77,
+              "a copy this game fought: %u calls, data %u", foe.defeats, foe.defeated);
+        put8(dying + 0xb6, 0);
+        rt_coop_enemy_defeated(&death);
+        CHECK(foe.defeats == 1, "a copy whose battle this game was not in was told defeated");
+        put8(dying + 0xb6, 0x20), put32(combat + 0x2e8, 0);
+        rt_coop_enemy_defeated(&death);
+        CHECK(foe.defeats == 1, "a copy was told defeated without the combat manager's participation");
+        put32(combat + 0x2e8, 4), put32(dying + 0xd0, 0);
+        rt_coop_enemy_defeated(&death);
+        CHECK(foe.defeats == 1, "an enemy of this game's own was told defeated twice");
+        put32(dying + 0xd0, 1u << 6);
+        death.x[0] = 0;
+        rt_coop_enemy_defeated(&death);
+        CHECK(foe.defeats == 1, "a death without an actor");
+        death.x[0] = dying;
+    }
     CHECK(!coop_actor((uint32_t)get64(own + 0x130)) && foe.retired >= 1 && log_has("give way to the owner's"),
           "the joining game's own enemy stayed");
     unsigned retired = foe.retired;

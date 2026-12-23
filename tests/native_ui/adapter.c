@@ -79,7 +79,8 @@ static unsigned toast_posts;static uint64_t toast_manager,toast_id;
 static unsigned busy_ons,busy_offs; // the game's busy window: each open and close
 // The details screen's guest calls and the clipboard.
 static unsigned status_reads,status_clears; // the notice manager's status read (0x928744) and set (0x928734): only the details screen's hooks make them
-static unsigned details_opens,status_calls;static int open_mode=-9;static char open_text[80],status_text[16],clip[80];static unsigned clip_calls;
+static unsigned details_opens,status_calls,label_calls;static int open_mode=-9;static char open_text[80],status_text[16],label_text[16],clip[80];static unsigned clip_calls;
+static char variant_text[16];static uint64_t pane_name; // the text variant and the pane name of the last lookup: the text setter writes one into the other
 int plat_clipboard_set(const char *u){snprintf(clip,sizeof clip,"%s",u);clip_calls++;return 1;}
 // The passcode entry: the adapter starts text_entry_run on a thread of its own. The fixture starts none; it keeps the thread's function and runs it
 // when a case has the player answer (player_answers), so "the entry is open" is the time before that call.
@@ -111,9 +112,14 @@ uint64_t rt_call(Cpu *c,uint64_t fn,int n,...){
  if(fn==0x7000000000ull+0x8f09a8){va_list ap;va_start(ap,n);(void)va_arg(ap,uint64_t);open_mode=(int)va_arg(ap,uint64_t);snprintf(open_text,sizeof open_text,"%s",(const char *)(uintptr_t)va_arg(ap,uint64_t));va_end(ap);details_opens++;return 0;}
  if(fn==0x7000000000ull+0x928744){status_reads++;return 0;}
  if(fn==0x7000000000ull+0x928734){status_clears++;return 0;}
- if(fn==0x7000000000ull+0x8f0c84||fn==0x7000000000ull+0x926058||fn==0x7000000000ull+0x926214||fn==0x7000000000ull+0x9172a0)return 0;
- if(fn==0x7000000000ull+0x9262cc){va_list ap;va_start(ap,n);(void)va_arg(ap,uint64_t);snprintf(status_text,sizeof status_text,"%s",(const char *)(uintptr_t)va_arg(ap,uint64_t));va_end(ap);status_calls++;return 0;}
- if(fn==0x7000000000ull+0x55f16c||fn==0x7000000000ull+0x915110)return 0x4242;
+ if(fn==0x7000000000ull+0x8f0c84||fn==0x7000000000ull+0x926058||fn==0x7000000000ull+0x926214)return 0;
+ if(fn==0x7000000000ull+0x9262cc){va_list ap;va_start(ap,n);(void)va_arg(ap,uint64_t);snprintf(variant_text,sizeof variant_text,"%s",(const char *)(uintptr_t)va_arg(ap,uint64_t));va_end(ap);return 0;}
+ if(fn==0x7000000000ull+0x55f16c){va_list ap;va_start(ap,n);(void)va_arg(ap,uint64_t);pane_name=va_arg(ap,uint64_t);va_end(ap);return 0x4242;}
+ if(fn==0x7000000000ull+0x915110)return 0x4242;
+ if(fn==0x7000000000ull+0x9172a0){ // the countdown pane or the timer label's
+  if(pane_name==0x7000000000ull+0x1784196){snprintf(status_text,sizeof status_text,"%s",variant_text);status_calls++;}
+  else{assert(pane_name==0x7000000000ull+0x17ca38f);snprintf(label_text,sizeof label_text,"%s",variant_text);label_calls++;}
+  return 0;}
   abort();
 }
 static _Alignas(4096) uint8_t view_page[4096];
@@ -491,6 +497,27 @@ int main(void){
     assert(hook(7,B+0x715c84,0,0,&r)&&r==1); // fading out: still answered
     assert(!rt_native_ui_hook(9,&c)&&fake_leaves==leaves+1); } // closed: the close hook does nothing more
   assert(!input(2,4,B+0x716338)&&!input(2,0,B+0x716338)&&!hook(7,B+0x715c84,0,0,&r)); // the squad screen runs again: the hooks stand down
+  // The add-on's session ends while the screen is up (the room closed, a kick, a lost link): the query answers no, so the game shows its own window
+  // and then closes the screen itself, from its other call of the close. (0) the session ends before the screen's first query; (1) it begins after the
+  // screen opened; (2) another session is up in its place.
+  { unsigned leaves=fake_leaves,starts=fake_starts,gen=ext_gen_now;const OnlineAddonDetails up={.mode=ONLINE_ADDON_MODE_DEFAULT}; // no code: the cases below keep theirs
+    for(int v=0;v<3;++v){
+     assert(confirm_option_fake(0xb)&&online_addon_report_details(OPEN_WAIT,&up));if(v!=1)session_begins();
+     assert(state_hook(B+0x71631c)&&view_state()==0);
+     if(v==1){assert(hook(7,B+0x715c84,0,0,&r)&&r==1);session_begins();}
+     if(v!=0)assert(hook(7,B+0x715c84,0,0,&r)&&r==1);
+     if(v==2)ext_gen_now++;else ext_on_now=0;
+     assert(hook(7,B+0x715c84,0,0,&r)&&r==0);assert(hook(7,B+0x715c84,0,0,&r)&&r==0);
+     ST8((uint64_t)view_page+0xb2,0);Cpu c={0};c.x[30]=B+0x715c78;unsigned clears=status_clears;
+     assert(!rt_native_ui_hook(9,&c));assert(LD8((uint64_t)view_page+0xb2)==1&&view_state()==0&&status_clears==clears+1); // the squad screen returns
+     assert(fake_leaves==leaves&&fake_starts==starts&&!online_addon_details_status("2 / 4")); // no button was pressed: the add-on is not asked
+     assert(hook(7,B+0x715c84,0,0,&r)&&r==1);assert(!rt_native_ui_hook(9,&c)&&status_clears==clears+1); // fading out: yes again, and closed once
+     assert(!input(2,0,B+0x716338)&&!hook(7,B+0x715c84,0,0,&r));ext_on_now=0; }
+    // Leave with the session up: the add-on's leave ends it while the screen fades out, which keeps the yes (no window after the player's own Leave).
+    assert(confirm_option_fake(0xb)&&online_addon_report_details(OPEN_WAIT,&up));session_begins();assert(state_hook(B+0x71631c)&&view_state()==0);
+    Cpu c={0};ST32((uint64_t)close_page+0x70,1);c.x[19]=(uint64_t)close_page;c.x[30]=B+0x715d78;
+    assert(!rt_native_ui_hook(9,&c)&&fake_leaves==leaves+1);ext_on_now=0;assert(hook(7,B+0x715c84,0,0,&r)&&r==1);
+    assert(!input(2,0,B+0x716338)&&!hook(7,B+0x715c84,0,0,&r));ext_gen_now=gen; }
   // Join reported with the typed text, then Start.
   { unsigned opens=details_opens;fake_ret[3]=1;assert(confirm_option_fake(0xe)&&state_hook(B+0x71631c)&&view_state()==0&&details_opens==opens+1&&open_mode==ONLINE_ADDON_MODE_JOINED&&!strcmp(open_text,"4242"));fake_ret[3]=2;
     Cpu c={0};ST32((uint64_t)close_page+0x70,0);c.x[19]=(uint64_t)close_page;c.x[30]=B+0x715d78;unsigned starts=fake_starts;
@@ -578,8 +605,12 @@ int main(void){
     assert(IN_SQUAD_OPEN(((OnlineAddonDetails){.mode=ONLINE_ADDON_MODE_IN_SQUAD,.label="Players:",.status="2 / 4"}))&&row_says(MESSAGE_LABEL_ROW,"Players:"));
     calls=status_calls;assert(hook(8,B+0x715ca4,(uint64_t)view_page,0,&r)&&status_calls==calls+1&&!strcmp(status_text,"2 / 4"));IN_SQUAD_CLOSE();
     for(int m=ONLINE_ADDON_MODE_CREATED;m<=ONLINE_ADDON_MODE_JOINED;++m){ // created and joined: the screen's own label and countdown
-     assert(IN_SQUAD_OPEN(((OnlineAddonDetails){.mode=m}))&&row_says(MESSAGE_LABEL_ROW,NULL));calls=status_calls;assert(hook(8,B+0x715ca4,(uint64_t)view_page,0,&r)&&status_calls==calls);IN_SQUAD_CLOSE(); }
-    menu_label="A label longer than its row";assert(IN_SQUAD_OPEN(((OnlineAddonDetails){.mode=ONLINE_ADDON_MODE_IN_SQUAD}))&&row_says(MESSAGE_LABEL_ROW,NULL));IN_SQUAD_CLOSE();menu_label="In squad";
+     assert(IN_SQUAD_OPEN(((OnlineAddonDetails){.mode=m}))&&row_says(MESSAGE_LABEL_ROW,NULL));calls=status_calls;unsigned labels=label_calls;assert(hook(8,B+0x715ca4,(uint64_t)view_page,0,&r)&&status_calls==calls&&label_calls==labels);IN_SQUAD_CLOSE(); }
+    // A label longer than the row is not written: the label pane is emptied instead, each frame, through the fade-out; the next open starts over.
+    menu_label="A label longer than its row";assert(IN_SQUAD_OPEN(((OnlineAddonDetails){.mode=ONLINE_ADDON_MODE_IN_SQUAD}))&&row_says(MESSAGE_LABEL_ROW,NULL));
+    calls=label_calls;snprintf(label_text,sizeof label_text,"x");assert(hook(8,B+0x715ca4,(uint64_t)view_page,0,&r)&&label_calls==calls+1&&!label_text[0]);
+    rt_native_ui_hook(9,&c);assert(hook(8,B+0x715ca4,(uint64_t)view_page,0,&r)&&label_calls==calls+2);IN_SQUAD_CLOSE();menu_label="In squad";
+    calls=label_calls;assert(IN_SQUAD_OPEN(((OnlineAddonDetails){.mode=ONLINE_ADDON_MODE_IN_SQUAD,.label="Players:"}))&&hook(8,B+0x715ca4,(uint64_t)view_page,0,&r)&&label_calls==calls);IN_SQUAD_CLOSE();
     #undef IN_SQUAD_OPEN
     #undef IN_SQUAD_CLOSE
   }
@@ -615,6 +646,13 @@ int main(void){
  {unsigned posts=toast_posts;assert(mod_native_ui_toast("alpha","Hosting...")&&!state_hook(B+0x71631c)&&toast_posts==posts);} // the toast row cannot be found: the request is dropped, nothing is posted
  stock_table();before=region_calls; // the searches are limited: a table that appears later is not searched for again
  assert(fail_with(0xe,"First test text.")==0x156c&&region_calls==before);
+ // A label row that cannot be found: nothing is written, and the details screen's label pane is emptied instead, beside the add-on's countdown text.
+ memset((void *)(uintptr_t)row_pos[MESSAGE_LABEL_ROW],'z',message_text_row(MESSAGE_LABEL_ROW)->length); // another language: the row holds other text
+ {static OnlineAddon dets;dets=fake_addon;dets.flags=ONLINE_ADDON_DETAILS;addon_test_override=&dets;int ret=fake_ret[2];fake_ret[2]=2;uint64_t r=0;unsigned calls=label_calls,shown=status_calls;
+  const OnlineAddonDetails d={.passcode="1234",.mode=ONLINE_ADDON_MODE_DEFAULT,.label="Players:",.status="2 / 4"};ST64((uint64_t)view_page+0x88,(uint64_t)view_page);
+  assert(confirm_option_fake(0xb)&&online_addon_report_details(OPEN_WAIT,&d)&&state_hook(B+0x71631c));snprintf(label_text,sizeof label_text,"x");
+  assert(hook(8,B+0x715ca4,(uint64_t)view_page,0,&r)&&label_calls==calls+1&&!label_text[0]&&status_calls==shown+1&&!strcmp(status_text,"2 / 4")&&((const char *)(uintptr_t)row_pos[MESSAGE_LABEL_ROW])[0]=='z');
+  hook(2,B+0x78bab4,0,0,&r);ST8((uint64_t)view_page+0x94,0);ST64((uint64_t)view_page+0x88,0);fake_ret[2]=ret;addon_test_override=&fake_addon;while(mod_ui_intent_pop(&intent)){} }
  // A post whose argument is not in the caller's frame is left alone (and the replacement is spent).
  assert(confirm_option(0xe)&&mod_native_ui_report_message("alpha",OPEN_WAIT,MOD_NATIVE_FAILED,NULL)&&state_hook(B+0x71631c));
  {uint64_t arg=(uint64_t)view_page+0x200;ST16(arg+8,0x12f5);Cpu c={0};c.sp=arg+0x2000;c.x[1]=arg;c.x[30]=B+0x716cb8;assert(!rt_native_ui_hook(6,&c)&&LD16(arg+8)==0x12f5);}

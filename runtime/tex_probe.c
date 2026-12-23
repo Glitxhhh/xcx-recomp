@@ -478,13 +478,18 @@ static int test_virtual(pool_t *phys, pool_t *virt) {
     return 0;
 }
 
-static tex_t make_tex(pool_t *pool, uint64_t off, int format, uint32_t w, uint32_t h, uint32_t levels, uint64_t serial) {
+static tex_t make_tex(pool_t *pool, int64_t off, int format, uint32_t w, uint32_t h, uint32_t levels, uint64_t serial) {
     tex_t t;
     memset(&t, 0, sizeof t);
     t.magic = MAGIC('T', 'E', 'X', 0);
     t.d.target = 1, t.d.format = format, t.d.width = w, t.d.height = h, t.d.depth = 1, t.d.levels = levels;
     nvn_tex_layout(&t.d, &t.L);
-    t.pool = pool, t.off = (int64_t)off, t.mem = pool->mem + off, t.serial = serial;
+    t.pool = pool, t.off = off;
+    t.mem = (uint8_t *)((uintptr_t)pool->mem + (uint64_t)off);
+    t.serial = serial;
+    t.pool_flags = (uint16_t)pool->flags;
+    t.in_pool = (uint8_t)(pool->magic == NVN_POOL_MAGIC && pool->mem && off >= 0 &&
+                          (uint64_t)off <= pool->size && t.L.size <= pool->size - (uint64_t)off);
     return t;
 }
 
@@ -1147,7 +1152,94 @@ static int test_textures(pool_t *tpool, pool_t *phys) {
     vk_sampler_register(0, &sp);
     VkSampler s0 = vk_sampler_by_id(0), s1 = vk_sampler_for(&sp);
     GCHECK(s0 && s0 == s1 && !vk_sampler_by_id(1), "sampler slots");
-    g_gpu_checks += 52;
+    // 1) Out-of-pool texture wrapping onto a live in-pool texture's address (has_layout = 1 and small COMPRESSIBLE)
+    uint8_t *heap_base = tpool->mem - 0x400000;
+    pool_t oob_pool = {.magic = NVN_POOL_MAGIC, .flags = 0x22, .mem = heap_base + 0x200000, .size = 0x10000,
+                       .game_mem = heap_base + 0x200000};
+    GCHECK(vk_pool_init(&oob_pool), "vk_pool_init of out-of-pool probe pool");
+    int64_t wrap_off = (int64_t)((uintptr_t)(tpool->mem + 0xfc000) - (uintptr_t)oob_pool.mem);
+    tex_t ip = make_tex(tpool, 0xfc000, 0x25, 1, 1, 1, 61);
+    ip.d.flags = NVN_TEXTURE_FLAGS_COMPRESSIBLE;
+    nvn_tex_layout(&ip.d, &ip.L);
+    ip.in_pool = (uint8_t)((uint64_t)ip.off <= tpool->size && ip.L.size <= tpool->size - (uint64_t)ip.off);
+    GCHECK(ip.in_pool == 1 && ip.L.size <= 4096, "in-pool target fits at tpool+0xfc000");
+    memset(ip.mem, 0x3c, (size_t)ip.L.size);
+    vk_texture_register(33, &ip, NULL);
+    const VkTexImage *ip_img = vk_texture_by_id(33, NULL, NULL);
+    GCHECK(ip_img && ip_img->mirrored, "in-pool small compressible texture is mirrored");
+
+    tex_t oob_hl = make_tex(&oob_pool, wrap_off, 0x25, 1, 1, 1, 62);
+    oob_hl.has_layout = 1;
+    tex_t oob_c = make_tex(&oob_pool, wrap_off, 0x25, 1, 1, 1, 63);
+    oob_c.d.flags = NVN_TEXTURE_FLAGS_COMPRESSIBLE;
+    nvn_tex_layout(&oob_c.d, &oob_c.L);
+    GCHECK(!oob_hl.in_pool && !oob_c.in_pool && oob_hl.mem == ip.mem && oob_c.mem == ip.mem,
+           "out-of-pool wrapped textures computed as expected");
+    const VkTexImage *oob_hl_img = vk_texture_get(&oob_hl);
+    const VkTexImage *oob_c_img = vk_texture_get(&oob_c);
+    vk_texture_register(34, &oob_c, NULL);
+    const VkTexImage *s34 = vk_texture_by_id(34, NULL, NULL);
+    const VkTexImage *s33_after = vk_texture_by_id(33, NULL, NULL);
+    GCHECK(oob_hl_img && !oob_hl_img->mirrored && !oob_hl_img->bound && oob_hl_img->image != ip_img->image &&
+           oob_c_img && !oob_c_img->mirrored && !oob_c_img->bound && oob_c_img->image != ip_img->image &&
+           s34 && s34->image == oob_c_img->image &&
+           s33_after && s33_after->image == ip_img->image,
+           "out-of-pool wrapped textures stayed unmirrored/unbound and isolated from in-pool slot 33");
+    vk_texture_gpu_written(&oob_c);
+    vk_texture_write_back((uintptr_t)oob_c.mem, oob_c.L.size);
+    vk_texture_write_back_small(~0ull, 1);
+    uint8_t oob_px[4] = {0x11, 0x22, 0x33, 0x44}, got_px[4] = {0};
+    NVNcopyRegion r1 = {0, 0, 0, 1, 1, 1};
+    vk_write_texels(&oob_c, NULL, &r1, oob_px, 4, 4);
+    vk_texture_write_back((uintptr_t)oob_c.mem, oob_c.L.size);
+    int host_clean = 1;
+    for (uint64_t i = 0; i < ip.L.size; i++)
+        if (ip.mem[i] != 0x3c) { host_clean = 0; break; }
+    GCHECK(host_clean, "out-of-pool GPU write/write_back/WriteTexels left in-pool host bytes untouched");
+    vk_read_texels(&oob_c, NULL, &r1, got_px, 4, 4);
+    GCHECK(!memcmp(got_px, oob_px, 4), "out-of-pool ReadTexels reads back from GPU image");
+
+    // 2) Same-pool out-of-pool swizzle alias still resolves to the out-of-pool image with its swizzle applied
+    tex_t oob_swz = oob_c;
+    oob_swz.serial = 64;
+    oob_swz.d.swizzle_r = NVN_TEXTURE_SWIZZLE_R, oob_swz.d.swizzle_g = NVN_TEXTURE_SWIZZLE_G;
+    oob_swz.d.swizzle_b = NVN_TEXTURE_SWIZZLE_B, oob_swz.d.swizzle_a = NVN_TEXTURE_SWIZZLE_ONE;
+    vk_texture_register(35, &oob_swz, NULL);
+    view_t osv = {0};
+    int oshv = 0;
+    const VkTexImage *s35 = vk_texture_by_id(35, &osv, &oshv);
+    GCHECK(s35 && s35->image == oob_c_img->image && oshv && osv.set_swizzle && osv.swz[3] == NVN_TEXTURE_SWIZZLE_ONE,
+           "same-pool out-of-pool swizzle alias did not resolve to out-of-pool image");
+
+    // 3) Out-of-pool texture wrapping onto a resolvable, bindable physical-pool address gets own memory instead of aliasing phys
+    const VkTexImage *g_live = vk_texture_get(&g);
+    pool_t oob_phys_src = {.magic = NVN_POOL_MAGIC, .flags = 0x189, .mem = phys->mem + phys->size, .size = 0x10000};
+    tex_t oob_phys = make_tex(&oob_phys_src, -(int64_t)phys->size, 0x25, 64, 64, 1, 65);
+    const VkTexImage *oob_phys_img = vk_texture_get(&oob_phys);
+    GCHECK(!oob_phys.in_pool && oob_phys.mem == phys->mem && g_live && g_live->bound &&
+           oob_phys_img && !oob_phys_img->mirrored && !oob_phys_img->bound && oob_phys_img->image != g_live->image,
+           "out-of-pool texture at resolvable physical-pool address stayed unmirrored, unbound and distinct");
+
+    // 4) pool_flags snapshot survives pool zeroing before vk_texture_get()
+    pool_t tmp_pool = *tpool;
+    tex_t snap = make_tex(&tmp_pool, 0xfa000, 0x25, 16, 16, 1, 66);
+    memset(&tmp_pool, 0, sizeof tmp_pool);
+    const VkTexImage *snap_img = vk_texture_get(&snap);
+    GCHECK(snap.in_pool && snap_img && snap_img->mirrored,
+           "pool_flags snapshot did not survive zeroed pool before vk_texture_get");
+
+    // 5) vk_pool_fini(&oob_pool) drops out-of-pool entries owned by oob_pool without disturbing in-pool slot 33
+    vk_texture_census(&c0);
+    vk_pool_fini(&oob_pool);
+    vk_texture_census(&c1);
+    const VkTexImage *s33_end = vk_texture_by_id(33, NULL, NULL);
+    GCHECK(c1.live + 2 <= c0.live && s33_end && s33_end->image == ip_img->image,
+           "vk_pool_fini(&oob_pool) dropped wrong entries (before %llu after %llu)",
+           (unsigned long long)c0.live, (unsigned long long)c1.live);
+
+    g_gpu_checks += 61;
+    vk_texture_range_gone(&oob_phys_src, 0, 0, NULL);
+    vk_texture_release(&ip), vk_texture_release(&snap);
     vk_texture_release(&t), vk_texture_release(&b2), vk_texture_release(&b3), vk_texture_release(&g);
     vk_texture_release(&lin_a), vk_texture_release(&lin_b), vk_texture_release(&g2), vk_texture_release(&g3);
     vk_texture_release(&al_a), vk_texture_release(&al_b), vk_texture_release(&rs_rev);
@@ -1172,6 +1264,23 @@ static int test_textures(pool_t *tpool, pool_t *phys) {
     vk_texture_release(&rw_a), vk_texture_release(&rw_b);
     vk_texture_release(&wt_cpu), vk_texture_release(&wt_rt);
     for (int i = 0; i < 4; i++) free(lin[i]), free(bl[i]);
+    // Queue distinct mip chains before the first readback flushes the upload batch.
+    // A missing slice offset would make later images read texels from the first one.
+    tex_t burst[8];
+    uint8_t *refs[8][2] = {0};
+    for (unsigned i = 0; i < 8; i++) {
+        burst[i] = make_tex(tpool, 0x20000 + i * 0x4000, 0x25, 48, 48, 2, 100 + i);
+        GCHECK(burst[i].L.size <= 0x4000, "burst texture exceeds its slot");
+        if (fill_storage(&burst[i], refs[i])) return 1;
+        GCHECK(vk_texture_get(&burst[i]), "burst upload %u", i);
+    }
+    for (unsigned i = 0; i < 8; i++) {
+        for (unsigned lv = 0; lv < 2; lv++) {
+            if (read_back(&burst[i], lv, refs[i], 1, "burst")) return 1;
+            free(refs[i][lv]);
+        }
+        vk_texture_release(&burst[i]);
+    }
     free(gl[0]);
     uint64_t images, ups, reups;
     vk_texture_stats(&images, &ups, &reups);

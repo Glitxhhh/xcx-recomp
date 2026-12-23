@@ -340,7 +340,7 @@ void vk_pool_fini(pool_t *p) {
     if (r->kind == POOL_IMPORT) mem_thaw(r->lo, r->size);   // the storage goes back to the guest writable
     // Images cut from this range go first; a used buffer or memory waits until the GPU is done with it, since the
     // guest gets the storage back when this returns.
-    vk_texture_range_gone(r->lo, r->size, r->alloc);
+    vk_texture_range_gone(p, r->lo, r->size, r->alloc);
     if (r->used && r->kind != POOL_VIRT) {
         vk_upload_flush(1);
         vk_queue_lock();
@@ -3315,6 +3315,9 @@ typedef struct {
     uint64_t seq;
     Staging *stg;
     int nstg, cap;
+    VkBuffer image_staging;
+    uint8_t *image_map;
+    VkDeviceSize image_used;
 } Batch;
 
 enum { DEAD_IMAGE = 1, DEAD_IMAGE_VMA, DEAD_VIEW, DEAD_BUFFER_VMA };
@@ -3469,6 +3472,23 @@ void *vk_staging(VkDeviceSize size, VkBuffer *buf, VmaAllocation *alloc) {
         open_b.stg[open_b.nstg++] = (Staging){b, a};
     }
     return info.pMappedData;
+}
+
+// Small textures arrive in bursts. Pack their copies into the current upload batch so they
+// share one VMA allocation, flush and retirement. vk_upload_begin clears the cursor on reuse.
+// The upload lock covers reservation and recording. No slice is reused while the batch is live.
+void *vk_staging_image(VkDeviceSize size, VkBuffer *buf, VkDeviceSize *offset) {
+    const VkDeviceSize chunk = 64 * 1024;
+    *offset = 0;
+    if (!size || size > chunk / 2 || open_b.nstg < 2) return vk_staging(size, buf, NULL);
+    if (!open_b.image_map || size > chunk - open_b.image_used) {
+        open_b.image_map = vk_staging(chunk, &open_b.image_staging, NULL);
+        open_b.image_used = 0;
+    }
+    *buf = open_b.image_staging;
+    *offset = open_b.image_used;
+    open_b.image_used += (size + 15) & ~(VkDeviceSize)15;
+    return open_b.image_map + *offset;
 }
 
 uint64_t vk_upload_flush(int wait) {

@@ -459,6 +459,7 @@ int session_answer_call(Cpu *c, uint32_t check);
 void session_answers_hold(int on);                          // the game's own play session is up (1) or has ended (0): the
                                                             // rows answer until then, also after online_ext_session(0)
 void session_answers_log(void);                             // the rows, in the log
+int session_answers_on(void);                               // an add-on's session is on or held: the rows answer now
 // Party entries held by a co-op add-on (party_slots.c): entries 0..PARTY_SLOTS-1 of the party at game data +0x1b5dc.
 enum { PARTY_SLOTS = 4 };
 int party_slot_hold(unsigned mask);                         // hold exactly these entries (bits 0-3; listeners told first); 0 = bad mask
@@ -494,6 +495,7 @@ int sim_roster_contribute(double dt, uint64_t task, const unsigned left[5], cons
 void frame_step_init(void);                                // after rt_patches_init: the real-time step's first value
 int frame_step_realtime(void);                             // the real-time step is on: presents ignore the interval
 int frame_rate_paced(void);                                // XCX: the game runs at the frame limit (frame_rate.c)
+int frame_rate_unlock_disabled(void);                      // XCX 2.0.0: xcx60 unlock was disabled at boot
 uint64_t frame_step_cap_ns(void);                          // with the real-time step: the shortest frame in ns
 double frame_step_limit_hz(void);                         // the frame rate the limit gives (overlay); 0 unknown
 // Restarts the game (the F1 Mods tab's Restart now): starts a copy that waits for this process to end, then closes
