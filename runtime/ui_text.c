@@ -271,6 +271,10 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_MENU_UPSCALER_FSR] = "AMD FSR 1", [UI_MENU_UPSCALER_BILINEAR] = "Bilinear",
     [UI_MENU_UPSCALER_DLSS] = "NVIDIA DLSS", [UI_MENU_UPSCALER_FSR4] = "AMD FSR 4", [UI_MENU_UPSCALER_FSR3] = "AMD FSR 3",
     [UI_MENU_UPSCALER_RCAS] = "Bilinear + sharpen",
+    [UI_MENU_UPSCALER_OFF_NGX] = "off: NGX core missing",
+    [UI_MENU_UPSCALER_OFF_LIBRARY] = "off: library missing",
+    [UI_MENU_UPSCALER_OFF_FOREIGN] = "off: another program's file",
+    [UI_MENU_UPSCALER_OFF_LOG] = "off: see the log",
     [UI_MENU_PICTURE_FIT] = "Picture shape",
     [UI_MENU_PICTURE_FIT_DESC] = "When the window's shape differs from the game resolution's (a 16:9 game on the Steam "
                                  "Deck's 16:10 screen), keep the picture's proportions with black bars, or stretch it "
@@ -1078,6 +1082,10 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MENU_UPSCALER_FSR] = "AMD FSR 1", [UI_MENU_UPSCALER_BILINEAR] = "Билинейное",
     [UI_MENU_UPSCALER_DLSS] = "NVIDIA DLSS", [UI_MENU_UPSCALER_FSR4] = "AMD FSR 4", [UI_MENU_UPSCALER_FSR3] = "AMD FSR 3",
     [UI_MENU_UPSCALER_RCAS] = "Билинейное + резкость",
+    [UI_MENU_UPSCALER_OFF_NGX] = "выкл.: нет ядра NGX",
+    [UI_MENU_UPSCALER_OFF_LIBRARY] = "выкл.: нет библиотеки",
+    [UI_MENU_UPSCALER_OFF_FOREIGN] = "выкл.: чужой файл",
+    [UI_MENU_UPSCALER_OFF_LOG] = "выкл.: см. журнал",
     [UI_MENU_PICTURE_FIT] = "Пропорции картинки",
     [UI_MENU_PICTURE_FIT_DESC] = "Когда форма окна отличается от формы разрешения игры (игра 16:9 на экране Steam Deck "
                                  "16:10), сохранять пропорции картинки с чёрными полосами или растягивать её на всё окно.",
@@ -1713,6 +1721,10 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_UPSCALER_DLSS] = "NVIDIA DLSS",
     [UI_MENU_UPSCALER_FSR4] = "AMD FSR 4",
     [UI_MENU_UPSCALER_FSR3] = "AMD FSR 3",
+    [UI_MENU_UPSCALER_OFF_NGX] = "未启用：缺少 NGX 核心",
+    [UI_MENU_UPSCALER_OFF_LIBRARY] = "未启用：缺少库文件",
+    [UI_MENU_UPSCALER_OFF_FOREIGN] = "未启用：被其他程序的文件替换",
+    [UI_MENU_UPSCALER_OFF_LOG] = "未启用：见日志",
     [UI_MENU_PICTURE_FIT] = "画面适配",
     [UI_MENU_PICTURE_FIT_DESC] = "当窗口比例与游戏分辨率不一致时（例如 16:9 的游戏运行在 Steam Deck 的 16:10 屏幕上），用黑边保持画面比例，或拉伸铺满整个窗口。",
     [UI_MENU_PICTURE_FIT_KEEP] = "保持（黑边）",

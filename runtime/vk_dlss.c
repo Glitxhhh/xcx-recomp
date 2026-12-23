@@ -275,6 +275,12 @@ static void dlss_init(void) {
 
 static int dlss_available(void) { return N.available; }
 
+// Why DLSS is not running: no core to load, another program's file in its place, else what the log says.
+static UiTextId dlss_why_off(void) {
+    if (!N.core) return UI_MENU_UPSCALER_OFF_NGX;
+    return N.foreign ? UI_MENU_UPSCALER_OFF_FOREIGN : UI_MENU_UPSCALER_OFF_LOG;
+}
+
 // The model per mode, as NVIDIA recommends for DLSS 4.5 (310.x; NVSDK_NGX_DLSS_Hint_Render_Preset 11 K, 12 L, 13 M):
 // K for DLAA, Quality and Balanced, M for Performance, L for Ultra Performance. XCX_DLSS_PRESET=<a..m> takes one model
 // in every mode (read when a feature is created).
@@ -385,6 +391,7 @@ const VkUpscaler vk_upscaler_dlss = {
     .device_features = NULL,   // NGX asks for extensions only
     .init = dlss_init,
     .available = dlss_available,
+    .why_off = dlss_why_off,
     .create = dlss_create,
     .release = dlss_release,
     .evaluate = dlss_evaluate,

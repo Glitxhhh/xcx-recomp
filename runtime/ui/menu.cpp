@@ -73,6 +73,7 @@ double frame_step_limit_hz(void);
 void gfx_fit_rect(int cw, int ch, int dw, int dh, int out[4]);
 const char *vk_upscale_mode(void);   // vk_upscale.c: the mode the upscaler last ran in ("DLAA", "Native AA", "Quality", ...); NULL while off
 const char *vk_upscale_started(void);   // vk_upscale.c: the temporal upscaler chosen at start ("dlss", "fsr4", "fsr3"), NULL none
+UiTextId vk_upscale_why(const char *chosen);   // vk_upscale.c: why chosen is not running, UI_TEXT_COUNT when nothing to say
 int rt_day_length_state(void);
 int rt_battle_results_available(void);
 int rt_battle_spoils_available(void);
@@ -965,6 +966,12 @@ static void row_bokeh() {
     }
 }
 
+// Under the Upscaler value while the chosen DLSS, FSR 4 or FSR 3 is not the one running: the reason (vk_upscale.c).
+static const char *upscaler_note(void) {
+    UiTextId why = vk_upscale_why(cfg_value("XCX_UPSCALER"));
+    return why == UI_TEXT_COUNT ? nullptr : menu_text(why);
+}
+
 // Graphics: what the game draws and how sharp it is: the console mode the game draws for (docked or handheld), the 3D
 // scene's size and upscaling, texture filtering, and how far the world's detail reaches.
 static void tab_graphics(float scale) {
@@ -976,7 +983,7 @@ static void tab_graphics(float scale) {
     // in the order of cfg_rows/graphics.inc's values
     static const UiTextId up[] = {UI_MENU_UPSCALER_FSR, UI_MENU_UPSCALER_BILINEAR, UI_MENU_UPSCALER_RCAS,
                                   UI_MENU_UPSCALER_DLSS, UI_MENU_UPSCALER_FSR4, UI_MENU_UPSCALER_FSR3};
-    opt_choice("XCX_UPSCALER", UI_MENU_UPSCALER, up, 6, UI_MENU_UPSCALER_DESC);
+    opt_choice("XCX_UPSCALER", UI_MENU_UPSCALER, up, 6, UI_MENU_UPSCALER_DESC, upscaler_note());
     // Sharpness is RCAS (vk_fsr.c): after FSR 1, after Bilinear + sharpen, and after FSR 1 when DLSS, FSR 4 or FSR 3
     // leaves the window larger than the game resolution; only Bilinear never runs it
     if (!strcmp(cfg_value("XCX_UPSCALER"), "bilinear")) opt_disable_next(UI_MENU_SHARPNESS_BILINEAR);
