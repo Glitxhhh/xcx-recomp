@@ -119,6 +119,7 @@ typedef struct {
 } Received;
 static Received received[STATIONS + 1];
 static unsigned reports_known, reports_rides;   // stations whose game reported its player, and those that ride
+static int own_rides;                           // what this game last reported of its own player (coop_players_rides)
 // A received Skell's object goes as a received player's does (done): the session lets go of it, then our reference.
 static void skell_drop(Cpu *c, Received *r, int attached) {
     if (attached) coop_call(c, COOP_MAIN(0xbae8b0), r->object.object, 0, 0, 0, 0);
@@ -145,7 +146,7 @@ static void clear(void) {
     memset(&own_skell, 0, sizeof own_skell);
     own_skell_shown = 0;
     memset(received, 0, sizeof received);
-    reports_known = reports_rides = 0;
+    reports_known = reports_rides = 0, own_rides = 0;
     memset(companions, 0, sizeof companions);
     dressed = 0;
     world = 0;
@@ -990,8 +991,13 @@ static void skells_update(Cpu *c) {
 // ---- riding (11b)
 // Each game reports whether its player rides with its status (coop_game.c, STATUS_RIDES): the party's first entry names
 // the Skell as the body (its on-foot byte +0x16 is 0) and a Skell stands there.
+// Read only while this game's own entry is settled: its byte +9 is 1 and the on-foot byte 0 or 1. A world reset or a
+// travel builds the entry again (the joiner's first travel to the owner among them), and its Skell's actor is away
+// meanwhile; the answer from before holds then, so the other games do not see the player get out and in again.
 int coop_players_rides(void) {
-    return !coop_u8(PARTY, ENTRY_ON_FOOT) && coop_actor(coop_u32(PARTY, ENTRY_SKELL));
+    uint8_t on_foot = coop_u8(PARTY, ENTRY_ON_FOOT);
+    if (coop_u8(PARTY, ENTRY_ON_FOOT - 1) == 1 && on_foot <= 1) own_rides = !on_foot;
+    return own_rides;
 }
 
 // What the other games last reported: `known`, the stations whose game reported its player in the world; `rides`, those

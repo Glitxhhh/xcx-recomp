@@ -1110,7 +1110,7 @@ static void game_setup(void) {
     for (unsigned i = 0; i < 4; i++) put64(GAME(0x1d5a2b0 + 8 * i), GAME(0x113000));
     // the player: party entry 0 names row 3 of the actors, generation 5
     uint32_t handle = 3u << 19 | 5;
-    put8(GAME(0x1df58d0 + 0x15), 1), put32(GAME(0x1df58d0 + 0xc), handle);
+    put8(GAME(0x1df58d0 + 0x15), 1), put8(GAME(0x1df58d0 + 0x16), 1), put32(GAME(0x1df58d0 + 0xc), handle);
     put32(GAME(0x1dc1868 + 3 * 0x18 + 0x20), 5), put64(GAME(0x1dc1868 + 3 * 0x18 + 0x10), GAME(ACTOR));
     put8(GAME(ACTOR + 0xb4), 2), put32(GAME(ACTOR + 0x130), handle), put64(GAME(ACTOR + 0x1f0), GAME(ACTOR + 0x800));
     put64(GAME(0x26d7228), GAME(CHANGE));
@@ -1737,10 +1737,14 @@ static void riding_check(void) {
           "boarding after a missed record: %d boardings, %d wakes", sk.boardings, sk.wakes);
 
     // this game's own player boards: the status it sends says so
+    put8(entry_at(0) + 0x15, 1);
     CHECK(!coop_players_rides(), "this game's player walks");
     put8(entry_at(0) + 0x16, 0);
     CHECK(coop_players_rides(), "this game's player rides");
-    put8(entry_at(0) + 0x16, 1);
+    put8(entry_at(0) + 0x15, 0), put8(entry_at(0) + 0x16, 1);
+    CHECK(coop_players_rides(), "an entry being built again keeps the answer from before");
+    put8(entry_at(0) + 0x15, 1);
+    CHECK(!coop_players_rides(), "settled again: on foot");
 
     coop_game_room(0, 0);
     steps(15);
