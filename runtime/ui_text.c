@@ -328,6 +328,10 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_MENU_SIM_ACTIVITY_QUIET] = "Quiet", [UI_MENU_SIM_ACTIVITY_STEADY] = "Steady",
     [UI_MENU_SIM_ACTIVITY_LIVELY] = "Lively",
     [UI_MENU_SIM_ACTIVITY_OFF] = "Online mode is Off.", [UI_MENU_SIM_COOP_NOTE] = "Co-op has real players only.",
+    [UI_MENU_COOP_PLAYERS] = "Co-op players",
+    [UI_MENU_COOP_PLAYERS_DESC] = "How many players a co-op room you create takes, you included. A room keeps the number "
+                                  "until it ends.",
+    [UI_MENU_COOP_PLAYERS_NOTE] = "Needs Online mode Co-op or Hybrid.",
     [UI_MENU_GRASS] = "Grass distance",
     [UI_MENU_GRASS_DESC] = "How far from the camera grass loads and is drawn. Original keeps the game's ranges (10 to 90 m "
                            "per grass layer); higher values multiply them, so grass appears further away and its denser "
@@ -1131,6 +1135,10 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MENU_SIM_ACTIVITY_QUIET] = "Тихо", [UI_MENU_SIM_ACTIVITY_STEADY] = "Обычно",
     [UI_MENU_SIM_ACTIVITY_LIVELY] = "Оживлённо",
     [UI_MENU_SIM_ACTIVITY_OFF] = "Онлайн-режим выключен.",
+    [UI_MENU_COOP_PLAYERS] = "Игроки в совместной игре",
+    [UI_MENU_COOP_PLAYERS_DESC] = "Сколько игроков, включая вас, помещается в созданную вами комнату. Число не меняется, "
+                                  "пока комната открыта.",
+    [UI_MENU_COOP_PLAYERS_NOTE] = "Нужен онлайн-режим «Совместная игра» или «Гибрид».",
     [UI_MENU_SIM_COOP_NOTE] = "В совместной игре только настоящие игроки.",
     [UI_MENU_GRASS] = "Дальность травы",
     [UI_MENU_GRASS_DESC] = "Как далеко от камеры загружается и рисуется трава. «Как в игре» оставляет дальность игры "
@@ -1871,6 +1879,9 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_SIM_ACTIVITY_QUIET] = "安静", [UI_MENU_SIM_ACTIVITY_STEADY] = "平稳",
     [UI_MENU_SIM_ACTIVITY_LIVELY] = "热闹",
     [UI_MENU_SIM_ACTIVITY_OFF] = "在线模式已关闭。", [UI_MENU_SIM_COOP_NOTE] = "联机模式下只有真实玩家。",
+    [UI_MENU_COOP_PLAYERS] = "联机人数",
+    [UI_MENU_COOP_PLAYERS_DESC] = "你创建的联机房间最多容纳几名玩家（包括你）。房间在结束前保持这个人数。",
+    [UI_MENU_COOP_PLAYERS_NOTE] = "需要在线模式为联机或混合。",
     [UI_MENU_VOLUME] = "音量",
     [UI_MENU_VOLUME_DESC] = "游戏的主音量。",
     [UI_MENU_SPEAKER_SETUP] = "扬声器配置",

@@ -31,6 +31,7 @@ static const char addon_name[] = "co-op";
 // What names a room: a port on this computer, or with a `count` in it an invite.
 typedef struct {
     unsigned port;
+    unsigned capacity;      // a room this game creates: its seats
     CoopInvite invite;
 } Room;
 
@@ -116,7 +117,7 @@ static int room_of(const char *passcode, Room *room) {
 // it, so until the screen has taken a count the poll sends one that differs from the answer's (count_due).
 static void show_count(void) {
     char status[ONLINE_ADDON_STATUS_MAX + 1];
-    snprintf(status, sizeof status, "%u / %u", coop_roster_count(g.session), (unsigned)COOP_MAX_PEERS);
+    snprintf(status, sizeof status, "%u / %u", coop_roster_count(g.session), coop_session_capacity(g.session));
     if (online_addon_details_status(status)) {
         g.count_due = 0;
         rt_log("coop: the details screen shows %s", status);   // for a test's --expect, in place of a picture
@@ -129,12 +130,12 @@ static void on_session(void *context, int started, unsigned reason) {
         const CoopPeer *me = coop_peer(g.session, coop_session_self(g.session));
         g.port = coop_session_port(g.session);
         rt_log("coop: session started: room on port %u, generation %u, this game is peer %u at station %u, the owner "
-               "is peer %u", g.port, coop_session_generation(g.session), coop_session_self(g.session),
-               me ? me->station : 0u, coop_auth_owner(g.session, COOP_DOMAIN_WORLD));
+               "is peer %u, %u seats", g.port, coop_session_generation(g.session), coop_session_self(g.session),
+               me ? me->station : 0u, coop_auth_owner(g.session, COOP_DOMAIN_WORLD), coop_session_capacity(g.session));
         if (g.wait) {
             char passcode[ONLINE_ADDON_PASSCODE_MAX + 1], status[ONLINE_ADDON_STATUS_MAX + 1];
             passcode_of(&g.room, passcode, sizeof passcode);
-            snprintf(status, sizeof status, "%u / %u", coop_roster_count(g.session), (unsigned)COOP_MAX_PEERS);
+            snprintf(status, sizeof status, "%u / %u", coop_roster_count(g.session), coop_session_capacity(g.session));
             OnlineAddonDetails details = {.passcode = passcode, .mode = ONLINE_ADDON_MODE_DEFAULT, .label = "Players:",
                                           .status = status, .field = g.room.invite.count ? "Copied" : NULL};
             if (online_addon_report_details(g.wait, &details)) {
@@ -236,7 +237,7 @@ static int begin(int create, const Room *room, unsigned wait) {
     CoopTpConfig config = addon_times;
     const CoopInvite *invite = &room->invite;
     config.backend = COOP_TP_LOOPBACK;
-    config.capacity = COOP_MAX_PEERS;
+    config.capacity = (uint8_t)room->capacity;     // a join takes the room's
     config.port = (uint16_t)room->port;
     if (*invite->secret) config.backend = COOP_TP_DTLS, config.secret = invite->secret,
                          config.secret_size = COOP_INVITE_SECRET;
@@ -279,10 +280,19 @@ static unsigned create_port(void) {
     return port;
 }
 
+// The seats of a room this game creates: the setting coop_players. The room keeps them until it ends.
+static unsigned create_capacity(void) {
+    const char *set = cfg_value("XCX_COOP_PLAYERS");
+    if (set[0] >= '2' && set[0] <= '0' + COOP_MAX_PEERS && !set[1]) return (unsigned)(set[0] - '0');
+    rt_log("coop: coop_players %s is not 2 to %d: 2", set, COOP_MAX_PEERS);
+    return 2;
+}
+
 // The room the settings have this game create.
 static void room_new(Room *room) {
     memset(room, 0, sizeof *room);
     room->port = create_port();
+    room->capacity = create_capacity();
     const char *network = cfg_get("XCX_COOP_NETWORK"), *secret = cfg_get("XCX_COOP_SECRET");
     if (!network || strcmp(network, "1")) return;
     if (secret && *secret && coop_invite_secret_get(secret, room->invite.secret)) return;
@@ -358,6 +368,8 @@ static void addon_start(void) {
                coop_roster_mask(g.session));
     plat_mutex_unlock(&g.lock);
 }
+
+int coop_addon_registered(void) { return g.registered; }
 
 void coop_addon_init(void) {
     const char *set = cfg_get("XCX_COOP_ADDON");

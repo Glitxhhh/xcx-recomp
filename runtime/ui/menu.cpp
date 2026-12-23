@@ -90,6 +90,7 @@ int sim_online_available(void);   // sim_online.c
 int online_coop_available(void);  // online_route.c: a co-op add-on registered (Co-op and Hybrid)
 int online_addon_serves_squad(void);  // online_route.c: the add-on serves Quick Assignment and squad tasks
 int online_mode_setting(void);  // online_route.c: the Online mode as set (ONLINE_* = the row's order)
+int coop_addon_registered(void);  // coop_addon.c: the built-in co-op add-on is on
 }
 
 // Roboto Medium (Apache-2.0, ui/fonts/LICENSE-Roboto.txt) with Latin and Cyrillic glyphs.
@@ -1074,6 +1075,13 @@ static void tab_game(float scale) {
         // only, so neither uses them. Otherwise Co-op routes those to simulated online (online_route_apply). Read
         // again after the row's change this frame.
         mode_cur = online_mode_setting();
+        if (coop_addon_registered()) {   // coop_addon.c reads it when a room is created
+            static const char *const players[] = {"2", "3", "4"};
+            const char *player_names[] = {"2", "3", "4"};
+            if (!sim_online_available()) opt_disable_next(UI_MENU_NEEDS_GAME_200);
+            else if (mode_cur != ONLINE_COOP && mode_cur != ONLINE_HYBRID) opt_disable_next(UI_MENU_COOP_PLAYERS_NOTE);
+            opt_choice_list("XCX_COOP_PLAYERS", UI_MENU_COOP_PLAYERS, players, player_names, 3, UI_MENU_COOP_PLAYERS_DESC);
+        }
         bool coop_real = mode_cur == ONLINE_COOP && online_addon_serves_squad();
         UiTextId sim_unused = !sim_online_available()  ? UI_MENU_NEEDS_GAME_200
                               : mode_cur == ONLINE_OFF ? UI_MENU_SIM_ACTIVITY_OFF
