@@ -113,6 +113,7 @@ typedef struct {
     uint64_t mismatch_ms, next_ms;
     uint32_t parked_handle;             // the Skell actor whose parked animation is counted
     unsigned parked;                    // updates in a row in the parked animation while ridden
+    uint32_t seen;                      // what riding() last saw, logged when it changes
     // Event records of its Skell that came while its copy did not stand yet, in their order.
     struct { uint16_t event, movement; uint64_t parameter; } kept[KEPT_EVENTS];
     unsigned kept_count, kept_lost;
@@ -996,7 +997,10 @@ static void skells_update(Cpu *c) {
 // meanwhile; the answer from before holds then, so the other games do not see the player get out and in again.
 int coop_players_rides(void) {
     uint8_t on_foot = coop_u8(PARTY, ENTRY_ON_FOOT);
-    if (coop_u8(PARTY, ENTRY_ON_FOOT - 1) == 1 && on_foot <= 1) own_rides = !on_foot;
+    if (coop_u8(PARTY, ENTRY_ON_FOOT - 1) == 1 && on_foot <= 1 && own_rides != !on_foot) {
+        own_rides = !on_foot;
+        rt_log("coop: this game's player %s", own_rides ? "rides its Skell" : "is on foot");
+    }
     return own_rides;
 }
 
@@ -1102,10 +1106,17 @@ static void riding(Cpu *c, Received *r, unsigned station, unsigned entry, uint64
     uint64_t pilot = coop_actor(coop_u32(PARTY, ENTRY_HANDLE + ENTRY_SIZE * entry));
     uint8_t on_foot = coop_u8(PARTY, ENTRY_ON_FOOT + ENTRY_SIZE * entry);
     uint32_t pf = pilot ? coop_u32(pilot, ACTOR_FLAGS) : 0, sf = skell ? coop_u32(skell, ACTOR_FLAGS) : 0;
+    int rides = skell && !on_foot && (sf & 8) && !(pf & 1), walks = on_foot && (pf & 8);
+    uint32_t seen = 1u | (uint32_t)wanted << 1 | (uint32_t)rides << 2 | (uint32_t)walks << 3 | (uint32_t)!!skell << 4 |
+                    (uint32_t)(on_foot & 3) << 5 | (pilot ? 1u << 7 : 0);
+    if (seen != r->seen) {
+        r->seen = seen;
+        rt_log("coop: party entry %u (station %u): its player %s; here the on-foot byte %u, character %08x, Skell %08x%s",
+               entry, station, wanted ? "rides" : "walks", on_foot, pf, sf, skell ? "" : " (none)");
+    }
     if (!pilot || coop_u8(pilot, ACTOR_TYPE) != TYPE_CHARACTER || (pf & FLAG_GOING) || (sf & FLAG_GOING)) return;
     if (wanted && !skell) return;                   // the Skell is built first
     uint64_t now = plat_now_ms();
-    int rides = skell && !on_foot && (sf & 8) && !(pf & 1), walks = on_foot && (pf & 8);
     if (wanted ? rides : walks) {
         r->mismatch_ms = 0, r->attempts = 0;
         if (!wanted) return;
