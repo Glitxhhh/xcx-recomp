@@ -96,7 +96,7 @@ class ExtractTest(unittest.TestCase):
             tmp = Path(tmp)
             base_nsp = tmp / 'base.nsp'
             upd_nsp = tmp / 'update.nsp'
-            keys = tmp / 'prod.keys'
+            keys = tmp / 'dummy.keys'
             work = tmp / 'work'
             base_nsp.write_bytes(b'base')
             upd_nsp.write_bytes(b'upd')
@@ -136,7 +136,7 @@ class ExtractTest(unittest.TestCase):
             tmp = Path(tmp)
             base_nsp = tmp / 'base.nsp'
             upd_nsp = tmp / 'update.nsp'
-            keys = tmp / 'prod.keys'
+            keys = tmp / 'dummy.keys'
             extracted = tmp / 'extracted'
             logs = tmp / 'logs'
             base_nsp.write_bytes(b'base')
@@ -175,7 +175,7 @@ class ExtractTest(unittest.TestCase):
             base_nsp = tmp / 'base.nsp'
             good_nsp = tmp / 'good.nsp'
             bad_nsp = tmp / 'bad.nsp'
-            keys = tmp / 'prod.keys'
+            keys = tmp / 'dummy.keys'
             extracted = tmp / 'extracted'
             logs = tmp / 'logs'
             base_nsp.write_bytes(b'base')
