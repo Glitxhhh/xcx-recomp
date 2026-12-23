@@ -1,4 +1,4 @@
-"""The nine setup steps of docs/installer.md: check, extract, dlc, lift, compile, prepare, dlss, ffx, cleanup.
+"""The ten setup steps of docs/installer.md: check, extract, dlc, lift, compile, prepare, dlss, ffx, fsr3, cleanup.
 
 Extraction runs in this process through tools/extract.py (the package's sibling tools/, which ships with it) and the
 bundled hactool; lift and compile run the bundled Python on recomp/gen.py and tools/build_game.py, whose output goes to
@@ -6,8 +6,8 @@ bundled hactool; lift and compile run the bundled Python on recomp/gen.py and to
 with the bundled clang (hostcheck.c).
 
 Install folder: exefs/, romfs/ (romfs.bin, index.json), aoc/<index>/ (the add-on content's RomFS), profile/, xcx.exe
-and its DLLs, nvngx_dlss.dll (with --dlss), the FidelityFX library (with --fsr4) and licenses/, romfs-index.bin,
-xcx_xlate.exe, xcx.ini, xcx-install.json.
+and its DLLs, nvngx_dlss.dll (with --dlss), the FidelityFX library (with --fsr4) and licenses/, on Linux
+libffx_fsr3_vk.so, romfs-index.bin, xcx_xlate.exe, xcx.ini, xcx-install.json.
 Temp folder (<temp>/<dest name>-<hash>): check/ (ExeFS of both inputs, the host check), gen/ (C), build/ (objects),
 logs/ (kept by the cleanup).
 """
@@ -26,7 +26,7 @@ import urllib.request
 from pathlib import Path
 
 from . import extracted, ini, nsz, nup, whats_new
-from .layout import APP_ID, BASE, EXE, GAME_EXE, SUPPORTED, version_tag
+from .layout import APP_ID, BASE, EXE, FFX_LICENSE_FILE, GAME_EXE, SUPPORTED, ffx_windows, version_tag
 from .shaders import (CHOICES, CLEAR_MARK, PREPARED, SEED_FILES, clear_cache, prepared_intact,  # noqa: F401
                       prepared_missing, shader_cache)
 from .runner import InstallError, Step
@@ -1509,7 +1509,7 @@ class Dlss(Step):
         return {'installed': DLSS_VERSION}
 
 
-# ---- 7. FidelityFX libraries (upscaler = fsr4)
+# ---- 7. FidelityFX libraries (upscaler = fsr4, and fsr3 on Windows)
 
 FFX_VERSION = '2.4.0'   # AMD FidelityFX SDK: FSR 4.1.2 and FSR 3.1
 # The SDK's files at the commit of its tag v2.4.0, the one THIRD_PARTY_NOTICES.md names: the URL says what the pins say
@@ -1525,7 +1525,7 @@ FFX_PINS = {
     FFX_UPSCALER: (f'{FFX_SDK}/signedbin/{FFX_UPSCALER}', 36135696,
                    '4a7e895af6e0b615d40a84d59eb8c2b1054ad91cdd0c739567940270d51bdab7'),
 }
-FFX_LICENSE = ('AMD-FidelityFX-SDK-license.md', f'{FFX_SDK}/docs/license.md', 65770,
+FFX_LICENSE = (FFX_LICENSE_FILE, f'{FFX_SDK}/docs/license.md', 65770,
                '32357259b965d6a8001e9e508ba60eda6034027c5923a7d226ffbaff813c2bfb')
 
 
@@ -1536,17 +1536,12 @@ def amd_gpu(host):
     """An AMD GPU the game would run on among the host check's Vulkan devices: by name ("AMD Radeon RX 9070 XT", RADV's
     "AMD Radeon RX 7900 XTX (RADV NAVI31)"), and integrated ones only on a PC without a discrete GPU, since the game
     takes the first discrete one when there is one (an NVIDIA card beside a Ryzen's "AMD Radeon(TM) Graphics"). Which
-    AMD GPUs FSR 4 does run on, the game learns from the library's version list."""
+    AMD GPUs FSR 4 does run on, the game learns from the library's version list. Asked for the Linux library only, which
+    holds nothing but FSR 4."""
     devices = (host or {}).get('devices', [])
     discrete = any(d.get('type') == VK_DISCRETE for d in devices)
     return any(('AMD' in d['name'].upper() or 'RADEON' in d['name'].upper())
                and (d.get('type') == VK_DISCRETE or not discrete) for d in devices)
-
-
-def ffx_windows():
-    """Which library the Ffx step installs: AMD's DLLs (Windows) or fsr4up-vk built here (Linux). A function, so the
-    tests take both paths on either system."""
-    return os.name == 'nt'
 
 
 def fsr4up():
@@ -1557,13 +1552,13 @@ def fsr4up():
 
 
 class Ffx(Step):
-    """With --fsr4 and an AMD GPU (or --fsr4-any-gpu): the FidelityFX library the game loads for upscaler = fsr4,
-    beside it, and its licences in licenses/. Windows: AMD's signed loader and upscaler DLLs from the FidelityFX SDK
-    repository, pinned. Linux: AMD publishes no Linux library, so fsr4up-vk (installer/fsr4up.py) is built here from
-    AMD's pinned upscaler DLL and fsr4up-vk's source in the release with the bundled toolchain. Each file is handled
-    on its own: one that is neither the pinned one nor the one the last run installed is the player's and is kept, and
-    the other DLL is still fetched. A failure warns and is tried again on the next run; the game runs on FXAA without
-    the library."""
+    """With --fsr4: AMD's upscaler library beside the game and its licences in licenses/. Windows, on every GPU: AMD's
+    signed loader and upscaler DLLs from the FidelityFX SDK repository, pinned; they hold FSR 4, which needs an AMD
+    GPU, and FSR 3.1 (upscaler = fsr3), which does not. Linux, with an AMD GPU or --fsr4-any-gpu: AMD publishes no
+    Linux library, so fsr4up-vk (installer/fsr4up.py), which holds FSR 4 alone, is built here from AMD's pinned
+    upscaler DLL and fsr4up-vk's source in the release with the bundled toolchain. Each file is handled on its own: one
+    that is neither the pinned one nor the one the last run installed is the player's and is kept, and the other DLL is
+    still fetched. A failure warns and is tried again on the next run; the game runs without the library."""
 
     id = 'ffx'
 
@@ -1577,13 +1572,11 @@ class Ffx(Step):
         o = ctx.options
         if not getattr(o, 'fsr4', False) and not getattr(o, 'fsr4_any_gpu', False):
             return fingerprint('ffx-2', 'off')
-        pins = [FFX_VERSION, *(sha for _, _, sha in FFX_PINS.values()), FFX_LICENSE[3]]
-        if not ffx_windows():
-            m = fsr4up()
-            pins = [FFX_PINS[FFX_UPSCALER][2], FFX_LICENSE[3],
-                    m.FSR4UP_COMMIT, m.FSR4UP_TREE_SHA256]
-        gate = 'any-gpu' if getattr(o, 'fsr4_any_gpu', False) else 'amd'
-        return fingerprint('ffx-2', 'windows' if ffx_windows() else 'linux', gate, *pins)
+        if ffx_windows():
+            return fingerprint('ffx-2', 'windows', FFX_VERSION, *(sha for _, _, sha in FFX_PINS.values()), FFX_LICENSE[3])
+        m = fsr4up()
+        return fingerprint('ffx-2', 'linux', 'any-gpu' if getattr(o, 'fsr4_any_gpu', False) else 'amd',
+                           FFX_PINS[FFX_UPSCALER][2], FFX_LICENSE[3], m.FSR4UP_COMMIT, m.FSR4UP_TREE_SHA256)
 
     def current(self, ctx, record):
         # A run skipped for want of an AMD GPU is current, as Dlss's: Check plans it again once the host probe finds
@@ -1604,9 +1597,9 @@ class Ffx(Step):
         forced = getattr(o, 'fsr4_any_gpu', False)
         if not getattr(o, 'fsr4', False) and not forced:
             return {'files': files}
-        if not forced and not amd_gpu(getattr(ctx, 'host', None)):
+        if not ffx_windows() and not forced and not amd_gpu(getattr(ctx, 'host', None)):
             # The box is ticked by default, so most players without an AMD GPU never chose it: a log line, no warning
-            rep.log('ffx: no AMD GPU among the Vulkan devices, nothing downloaded')
+            rep.log('ffx: no AMD GPU among the Vulkan devices, so no FSR 4 library: nothing downloaded')
             return {'skipped': 'no_amd', 'files': files}
         try:   # each file in the folder is ours (the hash recorded, or the pin) or else the player's
             found = {n: file_sha256(ctx.dest / n) for n in self.files() if (ctx.dest / n).is_file()}
@@ -1626,11 +1619,15 @@ class Ffx(Step):
             return {'kept': kept, 'files': files}
         work = ctx.temp / 'ffx'
         try:
-            # The licence first: a site that fails there has not cost a download of the libraries or a build
-            lic = download(rep, 'ffx', *FFX_LICENSE[1:], work / (FFX_LICENSE[0] + '.part'))
+            # The licence first: a site that fails there has not cost a download of the libraries or a build. Not when
+            # the pinned one is there: a run with every library in place then needs no network.
+            lic, lic_there = None, ctx.dest / 'licenses' / FFX_LICENSE[0]
+            if not lic_there.is_file() or file_sha256(lic_there) != FFX_LICENSE[3]:
+                lic = download(rep, 'ffx', *FFX_LICENSE[1:], work / (FFX_LICENSE[0] + '.part'))
             built = self.fetch_windows(ctx, work, wanted, files) if ffx_windows() else self.build_linux(ctx, work)
-            (ctx.dest / 'licenses').mkdir(parents=True, exist_ok=True)
-            replace_file(lic, ctx.dest / 'licenses' / FFX_LICENSE[0])
+            if lic:
+                lic_there.parent.mkdir(parents=True, exist_ok=True)
+                replace_file(lic, lic_there)
             for name, path in built.items():   # last: a failure above leaves the old ones in place
                 replace_file(path, ctx.dest / name)
                 files[name] = file_sha256(path)
@@ -1681,7 +1678,50 @@ class Ffx(Step):
         return {m.FSR4UP_SO: so}
 
 
-# ---- 8. clean up
+# ---- 8. FSR 3.1 library (Linux, upscaler = fsr3)
+
+class Fsr3(Step):
+    """The Linux release's FSR 3.1 library (installer/layout.py FSR3_SO) beside the game, with AMD's licence in
+    licenses/, on every GPU: upscaler = fsr3 loads it. A step of its own, apart from Ffx: it needs no network, so a
+    failed download there does not cost the player FSR 3.1, and a release with another build of it repeats neither that
+    download nor fsr4up-vk's build. Not part of Compile, whose key must not change for a file the game only loads at
+    run time. Windows has no such step (all_steps): AMD's DLLs hold FSR 3.1 there (Ffx). A dev layout has no library to
+    copy. A library in the install folder that is neither the release's nor the one the last run copied is the player's
+    and is kept."""
+
+    id = 'fsr3'
+
+    def key(self, ctx):
+        lay = ctx.layout
+        return fingerprint('fsr3-1', lay.fsr3_lib, lay.ffx_license) if lay.fsr3_lib else fingerprint('fsr3-1', 'none')
+
+    def current(self, ctx, record):
+        lib = ctx.layout.fsr3_lib
+        return not lib or not record.get('failed') and (ctx.dest / lib.name).is_file()
+
+    def run(self, ctx):
+        rep, lib, lic = ctx.reporter, ctx.layout.fsr3_lib, ctx.layout.ffx_license
+        last = (ctx.record(self.id) or {}).get('sha256')   # our copy's hash; every record carries it on, as Ffx's do
+        ours = {'sha256': last} if last else {}
+        if not lib:
+            return ours
+        target = ctx.dest / lib.name
+        rep.progress('fsr3', 'copy', force=True)
+        try:
+            sha = file_sha256(lib)
+            if target.is_file() and file_sha256(target) not in (sha, last):
+                rep.warning('warn.ffx_kept', path=str(target))
+                return {'kept': True, **ours}
+            (ctx.dest / 'licenses').mkdir(parents=True, exist_ok=True)
+            replace_file(lic, ctx.dest / 'licenses' / lic.name)
+            replace_file(lib, target)
+        except OSError as e:   # a full disk, a file or folder the setup may not read or write
+            rep.warning('warn.fsr3_failed', detail=str(e)[:300])
+            return {'failed': True, **ours}
+        return {'sha256': sha}
+
+
+# ---- 9. clean up
 
 class Cleanup(Step):
     id = 'cleanup'
@@ -1709,4 +1749,5 @@ class Cleanup(Step):
 
 
 def all_steps():
-    return [Check(), Extract(), Dlc(), Lift(), Compile(), Prepare(), Dlss(), Ffx(), Cleanup()]
+    fsr3 = [] if ffx_windows() else [Fsr3()]   # nothing to copy on Windows, so no row for it in the window
+    return [Check(), Extract(), Dlc(), Lift(), Compile(), Prepare(), Dlss(), Ffx(), *fsr3, Cleanup()]

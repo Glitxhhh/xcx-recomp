@@ -284,9 +284,11 @@ class Action:
 
     def prepare_stage(self, where, state):
         """A new staging folder: links to the inputs, the install's record and xcx.ini, and the downloaded libraries
-        (so Dlss and Ffx find them in place instead of fetching them again). The mark comes first, so a folder whose
-        preparation was cut short is known as this helper's; 'prepared' comes last."""
+        (so Dlss and Ffx find them in place instead of fetching them again, and Fsr3 sees a library the player put
+        there). The mark comes first, so a folder whose preparation was cut short is known as this helper's; 'prepared'
+        comes last."""
         from .fsr4up import FSR4UP_SO
+        from .layout import FSR3_SO
         from .steps import DLSS_DLL, FFX_PINS
         mark = {'dest': str(self.dest), 'from': state.get('release', '')}
         write_json(where / STAGE_MARK, mark)
@@ -297,7 +299,7 @@ class Action:
         staged = dict(state)
         staged.pop('complete', None)
         statefile.save(where, staged)
-        for name in (DLSS_DLL, *FFX_PINS, FSR4UP_SO, 'xcx.ini'):
+        for name in (DLSS_DLL, *FFX_PINS, FSR4UP_SO, FSR3_SO, 'xcx.ini'):
             if (self.dest / name).is_file():
                 shutil.copy2(self.dest / name, where / name)
         if (self.dest / 'licenses').is_dir():

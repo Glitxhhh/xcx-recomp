@@ -167,7 +167,9 @@ One build at a time per work folder; a second one waits.
   only if the setup put it there. `--install` copies the exe into a game folder the setup made and leaves the library
   the setup fetched or built there in place. For an exe elsewhere (`build\dev\...`), point `XCX_FFX_LIB` at the
   library (Windows: the setup's `amd_fidelityfx_loader_vk.dll`, which finds the upscaler DLL beside itself or beside the
-  exe, so copy both; Linux: its `amd_fidelityfx_upscaler_vk.so`), or copy it beside the exe.
+  exe, so copy both; Linux: its `amd_fidelityfx_upscaler_vk.so`), or copy it beside the exe. The same goes for
+  `upscaler = fsr3`, whose Linux library is `libffx_fsr3_vk.so`: the setup copies it from the release (`Fsr3`), and
+  `tools/make_release_linux.py --fsr3-lib --out DIR` builds it as the release does.
 
   The release's shader translator stays in the folder, and a change to a runtime shader needs `tools\build_shaders.py`
   (MSYS2's `glslc`) first. The setup's record of the install (`xcx-install.json`) is left alone: its exe hash no longer
@@ -265,6 +267,7 @@ The Deck's GPU (Van Gogh) has no native ASTC, so its textures go through the com
 
 ### FSR 3.1 library for Linux
 
+The Linux release already contains this library and its setup installs it; build it by hand only to change or test it.
 AMD ships FSR 3.1 for Vulkan only inside its Windows DLL. `tools/fsr3lib/build.py` builds a Linux library with the same
 five `ffx*` functions, `libffx_fsr3_vk.so`, from the FidelityFX SDK's open source. It copies the FFX API front end, the
 Vulkan backend and the FSR 3.1 provider out of an SDK checkout, compiles every shader permutation to SPIR-V, writes the

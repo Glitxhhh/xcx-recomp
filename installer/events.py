@@ -22,12 +22,19 @@ import threading
 import time
 from pathlib import Path
 
+from .layout import ffx_windows
+
 CATALOG = Path(__file__).resolve().parent / 'text' / 'en.json'
 PROGRESS_EVERY = 0.5   # seconds between two progress events of one phase
 
 
 def load_catalog(path=CATALOG):
-    return json.loads(path.read_text(encoding='utf-8'))
+    """The texts of a catalog file. Where an install gets the Linux FidelityFX libraries, a text whose id ends in
+    '.linux' stands in for the id without it: the step that gets FSR 4 and FSR 3 on Windows gets FSR 4 alone there."""
+    texts = json.loads(path.read_text(encoding='utf-8'))
+    if not ffx_windows():
+        texts.update({k.removesuffix('.linux'): v for k, v in texts.items() if k.endswith('.linux')})
+    return texts
 
 
 GAME_EXE = 'xcx.exe' if os.name == 'nt' else 'xcx'   # {game_exe} in the catalogs
