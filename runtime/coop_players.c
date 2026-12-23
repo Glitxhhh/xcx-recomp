@@ -732,10 +732,6 @@ static uint64_t own_skell_actor(void) {
     return actor;
 }
 
-// In a mission the setup makes each player's Skell object right after the player's (main+0x16c268): the same here, once
-// the player's object is tied. The Skell's own update (main+0x437af0) then tells the others what it does, and the state
-// it last posted (+0x1bb0) follows the state as the player's does, or a parked Skell sends its whole record of about
-// 1.3 KB on every update.
 // The object's state (+0x64) through the interface's own setter (main+0x447610), as the game does for its own Skell
 // (main+0x130340): 2 says the Skell is gone, and the other games' update of their copy then retires it; the state it had
 // builds it again.
@@ -746,6 +742,10 @@ static void skell_state(Cpu *c, uint16_t state) {
     scratch->out = (CoopPair){0, 0};
 }
 
+// In a mission the setup makes each player's Skell object right after the player's (main+0x16c268): the same here, once
+// the player's object is tied. The Skell's own update (main+0x437af0) then tells the others what it does, and the state
+// it last posted (+0x1bb0) follows the state as the player's does, or a parked Skell sends its whole record of about
+// 1.3 KB on every update.
 static void own_skell_update(Cpu *c) {
     uint64_t actor = own_skell_actor();
     if (!actor) {
