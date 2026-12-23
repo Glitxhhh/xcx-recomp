@@ -6,7 +6,7 @@ the native UI adapter writes them into rows of the game's message tables, whose 
 in the language the game runs in (runtime/message_text.h, MESSAGE_ROWS_INIT: one length and hash per row and language).
 A text longer than its row is not shown: the failure window falls back to the game's own message, a toast is dropped,
 the label is left empty. This checks, for each catalog language and the game text file it sits beside, that every text
-is there and fits. No game files.
+is there and fits, and that the passcode field's word has only characters its font can draw. No game files.
 
     python tests/coop_addon_text_test.py
 """
@@ -23,11 +23,10 @@ from menu_text_test import c_string  # noqa: E402
 FOLDERS = ['us', 'jp', 'fr', 'ge', 'it', 'sp', 'kr', 'cn', 'tw']
 # The catalog language a game language reads (runtime/ui_text.c ui_text_lang) and the text file the game then shows.
 # Dutch and Portuguese read the Spanish file. Russian is not a game language: the game then runs in English and the
-# catalog is read in English too (runtime/ov_system.c ov_language); its Russian words are checked against the English
-# rows all the same, so they would fit if that changed.
-CATALOG = {'en': 'us', 'ru': 'us', 'ja': 'jp', 'fr': 'fr', 'de': 'ge', 'it': 'it', 'es': 'sp', 'nl': 'sp', 'pt': 'sp',
+# catalog is read in English too (runtime/ov_system.c ov_language), so the add-on has no Russian texts.
+CATALOG = {'en': 'us', 'ja': 'jp', 'fr': 'fr', 'de': 'ge', 'it': 'it', 'es': 'sp', 'nl': 'sp', 'pt': 'sp',
            'ko': 'kr', 'zh-Hans': 'cn', 'zh-Hant': 'tw'}
-ARRAYS = {'text_en': 'en', 'text_ru': 'ru', 'text_zh_hans': 'zh-Hans', 'text_ja': 'ja', 'text_fr': 'fr', 'text_de': 'de',
+ARRAYS = {'text_en': 'en', 'text_zh_hans': 'zh-Hans', 'text_ja': 'ja', 'text_fr': 'fr', 'text_de': 'de',
           'text_it': 'it', 'text_es': 'es', 'text_nl': 'nl', 'text_pt': 'pt', 'text_ko': 'ko', 'text_zh_hant': 'zh-Hant'}
 POOL, TOAST, LABEL = (0, 1, 2), 3, 4      # the rows' order in MESSAGE_ROWS_INIT
 FIELD_CHARS, FIELD_BYTES, LABEL_BYTES = 6, 24, 24   # host.h ONLINE_ADDON_FIELD_MAX, _FIELD_BYTES, _LABEL_BYTES
@@ -86,6 +85,9 @@ class CoopAddonText(unittest.TestCase):
                 copied = t['UI_COOP_COPIED']
                 self.assertLessEqual(len(copied.decode('utf-8')), FIELD_CHARS)
                 self.assertLessEqual(len(copied), FIELD_BYTES)
+                # the field draws with the game's numeral font: ASCII and Latin-1, nothing else (no kana, hangul, hanzi)
+                self.assertTrue(all(0x20 <= ord(ch) < 0x7f or 0xa0 <= ord(ch) <= 0xff for ch in copied.decode('utf-8')),
+                                copied)
 
     def test_english_is_ascii(self):
         for key, value in catalog()['en'].items():

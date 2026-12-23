@@ -83,10 +83,10 @@ its "Copied". They are in the text catalog (`UI_COOP_*` in `runtime/ui_text.c` a
 game's language like the menu's own texts, with the game's own word for a squad in each (machine-assisted, as the README
 says of the menu's translations). The label, the toasts and "The squad is full." are written into rows of the game's
 tables, which hold the text of the language the game runs in ([05-native-ui-hooks.md](../mods/05-native-ui-hooks.md),
-"The details screen"); `tests/coop_addon_text_test.py` checks that every language's text fits its rows. The game has no
-Russian text: with Russian chosen it runs in English (`ov_language` in `runtime/ov_system.c`), and so do these words. A
-modified table is not touched: the details screen then shows the player count with no label beside it, a toast is not
-shown, and a full room gets the game's own message for a squad that was not found.
+"The details screen"); `tests/coop_addon_text_test.py` checks that every language's text fits its rows. "Copied" goes
+into the passcode field, whose numeral font has ASCII and Latin-1 only, so it stays English in Japanese, Korean and both
+Chinese scripts. A modified table is not touched: the details screen then shows the player count with no label beside
+it, a toast is not shown, and a full room gets the game's own message for a squad that was not found.
 
 ## A room from the settings
 
