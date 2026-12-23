@@ -176,11 +176,15 @@ static uint32_t reg_serial;
 
 static uint32_t agen_idx(uint64_t addr) { return (uint32_t)(addr * 0x9E3779B97F4A7C15ull >> 52); }
 
+// Publish slots_gen/samp_gen after the slot metadata or address generation they guard so lock-free acquire readers observe both.
+static inline void slots_gen_bump(void) { __atomic_add_fetch(&slots_gen, 1, __ATOMIC_RELEASE); }
+static inline void samp_gen_bump(void) { __atomic_add_fetch(&samp_gen, 1, __ATOMIC_RELEASE); }
+
 static void tex_gen_bump(uint64_t addr) {
     if (!++tex_gen) tex_gen = 1;
     uint32_t *g = &agen[agen_idx(addr)];
     __atomic_store_n(g, *g + 1, __ATOMIC_RELEASE);
-    __atomic_add_fetch(&slots_gen, 1, __ATOMIC_RELEASE);
+    slots_gen_bump();
 }
 
 static int is_aliased_locked(const Tex *e) {
@@ -1302,12 +1306,12 @@ void vk_texture_register(int id, const tex_t *t, const view_t *v) {
     s->used = 1;
     s->ce = NULL;
     s->cany = 0;
-    if (!++reg_serial) reg_serial = 1;
-    __atomic_store_n(&sinfo[id], (uint64_t)reg_serial << 16 | agen_idx((uintptr_t)t->mem), __ATOMIC_RELEASE);
-    __atomic_add_fetch(&slots_gen, 1, __ATOMIC_RELEASE);
     s->has_view = v != NULL;
     if (v) s->v = *v;
     else memset(&s->v, 0, sizeof s->v);
+    if (!++reg_serial) reg_serial = 1;
+    __atomic_store_n(&sinfo[id], (uint64_t)reg_serial << 16 | agen_idx((uintptr_t)t->mem), __ATOMIC_RELEASE);
+    slots_gen_bump();
     unlock();
 }
 
@@ -1436,7 +1440,7 @@ uint64_t vk_texture_slot_token(int id) {
         if (id == __atomic_load_n(&plain_slot[k], __ATOMIC_ACQUIRE)) { t ^= (uint64_t)__atomic_load_n(&plain_epoch[k], __ATOMIC_ACQUIRE) << (8 * k); if (!t) t = 1; }
     return t;
 }
-uint32_t vk_sampler_gen(void) { return __atomic_load_n(&samp_gen, __ATOMIC_RELAXED); }
+uint32_t vk_sampler_gen(void) { return __atomic_load_n(&samp_gen, __ATOMIC_ACQUIRE); }
 
 const VkTexImage *vk_texture_by_id(int id, view_t *view, int *has_view) {
     lock();
@@ -1775,7 +1779,7 @@ const VkTexImage *vk_appendage_texture_locked(uint64_t handle, view_t *view, int
                 plain_last_sig[k] = sig;
                 __atomic_store_n(&plain_slot[k], id, __ATOMIC_RELEASE);
                 __atomic_add_fetch(&plain_epoch[k], 1, __ATOMIC_RELEASE);
-                __atomic_add_fetch(&slots_gen, 1, __ATOMIC_RELEASE);
+                slots_gen_bump();
             }
             if (sig) handle = INLINE_GLYPH_TAG | (uint64_t)sig << 32 | handle;
             break;
@@ -2496,7 +2500,7 @@ void vk_sampler_register(int id, const samp_par *s) {
     sslots[id].p = *s;
     sslots[id].s = sslots[id].sp = VK_NULL_HANDLE;
     sslots[id].used = 1;
-    samp_gen++;
+    samp_gen_bump();
     unlock();
 }
 
@@ -2517,7 +2521,7 @@ void vk_sampler_dlss_bias(float b) {
     if (b != dlss_bias) {
         dlss_bias = b;
         for (int i = 0; i < nsslots; i++) sslots[i].s = sslots[i].sp = VK_NULL_HANDLE;   // looked up again (the key moves)
-        samp_gen++;
+        samp_gen_bump();
     }
     unlock();
 }
@@ -2540,7 +2544,7 @@ void vk_sampler_aniso(float level) {
         // The samplers made so far stay alive until shutdown, as after a DLSS bias change: a recorded submission may
         // still name them. Only the slots' cached handles are dropped.
         for (int i = 0; i < nsslots; i++) sslots[i].s = sslots[i].sp = VK_NULL_HANDLE;
-        samp_gen++;
+        samp_gen_bump();
     }
     unlock();
 }
