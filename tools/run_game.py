@@ -1,6 +1,6 @@
 """Run a build of the game headless on a copy of the user's profile with a backed-up save and scripted input.
 
-The user's profile (default build/profile; pass --profile for build/profile-upd or another folder) is never written: each run copies it to <exe dir>/prof-<tag>, swaps in the save
+The user's profile (default build/profile-upd) is never written: each run copies it to <exe dir>/prof-<tag>, swaps in the save
 backup, and deletes the copy afterwards. The log records how many other xcx.exe and ninja.exe processes ran, because
 timings taken next to them are not comparable.
 
@@ -48,7 +48,7 @@ else:
     import fcntl
 
 ROOT = Path(__file__).resolve().parent.parent
-PROFILE = ROOT / 'build' / 'profile'
+PROFILE = ROOT / 'build' / 'profile-upd'
 SAVES = ROOT / 'build' / 'save-backup'
 SLOTS = ROOT / 'build' / 'run-slots'
 RUNS = ROOT / 'build' / 'test-runs'
@@ -425,7 +425,7 @@ def main():
                     help='a log line must match (repeatable); exit code 1 when one does not')
     ap.add_argument('--reject', action='append', default=[], metavar='REGEX',
                     help='no log line may match (repeatable); exit code 1 when one does')
-    ap.add_argument('--profile', type=Path, default=PROFILE, help='the profile to copy (default build/profile)')
+    ap.add_argument('--profile', type=Path, default=PROFILE, help='the profile to copy (default build/profile-upd)')
     ap.add_argument('--tag', help='names the profile copy, the log and the run folder (default: the plan\'s file '
                                   'name, else run)')
     ap.add_argument('--shot', type=Path, help='PNG of the last frame; turns async pipeline builds off (boot.c)')
