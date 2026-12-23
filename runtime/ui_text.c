@@ -1135,10 +1135,6 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MENU_SIM_ACTIVITY_QUIET] = "Тихо", [UI_MENU_SIM_ACTIVITY_STEADY] = "Обычно",
     [UI_MENU_SIM_ACTIVITY_LIVELY] = "Оживлённо",
     [UI_MENU_SIM_ACTIVITY_OFF] = "Онлайн-режим выключен.",
-    [UI_MENU_COOP_PLAYERS] = "Игроки в совместной игре",
-    [UI_MENU_COOP_PLAYERS_DESC] = "Сколько игроков, включая вас, помещается в созданную вами комнату. Число не меняется, "
-                                  "пока комната открыта.",
-    [UI_MENU_COOP_PLAYERS_NOTE] = "Нужен онлайн-режим «Совместная игра» или «Гибрид».",
     [UI_MENU_SIM_COOP_NOTE] = "В совместной игре только настоящие игроки.",
     [UI_MENU_GRASS] = "Дальность травы",
     [UI_MENU_GRASS_DESC] = "Как далеко от камеры загружается и рисуется трава. «Как в игре» оставляет дальность игры "
