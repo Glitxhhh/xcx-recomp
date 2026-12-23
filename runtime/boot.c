@@ -566,6 +566,7 @@ void rt_boot(void) {
         test_dev_grant_init();     // XCX_DEV_GRANT
         test_save_meta_init();     // XCX_SAVE_META
         test_perf_init();          // the perf stepper, plan lines "perf" and "perfstep"
+        test_avatar_init();        // plan lines "face" and "facialhair"
     }
     voice_lang_init();
     tutorials_init();   // tutorials of our features in the game's tip window (runtime/tutorials.c)
