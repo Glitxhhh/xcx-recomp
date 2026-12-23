@@ -24,6 +24,7 @@
 #include "fs.h"
 #include "romfs_mods.h"
 #include "builtin_mods.h"
+#include "avatar_beard_icons.h"
 #include "collect_sheets.h"
 #include "gfx.h"
 #include "minimap_tiles.h"
@@ -572,6 +573,7 @@ void rt_boot(void) {
     tutorials_init();   // tutorials of our features in the game's tip window (runtime/tutorials.c)
     minimap_tiles_init();   // the minimap's and map screen's grids and tiles for mods' tiles (runtime/minimap_tiles.c)
     romfs_mods_claim_also(collect_sheets_claims);   // the Collectopedia's picture sheets (runtime/collect_sheets.c)
+    if (avatar_beard_hooks_built()) romfs_mods_claim_also(avatar_beard_icons_claims);   // the creator's style pictures
     cheats_start();
     achievements_start();
     mod_capabilities_builtin();   // the build's own capabilities (runtime/mod_state.c)

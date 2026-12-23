@@ -9,7 +9,7 @@ The hooks (`recomp/avatar_beard.py`, `runtime/avatar_beard.c`) exist only in bui
 With the mod installed and enabled, every male face (0 to 6) has both rows, and the Mustache grid holds none plus one item per mustache style, the Beard grid none plus one item per beard style. The counts are the `upper` and `lower` lines of the mod's `facial-hair-styles.txt`, limited to 4 and 8 (the most `tools/beard_mod.py` builds). Style n is the same shape on every face ([facial-hair-mod.md](facial-hair-mod.md), "The style list").
 
 - The cursor on an item shows that style on the avatar; A picks it and the game's check mark moves to it. B, another category, another tab and opening the grid again keep the pick, and the grid opens with the cursor on it.
-- Icons: every style item shows the game's own icon of the face's second item (its own facial hair). There is no picture per style and no number. The rows are usable without pictures because the avatar shows the item under the cursor; telling styles apart in the grid needs the cursor. Pictures per style come later.
+- Icons: every item of the two grids, and the Mustache and Beard rows of the category list, show a picture of their style, or of the bare face for none, on the face being edited ("The pictures"). When there are no pictures (another style list), the style items show the game's own icon of the face's second item.
 - Female faces, and every face without the mod, have the game's own rows.
 
 Without the mod the game's `HigeType` per male face is 0, 1, 1, 2, 2, 2, 2 (0: no facial hair rows, 1: Beard only, 2: both), so faces 0 to 2 lose rows the mod gives them.
@@ -26,13 +26,24 @@ The mod adds numbered components `higeU<n>` and `higeD<n>` to the seven male hea
 ## What the hooks do
 
 - **Rows.** Asked by the category list, a male face's `HigeType` is 2 while the mod's manifest has styles.
-- **Grids.** After the `ldp` that loads the id vector's begin and end, the end moves so the loop runs once per item; an item past the vector gets the vector's second id, which is where its icon comes from.
+- **Grids.** After the `ldp` that loads the id vector's begin and end, the end moves so the loop runs once per item. The id of an item past the vector is where its icon comes from: with pictures the first id plus the item's index, without them the vector's second id.
+- **Icons.** The cell lookup of an icon id (`main+0x546aec`, x0 = `{u32 id, u16 kind}`) answers our cell for a Mustache (kind 7) or Beard (kind 8) id while the game has the grown sheet: ids are 1 (none) and 1 + style, and the face is `UI+0x7c8` at the time of the call. Every other call goes to the game's table.
 - **Picks.** The pick handler's item is kept. The creator UI's update writes it back to `UI+0x714` and `+0x718` (the record loader collapses them), which keeps the check mark and the grid's cursor on it.
 - **Preview.** While a Mustache or Beard grid has the focus (`UI+0x758`), the update reads the grid's cursor. When the item the avatar should draw changes, it sets bit 2 of the controller's dirty word (`+0x2c0`; controller `[[[UI+0x69b30]+0x28]+0x7e8]`) so the facial-hair loop runs again. A new controller (after a hairstyle or colour change) counts as a change.
 - **Components.** Each time the loop sets a `hige` component, the hook sets the head's whole list: on the creator's avatar the numbered component of the item picked or under the cursor is 1 and every other `hige` component is 0, the game's own included. In the field the player's own avatar gets the styles of its record's line of the picks file the same way ("The field"). On any other model the numbered components are 0 and the game's own are left to the game, so a hired avatar or NPC on the same head file never shows every style at once.
 - **Records.** The record loader's hook tells a preset, an edit and a saved avatar apart. A record that differs from the last in at most 6 bytes (a slider step) is the player's edit and keeps the picks. The first record that differs in more after the base selection is the preset the player chose and starts with what it says: a face's own style (faces 3 to 6) or style 1 when its bit is on. Any later record that differs in more is a saved avatar, which gets its line of the picks file, or the same avatar with another hairstyle, which keeps the picks. Records the game loads while the cursor is on an item are previews and change nothing.
 - Going back to the base selection clears everything.
 - With the test hooks on, test key `XCX_BEARD_TRACE=1` logs the picks, the records loaded, what the avatar draws, which field models are the player's, and every 600 ticks how often the hooks ran and what the player-model looks cost.
+
+## The pictures
+
+The game's icons of the two come from `ui/image/icon_avatarmake_m_moustache_img.wilay` and `..._beard_img.wilay`: two 104x104 BC7 cells each (the bare face and one sample style), the same for every face. When the game looks one up while the installed mod's styles are the pictures' (`runtime/avatar_beard_icons.c`), the runtime grows the game's copy with our pictures (`runtime/collect_sheets.c`, `collect_sheet_grow`), writes it to `<profile>/creator-layout/` and serves that file. The game draws the cells like any of its icons, so the frame, check mark, dimming and fades are its own.
+
+- The pictures are `mustache.bc7` and `beard.bc7` in [assets/creator-facial-hair](../assets/creator-facial-hair/README.md), built into the program: nothing is encoded in the game. The game's two cells stay cells 0 and 1; picture `n` is cell `2 + n`, so style `s` (0: none) of face `f` is cell `2 + f * 5 + s` (mustache) or `2 + f * 9 + s` (beard).
+- A picture has the 104 and 52 pixel sizes. The smaller sizes of the sheet's 8 do not fit whole BC7 blocks and stay empty for our cells.
+- They are of the styles of one list of donor heads. A mod built with fewer styles (`--upper`, `--lower`) has the same first shapes and shows them; a mod with another list, or without a `styles` line, keeps the game's icon.
+- The grids keep the game's icon, with an `avatar beard: pictures off:` log line, when the installed styles are not the pictures', the game's sheet is not the expected two cells, or the file cannot be written. A mod that ships one of the two sheets itself wins, and that grid keeps the game's ids.
+- Whether the pictures are on follows the game's last look-up of the sheet: after a change of the mods that brings them back, they show once the game loads the sheet again.
 
 ## The picks file
 
@@ -87,6 +98,7 @@ Nothing ties a holder to its model: a freed model's holder that a look meets on 
 | Facial-hair loop entry `main+0x32c8a4` | once per loop run | one thread-local store |
 | `HigeType` reader entry `main+0x5461e8` | each call of the reader | one compare of the return address |
 | Grid item loop, after two instructions per grid | while a Mustache or Beard grid is built | one call per item |
+| Cell lookup entry `main+0x546aec` | each time an icon is set, not per frame | another kind: two loads and a compare; a Mustache or Beard id: one flag without pictures |
 | Pick handler, record loader | once per pick or apply | a record hash; no file access |
 | Component setter, field | as above, outside the creator | without picks for the player's record: the feature check (`feature_on`), `frame_step_ticks` and two atomic loads, and at most once per 30 ticks a record hash and a lookup under a lock (`side_find`). With them: one question per facial-hair loop of a male avatar: a bsearch and a 112-byte read when the model's holder was found in the last second; else a scan of 16 entries, and one look (0.2 to 1.2 ms) unless the model was found not known in the last 100 ms |
 | Creator UI update `main+0x768d50` (`runtime/creator_ui.c` calls `avatar_beard_tick`) | each frame while the creator is up; never otherwise, since it is the creator's own update | without the mod: two atomic loads and a compare. With it: about twenty loads, and the picks file's write a second after a change |
