@@ -306,11 +306,10 @@ class FormTest(unittest.TestCase):
         empty = self._mkdir(self.dir / 'empty')
         self.assertEqual(self.form(base=str(empty)).problems(), ['ui.base_not_extracted'])
 
-    def test_extracted_game_texts_in_both_languages(self):
-        for lang in ('en', 'ru'):
-            cat = Catalog(lang)
-            for id in ('ui.browse_folder', 'ui.pick_game_folder', 'ui.base_not_extracted', 'ui.extracted_game'):
-                self.assertIn(id, cat.texts, (lang, id))
+    def test_extracted_game_texts(self):
+        cat = Catalog('en')
+        for id in ('ui.browse_folder', 'ui.pick_game_folder', 'ui.base_not_extracted', 'ui.extracted_game'):
+            self.assertIn(id, cat.texts, id)
 
     def test_broken_state_is_a_new_install(self):
         out = self._mkdir(self.dir / 'out')
@@ -344,37 +343,27 @@ class FileStateTest(unittest.TestCase):
 
 
 class CatalogTest(unittest.TestCase):
-    def test_russian_covers_english_with_the_same_placeholders(self):
-        en, ru = Catalog('en').english, Catalog('ru').texts
-        self.assertEqual(sorted(set(en) - set(ru)), [])
-        self.assertEqual(sorted(set(ru) - set(en)), [])
-        holes = [k for k in en if sorted(re.findall(r'\{\w+\}', en[k])) != sorted(re.findall(r'\{\w+\}', ru[k]))]
-        self.assertEqual(holes, [])
-
     def test_every_id_the_window_uses_exists(self):
         cat = Catalog('en')
         ids = ['ui.' + n for n in ('title', 'start', 'cancel', 'open_folder', 'notice', 'space_one', 'space_two',
                                    'process_died', 'result_ok', 'result_failed', 'result_cancelled')]
         ids += [f'step.{s}' for s in ('check', 'extract', 'lift', 'compile', 'prepare', 'cleanup')]
         ids += ['ui.state_' + n for n in ('started', 'done', 'skipped', 'pending', 'running', 'failed')]
-        for lang in ('en', 'ru'):
-            cat.set_language(lang)
-            self.assertEqual([i for i in ids if not cat.has(i)], [])
+        self.assertEqual([i for i in ids if not cat.has(i)], [])
 
     def test_codes_become_names(self):
-        for lang, korean in (('en', 'Korean'), ('ru', 'Корейский')):
-            cat = Catalog(lang)
-            self.assertIn(korean, cat('warn.lang_needs_fonts', lang='ko'))
-            self.assertNotIn(' ko ', cat('warn.lang_needs_fonts', lang='ko'))
-            self.assertNotIn('extract', cat('state.output_changed', step='extract'))
-            for word in ('base', 'update', 'keys'):
-                self.assertIn(cat('param.input.' + word), cat('check.keys_wrong', input=word))
-            self.assertNotIn('en-US', cat('check.lang_unknown', lang='xx', known='ja, en-US'))
+        cat = Catalog('en')
+        self.assertIn('Korean', cat('warn.lang_needs_fonts', lang='ko'))
+        self.assertNotIn(' ko ', cat('warn.lang_needs_fonts', lang='ko'))
+        self.assertNotIn('extract', cat('state.output_changed', step='extract'))
+        for word in ('base', 'update', 'keys'):
+            self.assertIn(cat('param.input.' + word), cat('check.keys_wrong', input=word))
+        self.assertNotIn('en-US', cat('check.lang_unknown', lang='xx', known='ja, en-US'))
         self.assertEqual(Catalog('en')('check.lang_unknown', lang='xx', known='ja, en-US'),
                          "Unknown language 'xx'. Known: Japanese, English (US).")
 
     def test_fallback_and_params(self):
-        cat = Catalog('ru')
+        cat = Catalog('en')
         self.assertIn('36.4', cat('ui.log_space', need='36.4', free='1.0'))
         self.assertEqual(cat('no.such.id'), 'no.such.id')
         self.assertIn('a, b', cat('check.release_incomplete', paths=['a', 'b']))
@@ -391,7 +380,7 @@ class CatalogTest(unittest.TestCase):
         self.assertEqual(describe_event(cat, {'type': 'start'}), '')
 
     def test_windows_language_is_a_known_value(self):
-        self.assertIn(windows_ui_language(), ('en', 'ru'))
+        self.assertEqual(windows_ui_language(), 'en')
 
 
 BREAK_CHILD = 'import time\nprint("ready", flush=True)\ntime.sleep(60)\n'

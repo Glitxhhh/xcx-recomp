@@ -27,11 +27,10 @@ from .events import render
 from .shaders import has_shaders  # noqa: F401  (the window's Rebuild box)
 
 TEXT = Path(__file__).resolve().parent / 'text'
-UI_LANGUAGES = ('en', 'ru')
+UI_LANGUAGES = ('en',)
 STEP_ORDER = ('check', 'extract', 'lift', 'compile', 'prepare', 'dlss', 'ffx', 'cleanup')
 # message parameter -> catalog id prefix of the names that replace its raw values
 PARAM_NAMES = {'lang': 'lang.', 'known': 'lang.', 'step': 'step.', 'input': 'param.input.'}
-LANG_RU = 0x19   # primary language id of Russian in a Windows LANGID
 
 
 def load_texts(lang):
@@ -79,15 +78,8 @@ def flat(value):
 
 
 def windows_ui_language():
-    """'ru' when the display language (Windows; elsewhere LC_ALL, LC_MESSAGES or LANG) is Russian, else 'en'."""
-    if os.name != 'nt':
-        loc = os.environ.get('LC_ALL') or os.environ.get('LC_MESSAGES') or os.environ.get('LANG') or ''
-        return 'ru' if loc.lower().startswith('ru') else 'en'
-    try:
-        langid = ctypes.windll.kernel32.GetUserDefaultUILanguage()
-    except (AttributeError, OSError):
-        return 'en'
-    return 'ru' if langid & 0x3ff == LANG_RU else 'en'
+    """The installer window is English-only."""
+    return 'en'
 
 
 def default_game_language(ui):

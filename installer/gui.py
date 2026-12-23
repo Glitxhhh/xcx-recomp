@@ -2,10 +2,10 @@
 
 A front end over the CLI (docs/installer.md): it collects the game files, the keys file path, the game language and the
 install folder, runs `python -m installer ...` as a subprocess and shows its JSON events. Decisions live in guilogic.py;
-this file only puts installer/widgets.py's controls on the pages. The window text is in installer/text/<en|ru>.json under "ui.*" and "launcher.*" ids.
+this file only puts installer/widgets.py's controls on the pages. The window text is in installer/text/en.json under "ui.*" and "launcher.*" ids.
 
-    --selftest [--shots DIR]   build every screen in both languages and close by itself (PNG per screen with --shots)
-    --lang en|ru               window language (default: the Windows display language)
+    --selftest [--shots DIR]   build every screen and close by itself (PNG per screen with --shots)
+    --lang en                  window language (English)
     --dest DIR                 the install folder to show (default: the one Setup finds, installer/play.py)
     --play                     start the game when this release built it in that folder, without a window; else open
                                the window there and start the game once the setup has finished
@@ -122,14 +122,7 @@ class App:
         self.title.pack(fill='x')
         self.bind_text(self.title, 'text', 'ui.title')
         self.bind_text(self.title, 'version', 'ui.version', version=layout.release)
-        # right of the title: the window's language, in front of the version
-        side = ui.Box(root, self.desk)
-        self.side = side
         self.ui_var = tk.StringVar(value=self.cat.lang)
-        self.lang_words = {c: ui.Word(side, self.desk, c.upper(), lambda c=c: (self.ui_var.set(c), self.switch_language()))
-                           for c in UI_LANGUAGES}
-        for w in self.lang_words.values():
-            w.pack(side='left', padx=p(3))
 
         band = ui.Box(root, self.desk, theme.BAND)
         band.pack(fill='x', padx=p(28), pady=(p(20), 0))
@@ -228,8 +221,6 @@ class App:
     def set_style(self, style):
         """One of theme.STYLES, else the first one. The player's pick is saved (pick_style), not what was only read."""
         self.look.style = style if style in theme.STYLES else theme.STYLES[0]
-        for w in (self.side, *self.lang_words.values()):   # they lie on the title, a slate band in the game style
-            w.under = theme.TITLE_TAB if self.look.game else theme.BODY
         self.desk.still()
         self.desk.restyle(self.look.style)
         self.style_row.set(key=self.look.style)
@@ -242,13 +233,9 @@ class App:
             recent.save_style(self.look.style)
 
     def show_words(self):
-        """The picked language, and the room the title keeps for the words."""
-        for code, w in self.lang_words.items():
-            w.set(on=code == self.cat.lang)
+        """Keep room at the right of the title for the version label."""
         right = self.look.px(48) + self.look.fonts['small'].measure(self.title.version)
-        self.side.place(relx=1, x=-right, y=self.look.px(8), anchor='ne')
-        self.title.set(side=right + self.side.winfo_reqwidth())
-        tk.Misc.tkraise(self.side)   # a canvas's own tkraise raises its items
+        self.title.set(side=right)
 
     def fill_choices(self):
         on_off = ((True, self.cat('ui.on')), (False, self.cat('ui.off')))
@@ -1052,13 +1039,6 @@ def selftest(layout, shots=None):
         app.refresh_run()
         shot(f'run-{tag}')
         question(tag)
-        if lang == 'en':   # the log follows the window language: no English line may remain after the switch
-            app.ui_var.set('ru')
-            app.switch_language()
-            text = app.log.get('1.0', 'end')
-            mixed.append('Checking' in text or 'Extracting' not in text and 'Распаковка' not in text)
-            app.ui_var.set('en')
-            app.switch_language()
         error = {'type': 'error', 'id': 'check.disk_space', 'step': 'check',
                  'params': {'path': 'Z:/selftest/XCX', 'need_gb': 36.4, 'free_gb': 20.1}}
         for name, events, code in (('ok', SAMPLE_OK, 0), ('cancelled', [], 3),
