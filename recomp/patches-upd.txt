@@ -742,15 +742,20 @@ site xcx60 main 2439a0 1e200820 1e204010 1e204031 1e200820
 site xcx60 main 2439a8 1e210800 1e210800 1e210a10 1e2e1016 52a07008 1e270112 1e326a33 1e367a73 1e260268 53177d08 5101fd08 1e220112 1e260268 12005908 32091908 1e270113 1e363a73 529f58c8 72a7c4e8 1e270114 528a6508 72b7e368 1e270115 1f145674 52954768 72a7f708 1e270115 1f145674 1f144a72 1e300a52 1e2703f4 1e347a52 52b85f88 1e270114 1e346a52 1e300249 1e220134 1e343a53 53092129 529647e8 72a7b448 1e270114 529bd028 72a7cd08 1e270115 1f145674 528e4308 72a7e628 1e270115 1f145674 1f145a74 1e260288 0b090108 1e270114 1e367a94 5ea0ca32 5ea0ca13 0e331e52 0e321e94 5e36e612 2eb21c14 1e204280
 site xcx60 main 244120 1e200820 1e204010 1e204031 1e200820
 site xcx60 main 244128 1e210800 1e210800 1e210a10 1e2e1016 52a07008 1e270112 1e326a33 1e367a73 1e260268 53177d08 5101fd08 1e220112 1e260268 12005908 32091908 1e270113 1e363a73 529f58c8 72a7c4e8 1e270114 528a6508 72b7e368 1e270115 1f145674 52954768 72a7f708 1e270115 1f145674 1f144a72 1e300a52 1e2703f4 1e347a52 52b85f88 1e270114 1e346a52 1e300249 1e220134 1e343a53 53092129 529647e8 72a7b448 1e270114 529bd028 72a7cd08 1e270115 1f145674 528e4308 72a7e628 1e270115 1f145674 1f145a74 1e260288 0b090108 1e270114 1e367a94 5ea0ca32 5ea0ca13 0e331e52 0e321e94 5e36e612 2eb21c14 1e204280
-# Skell Vehicle Mode yaw/roll EMAs and 0.5-centered banking neutral-decay smoother (main+0x22bdb0): for 0 < dt < 1 and
-# 30 * dt != 1, apply guarded Pade (1,1) target-weight scaling w_s = min((s * w) / (1 + 0.5 * (s * w - w)), 1.0) on
-# yaw 0.9/0.1 (22c084, updating w8 for 22c088's fmov s2, w8) and roll 0.7/0.3 (22c6e8), and guarded Pade (1,1)
-# retention on the neutral-decay banking path (22c694; active banking goes through 22c7c0 -> main+0x20cdd0, mutually
-# exclusive with 22c694). Rejected inputs are pre-divide masked (zero FPSR.DZC) and original weights/ops are selected
-# verbatim at 30 fps (0-ULP) and on dt <= 0 / dt >= 1 calls. s17-s22 are dead; NZCV is untouched.
+# Skell Vehicle Mode yaw/roll EMAs, 0.5-centered neutral-decay banking smoother, and active banking target amplitude
+# (main+0x22bdb0): for 0 < dt < 1 and 30 * dt != 1, apply guarded Pade (1,1) target-weight scaling
+# w_s = min((s * w) / (1 + 0.5 * (s * w - w)), 1.0) on yaw 0.9/0.1 (22c084, updating w8 for 22c088's fmov s2, w8) and
+# roll 0.7/0.3 (22c6e8), and guarded Pade (1,1) retention on the neutral-decay banking path (22c694; active banking goes
+# through 22c7c0 -> main+0x20cdd0, mutually exclusive with 22c694). At 22c780, active banking feeds per-frame
+# s14 = yaw_rate * dt into param_0xfd * s14 -> 20cdd0 (shrinking unclamped banking input to 1/4 at 120 fps for the
+# same yaw rate even with #691's 20cdf0 EMA patch); divide s0 * s14 by 30 * dt when 0 < dt < 1 and 30 * dt != 1
+# (leaving s14 untouched for yaw integration and using bif fallback divisor 1.0f so FPSR.DZC never triggers). Rejected inputs are pre-divide masked
+# and original weights/ops are selected verbatim at 30 fps (0-ULP) and on dt <= 0 / dt >= 1 calls. s17-s22 are dead;
+# NZCV is untouched.
 site xcx60 main 22c084 1e220824 1e2e1012 1e27d013 1e280a73 5ea0c914 7ea8e655 0e351e94 5e32e675 0e751e94 1e270104 0e341e73 0e341c91 1e330a35 1e313ab6 1e2c1011 1f114ad6 1e361ab5 1e325ab5 1e353a56 2eb41ea4 2eb41ec2 1e260088 1e220824
 site xcx60 main 22c694 1e220821 1e2e1012 5ea0c914 7ea8e655 0e351e94 5e32e435 0e751e94 5ea0c855 0e351e94 7ea2e655 0e351e94 1e220836 1e223a53 0e341e73 0e341c31 1e330a35 1e333aa1 1e2c1011 1f114821 1e211aa1 1e325821 1e213a41 2ef41ec1
 site xcx60 main 22c6e8 1e270106 1e2e1012 1e27d013 1e280a73 5ea0c914 7ea8e655 0e351e94 5e32e675 0e751e94 1e270106 0e341e73 0e341cb1 1e330a35 1e313ab6 1e2c1011 1f114ad6 1e361ab5 1e325ab5 1e353a56 2eb41ec6 2eb41ea5
+site xcx60 main 22c780 1e2e080a 1e2e1012 1e27d013 1e280a73 5ea0c914 7ea8e655 0e351e94 5e32e675 0e751e94 1e2e080a 2ef41e53 1e331955 2eb41eaa
 # Skell terrain-tilt bone EMAs (main+0x224ad0): guarded Pade (1,1) target-weight scaling
 # w_s = min((s * w) / (1 + 0.5 * (s * w - w)), 1.0) using page[+0x4c] with paired (1 - w_s) retention weights. At
 # 224dd0 (caller-supplied retention args in s1) and 224ff0 (Skell param 0x100 in s8), pre-divide mask rejected inputs
