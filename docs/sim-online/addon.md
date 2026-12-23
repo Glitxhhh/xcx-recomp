@@ -53,7 +53,7 @@ owner.
 | | another game joins or leaves | the count on the details screen changes; `coop: peer 2 joined at station 2 ...`; `coop: the details screen shows 2 / 4` |
 | presses Leave on the details screen | leaves the room (`coop_session_leave`); the creator's leaving ends it for everyone | `online_ext_session(0)`; `coop: session ended: left (reason 1) ...` |
 | presses Start | nothing yet: a room has nothing to start | `coop: Start pressed with 2 in the room (members 0x3)`; the screen closes as the game's own does |
-| | the room ends from the other side | a toast ("The squad has ended."), `online_ext_session(0)`, the end and its reason in the log |
+| | the room ends from the other side | a toast ("The squad has ended."), `online_ext_session(0)`, the end and its reason in the log. If the details screen is up, the game also shows its own window for a squad that ended and closes the screen |
 
 A passcode that names no room (neither a port, 1 to 65535, nor an invite) is refused at once with a log line and the
 game's own failure window. While this game is in a room a second create or join is refused; the join card then asks
