@@ -8,7 +8,6 @@
 
 set xcx60 XCX_FPS60 1
 set xcx60g XCX_FPS60_GETTER 0
-set xcx60m XCX_FPS60_MODE 0
 
 # The game's frame interval in vsyncs, set once at boot (main+0x13db530 calls the setter main+0x13a2fd8 with 2). The
 # main loop's limiter (main+0x13a9ac0) waits that many vsyncs, the frame-time getter main+0x13a250c returns
@@ -31,17 +30,19 @@ site xcx60 main 13a9af4 1e210800 @page:x8 bd404900
 # ModelObj+0x344 / CModelInstance+0xfc as an unscaled gameplay-speed multiplier (1.0 normal, 0.0 paused, 0.5 slow-mo).
 # The scene's +0x894, read by the sky/LUT crossfades, stays as set. x8 is reloaded next and s16 is unused here.
 site xcx60 main 972dc8 bd089260 @page:x8 bd404d10 1e300800 bd089260
-# The game's frame-rate pick, flag ? 60.0 : 30.0, then stored with its reciprocal (1.0.1 +0xa2ee5c): both arms the
-# limit, the page's +0x44 (x9 is free here: the next use loads it).
+# The game's frame-rate pick, flag ? 60.0 : 30.0, then stored with its reciprocal (1.0.1 +0xa2ee5c): replace the false
+# (30.0) arm with the current guest vsync rate, page +0x44 (measured gameplay Hz, or 60 in 30 fps capped cutscenes);
+# the true arm stays hardcoded to 60.0 (x9 is free here: the next use loads it).
 site xcx60 main a1f05c 1e27d001 @page:x9 bd404521
 # A 1/30 s time constant (0x3d088889, 1.0.1 +0x569c0; the mod's 1/60): 1 / limit, the page's +0x40.
 site xcx60 main 56d40 72a7a108 @page:x8 b9404108
-# The UI's frame step (#107): the frame-rate pick above stores the rate and 1 / rate at +0x78 and +0x7c of the UI
-# root (main+0xa1f044, reached from the menu manager's setup, not each frame), and its per-frame update (main+0xa1f2f0)
-# keeps +0x80 = +0x7c * the speed at +0x94, the step its windows advance by each frame. With the rate fixed at the
-# boot value, windows opened at half speed in 30 fps cutscenes (Accept Mission, dialogue choices) and would run fast
-# above the boot rate. Each frame the update sets +0x7c to the page's +0x78 (1 / the frame rate shown) and +0x80 to
-# that times +0x94, as on the console, where the rate and the frame rate are both 30. x8 is not read again here.
+# The UI's frame step (#107): the frame-rate pick above (main+0xa1f044, called during UI setup and via an active UI
+# update callback) stores the guest vsync rate (+0x44) and its reciprocal at +0x78 and +0x7c of the UI root, while
+# main+0xa1f2e4 keeps +0x80 = +0x7c * the speed at +0x94, the step its windows advance by each frame. In 30 fps capped
+# cutscenes the guest vsync rate stays 60 while frames present at 30 fps (interval 2), so +0x7c would be 1/60 and
+# windows would open at half speed (Accept Mission, dialogue choices). Each frame the update overrides +0x7c with page
+# +0x78 (1 / the frame rate shown) and +0x80 with that times +0x94 (leaving +0x78 untouched), as on the console, where
+# the rate and the frame rate are both 30. x8 is not read again here.
 site xcx60 main a1f37c f9402e60 @page:x8 bd407900 bd007e60 bd409661 1e210800 bd008260 f9402e60
 
 # The game's frame update (main+0x1e287c, a virtual reached through main+0x1e2b44) passes its step, one per frame, on
@@ -59,9 +60,9 @@ site xcx60 main 1e28e0 1e204100 @page:x9 bd404d20 1e200900
 # main+0x280130). Split the paired store at main+0x289734 so [main+0x1d81470] holds the scaled step s0 * page[+0x4c]
 # while [main+0x1d81474] keeps the unscaled step s0 (so VFX 3D models are scaled once by RenderScene+0x89c rather than
 # twice), redirect main+0x280130 (main+0x280134) to read [main+0x1d81470] (preserving both live scaling and exact 1.0f
-# during emitter spawn pre-warm at main+0x286820 (in main+0x286680), which saves, forces to 1.0f, and restores both floats together; note
-# under disabled-by-default xcx60m, the branch after main+0x289748 (testing main+0x13a288c) halves [main+0x1d81470] as well), and read unscaled [x22, #4]
-# ([main+0x1d81474]) in the pause/resume model loop at main+0x289abc while keeping scaled s9 intact for main+0x289ad8.
+# during emitter spawn pre-warm at main+0x286820 (in main+0x286680), which saves, forces to 1.0f, and restores both
+# floats together), and read unscaled [x22, #4] ([main+0x1d81474]) in the pause/resume model loop at main+0x289abc
+# while keeping scaled s9 intact for main+0x289ad8.
 # x8/s1 at 289734 and s1 at 289abc are dead caller-saved scratch registers; x22 holds main+0x1d81470 throughout the
 # 289a78..289ac0 loop; none of the replacements modify NZCV.
 site xcx60 main 289734 2d0002c0 @page:x8 bd404d01 1e210801 2d0002c1
@@ -203,12 +204,6 @@ site xcx60 main 556dec 1e230821 @page:x10 bd404d42 1e230821 1e220821
 # The mod's getter that returns false on Switch (1.0.1 +0x13eb280): true. Off: in 2.0.0 it crashes the title screen's
 # rendering (main+0x9530b0 reads through a bad pointer).
 site xcx60g main 13db618 2a1f03e0 52800020
-
-# A flag at +0x301 of the object at main+0x1df6020, read by the getter main+0x13a288c: its callers halve time steps
-# and scales (main+0x289748, +0x3122e4, +0xa16ef4) and pick 60 at the fps pick above. Both returns of the getter give
-# true. Off: on its own it does not change the frame rate, and what it halves is untested.
-site xcx60m main 13a28a4 1a9f07e0 52800020
-site xcx60m main 13a28ac 2a1f03e0 52800020
 
 # resbuf (XCX_RES_BUFFER set, resolution.c): main+0x9ccce0 sizes two buffers from a width it loads and the docked
 # height of the resolution table; both loads read the patch page's +0x50 and +0x54 instead, as the 1.0.1 resolution
