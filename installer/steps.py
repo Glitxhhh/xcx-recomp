@@ -142,6 +142,17 @@ def remove(path):
         path.unlink()
 
 
+def rename(src, dst):
+    """os.rename, tried again for a moment: on Windows a virus scanner may hold a file just written."""
+    for wait in (0.1, 0.3, 1, 2, None):
+        try:
+            return os.rename(src, dst)
+        except PermissionError:
+            if wait is None:
+                raise
+            time.sleep(wait)
+
+
 def download(rep, step, url, size, sha256, part):
     """url into part (a .part name in the temp folder), with step's 'download' progress, checked against the pinned
     size and SHA-256. Raises OSError (a bad file too) or http.client.HTTPException: a connection cut mid-file raises
@@ -903,7 +914,9 @@ def dlc_record(f, path, keys):
 class Dlc(Step):
     """Extracts the RomFS of each add-on content file into aoc/<index>/, where xcx.exe mounts it (runtime/fs_host.c
     mount_aoc), and that of each add-on content in a .nup (installer/nup.py) as it is. Without --dlc or a .nup that
-    holds some it keeps what an earlier run extracted."""
+    holds some it keeps what an earlier run extracted. All of it is written to aoc.part/<index>/ first and swapped in
+    once every file came out whole: the game mounts any aoc/<index>/ there is, so a failed run must not leave one half
+    written, or lose a good one."""
     id = 'dlc'
 
     def key(self, ctx):
@@ -920,22 +933,49 @@ class Dlc(Step):
         return all((ctx.dest / 'aoc' / str(i)).is_dir() for i in record.get('indices', []))
 
     def run(self, ctx):
-        indices = self.run_nup(ctx)
-        return {'indices': sorted(set(indices + self.run_files(ctx)))}
+        aoc = ctx.dest / 'aoc'
+        real = aoc.resolve()   # aoc may be a link: on the real folder's disk, a rename moves it
+        part = real / 'aoc.part' if os.path.ismount(real) else real.with_name('aoc.part')
+        self.put_back(part, aoc)   # a killed run's
+        remove(part)
+        if not dlc_inputs(ctx) and not nup_aoc(ctx):   # nothing chosen: what is there stays recorded
+            earlier = ctx.state.get('steps', {}).get('dlc', {}).get('indices', [])
+            return {'indices': [i for i in earlier if (aoc / str(i)).is_dir()]}
+        try:
+            indices = sorted(set(self.run_nup(ctx, part) + self.run_files(ctx, part)))
+            for index in indices:
+                aoc.mkdir(exist_ok=True)
+                if os.path.lexists(aoc / str(index)):
+                    rename(aoc / str(index), part / f'{index}.old')
+                rename(part / str(index), aoc / str(index))
+        finally:
+            try:
+                self.put_back(part, aoc)
+            except OSError as e:   # the only good copy is in there: kept for the next run to put back
+                ctx.reporter.log(f'dlc: {part} is kept: {e}')
+            else:
+                shutil.rmtree(part, ignore_errors=True)
+        return {'indices': indices}
 
     @staticmethod
-    def run_nup(ctx):
-        """Write the RomFS of each add-on content of this game in the .nup to aoc/<index>/, as hactool does for an
-        NSP."""
+    def put_back(part, aoc):
+        """Undo a swap that stopped between its two renames: the earlier copy goes back to aoc/<index>/."""
+        for old in part.glob('*.old'):
+            if not os.path.lexists(aoc / old.stem):
+                rename(old, aoc / old.stem)
+
+    @staticmethod
+    def run_nup(ctx, part):
+        """Write the RomFS of each add-on content of this game in the .nup to part/<index>/, as hactool does for
+        an NSP."""
         rep, indices = ctx.reporter, []
         for title_id, files in sorted(nup_aoc(ctx).items()):
             index = aoc_index(title_id)
             if index is None:
                 continue
-            out = ctx.dest / 'aoc' / str(index)
-            remove(out)
+            (part / str(index)).mkdir(parents=True)   # an empty RomFS has no file to make it
             try:
-                nup.write_tree(files, out, lambda d, t: rep.progress('dlc', 'extract', d, t, 'bytes'))
+                nup.write_tree(files, part / str(index), lambda d, t: rep.progress('dlc', 'extract', d, t, 'bytes'))
             except nup.NupError as e:
                 raise InstallError('check.input_damaged', input='game', path=str(ctx.options.extracted['nup']),
                                    detail=str(e)) from None
@@ -943,8 +983,9 @@ class Dlc(Step):
             indices.append(index)
         return indices
 
-    def run_files(self, ctx):
-        files, dest, rep = dlc_inputs(ctx), ctx.dest, ctx.reporter
+    def run_files(self, ctx, part):
+        """Extract the RomFS of each add-on content file to part/<index>/."""
+        files, rep = dlc_inputs(ctx), ctx.reporter
         if not files:
             return []
         keys_path = Path(ctx.options.keys)
@@ -962,7 +1003,7 @@ class Dlc(Step):
                 with plain.open('rb') as f:
                     title_id, record = dlc_record(f, plain, keys)
                 index = aoc_index(title_id)
-                nca, out = work / f'{index}.nca', dest / 'aoc' / str(index)
+                nca, out = work / f'{index}.nca', part / str(index)
                 copy_range(plain, record['nca_offset'], record['size'], nca)
                 remove(out)
                 out.parent.mkdir(parents=True, exist_ok=True)
@@ -972,6 +1013,9 @@ class Dlc(Step):
                 (ctx.temp / 'logs' / f'dlc-{index}.log').write_text(log, encoding='utf-8')
                 if code or not out.is_dir():
                     raise InstallError('dlc.extract_failed', path=str(path), log=str(ctx.temp / 'logs' / f'dlc-{index}.log'))
+                if extract.HACTOOL_HASH_FAIL.search(log):   # hactool writes the files and exits 0 all the same
+                    raise InstallError('check.input_damaged', input='dlc', path=str(path), detail='its data fails the '
+                                       f"hash check; see {ctx.temp / 'logs' / f'dlc-{index}.log'}")
                 rep.log(f'dlc: {path.name} is add-on content {index} ({title_id})')
                 indices.append(index)
         finally:

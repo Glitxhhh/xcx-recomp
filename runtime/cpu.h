@@ -88,6 +88,7 @@ int rt_coop_topic_subscribe(Cpu *c);
 int rt_coop_topic_publish(Cpu *c);
 int rt_coop_player_read(Cpu *c);        // coop_players.c, the players in the world
 int rt_coop_record_queue(Cpu *c);
+int rt_coop_behaviour_move(Cpu *c);   // coop_players.c: a behaviour's movement input, left out for a companion's copy
 int rt_coop_record_publish(Cpu *c);   // main+0x4579b0: the action pool's batches go to its publisher (coop_players.c)
 void rt_coop_player_dressed(Cpu *c);
 void rt_coop_save(Cpu *c);
@@ -100,14 +101,19 @@ int rt_coop_enemy_placement(Cpu *c);   // main+0x383e40: a placement's spawning 
 int rt_coop_enemy_spawn(Cpu *c);       // main+0x384c60: an enemy's spawn (coop_enemies.c)
 void rt_coop_enemy_body(Cpu *c);       // main+0xfcc90: an enemy body's factory
 void rt_coop_enemy_placed(Cpu *c);     // main+0x384f70: a placement's set-up of the body it spawned
+void rt_coop_enemy_counted(Cpu *c);   // main+0x1f0a30: an actor's battle counter changes
+void rt_coop_enemy_defeated(Cpu *c);  // after main+0x1a426c's call: a copy this game fought, defeated
+int rt_coop_enemy_engage(Cpu *c);     // main+0x52050 from main+0x4cd10: the owner's player beside who it fights
 void rt_coop_enemy_read(Cpu *c);       // main+0x43b77c: an enemy object's step after a read
 int rt_coop_member_pick(Cpu *c);       // main+0x89d2bc: a press on the Active Members screen (coop_players.c)
 void rt_tutorials_tables(void);                // tutorials.c: our tips in the game's tip tables
 int rt_tutorial_mark(Cpu *c, uint32_t bits, int set);
 int rt_session_test(Cpu *c);            // session_answers.c: 1 = answered the game's session test (x0) for its caller
+int rt_sim_connected(Cpu *c);          // sim_online.c: 1 = answered the game's "connected?" (x0) for its receiver and caller
 void rt_dev_warp_frame(Cpu *c);         // dev_warp.c: makes XCX_DEV_WARP's and requested warps, on the game thread
 void rt_dev_console_command(Cpu *c);    // dev_warp.c: logs the barracks console's opening behind TEST_HOOKS_ON() (main+0x3f2cb0)
 void dev_grant_frame(Cpu *c);           // dev_grant.c: XCX_DEV_GRANT's grants, from rt_dev_warp_frame behind TEST_HOOKS_ON()
+void test_avatar_frame(Cpu *c);         // test_avatar.c: the plan line "face"'s call, the same way
 int rt_render_job(Cpu *c);                 // render_lists.c: the render job and its command lists against the slot flip
 void rt_render_list_open(Cpu *c);
 void rt_render_list_close(Cpu *c);

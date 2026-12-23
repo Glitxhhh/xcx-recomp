@@ -38,9 +38,17 @@
 
 typedef struct {
     uint64_t addr;
+    uint64_t scope;   // 0 for in-pool textures; (uintptr_t)pool for out-of-pool textures
+} AddrKey;
+
+typedef struct {
+    uint64_t addr;
+    uint64_t scope;
     nvn_texdesc d;
-    uint8_t has_layout, layout[8], pad[7];
+    uint8_t has_layout, layout[8], in_pool, pad[6];
 } TexKey;
+
+static AddrKey addr_key(const TexKey *k) { return (AddrKey){k->addr, k->scope}; }
 
 typedef struct Tex {
     VkTexImage pub;               // first: vk_texture_get hands out &pub
@@ -101,7 +109,7 @@ typedef struct { samp_par p; VkSampler s, sp; uint8_t used; } SampSlot;   // s: 
 static PlatRMutex tex_lock;
 static PlatOnce tex_once = PLAT_ONCE_INIT;
 static nvn_hmap by_key = {.klen = sizeof(TexKey)};
-static nvn_hmap by_addr = {.klen = 8};
+static nvn_hmap by_addr = {.klen = sizeof(AddrKey)};
 static TexSlot *tslots;
 static int ntslots;
 static SampSlot *sslots;
@@ -177,13 +185,15 @@ static void tex_gen_bump(uint64_t addr) {
 
 static int is_aliased_locked(const Tex *e) {
     if (e->followed) return 1;
-    Tex *head = nvn_hm_get(&by_addr, &e->key.addr);
+    AddrKey ak = addr_key(&e->key);
+    Tex *head = nvn_hm_get(&by_addr, &ak);
     return head && (head != e || e->next_at);
 }
 
 static void bump_if_aliased(const Tex *e) {
     if (!is_aliased_locked(e)) return;
-    for (Tex *p = nvn_hm_get(&by_addr, &e->key.addr); p; p = p->next_at)
+    AddrKey ak = addr_key(&e->key);
+    for (Tex *p = nvn_hm_get(&by_addr, &ak); p; p = p->next_at)
         if (p != e && p->pub.mirrored && !p->pub.gpu_owned) p->checked = 0;
     tex_gen_bump(e->key.addr);
 }
@@ -206,6 +216,8 @@ static uint32_t mip(uint32_t v, unsigned lv) { return umax(v >> lv, 1); }
 static void make_key(const tex_t *t, TexKey *k) {
     memset(k, 0, sizeof *k);
     k->addr = (uintptr_t)t->mem;
+    k->in_pool = t->in_pool ? 1 : 0;
+    k->scope = k->in_pool ? 0 : (uintptr_t)t->pool;
     k->d = t->d;
     k->d.dsmode = 0;   // a STENCIL-mode descriptor names the same image as its DEPTH twin (slot_resolve)
     k->has_layout = t->has_layout;
@@ -223,7 +235,8 @@ static int same_but_swizzle(const TexKey *a, const TexKey *b) {
 // Keys of the same storage, target, format, geometry and effective storage layout, whatever their other flags and swizzle.
 static int same_shape(const TexKey *a, const TexKey *b) {
     const nvn_texdesc *x = &a->d, *y = &b->d;
-    if (a->addr != b->addr || x->target != y->target || x->format != y->format || x->samples != y->samples ||
+    if (a->addr != b->addr || a->scope != b->scope || a->in_pool != b->in_pool ||
+        x->target != y->target || x->format != y->format || x->samples != y->samples ||
         x->width != y->width || x->height != y->height || x->depth != y->depth || x->levels != y->levels)
         return 0;
     int lx = nvn_tex_is_linear(x);
@@ -249,10 +262,9 @@ static int same_shape(const TexKey *a, const TexKey *b) {
 enum { MIRROR_COMPRESSIBLE_MAX = 4 << 10 };
 
 static int tex_mirrored(const tex_t *t) {
-    if (!t->mem || nvn_gpu_only((uintptr_t)t->mem)) return 0;
+    if (!t->in_pool || !t->mem || nvn_gpu_only((uintptr_t)t->mem)) return 0;
     if (t->has_layout) return 1;
-    const pool_t *p = t->pool;
-    if (!p || !(p->flags & (NVN_MEMORY_POOL_FLAGS_CPU_UNCACHED | NVN_MEMORY_POOL_FLAGS_CPU_CACHED))) return 0;
+    if (!(t->pool_flags & (NVN_MEMORY_POOL_FLAGS_CPU_UNCACHED | NVN_MEMORY_POOL_FLAGS_CPU_CACHED))) return 0;
     if (t->d.flags & (NVN_TEXTURE_FLAGS_DISPLAY | NVN_TEXTURE_FLAGS_ADAPTIVE_ZCULL |
                       NVN_TEXTURE_FLAGS_DEPTH16_PREFER_FAST_CLEAR | NVN_TEXTURE_FLAGS_ZCULL_SUPPORT_STENCIL))
         return 0;
@@ -452,7 +464,7 @@ static Tex *create_tex(const tex_t *t, const TexKey *k, int defer_init, int opti
     e->f = f;
     e->pub.addr = k->addr;
     VkImage img = VK_NULL_HANDLE;
-    if (nvn_gpu_only(k->addr)) {   // storage in a physical or virtual pool: alias the pool memory (section 3.2)
+    if (k->in_pool && nvn_gpu_only(k->addr)) {   // storage in a physical or virtual pool: alias the pool memory (section 3.2)
         if (vkCreateImage(c->device, &ci, NULL, &img) == VK_SUCCESS && !bind_pool_memory(c, e, img, L.size)) {
             vkDestroyImage(c->device, img, NULL);
             img = VK_NULL_HANDLE;
@@ -587,10 +599,11 @@ static void destroy_tex(Tex *e) {
     own_remove(e);
     tex_gen_bump(e->key.addr);
     nvn_hm_del(&by_key, &e->key);
-    Tex *head = nvn_hm_get(&by_addr, &e->key.addr);
+    AddrKey ak = addr_key(&e->key);
+    Tex *head = nvn_hm_get(&by_addr, &ak);
     if (head == e) {
-        if (e->next_at) nvn_hm_put(&by_addr, &e->key.addr, e->next_at);
-        else nvn_hm_del(&by_addr, &e->key.addr);
+        if (e->next_at) nvn_hm_put(&by_addr, &ak, e->next_at);
+        else nvn_hm_del(&by_addr, &ak);
     } else {
         for (Tex *p = head; p; p = p->next_at)
             if (p->next_at == e) { p->next_at = e->next_at; break; }
@@ -764,17 +777,16 @@ static void upload(Tex *e) {
     const tex_t *t = &e->t;
     const nvn_texdesc *d = &t->d;
     int bw, bh, bpb = nvn_fmt_bpb(d->format, &bw, &bh);
-    if (!bpb || !t->mem) return;
+    if (!t->in_pool || !bpb || !t->mem) return;
     // the copy below reads [mem, mem + L.size): both ends must be readable (a page each, cheap on every upload)
     if (!t->L.size || !plat_mem_readable((uint64_t)(uintptr_t)t->mem, 1) ||
         !plat_mem_readable((uint64_t)(uintptr_t)t->mem + t->L.size - 1, 1)) {
         static volatile int32_t n_over;
         log_limited(&n_over, "texture %#llx mem %p fmt %#x target %d %ux%ux%u levels %u flags %#x stride %u tiles %u/%u "
-                    "layout %d: storage %#llx bytes, pool %p+%#llx (%#llx bytes, flags %#x) is not readable; not uploaded",
+                    "layout %d: storage %#llx bytes, pool %p+%#llx (flags %#x, in_pool %u) is not readable; not uploaded",
                     (unsigned long long)e->pub.addr, (void *)t->mem, d->format, d->target, d->width, d->height, d->depth,
                     d->levels, d->flags, d->stride, t->L.tileH, t->L.tileD, t->has_layout, (unsigned long long)t->L.size,
-                    t->pool ? (void *)t->pool->mem : NULL, (unsigned long long)t->off,
-                    t->pool ? (unsigned long long)t->pool->size : 0ull, t->pool ? t->pool->flags : 0u);
+                    (void *)t->pool, (unsigned long long)t->off, (unsigned)t->pool_flags, (unsigned)t->in_pool);
         return;
     }
     uint64_t p0 = perf_begin(), u0 = kern_now_ns();
@@ -799,7 +811,10 @@ static void upload(Tex *e) {
     VkCommandBuffer cb = vk_upload_begin();
     VkBuffer sb, rbuf = VK_NULL_HANDLE;
     VmaAllocation ralloc = NULL;
-    uint8_t *stg = vk_staging(total, &sb, NULL), *rmap = acheck ? vk_staging(decoded, &rbuf, &ralloc) : NULL;
+    // The compute decoder binds the whole source buffer, so keep its offsets relative to zero.
+    VkDeviceSize base = 0;
+    uint8_t *stg = agpu ? vk_staging(total, &sb, NULL) : vk_staging_image(total, &sb, &base);
+    uint8_t *rmap = acheck ? vk_staging(decoded, &rbuf, &ralloc) : NULL;
     k = 0;
     for (uint32_t lv = 0; lv < levels; lv++)
         for (uint32_t ly = 0; ly < layers; ly++, k++) {
@@ -842,6 +857,7 @@ static void upload(Tex *e) {
             log_limited(&n_undecoded, "ASTC texture %#llx (fmt %#x %ux%u) not decoded on the GPU: left as it was",
                         (unsigned long long)e->pub.addr, d->format, d->width, d->height);
     } else {
+        if (base) for (uint32_t i = 0; i < n; i++) rg[i].bufferOffset += base;
         vkCmdCopyBufferToImage(cb, sb, e->pub.image, VK_IMAGE_LAYOUT_GENERAL, n, rg);
     }
     barrier(cb, VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT, ALL_RW);
@@ -1018,7 +1034,8 @@ static Tex *entry_of(const tex_t *t) {
         // released cache budget (any destroyed VkImage stays alive via deferred destruction until the recording or
         // in-flight submission completes). Do this in two passes so sweep_released() cannot destroy a pre-existing
         // released entry ahead of nx.
-        for (Tex *p = nvn_hm_get(&by_addr, &k.addr), *nx; p; p = nx) {
+        AddrKey ak = addr_key(&k);
+        for (Tex *p = nvn_hm_get(&by_addr, &ak), *nx; p; p = nx) {
             nx = p->next_at;
             if (p->released) destroy_tex(p);
         }
@@ -1026,7 +1043,7 @@ static Tex *entry_of(const tex_t *t) {
         // (same_but_swizzle) as tie-breaker.
         int alias = 0, src_swz = 0;
         Tex *src = NULL;
-        for (Tex *p = nvn_hm_get(&by_addr, &k.addr), *nx; p; p = nx) {
+        for (Tex *p = nvn_hm_get(&by_addr, &ak), *nx; p; p = nx) {
             nx = p->next_at;
             if (e->pub.mirrored && p->pub.mirrored && !p->pub.gpu_owned &&
                 e->t.serial && p->t.serial && p->t.serial < e->t.serial &&
@@ -1064,8 +1081,8 @@ static Tex *entry_of(const tex_t *t) {
                 }
             }
         }
-        e->next_at = nvn_hm_get(&by_addr, &k.addr);
-        nvn_hm_put(&by_addr, &k.addr, e);
+        e->next_at = nvn_hm_get(&by_addr, &ak);
+        nvn_hm_put(&by_addr, &ak, e);
         nvn_hm_put(&by_key, &k, e);
         tex_gen_bump(k.addr);
     }
@@ -1171,7 +1188,8 @@ static void note_write_locked(Tex *e, int regained_gpu) {
     if (!is_aliased_locked(e)) return;
     int lead = !prev_wr || regained_gpu;
     if (!lead) {
-        for (Tex *p = nvn_hm_get(&by_addr, &e->key.addr); p; p = p->next_at) {
+        AddrKey ak = addr_key(&e->key);
+        for (Tex *p = nvn_hm_get(&by_addr, &ak); p; p = p->next_at) {
             if (p == e || p->released || !same_shape(&p->key, &e->key)) continue;
             if (p->wr_seq >= prev_wr) { lead = 1; break; }
         }
@@ -1245,13 +1263,17 @@ void vk_texture_release(const tex_t *t) {
     unlock();
 }
 
-void vk_texture_range_gone(uint64_t lo, uint64_t size, VmaAllocation alloc) {
+void vk_texture_range_gone(const pool_t *pool, uint64_t lo, uint64_t size, VmaAllocation alloc) {
     lock();
     Tex **list = malloc(sizeof *list * (size_t)(by_key.n + 1));
     int n = 0;
     for (uint32_t i = 0; i < by_key.cap; i++) {
         Tex *e = by_key.vals[i];
-        if (e && ((e->key.addr >= lo && e->key.addr - lo < size) || (alloc && e->bound_to == alloc))) list[n++] = e;
+        if (!e) continue;
+        int hit = (e->key.in_pool && e->key.addr >= lo && e->key.addr - lo < size) ||
+                  (!e->key.in_pool && pool && e->t.pool == pool) ||
+                  (alloc && e->bound_to == alloc);
+        if (hit) list[n++] = e;
     }
     for (int i = 0; i < n; i++) destroy_tex(list[i]);
     free(list);
@@ -1311,7 +1333,8 @@ static Tex *slot_resolve(TexSlot *s, view_t *view, int *has_view, int need_stora
         int own_mir = (!own || (own->pub.mirrored && !own->pub.gpu_owned)) && tex_mirrored(&s->t);
         int own_stor = own ? ((own->pub.usage & VK_IMAGE_USAGE_STORAGE_BIT) != 0)
                            : ((s->t.d.flags & NVN_TEXTURE_FLAGS_IMAGE) != 0 && s->t.d.samples <= 1);
-        for (Tex *p = nvn_hm_get(&by_addr, &k.addr); p; p = p->next_at) {
+        AddrKey ak = addr_key(&k);
+        for (Tex *p = nvn_hm_get(&by_addr, &ak); p; p = p->next_at) {
             if (p->released) continue;
             if (need_storage && !(p->pub.usage & VK_IMAGE_USAGE_STORAGE_BIT)) continue;
             int swz = same_but_swizzle(&p->key, &k);
@@ -1349,7 +1372,8 @@ static Tex *slot_resolve(TexSlot *s, view_t *view, int *has_view, int need_stora
             Tex *best = (!need_storage || own_stor) ? e : NULL, *stale_best = NULL;
             int best_swz = best != NULL, stale_swz = 0;
             int own_mir = e->pub.mirrored && !e->pub.gpu_owned;
-            for (Tex *p = nvn_hm_get(&by_addr, &k.addr); p; p = p->next_at) {
+            AddrKey ak = addr_key(&k);
+            for (Tex *p = nvn_hm_get(&by_addr, &ak); p; p = p->next_at) {
                 if (p == e || p->released) continue;
                 if (need_storage && !(p->pub.usage & VK_IMAGE_USAGE_STORAGE_BIT)) continue;
                 int swz = same_but_swizzle(&p->key, &k);
@@ -1527,7 +1551,9 @@ static Tex *appendage_upload(unsigned art) {
     static pool_t pool = {.flags = NVN_MEMORY_POOL_FLAGS_CPU_CACHED};
     tex_t t = {.d = {.target = NVN_TEXTURE_TARGET_2D, .format = 0x25,
                      .flags = NVN_TEXTURE_FLAGS_LINEAR, .width = 512, .height = 192,
-                     .depth = 1, .levels = 1, .stride = 2048}, .mem = (uint8_t *)pixels, .pool = &pool};
+                     .depth = 1, .levels = 1, .stride = 2048},
+               .in_pool = 1, .pool_flags = NVN_MEMORY_POOL_FLAGS_CPU_CACHED,
+               .mem = (uint8_t *)pixels, .pool = &pool};
     nvn_tex_layout(&t.d, &t.L);
     TexKey key;
     make_key(&t, &key);
@@ -1661,6 +1687,7 @@ static Tex *inline_upload(unsigned sig, const Tex *native, int layout, const int
     static pool_t pool = {.flags = NVN_MEMORY_POOL_FLAGS_CPU_CACHED};
     tex_t t = {.d = {.target = NVN_TEXTURE_TARGET_2D, .format = 0x25, .flags = NVN_TEXTURE_FLAGS_LINEAR,
                      .width = g->width, .height = g->height, .depth = 1, .levels = 1, .stride = g->width * 4},
+               .in_pool = 1, .pool_flags = NVN_MEMORY_POOL_FLAGS_CPU_CACHED,
                .mem = (uint8_t *)cells, .pool = &pool};
     nvn_tex_layout(&t.d, &t.L);
     TexKey key;
@@ -1717,7 +1744,7 @@ static const struct { int layout; unsigned width, height, bytes, format; const c
 static int plain_verified(int id, int kind) {
     const tex_t *t = &tslots[id].t;
     if (t->d.width != plain_kinds[kind].width || t->d.height != plain_kinds[kind].height || t->d.format != plain_kinds[kind].format ||
-        tslots[id].has_view || !t->mem) return 0;
+        tslots[id].has_view || !t->in_pool || !t->mem) return 0;
     static struct { uint64_t serial, mem; int ok; unsigned tries; } cache[PLAIN_KINDS][64];
     static unsigned next[PLAIN_KINDS], mismatch_logs;
     uint64_t mem = (uint64_t)(uintptr_t)t->mem;
@@ -1868,6 +1895,7 @@ static int region_of(const tex_t *t, const view_t *v, const NVNcopyRegion *r, ui
 // linear copy of the whole level; for a small region of a large texture that cost tens of milliseconds while the guest
 // thread held its virtual core and the caller the texture lock (monsters2 replay, frames 765-790).
 static int storage_texels(const tex_t *t, const Region *g, const NVNcopyRegion *r, uint8_t *mem, int write) {
+    if (!t->in_pool || !t->mem) return 0;
     for (int z = 0; z < g->nz; z++) {
         unsigned layer = g->is3d ? 0 : g->layer0 + (unsigned)r->zoffset + (unsigned)z;
         uint32_t slice = g->is3d ? (uint32_t)(r->zoffset + z) : 0;
@@ -2085,6 +2113,11 @@ static int rb_ready(const Tex *e) {
 }
 
 static void write_back(Tex *e) {
+    if (!e->t.in_pool || !e->t.mem) {
+        __atomic_store_n(&e->gpu_dirty, 0, __ATOMIC_RELAXED);
+        bump_if_aliased(e);
+        return;
+    }
     // Storage the host has stopped mapping since the texture was made (upload skips it the same way) takes no copy. Asked
     // again after a pool's end or remap, or when guest pages under the storage were decommitted or made read-only or
     // no-access (a heap shrink or UnmapPhysicalMemory, issue 232: the copy then faulted on a decommitted page).
@@ -2630,7 +2663,7 @@ void vk_texture_shutdown(void) {
         if (samplers.vals[i] && c) vkDestroySampler(c->device, (VkSampler)samplers.vals[i], NULL);
     free(by_key.keys), free(by_key.vals), free(by_addr.keys), free(by_addr.vals), free(samplers.keys), free(samplers.vals);
     by_key = (nvn_hmap){.klen = sizeof(TexKey)};
-    by_addr = (nvn_hmap){.klen = 8};
+    by_addr = (nvn_hmap){.klen = sizeof(AddrKey)};
     samplers = (nvn_hmap){.klen = sizeof(samp_par)};
     free(tslots), free(sslots);
     tslots = NULL, sslots = NULL, ntslots = nsslots = 0, nreleased = 0;

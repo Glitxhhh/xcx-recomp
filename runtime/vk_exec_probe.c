@@ -114,6 +114,7 @@ static int test_present(const GfxBackend *b, uint8_t *guest, int *w_out, int *h_
     nvn_tex_layout(&t.d, &t.L);
     CHECK(t.L.size <= pool.size, "texture storage %#llx exceeds the pool", (unsigned long long)t.L.size);
     t.pool = &pool, t.off = 0, t.mem = pool.mem, t.serial = 1;
+    t.in_pool = 1, t.pool_flags = (uint16_t)pool.flags;
     const VkTexImage *img = vk_texture_get(&t);
     CHECK(img && img->format == VK_FORMAT_R8G8B8A8_UNORM, "vk_texture_get of an RGBA8 texture");
     vk_texture_gpu_written(&t);   // the clear below is its content, not the storage
@@ -174,6 +175,9 @@ static void init_tex(tex_t *t, pool_t *pool, int64_t off, int format) {
     t->d.depth = 1, t->d.levels = 1;
     nvn_tex_layout(&t->d, &t->L);
     t->pool = pool, t->off = off, t->mem = pool->mem + off, t->serial = 100 + (uint64_t)off;
+    t->pool_flags = (uint16_t)pool->flags;
+    t->in_pool = (uint8_t)(pool->magic == NVN_POOL_MAGIC && pool->mem && off >= 0 &&
+                           (uint64_t)off <= pool->size && t->L.size <= pool->size - (uint64_t)off);
 }
 
 // Pixel of the RGBA8 target after the stream: the scissored second clear inside the rectangle, the first elsewhere.

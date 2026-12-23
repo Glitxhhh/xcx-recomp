@@ -593,7 +593,10 @@ For a release (which branch, and what goes into a patch: [releasing.md](releasin
 
 4. Install from both packages with real game files and play the build.
 5. Publish the draft (a person, on the release page or with `gh release edit v<VERSION> --draft=false --latest`), then
-   merge the release branch into `master` through a pull request ([releasing.md](releasing.md)).
+   merge the release branch into `master` through a pull request ([releasing.md](releasing.md)). Publishing also
+   posts the release to the Discord server's GitHub channel, once that is set up (`.github/workflows/discord-feed.yml`
+   runs `tools/discord_feed.py`; `python tools/discord_feed.py digest --dry-run` prints the channel's last daily list).
+   A release from a tag without that workflow is only in the next daily list there.
 
 Without Actions, the same two scripts build the packages locally; on Windows run `tools/build_hactool.py` and
 `tools/build_xlate.py` first (`tools/make_release.py` copies their output).

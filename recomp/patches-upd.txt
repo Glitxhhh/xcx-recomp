@@ -596,6 +596,100 @@ site xcx60 main 988b4c 54000064 5400006d
 site xcx60 main 988b50 1e2e1002 bd489c22
 site xcx60 main 988b80 1e201843 bd489c22 1e201843 1e2e1002 1e227863
 site xcx60 main 988bb4 1e201820 bd489c22 1e201840
+# Open-world high-speed camera LOD / streaming trigger (main+0x3122c0): pace the two main-thread integer counters
+# ([main+0x26d8d74] 15-frame debounce at 312580, [main+0x26d8d7c] 0..120 counter at 312660 and saturating decrement at
+# 31268c) by page[+0x90] (frame_rate.c frame_step_game_tick) so the 15/119/88/89 thresholds and companion getter
+# main+0x312768 stay untouched and remain consistent across variable frame rates. All threshold checks (>= 15, < 119,
+# > 88, > 89) are inequalities so multi-tick hitches cannot skip triggers, and 119 + tick self-clamps on the next fast
+# frame. Scale the ||dpos|| > 1.8 m/frame threshold (312608) and +1.0/-0.4 ramp steps (312644, 3126a0) by page[+0x4c] so
+# speed and ramp timing stay real-time. 31268c computes max(w9 - tick, 0) + 1 so untouched 312690 (sub w9, w9, #1)
+# finishes at max(w9 - tick, 0). x11 and s7 are unused in main+0x3122c0; none of the integer sites modify NZCV
+# (preserving cmp w9, #0x58 across 312660).
+site xcx60 main 312580 1100052a @page:x11 b940916b 0b0b012a
+site xcx60 main 312608 1e270121 1e270121 @page:x11 bd404d67 1e270821
+site xcx60 main 312644 1e282801 @page:x11 bd404d67 1e272801
+site xcx60 main 312660 11000529 @page:x11 b940916b 0b0b0129
+site xcx60 main 31268c 1a9fc529 @page:x11 b940916b 4b0b0129 0aa97d29 11000529
+site xcx60 main 3126a0 1e270121 1e270121 @page:x11 bd404d67 1e270821
+# Material / shader cubic Hermite spline loop wrap (main+0x98cb90): phase t ([x24]) already advances by the scaled
+# per-frame step s8, but the wrap checks t > (float)(end_frame - 1) and computes t = start_frame + (end_frame - t)
+# instead of t = start_frame + (t - end_frame). At 30 fps (step == 1.0) t hits end_frame exactly so end_frame - t == 0,
+# hiding the sign bug; at high fps fractional steps trigger wrap early at end_frame - 1 + frac and reflect to
+# start_frame + (1 - frac), skipping frames at the seam and trapping 2-frame loops around 1.0. Compare against
+# (float)end_frame with b.lt (wrap at t >= end_frame) and compute t - end_frame (or 0.0f if end_frame == 0 via flagless
+# cbnz so degenerate tracks stay bounded at start_frame). No extra registers or flags are clobbered; 30 fps integer steps
+# remain bit-identical.
+site xcx60 main 98cc70 1e220120 1e230100
+site xcx60 main 98cc78 540000ed 540000eb
+site xcx60 main 98cc80 1e213800 1e203820 35000008@3 1e2703e0
+# Map light animation timeline (main+0x982d30, main+0x98303c, main+0x984400): this+0x74 is a raw 1.0f/frame step
+# independent of RenderScene+0x89c; scale by page[+0x4c] at all three frame-step consumers. x8 and scratch FP registers
+# (s2 at 982db0, s1 at 983074/984668) are dead at each site.
+site xcx60 main 982db0 1e212800 @page:x8 bd404d02 1e220800 1e212800
+site xcx60 main 983074 bd407660 bd407660 @page:x8 bd404d01 1e210800
+site xcx60 main 984668 bd407680 bd407680 @page:x8 bd404d01 1e210800
+# Weather / environment parameter curve transitions (main+0x9b7d00 and its bitmask-filtered twin main+0x9b80a0):
+# both decrement remaining time rem ([x21+0x8] / [x16+0x8]) by [this+0xfc] * [RenderScene+0x89c] and then advance each
+# curve channel via cur += (target - cur) * min(1.0f / rem, 1.0f). [this+0xfc] is the unscaled gameplay-speed
+# multiplier while [RenderScene+0x89c] is already scaled globally to page[+0x4c] (30 / fps) via main+0x972dc8 across
+# world, cutscene, and title models, so the rem decrement is already scaled once. Because the blend numerator stayed 1.0f
+# instead of the step subtracted from rem, each frame at high fps still advanced fps/30 times too far toward target.
+# Replace 1.0f / rem with ([this+0xfc] * [[this+0x8]+0x89c]) / rem so the ramp telescopes linearly over real time while
+# keeping s1 = 1.0f for the existing fcmp/fmov clamp; 9b7d9c..9b7da4 / 9b8140..9b8148 already guard rem == 0 (b.eq)
+# before the divide, so 0 / 0 cannot occur. x8 is dead (reloaded at 9b7dbc / 9b8160), s2 is dead before its next write
+# in the curve loop, and x19 / x20 hold this.
+site xcx60 main 9b7dac 1e201829 f9400668 bd40fe69 bd489d02 1e220929 1e201929
+site xcx60 main 9b8150 1e201829 f9400688 bd40fe89 bd489d02 1e220929 1e201929
+# Area / weather skybox and post-effect blender (main+0xeadb4 -> main+0x3fb7e4 -> main+0x3fb8c0): pass page[+0x78]
+# (1 / fps) on the fixed 1/30 s mode==3 branch (eaf40), and keep the original fdiv s0, s8, s0 against 30.0f on the
+# s8 / 30.0f branch (eaf7c) before multiplying by page[+0x4c] (30 / fps) for 0-ULP 30 fps parity while preserving
+# s8 == 0 pause. x8, x10, and s1 (overwritten at eaf80) are dead scratch registers.
+site xcx60 main eaf40 72a7a108 @page:x8 b9407908
+site xcx60 main eaf7c 1e201900 1e201900 @page:x10 bd404d41 1e210800
+# LUT color-grading crossfades (main+0x976360, main+0x976b70): scale raw RenderScene+0x894 step by page[+0x4c].
+# x14/s3 at 976688 and x15/s3 at 976df4 are dead after the load.
+site xcx60 main 976688 bd4895c1 bd4895c1 @page:x14 bd404dc3 1e230821
+site xcx60 main 976df4 bd4895e1 bd4895e1 @page:x15 bd404de3 1e230821
+# Camera-motion speed, rotation cosine threshold, and EMA weights (main+0x96c150): divide the measured per-frame camera
+# displacement ([x19+0x68c]) by page[+0x4c] (96c26c) against the untouched 0.4f threshold, scale the rotation cosine
+# threshold 0.9999f -> 1 - (1 - 0.9999f) * page[+0x4c]^2 (96c270, reusing s7 loaded by 96c26c), and scale both EMA
+# weights (<= 0.30f, staying <= 0.60f on a 15 fps hitch) by page[+0x4c] (96c2f0, 96c318). x12 and s0/s2/s7 are dead
+# scratch registers; none of the sites modify NZCV flags (preserving cmp w8, #0 across 96c318).
+site xcx60 main 96c26c bd468e64 bd468e64 @page:x12 bd404d87 1e271884
+site xcx60 main 96c270 1e270101 1e270101 1e2e1000 1e213801 1e2708e2 1f028021
+site xcx60 main 96c2f0 1e233804 @page:x12 bd404d87 1e270842 1e233804
+site xcx60 main 96c318 1e270101 1e270101 @page:x12 bd404d87 1e270821
+# Time-of-day smoothing EMA (main+0x971710): scale the 0.10f blend weight (<= 0.20f on a 15 fps hitch) by page[+0x4c].
+# x12 and s5 are dead here.
+site xcx60 main 971810 1e270104 1e270104 @page:x12 bd404d85 1e250884
+# Sun / lens-flare visibility EMA (main+0x9e5614): scale both fade-in (0.5f, clamped <= 1.0f via fminnm) and fade-out
+# (0.20f, <= 0.40f on a 15 fps hitch) weights by page[+0x4c]. x10, s4, and s5 are dead here.
+site xcx60 main 9e5644 1e2c1003 1e2c1003 @page:x10 bd404d44 1e240842 1e240863 1e2e1005 1e257863
+# Sun-glare EMA (main+0x9d8830): scale the 0.25f blend weight (<= 0.50f on a 15 fps hitch) by page[+0x4c]. x10 and s19
+# are dead here.
+site xcx60 main 9d8ae0 1e2a1004 1e2a1004 @page:x10 bd404d53 1e330884
+# Map prop/foliage LOD dither-fade u8 alpha (main+0x9eb8e0 fade-in, main+0x9eb8fc fade-out): called exclusively on the
+# render thread (main+0x9fa5a0 via main+0x9ad0a0/9ace70/9a95c8/980100, and main+0x9a2b60 via main+0x9a1690 vtable slot
+# 3 in main+0x980100); callers pass w1 = 15 per frame (17 frames = 0.57 s at 30 fps) or 0xff for instant snap on camera
+# cuts. Pace w1 using the render-thread Q32.32 30 Hz phase pair (page[+0xa0] old_q32, page[+0xa8] new_q32 from
+# frame_rate.c) as round(w1 * new_q32) - round(w1 * old_q32) in pure 64-bit integer arithmetic so rounding remainders
+# carry forward with zero FP ops and zero cumulative drift, while bypassing w1 == 0 and w1 == 0xff. Caller-saved
+# x10-x12 and w1 are dead after the add/sub; no NZCV flags are read or written.
+site xcx60 main 9eb8e8 0b010108 34000001@15 5103fc2a 3400000a@15 @page:x10 f940514b f940554c 2a0103e1 9b017d6b 9b017d8c 320103ea 8b0a016b 8b0a018c d360fd6b d360fd8c 4b0b0181 0b010108
+site xcx60 main 9eb900 4b010108 34000001@15 5103fc2a 3400000a@15 @page:x10 f940514b f940554c 2a0103e1 9b017d6b 9b017d8c 320103ea 8b0a016b 8b0a018c d360fd6b d360fd8c 4b0b0181 4b010108
+# Model AABB (main+0x98e2e0, 0.09f bit 0x2) and per-bone (main+0x9bcbcc, 0.04f bit 0x1) squared-displacement motion
+# flags: scale both squared-distance thresholds by min(page[+0x4c], 1.0)^2 so per-frame squared motion does not stall
+# below threshold at high fps while leaving the 25.0f teleport threshold unscaled. x8/s3-s4 at 98e6f4 and x11/s2-s3 at
+# 9bd044 are dead scratch registers.
+site xcx60 main 98e6f4 1e270102 1e270102 @page:x8 bd404d03 1e2e1004 1e247863 1e230863 1e230842
+site xcx60 main 9bd044 1e270161 1e270161 @page:x11 bd404d62 1e2e1003 1e237842 1e220842 1e220821
+# Occlusion query anti-flicker hysteresis (main+0x9e5c58, called exclusively on the render thread via main+0x99c6a0
+# vtable slot 3 in main+0x980100): leave the 5-frame hold initialization (9e5d64) untouched and subtract the
+# render-thread whole 30 Hz tick count page[+0xac] (frame_rate.c) instead of 1 at 9e5d84 so delays stay real-time
+# across variable frame rates with integer math. 9e5d8c (tbnz w9, #31) expires the hold and clears [x19+0xc] once
+# negative, so unsaturating subtraction below 0 is intentional (matching vanilla 0 - 1 = -1). x10 is dead here and no
+# NZCV flags are read.
+site xcx60 main 9e5d84 5100052a @page:x10 b940ad4a 4b0a012a
 
 # Grass distance (runtime/grass.c, XCX_GRASS_DISTANCE). runtime/grass.c writes three floats to the patch page: +0x100
 # the scale, +0x104 the fine window (30 m x scale; 30 m with Far grass Lighter) and +0x108 the minimum range (30 m x
@@ -786,11 +880,11 @@ site sim_online main 4e3ae8 f9000bf3 @page:x16 f9420210 d61f0200   # -> sim_onli
 # through Nintendo's library) and keeps the result; state 8 then only asks main+0x4dd310 "connected?" and on yes goes
 # to state 1 (in a squad). Here the request hands back nothing and that one call says yes.
 site sim_online main 4de270 d103c3ff @page:x16 f9420e10 d61f0200   # -> sim_online.c sim_quick_assignment
-# The online state's "connected" and "connected, same user": yes once the player has joined a squad.
-site sim_online main 4dd310 f9400c00 @page:x16 f9420610 d61f0200   # -> sim_online.c sim_connected
+# The online state's "connected, same user": yes once the player has joined a squad. Its "connected" (main+0x4dd310)
+# has an entry hook instead (recomp/session_test.py, sim_online.c rt_sim_connected): it answers per object asked.
 site sim_online main 4dd3b8 a9be7bfd @page:x16 f9420a10 d61f0200   # -> sim_online.c sim_user_ok
 # Accept and Recruit at the Network Console (main+0x4dee54, reached from main+0x15caa0 with the online state's +0x78):
-# after "connected?" (yes above) it hands the online state's room object (+0xcf0) to main+0x45cab0, which builds a
+# after "connected?" (yes in a squad: sim_online.c rt_sim_connected) it hands the online state's room object (+0xcf0) to main+0x45cab0, which builds a
 # recruiting request from the server's matchmaking data (main+0x4df2a0: +0x50, +0xee0), and offline there is none (null
 # read, crash, and -19). Nobody can be recruited offline: it takes the function's own "not connected"
 # path (Accept with This Party is unaffected).

@@ -41,6 +41,7 @@
 #include "grass_bend.h"
 #include "host.h"
 #include "platform/platform.h"
+#include "prof.h"
 
 #define CONTROL_SIZE 0x880
 #define CODE_SKIP 0x30                                     // graphics code starts after the first 0x30 bytes of the program
@@ -639,10 +640,24 @@ static GfxShader *disk_load(const uint8_t key[32], const uint8_t *iid) {
     key_hex(key, hex);
     uint64_t spv_size = 0, res_size = 0;
     snprintf(p, PATH_CAP + 80, "%s/%s.res.json", cache_dir, hex);
-    uint8_t *res = read_file(p, &res_size);
-    if (!res) return NULL;
-    snprintf(p, PATH_CAP + 80, "%s/%s.spv", cache_dir, hex);
-    uint8_t *spv = read_file(p, &spv_size);
+    uint8_t *res, *spv = NULL;
+#ifdef _WIN32
+    // A first draw needs both cache files. Overlap their open and read latency on the
+    // replay path only. Preparation already distributes whole shaders across workers.
+    uint32_t tid = plat_thread_id();
+    if (tid == prof_render_tid || tid == prof_replay_tid) {
+        char binary[PATH_CAP + 80];
+        snprintf(binary, sizeof binary, "%s/%s.spv", cache_dir, hex);
+        res = plat_file_read_pair(p, &res_size, binary, &spv_size, &spv);
+    } else
+#endif
+    {
+        res = read_file(p, &res_size);
+        if (!res) return NULL;
+        snprintf(p, PATH_CAP + 80, "%s/%s.spv", cache_dir, hex);
+        spv = read_file(p, &spv_size);
+    }
+    if (!res) return free(spv), NULL;
     GfxShader *s = shader_make(key, iid, spv, spv_size, res, res_size, hex);
     if (s) shader_finish(s);
     return s;

@@ -100,7 +100,7 @@ Loading can take longer and some scenes may stutter. Total memory still depends 
 - [h-a-forster](https://github.com/h-a-forster): A large CPU saving on Linux: each thread asks for its id once, not on every lock
 - [simonwjackson](https://github.com/simonwjackson): Linux builds from folders with special characters in their path
 - [ShannoonRuaaa](https://github.com/ShannoonRuaaa): Low memory mode, the frame queue, Vulkan memory diagnostics and screen-space ray ambient occlusion
-- [HK47196](https://github.com/HK47196): Wayland HDR10 surface format fix
+- [HK47196](https://github.com/HK47196): Wayland HDR10 surface format fix, render targets above 1080p, and the squad and co-op room design
 - [ulvvi](https://github.com/ulvvi): Overdrive music: the idea, and where the game starts the Overdrive theme
 
 Each setting in the F1 menu names who added it under its description; the Credits tab lists the people above, the authors whose mods the mod library lists, the projects below and the community cheat list's authors.
