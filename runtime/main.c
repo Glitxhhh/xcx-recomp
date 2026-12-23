@@ -1273,8 +1273,9 @@ void rt_restart_release(void) { atomic_store(&restart_started, 0); }
 int rt_restart_game(void) {
     int expect = 0;
     if (!atomic_compare_exchange_strong(&restart_started, &expect, 1)) return 1;   // under way already
-    char set[48];
-    snprintf(set, sizeof set, "XCX_RESTART_AFTER=%u", plat_process_id());
+    char after[48];
+    snprintf(after, sizeof after, "XCX_RESTART_AFTER=%u", plat_process_id());
+    const char *const set[] = {after, NULL};
     // XCX_REEXEC counts this process's own address-space retries (memory.c): the copy starts its count afresh
     static const char *const drop[] = {"XCX_REEXEC", NULL};
     int ok = plat_start_copy(set, drop);
