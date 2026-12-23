@@ -73,7 +73,7 @@ LOCK_WAIT_SECONDS = 60         # the actions that wait for the game also wait th
 # The install's inputs a staged build reads in place; never copied, never swapped
 LINKED = ('romfs', 'exefs', 'aoc', 'mods', 'profile')
 # Staging folder entries that are not the build: they stay in GAME as they are (compared without case: Windows)
-NOT_SWAPPED = {'xcx.ini', STAGE_MARK, '.setup-temp', 'logs', FOLDER, statefile.NAME, *LINKED}
+NOT_SWAPPED = {'xcx.ini', STAGE_MARK, '.setup-temp', 'logs', FOLDER, statefile.NAME, statefile.DONE, *LINKED}
 NEEDS_GAME_IDS = {'check.inputs_needed', 'check.input_missing'}
 
 
@@ -432,6 +432,7 @@ class Action:
                    'manifest': {'names': names, **manifest}}
         try:
             self.write_journal(journal)
+            statefile.mark_done(self.dest, None)   # no finished build while its files move
             part.mkdir(parents=True)
             for name in names:
                 for src, dst in ((self.dest / name, part / name), (source / name, self.dest / name)):
@@ -481,11 +482,21 @@ class Action:
         except OSError as e:
             say(f'cannot remove {part}: {e}')
         (self.folder / JOURNAL).unlink(missing_ok=True)
+        self.mark_done()
         return failed
+
+    def mark_done(self):
+        """After a swap or its undo, which run no step: the DONE file as the folder's record has it."""
+        try:
+            state = statefile.load(self.dest)
+            statefile.mark_done(self.dest, state and state.get('complete'))
+        except (OSError, statefile.StateError) as e:   # the build is in place; a launcher builds it again
+            say(f'{statefile.DONE} not written: {e}')
 
     def commit(self, journal):
         """The new previous folder (journal's part) replaces the old one; safe to repeat after a crash. The journal goes
         as soon as previous/ is in place; the old one is then removed as far as it can be (set aside when it cannot)."""
+        self.mark_done()   # the renames are done: the build in place is whole, whether or not previous/ can be stored
         part, previous = self.folder / (PREVIOUS + '.part'), self.folder / PREVIOUS
         old = self.folder / (PREVIOUS + '.old')
         if exists(part):

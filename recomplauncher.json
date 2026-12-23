@@ -62,7 +62,8 @@
       "--dest", "{install}/game",
       "--progress-lines"
     ],
-    "label": "Building the game from your files"
+    "label": "Building the game from your files",
+    "done": ["{install}/game/xcx-install.done"]
   },
   "start": {
     "program": ["game/xcx.exe", "game/xcx"]

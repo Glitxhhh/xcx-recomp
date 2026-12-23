@@ -990,6 +990,12 @@ class CliTest(unittest.TestCase):
         self.assertEqual([o for o in options if o not in known], [])
         self.assertIn('--fsr4', options)
 
+    def test_launcher_waits_for_the_file_a_finished_setup_leaves(self):
+        root = Path(__file__).resolve().parent.parent
+        prepare = json.loads((root / 'recomplauncher.json').read_text(encoding='utf-8'))['prepare']
+        self.assertEqual(prepare['done'], ['{install}/game/' + state.DONE])
+        self.assertIn('{install}/game', prepare['args'])
+
     def test_launcher_upscaler_choices_are_values_the_game_takes(self):
         # recomplauncher.json's Upscaling setting writes display/upscaler; each value must be one of the UPSCALER row's
         # (runtime/cfg_rows/graphics.inc), and FSR 4 is offered, as the setup gets its library for the launcher
