@@ -2753,8 +2753,8 @@ static void enemies(void) {
     steps(1), updates = foe.updates, steps(1);
     CHECK(foe.updates == updates + 2, "a removed object was updated");
     // a fight taken up: after the game's own call the owner's player is added beside the attacker
-    uint32_t entry0 = get32(GAME(PARTY_AT + 0xc));
-    put32(GAME(PARTY_AT + 0xc), 0x00410007);
+    uint32_t entry0 = get32(GAME(PARTY_AT + 0xc)), skell0 = get32(GAME(PARTY_AT + 0x10));
+    put32(GAME(PARTY_AT + 0xc), 0x00410007), put32(GAME(PARTY_AT + 0x10), 0);
     uint64_t list = GAME(FOES_AT + 0x5e000);
     put32(GAME(FOES_AT + 0x5e100), 0x80420009);         // another game's player attacked
     Cpu fight = {0};
@@ -2766,6 +2766,16 @@ static void enemies(void) {
           foe.append_list[1] == list && foe.append_handle[1] == 0x00410007 && foe.append_kind[1] == 2 &&
           !foe.append_propagate[1], "the fight's rows: %u, %llx kind %llu", foe.appends,
           (unsigned long long)foe.append_handle[1], (unsigned long long)foe.append_kind[1]);
+    // the owner's Skell: its row follows the character's, kind 2, no propagation, as main+0x524dc adds it
+    put32(GAME(PARTY_AT + 0x10), 0x00410045), foe.appends = 0, foe.row_count = 0, fight.x[0] = list;
+    CHECK(rt_coop_enemy_engage(&fight) && foe.appends == 3 && foe.append_handle[1] == 0x00410007 &&
+          foe.append_list[2] == list && foe.append_handle[2] == 0x00410045 && foe.append_kind[2] == 2 &&
+          !foe.append_propagate[2] && foe.row_count == 3, "the Skell's row: %u appends, %llx, rows %u, list %d kind %llu", foe.appends,
+          (unsigned long long)foe.append_handle[2], foe.row_count, foe.append_list[2] == list, (unsigned long long)foe.append_kind[2]);
+    foe.row_count = foe.counter = 0;
+    for (int i = 0; i < 58; i++) rt_coop_enemy_engage(&fight);
+    CHECK(foe.row_count == 3, "rows %u with the Skell, taken up 58 times", foe.row_count);
+    put32(GAME(PARTY_AT + 0x10), 0);
     // the battle counter: the enemy takes the fight up again and again (58 times in run r10c2), one row stays
     foe.row_count = foe.counter = 0;
     for (int i = 0; i < 58; i++) rt_coop_enemy_engage(&fight);
@@ -2785,7 +2795,7 @@ static void enemies(void) {
     CHECK(!rt_coop_enemy_engage(&fight) && !foe.appends, "another caller's row was taken");
     put32(GAME(PARTY_AT + 0xc), 0), fight.x[30] = GAME(0x4cd10);
     CHECK(rt_coop_enemy_engage(&fight) && foe.appends == 1, "a row for no player of the owner's");
-    put32(GAME(PARTY_AT + 0xc), entry0);
+    put32(GAME(PARTY_AT + 0xc), entry0), put32(GAME(PARTY_AT + 0x10), skell0);
     // the end: each enemy keeps its body and loses its object (the players' end takes its own player's part)
     unsigned parts = foe.parts_gone;
     coop_game_room(0, 0);
