@@ -3,11 +3,11 @@
 Steps, each skipped when its verified output already exists:
 
 1. ExeFS (code modules) of the base game and of the update.
-2. Base RomFS, verified through all six IVFC levels.
+2. Base RomFS, when the base manifest carries a RomFS hash (XCX 1.0.0 checks ExeFS only).
 3. Update RomFS: hactool merges the base Program NCA with the update's BKTR section.
 
 Steps 1 and 3 run for every file in `input.updates`. Each update's version is identified by the SHA-256 of its `main`,
-not by its file name. Output: build/extracted/v0/{exefs,romfs} and build/extracted/v<version>/{exefs,romfs}.
+not by its file name. Output: build/extracted/v0/{exefs} and build/extracted/upd/{exefs,romfs}.
 
 --base, --update, --keys and --work name the files and the output directory instead of the config (the installer
 imports the functions instead). Runs under .venv-py314. Key values are read by the tools from the keys file and never
@@ -76,16 +76,25 @@ def sha256(path):
         return hashlib.file_digest(f, 'sha256').hexdigest()
 
 
+UPDATE_DIRS = {'2.0.0': 'upd'}
+
+
 def load_expected():
     versions = {}
-    for path in sorted(DATA.glob('expected-v*.json')):
-        data = json.loads(path.read_text())
-        versions[data['display_version']] = data
+    for path in sorted(DATA.glob('expected-xcx-*.json')):
+        data = json.loads(path.read_text(encoding='utf-8'))
+        key = '1.0.0' if data['version'] == 0 else str(data['version'])
+        versions[key] = data
     return versions
 
 
 def version_dir(expected):
-    return 'v0' if expected['version'] == 0 else 'v' + expected['display_version'].replace('.', '')
+    if expected['version'] == 0:
+        return 'v0'
+    version = str(expected['version'])
+    if version not in UPDATE_DIRS:
+        raise ValueError(f'Unsupported update version: {version}')
+    return UPDATE_DIRS[version]
 
 
 # The embeddable Python (a ._pth file) does not put a script's directory on sys.path, so a vendored script that imports
@@ -319,10 +328,11 @@ def main():
     require(not problems, f'Base game is not XCX 1.0.0: {", ".join(problems)} differ')
     say('  ExeFS 1.0.0: main, sdk, subsdk0, rtld match')
     report_npdm(base_out / 'exefs', v0)
-    if not romfs_verified(base_out / 'romfs', v0):
-        say('  extracting RomFS (17 GB)')
-        extract_base_romfs(base_out, keys, logs, base)
-    check_romfs(base_out / 'romfs', v0)
+    if 'romfs' in v0:
+        if not romfs_verified(base_out / 'romfs', v0):
+            say('  extracting RomFS (17 GB)')
+            extract_base_romfs(base_out, keys, logs, base)
+        check_romfs(base_out / 'romfs', v0)
 
     for update in updates:
         extract_update(base, Path(update), keys, args.hactool, extracted, logs, versions)
@@ -331,9 +341,16 @@ def main():
 def extract_update(base, update, keys, hactool, extracted, logs, versions):
     say(f'Update {update.name}')
     staging = extracted / 'update-staging'
-    known = [d for d in extracted.glob('v*') if d.name != 'v0' and (d / 'extraction-manifest.json').is_file()]
-    current = next((d for d in known if json.loads((d / 'extraction-manifest.json').read_text())['source']
-                    == str(update.resolve())), None)
+    update_dirs = []
+    for expected in versions.values():
+        if expected['version']:
+            d = extracted / version_dir(expected)
+            if (d / 'extraction-manifest.json').is_file():
+                update_dirs.append(d)
+    resolved = str(update.resolve())
+    current = next((d for d in update_dirs
+                    if json.loads((d / 'extraction-manifest.json').read_text(encoding='utf-8'))['source'] == resolved),
+                   None)
     if current is None or not any(not exefs_problems(current / 'exefs', e) for e in versions.values() if e['version']):
         say('  extracting ExeFS')
         exefs = extract_exefs(update, keys, staging, logs, update=True)

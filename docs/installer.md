@@ -9,7 +9,7 @@ holds only the game; the installer and its tools stay outside it.
 1. Downloads `XCX-Setup-<version>-windows.zip` from GitHub Releases (none is published yet), unpacks it anywhere and
    starts `XCX-Setup.exe`.
 2. Picks:
-   - the base game (XCI or NSP) and the 1.2.1 or 1.4.3 update (NSP), or the same compressed (XCZ, NSZ);
+   - the base game (XCI or NSP) and the 2.0.0 update (NSP), or the same compressed (XCZ, NSZ);
    - their `prod.keys`;
    - or, in place of those files, a game they already extracted (Folder... next to the base game): `exefs/` and the
      RomFS of the updated game. It needs no update file, and `prod.keys` only for add-on content (issue #175);
@@ -80,8 +80,8 @@ The folder's record wins over the per-user file. Only paths are stored, never th
 that moved or is gone, or an install folder without `xcx-install.json`, leaves its field empty, and the window waits at
 most 1.5 seconds for these checks (a path on a disconnected network share can block). Delete `setup.json` to forget.
 
-Given another update file than the recorded one (1.2.1, then 1.4.3), the installer extracts and builds again from it and
-keeps `profile/`. Saves carry over both ways: 1.4.3 converts a 1.2.1 save on load, and 1.2.1 loads the saves 1.4.3 wrote.
+Given another supported update file than the recorded one, the installer extracts and builds again from it and keeps
+`profile/`.
 
 ## Mods
 
@@ -227,7 +227,7 @@ Setup's look (`installer/theme.py`) takes the colors of the F1 menu (`runtime/ui
 
 ## Setup steps
 
-1. **Check** before writing anything: the files open with the keys, the update is 1.2.1 or 1.4.3 (by hash, as
+1. **Check** before writing anything: the files open with the keys, the update is 2.0.0 (by hash, as
    `tools/extract.py`), the keys are new enough for the update, enough space is free on the target disk (about 36 GiB at the peak of a
    first install, 20 GiB after it), the CPU has at least x86-64-v2 (SSE4.2, POPCNT), a Vulkan 1.3 GPU exists. Each
    failure is one clear message. Without AVX2 (x86-64-v3) there is a warning instead: the game is then built for
@@ -235,7 +235,7 @@ Setup's look (`installer/theme.py`) takes the colors of the F1 menu (`runtime/ui
    the run stops first with "close the game" (`steps.py`, `Check.game_closed`), on Linux too, where nothing locks a
    running exe; a run with nothing to change goes on.
 2. **Extract** ExeFS and RomFS into the install folder and verify the hashes.
-3. **Lift** the ExeFS to C (`recomp/gen.py`, `recomp/patches-v121.txt` or `patches-v143.txt`) into a temp folder next
+3. **Lift** the ExeFS to C (`recomp/gen.py`, `recomp/patches-upd.txt`) into a temp folder next
    to the installer.
 4. **Compile** the generated C, `modules.c`, `romfs.c`, `patches.c` and `ov_zstd.c` (they bake the per-install layout, RomFS
    hashes and the game version's patch page) and link
@@ -454,7 +454,7 @@ python -m installer --base FILE --update FILE --keys FILE --lang CODE --dest DIR
   the Mods window another library index (format 2 or 3; an `https://` link or a file), to try entries before they are
   published; the window says so in the warning color while one is in use.
 - `tests/installer_gui_test.py`: event model, form, catalogs, cancel, the self-closing window and one end-to-end run
-  of the CLI in `--verify` mode (needs `build/install-test` and `build/extracted/v121`; see its docstring).
+  of the CLI in `--verify` mode (needs `build/install-test` and `build/extracted/upd`; see its docstring).
 - `tests/installer_play_test.py`: the finished-build marker, where Setup looks for one, the arguments the game gets and
   a fake game started from the window's and the CLI's `--play`.
 - `tests/installer_test.py`: bookkeeping with fake steps. `tests/installer_e2e.py`: a dev-mode run with the files of
