@@ -1,6 +1,7 @@
 """tools/creator_facial_hair_icons.py without the game: its plans keep to the plan runner's line limit and picture every
-style, a finished run of made-up pictures and depth dumps becomes cells, the cut-out drops stray pieces and the green rim,
-the palette PNG keeps the cell's alpha, and the margin check finds a style that reaches the cell's edge.
+style and "none", a finished run of made-up pictures and depth dumps becomes cells, the cut-out drops stray pieces and the
+green rim, the palette PNG keeps the cell's alpha, the margin check finds a style that reaches the cell's edge, and the
+.bc7 files in assets/creator-facial-hair hold the PNGs' pictures in the documented order.
 
     python tests/creator_facial_hair_icons_test.py        (needs numpy and Pillow: tools/requirements.txt)
 """
@@ -41,9 +42,16 @@ class Plans(unittest.TestCase):
                 elif line.startswith('shot face'):
                     shots.append(line[5:])
                     self.assertEqual(int(line[9]), face, line)   # the plan has changed to that face in this very game
-                    self.assertEqual(lines[i + 1:i + 2] == ['framedump'], not line.endswith('0'), line)
+                    self.assertEqual(lines[i + 1], 'framedump', line)
         want = [f'face{f}-{kind}{n}' for f in range(7) for kind, count in icons.STYLES.items() for n in range(count + 1)]
         self.assertEqual(shots, want)
+
+    def test_some_pictures_again(self):
+        text, = icons.plans(range(7), ['face2-beard4', 'face5-mustache0'])
+        shots = [line[5:] for line in text.splitlines() if line.startswith('shot face')]
+        self.assertEqual(shots, ['face2-beard0', 'face2-beard4', 'face5-mustache0'])
+        with self.assertRaises(ValueError):
+            icons.plans(range(7), ['face2-beard9'])
 
     def test_every_picture_resets_the_idle_pose(self):
         for text in icons.plans([0]):
@@ -139,23 +147,79 @@ class Runs(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             run, out = Path(tmp) / 'run', Path(tmp) / 'out'
             (run / 'dump' / 'cap01').mkdir(parents=True)
-            (run / 'plan.txt').write_text('shot face0-mustache0\nshot face0-mustache1\nframedump\n', encoding='utf-8')
+            (run / 'dump' / 'cap02').mkdir()
+            (run / 'plan.txt').write_text('shot face0-mustache0\nframedump\nshot face0-mustache1\nframedump\n',
+                                          encoding='utf-8')
             Image.fromarray(picture).save(icons.shot(run, 'face0-mustache0'), compress_level=1)
             Image.fromarray(styled).save(icons.shot(run, 'face0-mustache1'), compress_level=1)
             for name in ('pass_0001_td_3840x2160_130_d32fs8.png', 'pass_0002_td_3840x2160_130_d32fs8.png'):
                 Image.fromarray(depth).save(run / 'dump' / 'cap01' / name, compress_level=1)
+                Image.fromarray(depth).save(run / 'dump' / 'cap02' / name, compress_level=1)
             said = io.StringIO()
             with contextlib.redirect_stdout(said):
                 code = icons.cut([run], out)
             self.assertFalse((run / 'dump' / 'cap01').exists())
             self.assertTrue((run / 'face0-mustache1.mask.png').is_file())
-            self.assertEqual([p.name for p in out.iterdir()], ['face0-mustache1.png'])
+            self.assertEqual(sorted(p.name for p in out.iterdir()), ['face0-mustache0.png', 'face0-mustache1.png'])
             with Image.open(out / 'face0-mustache1.png') as im:
                 self.assertEqual((im.size, im.mode), ((104, 104), 'P'))
-        # the other ten styles of the face have no picture in this run; this one has nothing wrong
+        # the other pictures of the face have none in this run; this one has nothing wrong
         self.assertEqual(code, 1)
+        self.assertNotIn('FLAW face0-mustache0:', said.getvalue())
         self.assertNotIn('FLAW face0-mustache1:', said.getvalue())
         self.assertIn('FLAW face0-mustache2: no picture', said.getvalue())
+
+def decode_bc7(data, size):
+    """BC7 mode 6 blocks, row by row, to a (size, size, 4) picture; the only mode the encoder writes."""
+    bits = np.unpackbits(np.frombuffer(data, np.uint8).reshape(-1, 16), axis=1, bitorder='little').astype(np.int32)
+
+    def field(at, width):
+        return (bits[:, at:at + width] << np.arange(width)).sum(1)
+
+    assert (field(0, 7) == 64).all(), 'not BC7 mode 6'
+    e = np.array([[field(7 + 14 * ch + 7 * end, 7) * 2 + field(63 + end, 1) for ch in range(4)] for end in (0, 1)])
+    weights = np.array([0, 4, 9, 13, 17, 21, 26, 30, 34, 38, 43, 47, 51, 55, 60, 64])
+    index = np.stack([field(65, 3)] + [field(68 + 4 * i, 4) for i in range(15)], 1)          # (blocks, 16)
+    w = weights[index][..., None]
+    px = ((64 - w) * e[0].T[:, None] + w * e[1].T[:, None] + 32) >> 6                        # (blocks, 16, 4)
+    n = size // 4
+    return px.reshape(n, n, 4, 4, 4).transpose(0, 2, 1, 3, 4).reshape(size, size, 4).astype(np.uint8)
+
+
+def difference(a, b):
+    """Mean squared difference of two RGBA pictures as seen: colour weighted by alpha, and alpha itself."""
+    def seen(c):
+        c = c.astype(np.float64)
+        return np.dstack([c[..., :3] * c[..., 3:] / 255, c[..., 3]])
+    return float(((seen(a) - seen(b)) ** 2).mean())
+
+
+@unittest.skipIf(np is None, 'needs numpy and Pillow')
+class Pack(unittest.TestCase):
+    def test_transparent_pixels_take_the_colour_around_them(self):
+        cell = np.zeros((8, 8, 4), np.uint8)
+        cell[3:5, 3:5] = (200, 100, 50, 255)
+        filled = icons.fill_colour(cell)
+        self.assertTrue((filled[..., :3] == (200, 100, 50)).all())
+        self.assertTrue((filled[..., 3] == cell[..., 3]).all())
+
+    def test_the_committed_files_hold_the_pngs(self):
+        folder = ROOT / 'assets' / 'creator-facial-hair'
+        for kind, count in icons.STYLES.items():
+            data = (folder / f'{kind}.bc7').read_bytes()
+            files = icons.cell_files(folder, kind)
+            self.assertEqual([p.stem for p in files][:count + 2],
+                             [f'face0-{kind}{n}' for n in range(count + 1)] + [f'face1-{kind}0'])
+            self.assertEqual(len(data), 7 * (count + 1) * 13520, kind)
+            for i, path in enumerate(files):
+                with Image.open(path) as im:
+                    png = np.asarray(im.convert('RGBA'))
+                at = i * 13520
+                # The limits sit above the encoder's own loss (at most 9 and 35 on the set as made) and below the
+                # difference of the two most alike pictures (67 and 54), so a swapped picture fails.
+                for size, rgba, length, limit in zip((104, 52), icons.mip_chain(png), (10816, 2704), (20, 45)):
+                    self.assertLess(difference(decode_bc7(data[at:at + length], size), rgba), limit, f'{path.stem} at {size}')
+                    at += length
 
 
 if __name__ == '__main__':

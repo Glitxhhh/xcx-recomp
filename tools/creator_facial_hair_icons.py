@@ -1,5 +1,6 @@
 """Makes the pictures of the creator's facial hair grids (assets/creator-facial-hair): every Mustache and Beard style of
-the facial hair head mod on each of the seven male base faces, photographed in the running game.
+the facial hair head mod on each of the seven male base faces, and each grid's "none" (style 0, no mustache and no beard),
+photographed in the running game. It also packs them into mustache.bc7 and beard.bc7 beside them.
 
     python tools/creator_facial_hair_icons.py build/upd --mod-dir <mods folder> --profile <profile>
 
@@ -12,7 +13,13 @@ It needs, besides tools/requirements-py314.txt (numpy and Pillow):
 
 The pictures are cut out with the depth picture of a frame dump (about 2 GB each, deleted once its mask is saved; the run
 needs some 40 GB free). --plans <folder> only writes the plans and the state file, and --cut <run folder>... only makes
-the pictures from finished runs (folders holding plan.txt, its pictures and dump/capNN).
+the pictures from finished runs (folders holding plan.txt, its pictures and dump/capNN). --cells takes only some pictures
+again (such as face2-beard4 face0-mustache0) and leaves the other files as they are; each view's "none" picture is shot
+and written with them, since the margin check needs it.
+
+A .bc7 file holds its kind's pictures as BC7 blocks, face by face (0 to 6) and in each face by style (0 none, then 1 up,
+as the grid lists them). One picture is 13520 bytes: its 104x104 blocks (26 x 26, row by row), then its 52x52 blocks (13 x
+13). The file has no header. --pack only packs the PNGs that are there; the PNGs are the source.
 
 Poses, crops and light are in creator_facial_hair_icons.json. The plan waits and the camera pushes of one picture decide
 how far the head's idle sway has moved, so a change there needs the crops measured again.
@@ -29,10 +36,13 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
+from collectopedia_pictures import encode_bc7, mip_chain
+
 ROOT = Path(__file__).resolve().parent.parent
 CONFIG = json.loads(Path(__file__).with_suffix('.json').read_text(encoding='utf-8'))
 CELL = 104
 STYLES = {'mustache': 4, 'beard': 8}
+FACES = 7
 PLAN_MAX = 1024          # runtime/ui/menu.cpp keeps that many plan lines, so the set takes several games
 MARGIN = 3               # least free cell pixels between a style and the cell's edge
 NEED_GB = 40             # the dumps of one plan, should none be deleted before the game ends
@@ -66,27 +76,37 @@ def block(label, style, poses):
     return out + ['cam closeup', 'pos closeup', f'shot {label}']
 
 
-def plans(faces):
-    """The plan texts for these faces, each at most PLAN_MAX lines. Picture n of a view wears style n; 0 wears none and is
-    only used to tell the facial hair from the face. Styled pictures get a frame dump."""
+def labels(faces, cells=None):
+    """The pictures of these faces as (face, kind, style), in the order they are taken: all of them, or those named in
+    `cells` (face<F>-<kind><N>) with the "none" picture of every view named."""
+    every = [(f, kind, n) for f in faces for kind, count in STYLES.items() for n in range(count + 1)]
+    if cells is None:
+        return every
+    unknown = sorted(set(cells) - {f'face{f}-{kind}{n}' for f, kind, n in every})
+    if unknown:
+        raise ValueError(f'no such picture: {", ".join(unknown)}')
+    views = {c.rstrip('0123456789') for c in cells}
+    return [(f, kind, n) for f, kind, n in every
+            if f'face{f}-{kind}{n}' in cells or n == 0 and f'face{f}-{kind}' in views]
+
+
+def plans(faces, cells=None):
+    """The plan texts for these faces, each at most PLAN_MAX lines. Picture n of a view wears style n, 0 none; every
+    picture gets a frame dump."""
     head = ['nomenu', 'world 20', 'time 12:00', 'weather clear', 'wait 150', 'hideui on', 'turn @90 0', 'wait 30']
     out, lines, wearing = [], list(head), CONFIG['state_face']
-    for face in faces:
-        for kind, count in STYLES.items():
-            for n in range(count + 1):
-                style = (n, 0) if kind == 'mustache' else (0, n)
-                pic = block(f'face{face}-{kind}{n}', style, CONFIG['faces'][str(face)][kind]['poses'])
-                if n:
-                    pic += ['framedump', 'wait 30']
-                # a new face shows on the model the game builds after a map jump there and back
-                change = [f'face {face}', 'wait 30', f"warp {CONFIG['away']}", 'wait 120', f"warp {CONFIG['home']}", 'wait 60']
-                if len(lines) + len(change) + len(pic) > PLAN_MAX:
-                    out.append(lines)
-                    lines, wearing = list(head), CONFIG['state_face']
-                if face != wearing:
-                    lines += change
-                    wearing = face
-                lines += pic
+    for face, kind, n in labels(faces, cells):
+        style = (n, 0) if kind == 'mustache' else (0, n)
+        pic = block(f'face{face}-{kind}{n}', style, CONFIG['faces'][str(face)][kind]['poses']) + ['framedump', 'wait 30']
+        # a new face shows on the model the game builds after a map jump there and back
+        change = [f'face {face}', 'wait 30', f"warp {CONFIG['away']}", 'wait 120', f"warp {CONFIG['home']}", 'wait 60']
+        if len(lines) + len(change) + len(pic) > PLAN_MAX:
+            out.append(lines)
+            lines, wearing = list(head), CONFIG['state_face']
+        if face != wearing:
+            lines += change
+            wearing = face
+        lines += pic
     return ['\n'.join(p) + '\n' for p in out + [lines]]
 
 
@@ -304,8 +324,9 @@ def save_masks(run, finished):
         print(f'mask {label}', flush=True)
 
 
-def cut(runs, out):
-    """Makes the cells from the runs' pictures and masks and lists what is wrong with any of them."""
+def cut(runs, out, cells=None):
+    """Makes the cells from the runs' pictures and masks, lists what is wrong with any of them, and packs the .bc7 files
+    once every cell is there. `cells` names the pictures the runs were to take, when not all of their faces' ones."""
     pictures, flaws = {}, []
     for run in runs:
         save_masks(run, True)
@@ -314,8 +335,6 @@ def cut(runs, out):
     out.mkdir(parents=True, exist_ok=True)
     for label, run in sorted(pictures.items()):
         face, kind, n = re.fullmatch(r'face(\d)-(mustache|beard)(\d)', label).groups()
-        if n == '0':
-            continue
         view = CONFIG['faces'][face][kind]
         x, y, side, crop = region(label)
         rgb = load(shot(run, label))[y:y + side, x:x + side]
@@ -325,26 +344,71 @@ def cut(runs, out):
         off = max(abs(a + x - b) for a, b in zip(outline(mask, [r - y for r in rows]), want))
         found = [f'the head is {off} pixels from where the crop expects it'] if off > 10 else []
         none = f'face{face}-{kind}0'
-        if none in pictures:
+        if n == '0':
+            pass                                             # no facial hair, so no margin to check
+        elif none in pictures:
             found += margin_flaws(hair_box(rgb, load(shot(pictures[none], none))[y:y + side, x:x + side], crop, kind))
         else:
             found.append(f'no picture {none} to check the margins against')
         flaws += [f'{label}: {f}' for f in found]
         save_palette(out / f'{label}.png', shrink(rgb, mask, crop))
-    want = {f'face{f}-{kind}{n}' for f in {k[4] for k in pictures} for kind, count in STYLES.items() for n in range(1, count + 1)}
+    faces = sorted({int(k[4]) for k in pictures}) if cells is None else list(range(FACES))
+    want = {f'face{f}-{kind}{n}' for f, kind, n in labels(faces, cells)}
     flaws += [f'{label}: no picture' for label in sorted(want - set(pictures))]
     for f in flaws:
         print('FLAW', f)
     print(f'{len(list(out.glob("face*.png")))} pictures in {out}, {len(flaws)} flaws')
+    if all(p.is_file() for kind in STYLES for p in cell_files(out, kind)):
+        pack(out)
     return 1 if flaws else 0
 
 
-def write_plans(work, faces):
+# ---- pack ------------------------------------------------------------------------------------------------------------------------------------------
+
+def cell_files(folder, kind):
+    """A kind's PNGs in the order of its .bc7 file."""
+    return [folder / f'face{f}-{kind}{n}.png' for f in range(FACES) for n in range(STYLES[kind] + 1)]
+
+
+def fill_colour(rgba):
+    """Gives the fully transparent pixels the colour of the visible pixels around them, ring by ring outwards. The PNGs have
+    them black, which a texture filter and a BC7 block's shared endpoints would blend into the outline as a dark rim."""
+    colour = rgba[..., :3].astype(np.float64)
+    known = rgba[..., 3] > 0
+    if not known.any():
+        return rgba
+    while not known.all():
+        c = np.pad(colour * known[..., None], ((1, 1), (1, 1), (0, 0)))
+        k = np.pad(known.astype(np.float64), 1)
+        total = c[:-2, 1:-1] + c[2:, 1:-1] + c[1:-1, :-2] + c[1:-1, 2:]
+        count = k[:-2, 1:-1] + k[2:, 1:-1] + k[1:-1, :-2] + k[1:-1, 2:]
+        new = ~known & (count > 0)
+        colour[new] = total[new] / count[new][:, None]
+        known = known | new
+    return np.dstack([colour.round().astype(np.uint8), rgba[..., 3]])
+
+
+def pack_cell(path):
+    """One picture's BC7 blocks: 104x104, then 52x52, the two sizes of the game's sheet that hold whole blocks."""
+    with Image.open(path) as im:
+        rgba = np.asarray(im.convert('RGBA'))
+    return b''.join(encode_bc7(fill_colour(m)) for m in mip_chain(rgba)[:2])
+
+
+def pack(folder):
+    """Writes mustache.bc7 and beard.bc7 from the folder's PNGs."""
+    for kind in STYLES:
+        data = b''.join(pack_cell(p) for p in cell_files(folder, kind))
+        (folder / f'{kind}.bc7').write_bytes(data)
+        print(f'{folder / f"{kind}.bc7"}: {len(data)} bytes')
+
+
+def write_plans(work, faces, cells=None):
     work.mkdir(parents=True, exist_ok=True)
     (work / 'state.txt').write_text('\n'.join(CONFIG['state']) + '\n', encoding='utf-8')
     (work / 'xcx.ini').write_text('', encoding='utf-8')   # every setting at its default
     out = []
-    for i, text in enumerate(plans(faces), 1):
+    for i, text in enumerate(plans(faces, cells), 1):
         out.append(work / f'plan{i}.txt')
         out[-1].write_text(text, encoding='utf-8')
     return out
@@ -389,19 +453,29 @@ def main():
     ap.add_argument('--mod-dir', type=Path, help='mod folder with the facial hair head mod (default <build>/mods)')
     ap.add_argument('--profile', type=Path, help='profile to copy (default build/profile)')
     ap.add_argument('--faces', default='0,1,2,3,4,5,6', help='base faces to picture (default all seven)')
+    ap.add_argument('--cells', nargs='+', metavar='PICTURE', help='take only these pictures again, such as face2-beard4')
+    ap.add_argument('--pack', action='store_true', help='only pack the PNGs in --out into mustache.bc7 and beard.bc7')
     ap.add_argument('--work', type=Path, default=ROOT / 'build' / 'facial-hair-icons', help='plans, runs, masks')
     ap.add_argument('--out', type=Path, default=ROOT / 'assets' / 'creator-facial-hair')
     ap.add_argument('--env', action='append', default=[], metavar='KEY=VALUE', help='more settings for the game')
     ap.add_argument('--plans', type=Path, metavar='FOLDER', help='only write the plans and the state file')
     ap.add_argument('--cut', nargs='+', type=Path, metavar='RUN', help='only make the pictures from finished runs')
     a = ap.parse_args()
-    if a.cut:
-        return cut([r.resolve() for r in a.cut], a.out)
+    if a.pack:
+        pack(a.out)
+        return 0
     faces = [int(f) for f in a.faces.split(',')]
     if not faces or not all(0 <= f <= 6 for f in faces):
         ap.error('--faces: numbers from 0 to 6')
+    if a.cells:
+        try:
+            labels(faces, a.cells)
+        except ValueError as e:
+            ap.error(f'--cells: {e}')
+    if a.cut:
+        return cut([r.resolve() for r in a.cut], a.out, a.cells)
     if a.plans:
-        for p in write_plans(a.plans.resolve(), faces):
+        for p in write_plans(a.plans.resolve(), faces, a.cells):
             print(p)
         return 0
     if not a.build:
@@ -410,8 +484,8 @@ def main():
     mod_dir = (a.mod_dir or a.build / 'mods').resolve()
     if not (mod_dir / 'romfs-enabled.txt').is_file():
         ap.error(f'{mod_dir}: no romfs-enabled.txt, so the game would load no mod there')
-    runs = [play(a.build, p, work, a.profile, mod_dir, a.env) for p in write_plans(work, faces)]
-    return cut(runs, a.out)
+    runs = [play(a.build, p, work, a.profile, mod_dir, a.env) for p in write_plans(work, faces, a.cells)]
+    return cut(runs, a.out, a.cells)
 
 
 if __name__ == '__main__':
