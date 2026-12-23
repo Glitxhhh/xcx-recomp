@@ -148,6 +148,11 @@ extern "C" void menu_quit_prompt(void) {
     rt_log("menu: quit prompt");
 }
 
+static std::atomic<int> g_hotkey;   // a MENU_KEY_ for the present path (hotkey_tick), which alone knows the menu's tab
+extern "C" void menu_hotkey(int which) {
+    if (!g_failed_flag() && !menu_text_active()) g_hotkey.store(which);
+}
+
 // ---- events from the window adapter, queued while the menu is open; the present path hands them to ImGui
 enum { EV_KEY, EV_POS, EV_BUTTON, EV_WHEEL, EV_FOCUS, EV_CHAR, EV_MAX = 256 };
 struct Ev { int type, a, b; float x, y; };
@@ -2548,10 +2553,10 @@ static bool menu_save_failed(float y) {
 }
 
 // Esc or B closes the menu, unless a prompt or popup had the input when the frame began.
+static bool popup_open_last;
 static void menu_close_keys(bool popup_was_open) {
     // A list that B shuts (a settings page's choice, ui/mods_page.cpp) is closed by ImGui's NewFrame before the menu
     // looks, so a popup open at the end of the last frame counts too: the press shuts the list and leaves the menu open.
-    static bool popup_open_last;
     bool was_modal = g_modal || binds_modal() || popup_was_open || popup_open_last || upd_ui_window_up();
     popup_open_last = ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId);
     if (g_tab != TAB_ADVANCED) g_modal = false;
@@ -3511,6 +3516,7 @@ static void plan_parse(void) {
         else if (!strcmp(op, "hideui") && *rest) c.op = 'Z';
         else if (!strcmp(op, "tab") && *rest) c.op = 'T';
         else if (!strcmp(op, "focus") && *rest) c.op = 'F';
+        else if (!strcmp(op, "key") && (!strcmp(rest, "F3") || !strcmp(rest, "F5") || !strcmp(rest, "F6"))) c.op = 'K';
         else if (!strcmp(op, "button") && *rest) c.op = 'B', g_plan.pad_input = 1;
         else if (!strcmp(op, "until") && plan_closed_ok('1', rest)) c.op = '1';
         else if (!strcmp(op, "press") && plan_closed_ok('2', rest)) c.op = '2', g_plan.pad_input = 1;
@@ -3990,6 +3996,9 @@ static void plan_frame(uint64_t frame) {
             g_plan.resume = frame + 4;   // the row draws its new value before the next line
             return;
         }
+        case 'K':   // key F3|F5|F6: as the window layers hand the key over
+            menu_hotkey(c.text[1] == '3' ? MENU_KEY_CHEATS : c.text[1] == '5' ? MENU_KEY_WINDOW : MENU_KEY_PRESENT);
+            break;
         case 'F': {   // focus <XCX_KEY>: the cursor on that row, scrolled into view (its description shows). The open tab
                       // first; a row it doesn't have is looked for on the next tabs in turn, so a plan written before a
                       // row moved to another tab still finds it
@@ -4090,11 +4099,7 @@ static void plan_after_frame(bool open, const char **shot) {
 // flush with the 16:9 picture's left edge, slanted right end, a teal strip, sliding in and fading out over MOD_TOAST_MS.
 // The panel and its place are the reference notice look (panel (6, 12, 26) at 232, top 33 px per 720 lines). A toast
 // waits while the game's own notice is up, so cards never meet.
-static void mod_toast_draw(const MenuTarget *t) {
-    char text[MOD_ACT_TEXT];
-    uint64_t at;
-    if (!mod_toast_now(text, sizeof text, &at)) return;
-    const float total = MOD_TOAST_MS / 1000.0f, s = (float)(plat_now_ns() / 1000000 - at) / 1000.0f;
+static void toast_card(const MenuTarget *t, const char *text, float s, float total, int row) {   // s: seconds it is up
     if (s < 0 || s > total) return;
     int r[4];
     gfx_fit_rect(16, 9, (int)t->width, (int)t->height, r);
@@ -4104,16 +4109,91 @@ static void mod_toast_draw(const MenuTarget *t) {
     const ImVec2 ts = f->CalcTextSizeA(16 * u, FLT_MAX, 0, text);
     const float w = fmaxf(240 * u, 18 * u + ts.x + 16 * u);
     const float slide = s < 0.25f ? 1 - s / 0.25f : 0, al = s > total - 0.5f ? (total - s) / 0.5f : 1.0f;
-    const float h = 36 * u, sl = 14 * u, x0 = X - slide * (w + sl), y0 = Y + 33 * u;
+    const float h = 36 * u, sl = 14 * u, x0 = X - slide * (w + sl), y0 = Y + (33 + 44 * row) * u;
     const ImVec2 q[4] = {{x0, y0}, {x0 + w + sl, y0}, {x0 + w, y0 + h}, {x0, y0 + h}};
     dl->AddConvexPolyFilled(q, 4, IM_COL32(6, 12, 26, (int)(232 * al)));
     dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x0 + 6 * u, y0 + h), IM_COL32(126, 219, 229, (int)(255 * al)));   // teal strip
     dl->AddText(f, 16 * u, ImVec2(x0 + 18 * u, y0 + (h - ts.y) * 0.5f), IM_COL32(232, 246, 255, (int)(255 * al)), text);
 }
+static void mod_toast_draw(const MenuTarget *t) {
+    char text[MOD_ACT_TEXT];
+    uint64_t at;
+    if (!mod_toast_now(text, sizeof text, &at)) return;
+    toast_card(t, text, (float)(plat_now_ns() / 1000000 - at) / 1000.0f, MOD_TOAST_MS / 1000.0f, 0);
+}
 static bool mod_toast_live(void) {
     uint64_t at;
     const uint64_t now_ms = plat_now_ns() / 1000000;
     return mod_toast_now(NULL, 0, &at) && now_ms >= at && now_ms - at <= MOD_TOAST_MS;
+}
+
+// ---- the menu's own keys F3, F5 and F6 (menu_hotkey). F5 and F6 step a setting that nothing on the screen shows, so
+// the new value comes up on the same card as a mod's toast, one row lower while such a toast is up.
+#define KEY_NOTE_MS 2500
+static uint64_t g_key_note_at;   // plat_now_ns()/1e6 when the note came up, 0 none
+static UiTextId g_key_note_name, g_key_note_value;
+static uint64_t g_cheats_focus;  // F3: the frame that puts the cursor on the Cheats tab's first row or, with cheats off, their switch; 0 none
+
+static bool key_note_live(void) {
+    if (g_key_note_at && plat_now_ns() / 1000000 - g_key_note_at > KEY_NOTE_MS) g_key_note_at = 0;
+    return g_key_note_at != 0;
+}
+
+static void key_note_draw(const MenuTarget *t) {
+    if (!key_note_live()) return;
+    char text[192];
+    snprintf(text, sizeof text, "%s: %s", menu_text(g_key_note_name), menu_text(g_key_note_value));
+    toast_card(t, text, (float)(plat_now_ns() / 1000000 - g_key_note_at) / 1000.0f, KEY_NOTE_MS / 1000.0f,
+               mod_toast_live());
+}
+
+// The next value of a setting with three; the note names the one in effect. A setting the environment fixes keeps its
+// value (its row is greyed out too), and the note shows that.
+static void hotkey_step(const char *key, UiTextId name, const char *const values[3], const UiTextId labels[3]) {
+    int i = 2;
+    while (i > 0 && strcmp(values[i], cfg_value(key))) i--;
+    if (!cfg_from_env(key)) {
+        i = (i + 1) % 3;
+        cfg_set(key, values[i]);
+        cfg_save();
+    }
+    rt_log("menu: key: %s = %s", key, values[i]);
+    g_key_note_name = name;
+    g_key_note_value = labels[i];
+    g_key_note_at = plat_now_ns() / 1000000;
+}
+
+static void hotkey_tick(uint64_t frame, bool &open, bool text) {
+    if (g_cheats_focus && (!open || frame >= g_cheats_focus)) {
+        if (open && g_tab == TAB_GAME) opt_focus_key("XCX_CHEATS");
+        else if (open && g_tab == TAB_CHEATS) g_focus_page = TAB_CHEATS;
+        g_cheats_focus = 0;
+    }
+    const int key = g_hotkey.exchange(0);
+    if (!key || text || g_failed_flag()) return;
+    // a prompt, a list or a key being bound has the input: the press may be the key to bind
+    if (open && (g_quit.load() || g_modal || binds_modal() || popup_open_last || upd_ui_window_up())) return;
+    if (key == MENU_KEY_WINDOW) {
+        static const char *const v[] = {"0", "borderless", "1"};
+        static const UiTextId n[] = {UI_MENU_MODE_WINDOW, UI_MENU_MODE_BORDERLESS, UI_MENU_MODE_FULLSCREEN};
+        hotkey_step("XCX_FULLSCREEN", UI_MENU_FULLSCREEN, v, n);
+    } else if (key == MENU_KEY_PRESENT) {
+        static const char *const v[] = {"mailbox", "fifo", "immediate"};
+        static const UiTextId n[] = {UI_MENU_PRESENT_MAILBOX, UI_MENU_PRESENT_VSYNC, UI_MENU_PRESENT_IMMEDIATE};
+        hotkey_step("XCX_VK_PRESENT", UI_MENU_PRESENT, v, n);
+    } else {
+        const int tab = cfg_bool("XCX_CHEATS") ? TAB_CHEATS : TAB_GAME;
+        if (open && g_tab == TAB_CHEATS) {
+            set_open(0);
+            open = false;
+            return;
+        }
+        g_tab_request = tab;
+        g_cheats_focus = frame + 3;   // once ImGui has put the cursor where a window that opens gets it
+        set_open(1);
+        open = true;
+        rt_log("menu: key: %s", tab == TAB_CHEATS ? "Cheats tab" : "cheats are off, their switch on the Game tab");
+    }
 }
 
 static void perf_draw(const MenuTarget *t, float scale) {
@@ -4310,6 +4390,7 @@ extern "C" int menu_overlay_frame(uint64_t frame, const MenuTarget *t, const cha
         open = true;
     }
     try_setting_tick(frame, open);
+    hotkey_tick(frame, open, text);
 
     if(!open || text || g_failed_flag()){mod_ui_interaction(0);mod_data_pages_flush();}
     if (!open && !text) {
@@ -4320,7 +4401,7 @@ extern "C" int menu_overlay_frame(uint64_t frame, const MenuTarget *t, const cha
             g_tab_request = 0;
             set_open(1);
             open = true;
-        } else if (!g_perf_mode && prep_pct < 0 && !notice && !deck_tip_active(open) && !spoils_panel_live() && !mod_toast_live() && !upd_ui_live() &&
+        } else if (!g_perf_mode && prep_pct < 0 && !notice && !deck_tip_active(open) && !spoils_panel_live() && !mod_toast_live() && !key_note_live() && !upd_ui_live() &&
                    !spoils_panel_font_old() &&   // the names' font is made as the world loads, not at the first fight
                    !(TEST_HOOKS_ON() && (plan_in_step() || rt_perf_step_status(NULL, 0)))) {
             // nothing to show (no overlay, no preparation progress, no test plan or perf stepper box): the overlay
@@ -4439,6 +4520,7 @@ extern "C" int menu_overlay_frame(uint64_t frame, const MenuTarget *t, const cha
     }
     spoils_panel_draw((int)t->width, (int)t->height, open);
     mod_toast_draw(t);
+    key_note_draw(t);
     perf_draw(t, scale);
     prep_draw(scale, prep_pct);
     notice_draw(scale, (float)t->width, prep_pct >= 0);
