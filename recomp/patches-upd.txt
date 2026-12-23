@@ -726,15 +726,20 @@ site xcx60 main 229cb8 1e212901 @page:x8 bd407901 1e213901
 # smoother arithmetic at 22f240 (s17-s22 dead) and -page[+0x78] lookahead at 22f2bc (x8 dead).
 site xcx60 main 22f240 1e280800 1e2e1012 1e27d013 1e280a71 5ea0c914 7ea8e655 0e351e94 5e32e635 0e751e94 5ea0c815 0e351e94 7ea0e675 0e351e94 1e280816 0e341c00 0e341e31 1e203a75 1e202a60 1e310ab5 1e352800 1e352ab5 1e201aa0 1e325800 1e203a40 2ef41ec0
 site xcx60 main 22f2bc 1e212901 @page:x8 bd407901 1e213901
-# Shared virtual bone/offset smoother helpers (main+0x243774, main+0x24411c): compute w = clamp(30 * dt * d, 0, 1) and
-# early-return when w == 1.0, collapsing smoothing above 30 fps. Reuse main+0x2447a0's branchless Hermite cubic
-# exp2(scale * log2(d)): save dt (s16) and d (s17 = s1) while keeping exact d * dt in s0 at 243778/244120, then
-# evaluate d^(30 * dt) at 243780/244128, zeroing w when d <= 0 or dt <= 0 (preserving dt = 0 snaps from main+0x249d60
-# and constructor d = 0 defaults), clamping d >= 1.0 to 1.0 when dt > 0, and selecting bit-exact w_orig when
-# scale == 1.0f (30 fps and 30 fps cutscenes). x8, x9, and s16-s22 are caller-saved scratch registers unused on both
-# the early-return and smoothing paths; NZCV is untouched.
+# Shared virtual bone/offset and high-speed flight SLERP smoother helpers (main+0x243774, main+0x24397c
+# MD_QuatHighSpeedFlight, main+0x24411c): compute w = clamp(30 * dt * d, 0, 1) and early-return when w == 1.0,
+# collapsing smoothing above 30 fps (e.g. MD_QuatHighSpeedFlight toggles [this+0x34] between 0.0 on entry for an
+# instant snap and 0.9 on exit to SLERP back to neutral). Reuse main+0x2447a0's branchless Hermite cubic
+# exp2(scale * log2(d)): save dt (s16) and d (s17 = s1) while keeping exact d * dt in s0 at 243778/2439a0/244120,
+# then evaluate d^(30 * dt) at 243780/2439a8/244128, zeroing w when d <= 0 or dt <= 0 (preserving dt = 0 snaps from
+# main+0x249d60, constructor d = 0 defaults, and MD_QuatHighSpeedFlight's d = 0 entry snap), clamping d >= 1.0 to 1.0
+# when dt > 0, and selecting bit-exact w_orig when scale == 1.0f (30 fps and 30 fps cutscenes). x8, x9, and s16-s22
+# are caller-saved scratch registers unused on both the early-return and smoothing paths (243bd0 overwrites full q16
+# before read); NZCV is untouched.
 site xcx60 main 243778 1e200820 1e204010 1e204031 1e200820
 site xcx60 main 243780 1e210800 1e210800 1e210a10 1e2e1016 52a07008 1e270112 1e326a33 1e367a73 1e260268 53177d08 5101fd08 1e220112 1e260268 12005908 32091908 1e270113 1e363a73 529f58c8 72a7c4e8 1e270114 528a6508 72b7e368 1e270115 1f145674 52954768 72a7f708 1e270115 1f145674 1f144a72 1e300a52 1e2703f4 1e347a52 52b85f88 1e270114 1e346a52 1e300249 1e220134 1e343a53 53092129 529647e8 72a7b448 1e270114 529bd028 72a7cd08 1e270115 1f145674 528e4308 72a7e628 1e270115 1f145674 1f145a74 1e260288 0b090108 1e270114 1e367a94 5ea0ca32 5ea0ca13 0e331e52 0e321e94 5e36e612 2eb21c14 1e204280
+site xcx60 main 2439a0 1e200820 1e204010 1e204031 1e200820
+site xcx60 main 2439a8 1e210800 1e210800 1e210a10 1e2e1016 52a07008 1e270112 1e326a33 1e367a73 1e260268 53177d08 5101fd08 1e220112 1e260268 12005908 32091908 1e270113 1e363a73 529f58c8 72a7c4e8 1e270114 528a6508 72b7e368 1e270115 1f145674 52954768 72a7f708 1e270115 1f145674 1f144a72 1e300a52 1e2703f4 1e347a52 52b85f88 1e270114 1e346a52 1e300249 1e220134 1e343a53 53092129 529647e8 72a7b448 1e270114 529bd028 72a7cd08 1e270115 1f145674 528e4308 72a7e628 1e270115 1f145674 1f145a74 1e260288 0b090108 1e270114 1e367a94 5ea0ca32 5ea0ca13 0e331e52 0e321e94 5e36e612 2eb21c14 1e204280
 site xcx60 main 244120 1e200820 1e204010 1e204031 1e200820
 site xcx60 main 244128 1e210800 1e210800 1e210a10 1e2e1016 52a07008 1e270112 1e326a33 1e367a73 1e260268 53177d08 5101fd08 1e220112 1e260268 12005908 32091908 1e270113 1e363a73 529f58c8 72a7c4e8 1e270114 528a6508 72b7e368 1e270115 1f145674 52954768 72a7f708 1e270115 1f145674 1f144a72 1e300a52 1e2703f4 1e347a52 52b85f88 1e270114 1e346a52 1e300249 1e220134 1e343a53 53092129 529647e8 72a7b448 1e270114 529bd028 72a7cd08 1e270115 1f145674 528e4308 72a7e628 1e270115 1f145674 1f145a74 1e260288 0b090108 1e270114 1e367a94 5ea0ca32 5ea0ca13 0e331e52 0e321e94 5e36e612 2eb21c14 1e204280
 # Skell Vehicle Mode yaw/roll EMAs and 0.5-centered banking neutral-decay smoother (main+0x22bdb0): for 0 < dt < 1 and
