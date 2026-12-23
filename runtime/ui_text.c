@@ -487,6 +487,8 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_MENU_RUMBLE_CURVE_DESC] = "Lower values make weak vibration stronger.",
     [UI_MENU_RUMBLE_TRIGGERS] = "Trigger vibration (Xbox)",
     [UI_MENU_RUMBLE_TRIGGERS_DESC] = "Vibrates the triggers of an Xbox controller too.",
+    [UI_MENU_GLYPH_GROUP] = "Button icons", [UI_MENU_PAD_GROUP] = "Controller",
+    [UI_MENU_KEYBOARD_GROUP] = "Keyboard and mouse",
     [UI_MENU_GLYPH_STYLE] = "Button Icon Type",
     [UI_MENU_GLYPH_STYLE_DESC] = "Automatic: Detects input device automatically (Default)",
     [UI_MENU_GLYPH_APPEARANCE] = "Button Appearance",
