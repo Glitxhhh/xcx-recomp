@@ -880,11 +880,11 @@ site sim_online main 4e3ae8 f9000bf3 @page:x16 f9420210 d61f0200   # -> sim_onli
 # through Nintendo's library) and keeps the result; state 8 then only asks main+0x4dd310 "connected?" and on yes goes
 # to state 1 (in a squad). Here the request hands back nothing and that one call says yes.
 site sim_online main 4de270 d103c3ff @page:x16 f9420e10 d61f0200   # -> sim_online.c sim_quick_assignment
-# The online state's "connected" and "connected, same user": yes once the player has joined a squad.
-site sim_online main 4dd310 f9400c00 @page:x16 f9420610 d61f0200   # -> sim_online.c sim_connected
+# The online state's "connected, same user": yes once the player has joined a squad. Its "connected" (main+0x4dd310)
+# has an entry hook instead (recomp/session_test.py, sim_online.c rt_sim_connected): it answers per object asked.
 site sim_online main 4dd3b8 a9be7bfd @page:x16 f9420a10 d61f0200   # -> sim_online.c sim_user_ok
 # Accept and Recruit at the Network Console (main+0x4dee54, reached from main+0x15caa0 with the online state's +0x78):
-# after "connected?" (yes above) it hands the online state's room object (+0xcf0) to main+0x45cab0, which builds a
+# after "connected?" (yes in a squad: sim_online.c rt_sim_connected) it hands the online state's room object (+0xcf0) to main+0x45cab0, which builds a
 # recruiting request from the server's matchmaking data (main+0x4df2a0: +0x50, +0xee0), and offline there is none (null
 # read, crash, and -19). Nobody can be recruited offline: it takes the function's own "not connected"
 # path (Accept with This Party is unaffected).

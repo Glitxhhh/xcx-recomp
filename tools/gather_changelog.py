@@ -46,6 +46,8 @@ META_LINE = re.compile(r'^(highlight|setting|picture):\s*(.*?)\s*$', re.IGNORECA
 SETTING_KEY = re.compile(r'^XCX_[A-Z0-9_]+$')
 PICTURE_NAME = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]*\.(png|jpg|jpeg)$')
 TAIL = re.compile(r'\s*\(((?:#[0-9]+(?:, #[0-9]+)*)?(?:, )?(?:by [^()]+)?)\)$')
+# The closing brackets meant as number and credit, however they are written: each has a #number or starts with "by".
+LOOSE_TAIL = re.compile(r'(?:\s*\((?=[^()]*#[0-9]|[0-9, ]*by\b)[^()]*\))+\.?$', re.IGNORECASE)
 VERSION = re.compile(r'^[0-9]+(\.[0-9]+)*([-+][0-9A-Za-z.-]+)?$')
 CHANGELOG_HEADER = ('# Changelog\n\n'
                     'The release notes of each version, newest first. Built by `tools/gather_changelog.py`.\n')
@@ -53,6 +55,32 @@ CHANGELOG_HEADER = ('# Changelog\n\n'
 
 class EntryError(ValueError):
     pass
+
+
+def tail_problem(number, line):
+    """What is wrong with the end of a change line, or None. It ends "(#<number>, by <name>)", with the numbers of
+    what the pull request answers between the two if there are any. Without "by" it passes too: the maintainer's own
+    lines need no credit, and nothing here can tell whose line it is, nor (without the network) what another number
+    stands for."""
+    m = LOOSE_TAIL.search(line)
+    brackets = re.findall(r'\(([^()]*)\)', m.group()) if m else []
+    if len(brackets) == 1 and re.search(rf'\(#{number}(?:, #(?!{number}\b)[0-9]+)*(?:, by [^()#\s][^()#]*)?\)$', line):
+        return None
+    others, names = [], []
+    for inner in brackets:
+        before, _, by = re.sub(r'\bby\b', '\n', inner, count=1, flags=re.IGNORECASE).partition('\n')
+        others += re.findall(r'(?:#|^|, ?)([1-9][0-9]*)', before) + re.findall(r'#([1-9][0-9]*)', by)
+        names.append(re.sub(r'(?:,|\band\b)?\s*#[0-9]+', '', by).strip(' ,;'))
+    others = [n for n in dict.fromkeys(others) if n != str(number)]
+    ending = (f'({", ".join(f"#{n}" for n in [number, *others])}, '
+              f'by {", ".join(n for n in names if n) or "<GitHub name>"})')
+    if line.endswith(').'):
+        why = 'the brackets end the line, with no period after them'
+    else:
+        why = f'the line ends with the number in the file name, #{number}, then who built it'
+    keep = (f'; keep {", ".join(f"#{n}" for n in others)} only for a report, request or discussion this pull request '
+            'answers, never for a design issue') if others else ''
+    return f'{why}: "{ending}"{keep} (got "...{line[-40:]}")'
 
 
 def parse_entry(path):
@@ -89,13 +117,6 @@ def parse_full(path):
                 raise EntryError(f'{path.name}: "{key}:" twice')
             meta[key] = value
         elif line.startswith('- '):
-            if line.endswith(').'):
-                raise EntryError(f'{path.name}: the brackets end the line, with no full stop after them '
-                                 f'(got "...{line[-40:]}")')
-            tail = re.search(r'\(([^()]*)\)$', line)
-            if tail and re.search(r'\bby\b', tail.group(1)) and not TAIL.search(line):
-                raise EntryError(f'{path.name}: the closing bracket reads "({tail.group(1)})"; credits look like '
-                                 f'"(#12, by Name)" or "(by Name)"')
             lines.append(line)
         else:
             raise EntryError(f'{path.name}: each change is one line starting with "- " (got "{line[:40]}")')
@@ -119,6 +140,9 @@ def parse_full(path):
             raise EntryError(f'{path.name}: picture: takes a plain file name like bloom.png; the game reads PNG and JPEG '
                              f'(got "{meta["picture"]}")')
         highlight = {'title': meta['highlight'], 'setting': meta.get('setting', ''), 'picture': meta.get('picture', '')}
+    problems = [p for p in (tail_problem(int(m.group(1)), line) for line in lines) if p]
+    if problems:
+        raise EntryError('\n'.join(f'{path.name}: {p}' for p in problems))
     return int(m.group(1)), area, lines, highlight
 
 
