@@ -543,7 +543,9 @@ class Check(Step):
         ctx.host = host
 
     def inputs(self, ctx):
-        """Open both files with the keys as the extraction will. Returns the bytes of both Program NCAs."""
+        """Open both files with the keys as the extraction will. Returns the bytes the extraction copies beside the
+        RomFS: both Program NCAs for hactool, none for xcx-builder. When xcx-builder turns out not to run, the merge
+        checks the space for hactool itself (tools/extract.py merge_update_romfs)."""
         o = ctx.options
         if getattr(o, 'extracted', None):
             return self.extracted_inputs(ctx)
@@ -570,7 +572,7 @@ class Check(Step):
             with path.open('rb') as f:
                 dlc_record(f, path, keys)
         del keys
-        return total
+        return 0 if extract.find_builder(ctx.layout.hactool) else total
 
     @staticmethod
     def open_input(f, path, keys, name, is_update):
@@ -838,16 +840,16 @@ class Extract(Step):
 
     def merge(self, ctx, base, update, keys, romfs, expected):
         dest, logs = ctx.dest, ctx.temp / 'logs'
-        use_builder = extract.find_builder(ctx.layout.hactool) is not None
-        ncas = 0 if use_builder else extract.merge_space(base, update, keys)
-        watch = None if use_builder else Watch(ctx.reporter, 'extract')
+        watch = Watch(ctx.reporter, 'extract')
 
         def phase(name):
-            if watch is None:
-                if name != 'merge':
-                    ctx.reporter.progress('extract', name, force=True)
+            if name == 'builder':   # it reports its own progress
+                ctx.reporter.progress('extract', 'merge', force=True)
                 return
+            if not watch.is_alive():
+                watch.start()
             if name == 'copy':
+                ncas = extract.merge_space(base, update, keys)
                 watch.set('copy', lambda: size_of(dest.glob('update-merge-*/*.nca')), ncas)
             elif name == 'merge':
                 watch.set('merge', lambda: size_of(dest.glob('update-merge-*/result/romfs.bin')),
@@ -855,8 +857,6 @@ class Extract(Step):
             else:
                 watch.set(name)
 
-        if watch is not None:
-            watch.start()
         try:
             on_prog = lambda d, t: ctx.reporter.progress('extract', 'merge', d, t, 'bytes')
             extract.merge_update_romfs(base, update, keys, ctx.layout.hactool, romfs, logs,
@@ -868,8 +868,7 @@ class Extract(Step):
             raise InstallError('extract.romfs_merge_failed', detail=str(e), log=str(logs / 'merge_romfs-'
                                                                                      f'{dest.name}.log')) from None
         finally:
-            if watch is not None:
-                watch.stop()
+            watch.stop()
 
 
 # ---- 2b. add-on content

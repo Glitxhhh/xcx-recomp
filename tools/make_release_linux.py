@@ -667,7 +667,7 @@ def check_bundle(out):
                        capture_output=True, text=True, timeout=300)
     if r.returncode:
         sys.exit(f'bundle check: window selftest exit {r.returncode}\n{r.stdout[-2000:]}\n{r.stderr[-2000:]}')
-    print('bundle check: the window built every screen in both languages and closed')
+    print('bundle check: the window built every screen and closed')
     for entry in ('AppRun', 'xcx-setup'):
         check_play(out, entry)
 

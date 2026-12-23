@@ -105,7 +105,7 @@ keeps `profile/`. Saves carry over both ways: 1.4.3 converts a 1.2.1 save on loa
 ![Setup's Mods page listing library mods and installed mods.](images/installer-mods.webp)
 *Setup's Mods page*
 
-**Mods** (on the first screen and the finish screen) opens the mod manager for the install folder in the form
+The **Mods** tab opens the mod manager for the install folder in the form
 (`installer/gui_mods.py` over `installer/mods.py`; `python -m installer.mods --dest DIR ...` is the same from a
 console). It lists the mod library, [jmars125/xcx-recomp-mods](https://github.com/jmars125/xcx-recomp-mods), next to
 what is in `mods/`:
@@ -201,8 +201,8 @@ what is in `mods/`:
   name that is not an id, a zip) gets a line saying why, in the F1 Mods tab and in Setup's Mods page.
   `installer/mods.py` and `runtime/mod_library.c` both carry these rules (`normalise`); `tests/mods_manager_test.py`
   checks they agree.
-- An enabled game-file mod whose `mod.json` requires a capability the build lacks or has off is not loaded; the Mods
-  window's State column says so in the F1 Mods tab's words, from what the game wrote at its last start
+- An enabled game-file mod whose `mod.json` requires a capability the build lacks or has off is not loaded; Setup's Mods
+  page says so beside the mod in the F1 Mods tab's words, from what the game wrote at its last start
   (`mods/capabilities.txt`), or says what the mod needs when that file is missing or older than the game: [mod-state.md](mod-state.md),
   "Mods that need a capability".
 - An enabled mod that is all or nothing and doesn't fit the game, or is made for another game version, shows "On, not
@@ -245,8 +245,8 @@ Setup's look is described in "The window's look" above.
 ## Setup steps
 
 1. **Check** before writing anything: the files open with the keys, the update is 1.2.1 or 1.4.3 (by hash, as
-   `tools/extract.py`), the keys are new enough for the update, enough space is free on the target disk (about 36 GiB at the peak of a
-   first install, 20 GiB after it), the CPU has at least x86-64-v2 (SSE4.2, POPCNT), a Vulkan 1.3 GPU exists. Each
+   `tools/extract.py`), the keys are new enough for the update, enough space is free on the target disk (about 21 GiB for a
+   first install, 18 GiB after it), the CPU has at least x86-64-v2 (SSE4.2, POPCNT), a Vulkan 1.3 GPU exists. Each
    failure is one clear message. Without AVX2 (x86-64-v3) there is a warning instead: the game is then built for
    x86-64-v2 and runs slower. When any step below is going to change the install folder and that folder's game runs,
    the run stops first with "close the game" (`steps.py`, `Check.game_closed`), on Linux too, where nothing locks a
@@ -449,8 +449,10 @@ python -m installer --base FILE --update FILE --keys FILE --lang CODE --dest DIR
   the game"). The window cancels with Ctrl+Break to the installer's process group.
 - Each step records a key over its inputs (runner.py). A step with the recorded key and intact output is skipped, so
   resume and update are one rule; output kept from another release is re-hashed first.
-- Peak space on the install disk is about 36 GiB, not 22: the extraction copies both Program NCAs (16.3 GiB) next to
-  the merged RomFS (15.9 GiB) before it deletes them. The check computes the exact figure.
+- Space: the check asks for the merged RomFS (13.3 GiB), 4 GiB for the caches and the exe beside it, and 3 GiB in the
+  temp folder. `xcx-builder` copies nothing else. When it does not run on the PC, the merge falls back to hactool, which
+  needs copies of both Program NCAs (13.5 GiB) next to the RomFS while it works; `tools/extract.py`
+  (`merge_update_romfs`) checks for that room then.
 - Window (`python -m installer.gui`, `installer/gui.py` draws, `installer/guilogic.py` decides): form, step list with
   progress, space line, live log, Cancel (Ctrl+Break to the CLI's process group, then it waits for the exit),
   the result on the same Build tab with Open folder and Play; the Play tab first when Setup finds a finished build of its release

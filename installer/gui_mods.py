@@ -46,6 +46,7 @@ class ModsPage:
         self.rows = {}           # row id -> its entry, or ('part', entry, part row)
         self.shown = {}          # row id -> its ListRow
         self.picked = None       # the selected row's id
+        self.waiting = None      # the control the cursor stayed on, because nothing on this page could take it yet
         self.opened = set()      # entries with parts the player opened
         p = self.look.px
         f = self.page = ui.Box(app.body, self.desk)
@@ -87,7 +88,8 @@ class ModsPage:
         self.root.after(POLL_MS, self.poll)
 
     def first(self):
-        """Where the cursor starts on the page."""
+        """Where the cursor starts on the page. While the first list loads nothing here can take it: land() moves it."""
+        self.waiting = self.desk.at if self.busy and not self.shown else None
         return self.shown.get(self.picked) or next(iter(self.shown.values()), None) or self.buttons['add_zip']
 
     def busy_changing(self):
@@ -101,11 +103,13 @@ class ModsPage:
         self.page.destroy()
         self.bar.destroy()
 
-    def retext(self):
-        """The window's language changed (app.retext did the fixed texts)."""
-        self.set_status('')
-        self.fill()
-        self.refresh_selection()
+    def land(self):
+        """A job ended: the cursor comes onto the page if nothing could take it when the page opened, unless the player
+        has moved it since."""
+        waiting, self.waiting = self.waiting, None
+        if waiting is not None and waiting is self.desk.at and self.app.screen == 'mods' and not self.desk.dialog:
+            self.root.update_idletasks()
+            self.desk.move_to(self.first())
 
     # ---- worker --------------------------------------------------------------------------------------------------
 
@@ -143,6 +147,8 @@ class ModsPage:
             while True:
                 kind, value = self.results.get_nowait()
                 self.busy = False
+                if kind not in ('progress', 'offline', 'notes') and self.status.text == self.cat('mods.busy_close'):
+                    self.set_status('')   # the change it asked to wait for is done
                 if kind == 'progress':
                     self.busy = True
                     self.set_status(self.cat('mods.downloading', done=value[0] >> 20, total=max(1, value[1] >> 20)))
@@ -170,6 +176,7 @@ class ModsPage:
                 else:
                     self.show(value)
                 self.refresh_selection()
+                self.land()
         except queue.Empty:
             pass
 
@@ -273,11 +280,6 @@ class ModsPage:
         if self.app.screen == 'mods' and (old is None or not old.winfo_exists()) and not self.desk.dialog:
             self.root.update_idletasks()   # the row with the cursor was made anew
             self.desk.move_to(self.shown.get(here) or self.first())
-        elif self.app.screen == 'mods' and old is self.buttons['add_zip'] and here is None and self.shown \
-                and not getattr(self, 'listed_once', False):
-            self.root.update_idletasks()   # the first list arrived: from the footer to its first row
-            self.desk.move_to(self.first())
-        self.listed_once = bool(self.shown)
         self.refresh_selection()   # the selected mod's state may be another one now
 
     def to_buttons(self):

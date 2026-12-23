@@ -21,7 +21,7 @@ use std::time::Instant;
 
 type Aes128Ctr = ctr::Ctr128BE<aes::Aes128>;
 
-/// The game file a failed check is about. Either: the failing block holds data of both.
+/// The game file a failed check is about. Either: the check cannot tell which.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Input {
     Base,
@@ -106,11 +106,52 @@ struct IndexReport {
     integrity: &'static str,
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Default)]
 struct IvfcLevel {
     offset: u64,
     size: u64,
     block_size: usize,
+}
+
+/// The hash levels of a RomFS section: each block of a level has its SHA-256 in the level before it, level 0's is
+/// `master`. Level 5 is the RomFS image.
+struct Ivfc {
+    levels: [IvfcLevel; 6],
+    master: [u8; 32],
+}
+
+/// The hash levels in an NCA section's FS header.
+fn parse_ivfc(fs: &[u8]) -> Result<Ivfc, String> {
+    if &fs[8..12] != b"IVFC" || u32_le(fs, 12) != 0x20000 || u32_le(fs, 16) != 32 || u32_le(fs, 20) != 7 {
+        return Err("Unsupported IVFC layout".into());
+    }
+    let mut levels = [IvfcLevel::default(); 6];
+    for (j, level) in levels.iter_mut().enumerate() {
+        let power = u32_le(fs, 0x28 + j * 24);
+        let reserved = u32_le(fs, 0x2c + j * 24);
+        if !(12..=24).contains(&power) || reserved != 0 {
+            return Err("Invalid IVFC block size".into());
+        }
+        *level = IvfcLevel {
+            offset: u64_le(fs, 0x18 + j * 24),
+            size: u64_le(fs, 0x20 + j * 24),
+            block_size: 1usize << power,
+        };
+    }
+    Ok(Ivfc {
+        levels,
+        master: fs[0xc8..0xe8].try_into().unwrap(),
+    })
+}
+
+/// SHA-256 of a level's block; a level's last block is hashed as if zeros filled it.
+fn block_hash(data: &[u8], block_size: usize) -> [u8; 32] {
+    let mut h = Sha256::new();
+    h.update(data);
+    if data.len() < block_size {
+        h.update(vec![0u8; block_size - data.len()]);
+    }
+    h.finalize().into()
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -133,6 +174,7 @@ struct BktrContext {
     base_sec_size: u64,
     base_key: [u8; 16],
     base_ctr_upper: [u8; 8], // fs[0x140..0x148] reversed
+    base_ivfc: Option<Ivfc>, // the base game's own hashes, to tell which file a failed block is about
 
     upd_file: File,
     upd_nca_off: u64,
@@ -204,8 +246,8 @@ fn parse_reloc_table(data: &[u8]) -> Result<(Vec<RelocEntry>, u64), String> {
     if entries.is_empty() {
         return Err("Empty BKTR relocation table".into());
     }
-    // A damaged table is caught here, before its wrong offsets make sound data of the base file fail its hash check
-    if entries.windows(2).any(|w| w[0].virt_offset > w[1].virt_offset) {
+    // Two entries at one offset would leave the first of them no bytes
+    if entries.windows(2).any(|w| w[0].virt_offset >= w[1].virt_offset) {
         return Err("BKTR relocation table out of order".into());
     }
     Ok((entries, total_size))
@@ -237,7 +279,7 @@ fn parse_subsec_table(data: &[u8]) -> Result<Vec<SubsecEntry>, String> {
     if entries.is_empty() {
         return Err("Empty BKTR subsection table".into());
     }
-    if entries.windows(2).any(|w| w[0].offset > w[1].offset) {
+    if entries.windows(2).any(|w| w[0].offset >= w[1].offset) {
         return Err("BKTR subsection table out of order".into());
     }
     Ok(entries)
@@ -250,21 +292,14 @@ impl BktrContext {
         while !out.is_empty() {
             let (entry, avail) = self.span(virt).map_err(&bad_table)?;
             let take = (out.len() as u64).min(avail) as usize;
-            let phys = entry.phys_offset + (virt - entry.virt_offset);
+            let phys = entry.phys_offset.saturating_add(virt - entry.virt_offset);
 
             if !entry.is_patch {
-                if phys + take as u64 > self.base_sec_size {
-                    return Err(bad_table("BKTR base read out of section bounds".into()));
+                if phys.saturating_add(take as u64) > self.base_sec_size {
+                    return Err(bad_table("BKTR base read out of bounds".into()));
                 }
-                decrypt_ctr_range(
-                    &self.base_file,
-                    self.base_nca_off,
-                    self.base_sec_off + phys,
-                    &self.base_key,
-                    &self.base_ctr_upper,
-                    &mut out[..take],
-                )
-                .map_err(of(Input::Base))?;
+                self.read_base(phys, &mut out[..take])
+                    .map_err(of(Input::Base))?;
             } else {
                 self.read_update_patch(phys, &mut out[..take])
                     .map_err(&bad_table)?;
@@ -294,30 +329,71 @@ impl BktrContext {
         }
     }
 
-    /// The game file or files that `len` bytes of the merged section at `virt` come from.
-    fn source(&self, virt: u64, len: u64) -> Input {
-        let (mut base, mut update) = (false, false);
+    /// The game file to blame when `len` bytes of the merged section at `virt` fail their check. The relocation table
+    /// has no hash of its own, so a damaged entry can point at sound data of the base file: the base game's own hashes
+    /// tell that apart from a damaged base file.
+    fn blame(&self, virt: u64, len: u64) -> Input {
+        let mut unknown = false;
         let mut at = virt;
         while at < virt + len {
             let Ok((entry, avail)) = self.span(at) else {
                 return Input::Update; // the relocation table is the update's
             };
-            if entry.is_patch {
-                update = true;
-            } else {
-                base = true;
+            let take = avail.min(virt + len - at);
+            if !entry.is_patch {
+                match self.base_is_sound(entry.phys_offset.saturating_add(at - entry.virt_offset), take) {
+                    Some(false) => return Input::Base,
+                    Some(true) => {}
+                    None => unknown = true,
+                }
             }
-            at += avail.min(virt + len - at);
+            at += take;
         }
-        match (base, update) {
-            (true, true) => Input::Either,
-            (true, false) => Input::Base,
-            _ => Input::Update,
+        if unknown {
+            Input::Either
+        } else {
+            Input::Update
         }
     }
 
+    /// Whether the base file's blocks around `len` bytes at `at` of its RomFS section match the base game's own hashes;
+    /// None where no hash covers them.
+    fn base_is_sound(&self, mut at: u64, len: u64) -> Option<bool> {
+        let ivfc = self.base_ivfc.as_ref()?;
+        let end = at.checked_add(len)?;
+        while at < end {
+            let i = ivfc.levels.iter().position(|l| l.offset <= at && at - l.offset < l.size)?;
+            let level = ivfc.levels[i];
+            let index = (at - level.offset) / level.block_size as u64;
+            let start = level.offset + index * level.block_size as u64;
+            let mut data = vec![0u8; (level.block_size as u64).min(level.offset + level.size - start) as usize];
+            let mut expected = ivfc.master;
+            let read = self.read_base(start, &mut data).and_then(|()| match i {
+                0 => Ok(()),
+                _ => self.read_base(ivfc.levels[i - 1].offset + index * 32, &mut expected),
+            });
+            if read.is_err() || block_hash(&data, level.block_size) != expected {
+                return Some(false);
+            }
+            at = start + data.len() as u64;
+        }
+        Some(true)
+    }
+
+    /// Read from the base NCA's RomFS section.
+    fn read_base(&self, at: u64, out: &mut [u8]) -> Result<(), String> {
+        decrypt_ctr_range(
+            &self.base_file,
+            self.base_nca_off,
+            self.base_sec_off + at,
+            &self.base_key,
+            &self.base_ctr_upper,
+            out,
+        )
+    }
+
     /// Check one block of IVFC level `level` that was read from `virt` against its hash in the level above, which has
-    /// passed its own check: a mismatch is damage in the file the block came from.
+    /// passed its own check.
     fn verify_block(
         &self,
         level: usize,
@@ -327,16 +403,11 @@ impl BktrContext {
         block_size: usize,
         expected: &[u8],
     ) -> Result<(), MergeError> {
-        let mut h = Sha256::new();
-        h.update(data);
-        if data.len() < block_size {
-            h.update(vec![0u8; block_size - data.len()]);
-        }
-        if h.finalize().as_slice() == expected {
+        if block_hash(data, block_size) == expected {
             return Ok(());
         }
         Err(MergeError {
-            input: Some(self.source(virt, data.len() as u64)),
+            input: Some(self.blame(virt, data.len() as u64)),
             detail: format!("IVFC level {level} block {index} failed"),
         })
     }
@@ -357,10 +428,11 @@ impl BktrContext {
             };
             let avail = next_off
                 .checked_sub(phys)
-                .ok_or("BKTR subsection table out of order")?;
+                .filter(|&n| n != 0) // the end of the section: nothing to read there, now or in another round
+                .ok_or("BKTR patch read out of bounds")?;
             let take = (out.len() as u64).min(avail) as usize;
-            if phys + take as u64 > self.upd_sec_size {
-                return Err("BKTR patch read out of section bounds".into());
+            if phys.saturating_add(take as u64) > self.upd_sec_size {
+                return Err("BKTR patch read out of bounds".into());
             }
             let mut ctr_upper = self.upd_ctr_upper;
             ctr_upper[4..8].copy_from_slice(&sub.ctr_val.to_be_bytes());
@@ -442,34 +514,7 @@ pub fn merge_update_romfs(
     let upd_sec_end = u32_le(&upd_nca.hdr, 0x244 + upd_sec_idx * 16) as u64 * 512;
     let upd_fs = &upd_nca.hdr[0x400 + upd_sec_idx * 512..0x600 + upd_sec_idx * 512];
 
-    // Parse IVFC header from update FS header
-    if &upd_fs[8..12] != b"IVFC"
-        || u32_le(upd_fs, 12) != 0x20000
-        || u32_le(upd_fs, 16) != 32
-        || u32_le(upd_fs, 20) != 7
-    {
-        return Err("Unsupported IVFC layout in BKTR section".into());
-    }
-    let mut levels = [IvfcLevel {
-        offset: 0,
-        size: 0,
-        block_size: 0,
-    }; 6];
-    for j in 0..6 {
-        let off = u64_le(upd_fs, 0x18 + j * 24);
-        let sz = u64_le(upd_fs, 0x20 + j * 24);
-        let power = u32_le(upd_fs, 0x28 + j * 24);
-        let reserved = u32_le(upd_fs, 0x2c + j * 24);
-        if !(12..=24).contains(&power) || reserved != 0 {
-            return Err("Invalid IVFC block size".into());
-        }
-        levels[j] = IvfcLevel {
-            offset: off,
-            size: sz,
-            block_size: 1usize << power,
-        };
-    }
-    let master_hash = upd_fs[0xc8..0xe8].to_vec();
+    let Ivfc { levels, master } = parse_ivfc(upd_fs)?;
 
     // Parse BKTR relocation & subsection headers (at upd_fs[0x100..] and upd_fs[0x120..])
     if &upd_fs[0x110..0x114] != b"BKTR" || &upd_fs[0x130..0x134] != b"BKTR" {
@@ -512,6 +557,7 @@ pub fn merge_update_romfs(
         base_sec_size: base_sec_end - base_sec_start,
         base_key,
         base_ctr_upper: reverse_8(&base_fs[0x140..0x148]),
+        base_ivfc: parse_ivfc(base_fs).ok(),
         upd_file,
         upd_nca_off: upd_nca.offset,
         upd_sec_off: upd_sec_start,
@@ -524,7 +570,7 @@ pub fn merge_update_romfs(
     };
 
     // Verify IVFC levels 0..4 in memory (parallel SHA-256 verification via rayon)
-    let mut parent = master_hash;
+    let mut parent = master.to_vec();
     for lvl_idx in 0..5 {
         let lvl = levels[lvl_idx];
         let num_blocks = ((lvl.size as usize) + lvl.block_size - 1) / lvl.block_size;
@@ -688,9 +734,15 @@ mod tests {
     }
 
     /// A merged section of 256 bytes: 0..80 from the base file at 32, 80..256 from the update at 16, whose bytes from
-    /// 64 on have another subsection counter. Block 1 (64..128) holds data of both files.
+    /// 64 on have another subsection counter. Block 1 (64..128) holds data of both files. The base file's own level 5 is
+    /// its bytes 32..96, with their hash in front.
     fn context(dir: &Path) -> (BktrContext, Vec<u8>) {
         let mut base: Vec<u8> = (0..128).collect();
+        let hash = Sha256::digest(&base[32..96]);
+        base[..32].copy_from_slice(&hash);
+        let mut levels = [IvfcLevel::default(); 6];
+        levels[4] = IvfcLevel { offset: 0, size: 32, block_size: BLOCK };
+        levels[5] = IvfcLevel { offset: 32, size: 64, block_size: BLOCK };
         let mut upd: Vec<u8> = (0..192).map(|i| 255 - i as u8).collect();
         let mut merged = base[32..112].to_vec();
         merged.extend(&upd[16..192]);
@@ -711,6 +763,7 @@ mod tests {
             base_sec_size: 128,
             base_key: BASE_KEY,
             base_ctr_upper: [3; 8],
+            base_ivfc: Some(Ivfc { levels, master: [0; 32] }),
             upd_file: File::open(dir.join("update")).unwrap(),
             upd_nca_off: 0,
             upd_sec_off: 0,
@@ -736,6 +789,10 @@ mod tests {
             ctx.read_virtual(from as u64, &mut out).unwrap();
             assert_eq!(out, merged[from..to], "{from}..{to}");
         }
+        for at in [192, u64::MAX - 8] {
+            // the end of the update's section and past it: an error, not a read of nothing for ever
+            assert!(ctx.read_update_patch(at, &mut [0u8; 16]).is_err());
+        }
         let past = ctx.read_virtual(250, &mut [0u8; 16]).unwrap_err();
         assert_eq!(past.input, Some(Input::Update));
         drop(ctx);
@@ -747,7 +804,8 @@ mod tests {
         let dir = scratch("blame");
         let (ctx, merged) = context(&dir);
         for (block, text) in [
-            (0, "base file: IVFC level 5 block 0 failed"),
+            // the base file's block is sound: the update's table sent the merge to the wrong place
+            (0, "update file: IVFC level 5 block 0 failed"),
             (1, "base or update file: IVFC level 5 block 1 failed"),
             (2, "update file: IVFC level 5 block 2 failed"),
         ] {
@@ -758,6 +816,13 @@ mod tests {
             check(&data).unwrap();
             data[3] ^= 1;
             assert_eq!(check(&data).unwrap_err().to_string(), text);
+        }
+        let mut base = fs::read(dir.join("base")).unwrap();
+        base[40] ^= 1;
+        fs::write(dir.join("base"), base).unwrap();
+        for block in [0, 1] {
+            let blamed = ctx.blame((block * BLOCK) as u64, BLOCK as u64);
+            assert_eq!(blamed, if block == 0 { Input::Base } else { Input::Either });
         }
         // the last block of a level is hashed as if zeros filled it
         let mut padded = merged[..10].to_vec();
@@ -794,8 +859,10 @@ mod tests {
         };
         assert_eq!(parse_reloc_table(&table(20, [0, 80])).unwrap().0.len(), 2);
         assert!(parse_reloc_table(&table(20, [80, 0])).is_err());
+        assert!(parse_reloc_table(&table(20, [80, 80])).is_err());
         assert_eq!(parse_subsec_table(&table(16, [0, 80])).unwrap().len(), 2);
         assert!(parse_subsec_table(&table(16, [80, 0])).is_err());
+        assert!(parse_subsec_table(&table(16, [80, 80])).is_err());
     }
 
     #[test]

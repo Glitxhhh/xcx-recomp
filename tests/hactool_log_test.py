@@ -86,6 +86,22 @@ class BuilderErrors(unittest.TestCase):
                 self.assertNotIsInstance(e, extract.DamagedFile)
                 self.assertIn(error, str(e))
 
+    def test_a_builder_that_ends_without_a_word_leaves_the_merge_to_hactool(self):
+        """As on a PC without a DLL the program needs: it starts, then the system ends it with 0xC0000135."""
+        class Reached(Exception):
+            pass
+        proc = mock.Mock(stderr=io.StringIO(''), stdout=io.StringIO(''), pid=77)
+        proc.wait.return_value = proc.poll.return_value = 0xC0000135
+        phases = []
+        with mock.patch.object(extract, 'find_builder', return_value=Path('xcx-builder')), \
+                mock.patch.object(extract.subprocess, 'Popen', return_value=proc), \
+                mock.patch.object(extract, 'say') as said, \
+                mock.patch.object(extract, 'program_ncas', side_effect=Reached), self.assertRaises(Reached):
+            extract.merge_update_romfs('base', 'update', 'keys', 'hactool', self.dir / 'romfs', self.dir, phases.append)
+        self.assertIn('0xc0000135', said.call_args[0][0])
+        self.assertEqual(phases, ['builder'])
+        self.assertFalse(self.left.exists())
+
     def test_a_builder_that_does_not_start_leaves_the_merge_to_hactool(self):
         class Reached(Exception):
             pass

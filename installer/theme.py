@@ -194,8 +194,9 @@ class Look:
 
     # ---- text -----------------------------------------------------------------------------------------------------
 
-    def fit(self, text, name, width):
-        """(text, font) that fit width: a name too long shrinks down to 75 %, then is cut, as in the F1 menu."""
+    def fit(self, text, name, width, end=False):
+        """(text, font) that fit width: a name too long shrinks down to 75 %, then is cut, as in the F1 menu. end: its
+        start is cut, not its end (a path, whose end tells folders apart)."""
         base = self.fonts[name]
         need = base.measure(text)
         if need <= width or width <= 0:
@@ -205,7 +206,11 @@ class Look:
         font = self.narrow.get(small)
         if font is None:
             font = self.narrow[small] = tkfont.Font(self.root, family=self.family, size=-small)
-        if font.measure(text) > width:
+        if font.measure(text) > width and end:
+            while text and font.measure('\u2026' + text) > width:
+                text = text[1:]
+            text = '\u2026' + text
+        elif font.measure(text) > width:
             while text and font.measure(text + '\u2026') > width:
                 text = text[:-1]
             text = text.rstrip() + '\u2026'

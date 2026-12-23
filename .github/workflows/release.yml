@@ -67,6 +67,8 @@ jobs:
       - run: python tools/build_hactool.py
       - run: python tools/build_xlate.py
       - run: python tools/build_builder.py
+      - run: python -m pip install -r tools/requirements-installer.txt   # for the next line
+      - run: python tests/xcx_builder_test.py -v   # the xcx-builder this package ships
       - run: python tools/make_release.py --out build/release/XCX-Setup --zip build/release/${{ env.PACKAGE }}
       - uses: actions/upload-artifact@v7
         with:
@@ -103,6 +105,8 @@ jobs:
           path: ${{ steps.keys.outputs.dl-linux-paths }}
           key: dl-${{ runner.os }}-${{ steps.keys.outputs.dl-linux }}
       - run: python tools/build_builder.py
+      - run: python -m pip install -r tools/requirements-installer.txt   # for the next line
+      - run: python tests/xcx_builder_test.py -v   # the xcx-builder this package ships
       - uses: ./.github/actions/software-vulkan
       - run: sudo apt-get install -y make pkg-config
       - run: >-

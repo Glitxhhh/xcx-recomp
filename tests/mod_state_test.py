@@ -718,7 +718,7 @@ class ModState(unittest.TestCase):
                               f'get 1 {FLAG + 10}', 'cap globe 1', 'present 30', f'get 1 {FLAG + 10}')
         self.assertEqual(self.answers(out, 'get'), [['1', '2'], ['1', '0'], ['1', '2']])
 
-    # ---- what XCX Setup's Mods window reads (installer/mods.py)
+    # ---- what XCX Setup's Mods tab reads (installer/mods.py)
 
     def test_the_capabilities_are_written_for_setup_once_published(self):
         caps = self.mods / 'capabilities.txt'

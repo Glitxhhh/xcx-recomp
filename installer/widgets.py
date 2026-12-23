@@ -375,6 +375,7 @@ class Row(Drawn):
         super().__init__(parent, desk, self.TALL if tall else self.HEIGHT)
         self.name, self.tall, self.help, self.lit = name, tall, help, lit
         self.sub, self.state, self.tone = '', '', theme.DIM
+        self.sub_end = False   # a second line too long shows its end (a path)
         self.selected = False
         self.indent = 0
         self.buttons = []
@@ -418,7 +419,7 @@ class Row(Drawn):
             return
         self.create_text(left, round(h * (.25 if self.look.game else .31)), anchor='w', text=text, font=font, fill=color)
         if self.sub:
-            text, font = self.look.fit(self.sub, 'small', right - left)
+            text, font = self.look.fit(self.sub, 'small', right - left, self.sub_end)
             self.create_text(left, self.second(h), anchor='w', text=text, font=font,
                              fill=self.c(theme.DIM if self.enabled else theme.DISABLED))
 
@@ -449,6 +450,8 @@ class FileRow(Row):
                              insertbackground=self.c(theme.TEXT) if self.variable.get() else bg,
                              selectbackground=self.c(theme.PILL), selectforeground=self.c(theme.TEXT))
         self.entry.place(x=left - 1, y=self.second(h), anchor='w', width=right - left)
+        if not self.cursor:   # a path too long shows its end, which tells folders apart
+            self.after_idle(lambda: self.entry.winfo_exists() and self.entry.xview_moveto(1))
         if self.variable.get():
             self.empty.place_forget()
         else:
@@ -751,7 +754,28 @@ class Log(tk.Text):
     def __init__(self, parent, desk, **kw):
         super().__init__(parent, **kw)
         self.look = desk.look
+        self.follow = True   # new lines are scrolled to, until the player scrolls away from the end
+        self.bind('<Configure>', lambda _e: self.follow and self.see('end'))   # the result's text makes it shorter
+        for event in ('<MouseWheel>', '<Button-4>', '<Button-5>', '<KeyPress>', '<B1-Motion>', '<ButtonRelease-1>'):
+            self.bind(event, lambda _e: self.after_idle(self.scrolled), add='+')   # after Tk itself has scrolled
         self.paint()
+
+    def add(self, text):
+        self.insert('end', text)
+        if self.follow:
+            self.see('end')
+
+    def scrolled(self):
+        """The player scrolled."""
+        self.follow = self.yview()[1] >= 1
+
+    def yview_moveto(self, fraction):
+        super().yview_moveto(fraction)
+        self.scrolled()
+
+    def yview_scroll(self, number, what):
+        super().yview_scroll(number, what)
+        self.scrolled()
 
     def paint(self):
         c = self.look.color

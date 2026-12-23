@@ -190,7 +190,7 @@ may lack, or has switched off. Such a mod says so in its `mod.json`:
 - Cost: each change of the enabled mods reads each enabled mod's `mod.json` once more. The other readers and the Mods
   tab ask the kept answers (a mod listed since the last change is asked directly until the next one). Nothing per
   frame or per file the game opens.
-- **XCX Setup's Mods window** says the same. Setup can't know what a build has, so the game writes what it
+- **XCX Setup's Mods tab** says the same. Setup can't know what a build has, so the game writes what it
   registered to `mods/capabilities.txt` at boot, after the boot's own registrations (`mod_capabilities_publish`,
   called from `runtime/boot.c`), and again at each later registration or switch. Lines starting with `#` are
   comments; each other line names a capability, then `on` or `off` (a reader ignores any words after those). A build

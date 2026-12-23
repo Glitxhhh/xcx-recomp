@@ -23,6 +23,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog
@@ -41,11 +42,12 @@ from .gui_mods import ModsPage
 from . import layout as layouts
 from . import recent
 from .shaders import CHOICES as SHADER_CHOICES   # the shader box's entries, in order
-from .guilogic import (DONE, FAILED, PENDING, RUNNING, SKIPPED, UI_LANGUAGES, Catalog, Form, Model, Process,
+from .guilogic import (DONE, FAILED, PENDING, RUNNING, SKIPPED, Catalog, Form, Model, Process,
                        amount, default_game_language, describe_event, has_shaders, parse_line, skip_text, time_left,
                        windows_ui_language)
 
 POLL_MS = 100
+KILL_AFTER = 10   # seconds a canceled run gets to clean up before closing the window again ends it by force
 TONE = {PENDING: theme.DISABLED, RUNNING: theme.TEXT, DONE: theme.GOOD, SKIPPED: theme.DIM, FAILED: theme.CAUTION}
 WIDTH, LINES = 1720, 900          # the window's smallest size in units (installer/theme.py)
 TABS = ('form', 'run', 'mods', 'play')
@@ -86,10 +88,9 @@ class App:
         self.cat = Catalog(ui_lang)
         self.model = Model()
         self.process = None
-        self.closing = False
+        self.closing = None              # when the player closed the window during a run, which is canceled first
         self.run_args = run_args or {}   # extra options: temp and verify for tests, mods_index (--mods-index)
-        self.log_entries = []            # events and raw lines of the run, rendered by render_log
-        self.bound = []                  # (widget, option, id, params) retranslated on a language switch
+        self.bound = []                  # (widget, option, id, params) of each fixed text (bind_text, rename)
         self.vars = {n: tk.StringVar() for n in ('base', 'update', 'dlc', 'keys', 'dest')}
         self.lang_code = default_game_language(ui_lang)
         self.screen = None
@@ -122,7 +123,6 @@ class App:
         self.title.pack(fill='x')
         self.bind_text(self.title, 'text', 'ui.title')
         self.bind_text(self.title, 'version', 'ui.version', version=layout.release)
-        self.ui_var = tk.StringVar(value=self.cat.lang)
 
         band = ui.Box(root, self.desk, theme.BAND)
         band.pack(fill='x', padx=p(28), pady=(p(20), 0))
@@ -196,27 +196,6 @@ class App:
             self.bind_text(w.button('', command), 'text', text)
         w.pack(fill='x', pady=(0, self.look.px(5)))
         return w
-
-    def retext(self):
-        self.root.title(self.cat('ui.title'))
-        self.bound = [b for b in self.bound if b[0].winfo_exists()]
-        for widget, option, id, params in self.bound:
-            widget.set(**{option: self.cat(id, **params)})
-        self.show_words()
-        self.fill_choices()
-        self.refresh_form()
-        self.refresh_run()
-        self.refresh_finish()
-        self.refresh_play()
-        self.render_log()
-        if self.mods:
-            self.mods.retext()
-
-    def switch_language(self):
-        self.desk.still()
-        self.cat.set_language(self.ui_var.get())
-        self.retext()
-        self.fit()
 
     def set_style(self, style):
         """One of theme.STYLES, else the first one. The player's pick is saved (pick_style), not what was only read."""
@@ -323,7 +302,7 @@ class App:
 
     def fit(self):
         """Size the window to its largest screen (an unpacked page still reports the size its content asks for), so a
-        screen or language switch neither cuts text nor moves the buttons. The window only grows, and a size the user
+        screen switch neither cuts text nor moves the buttons. The window only grows, and a size the user
         dragged it to stays. Every text change that can add lines calls it again."""
         self.root.update_idletasks()
         chrome = self.root.winfo_reqheight() - self.body.winfo_reqheight()
@@ -436,7 +415,6 @@ class App:
         self.log = ui.Log(frame, self.desk, height=8, width=20, wrap='word', state='disabled', font=self.look.fonts['log'],
                           relief='flat', borderwidth=0, highlightthickness=0, padx=p(16), pady=p(12), spacing3=p(4), takefocus=0)
         self.log.bind('<Button-1>', lambda _e: self.log.focus_set())   # so Ctrl+C copies what is selected
-        self.log.bind('<Configure>', lambda _e: self.log.see('end'))   # the result's text makes the log shorter
         for key, by in (('<Prior>', -1), ('<Next>', 1)):
             self.root.bind(key, lambda _e, n=by: self.scroll_log(n))
         scroll = ui.Bar(frame, self.desk, self.log)
@@ -471,7 +449,7 @@ class App:
         self.play_button.pack(side='left', padx=(p(12), 0))
         self.group(left, 'ui.play_title')
         self.play_row = self.row(left, 'ui.dest', buttons=[('ui.open_folder', self.open_folder)])
-        self.play_row.set(tone=theme.GOOD)
+        self.play_row.set(tone=theme.GOOD, sub_end=True)
         self.bind_text(self.play_row, 'state', 'ui.ready')
         self.row(left, 'ui.reinstall', 'ui.reinstall_sub', [('ui.open', lambda: self.show('form'))])
         self.row(left, 'ui.mods', 'ui.mods_sub', [('ui.open', self.open_mods)])
@@ -656,14 +634,12 @@ class App:
         event = parse_line(line)
         if event is None:
             if line.strip():
-                self.log_entries.append(line.rstrip())
                 self.append_log(line.rstrip())
             return
         before = list(self.model.steps)
         self.model.apply(event)
         if self.model.steps != before:
             self.build_step_rows(self.model.steps)
-        self.log_entries.append(event)
         self.append_log(describe_event(self.cat, event))
 
     def refresh_run(self):
@@ -702,25 +678,15 @@ class App:
         self.fit()   # new step rows and warnings make the screen taller
 
     def clear_log(self):
-        self.log_entries = []
-        self.render_log()
-
-    def render_log(self):
-        """The whole log from the kept events in the current language (raw CLI lines stay as they are)."""
         self.log.configure(state='normal')
         self.log.delete('1.0', 'end')
-        for entry in self.log_entries:
-            text = entry if isinstance(entry, str) else describe_event(self.cat, entry)
-            if text:
-                self.log.insert('end', text + '\n')
-        self.log.see('end')
+        self.log.follow = True
         self.log.configure(state='disabled')
 
     def append_log(self, text):
         if text:
             self.log.configure(state='normal')
-            self.log.insert('end', text + '\n')
-            self.log.see('end')
+            self.log.add(text + '\n')
             self.log.configure(state='disabled')
 
     def scroll_log(self, by):
@@ -743,14 +709,18 @@ class App:
         if self.desk.dialog:   # closing the window answers an open question with no
             self.desk.dialog.close()
             return
-        if self.mods_busy() or self.closing:   # closing: the run is being canceled, and the window goes with it
+        if self.mods_busy():
+            return
+        if self.closing:   # the run is being canceled, and the window goes with it; one that hangs is ended by force
+            if self.process and time.monotonic() - self.closing > KILL_AFTER:
+                self.process.kill()
             return
         if self.process:
             if not ui.ask(self.desk, self.cat('ui.confirm_cancel'), self.cat('ui.stop_setup'),
                           self.cat('ui.keep_running'), safe=True):
                 return
             if self.process:   # it can have ended while the question was open
-                self.closing = True
+                self.closing = time.monotonic()
                 self.cancel()
                 return
         self.root.destroy()
@@ -983,7 +953,7 @@ def selftest(layout, shots=None):
     root = tk.Tk()
     root.geometry('+60+40')
     app = App(root, 'en', layout, remember=False)   # the screenshots show no path of the player's
-    steps, mixed, raised = [], [], []
+    steps, raised = [], []
 
     def failed(kind, value, trace):
         import traceback
@@ -1012,13 +982,10 @@ def selftest(layout, shots=None):
     def run_all():
         for style in theme.STYLES:
             app.set_style(style)
-            for lang in UI_LANGUAGES:
-                screens(f'{style}-{lang}', lang)
+            screens(style)
         root.destroy()
 
-    def screens(tag, lang):
-        app.ui_var.set(lang)
-        app.switch_language()
+    def screens(tag):
         app.vars['dest'].set('Z:/selftest/XCX')
         app.vars['base'].set('Z:/selftest/xcx.nsp')
         app.vars['update'].set('Z:/selftest/xcx-2.0.0.nsp')
@@ -1065,8 +1032,7 @@ def selftest(layout, shots=None):
     root.after(200, run_all)
     root.after(120000, root.destroy)   # never leaves a window open
     root.mainloop()
-    return 0 if not raised and len(steps) == len(UI_LANGUAGES) * len(theme.STYLES) and all(steps) \
-        and not any(mixed) else 1
+    return 0 if not raised and len(steps) == len(theme.STYLES) and all(steps) else 1
 
 
 def split_args(argv):

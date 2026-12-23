@@ -373,6 +373,7 @@ class CatalogTest(unittest.TestCase):
     def test_describe_and_amount(self):
         cat = Catalog('en')
         self.assertEqual(amount(cat, 6e9, 16e9, 'bytes'), '6.0 / 16.0 GB')
+        self.assertEqual(amount(cat, 6.4e6, 58.9e6, 'bytes'), '6 / 59 MB')
         self.assertEqual(amount(cat, 1, 9, 'shaders'), '1 / 9 shaders')
         self.assertEqual(amount(cat, 1, 9, 'widgets'), '1 / 9 widgets')
         line = describe_event(cat, {'type': 'step', 'step': 'check', 'state': 'done', 'seconds': 1.5})
@@ -412,9 +413,21 @@ class CancelTest(unittest.TestCase):
         finally:
             p.kill()
 
+    def test_kill_ends_what_the_process_started_too(self):
+        grandchild = ("import subprocess, sys, time\n"
+                      "p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'], start_new_session=True)\n"
+                      "print(p.pid, flush=True)\ntime.sleep(60)\n")
+        p = Process([sys.executable, '-c', grandchild])
+        p.lines.get(timeout=30)
+        p.kill()
+        end = time.monotonic() + 15   # poll() answers only once nothing holds the output pipe any more
+        while p.poll() is None and time.monotonic() < end:
+            time.sleep(0.05)
+        self.assertIsNotNone(p.poll())
+
 
 class SmokeTest(unittest.TestCase):
-    def test_every_screen_in_both_languages(self):
+    def test_every_screen(self):
         try:
             import tkinter  # noqa: F401
         except ImportError:
@@ -531,6 +544,66 @@ class WindowTest(unittest.TestCase):
         self.root.after(8000, self.stuck)
         self.settle(lambda: False, 10)   # until the window is gone
         self.assertEqual((seen, self.was_stuck, self.alive()), ([(1, None)], False, False))
+
+    def test_closing_again_ends_a_run_that_does_not_stop(self):
+        p = self.running()
+        p.kill = lambda: setattr(p, 'code', 1)
+        self.app.closing = time.monotonic()
+        self.app.on_close()
+        self.assertIsNone(p.code)   # it still gets time to clean up
+        self.app.closing -= self.gui.KILL_AFTER + 1
+        self.app.on_close()
+        self.assertEqual(p.code, 1)
+        self.settle(lambda: False, 5)
+        self.assertFalse(self.alive())
+
+    def test_the_log_stays_where_the_player_scrolled(self):
+        self.running()
+        self.settle()
+        log = self.app.log
+        for i in range(200):
+            self.app.append_log(f'line {i}')
+        self.settle()
+        self.assertEqual(log.yview()[1], 1)
+        self.app.scroll_log(-1)
+        top = log.index('@0,0')
+        for i in range(20):
+            self.app.append_log(f'more {i}')
+        self.settle()
+        self.assertEqual(log.index('@0,0'), top)
+        for _ in range(5):
+            self.app.scroll_log(1)
+        self.app.append_log('last')
+        self.settle()
+        self.assertEqual(log.yview()[1], 1)
+
+    def test_the_cursor_waits_for_the_first_mods(self):
+        import threading
+        from unittest import mock
+        go = threading.Event()
+        folder = self.folder('a')
+        self.app.vars['dest'].set(str(folder))
+        for entries in ([self.mod('one'), self.mod('two')], []):
+            go.clear()
+            self.app.show('form')
+            self.app.mods = None
+            with mock.patch.object(self.gui.ModsPage, 'listed', lambda _s, _i: go.wait(10) and entries), \
+                    mock.patch('installer.mods.fetch_index', return_value=[]):
+                self.app.open_mods()
+                self.settle()
+                go.set()
+                page = self.app.mods
+                self.settle(lambda: not page.busy, 5)
+            self.assertIs(self.app.desk.at, page.shown['one'] if entries else page.buttons['add_zip'])
+
+    def test_the_wait_line_goes_with_the_change(self):
+        page = self.mods_page(self.folder('a'), [self.mod('one')])
+        page.busy = page.changing = True
+        self.assertTrue(self.app.mods_busy())
+        self.assertNotEqual(page.status.text, '')
+        page.results.put(('ok', [self.mod('one', True)]))
+        page.take_results()
+        self.assertEqual(page.status.text, '')
 
     def test_another_folder_keeps_the_page_that_still_installs(self):
         page = self.mods_page(self.folder('a'))

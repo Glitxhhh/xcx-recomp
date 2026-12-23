@@ -1307,6 +1307,31 @@ class RecentTest(unittest.TestCase):
         self.assertEqual([(e['id'], e['step']) for e in errors], [('compile.exe_in_use', 'check')])
         self.assertEqual({p.name: p.read_bytes() for p in bed.dest.iterdir()}, before)   # still complete, as it was
 
+    def test_the_extraction_copies_nothing_when_xcx_builder_is_there(self):
+        """The space check asks for both Program NCAs only for hactool; a merge that falls back to it shows its phases."""
+        from unittest import mock
+        from installer import steps
+        files = {n: self.tmp / n for n in ('base', 'update', 'keys')}
+        for f in files.values():
+            f.write_bytes(b'')
+        seen = []
+        reporter = SimpleNamespace(progress=lambda step, phase, done=None, total=None, unit=None, force=False:
+                                   seen.append((phase, total)))
+        ctx = SimpleNamespace(options=SimpleNamespace(**files), layout=SimpleNamespace(hactool='hactool'),
+                              dest=self.tmp, temp=self.tmp, reporter=reporter)
+        with mock.patch.object(steps, 'load_keys', return_value={'header_key': b''}), \
+                mock.patch.object(steps.Check, 'open_input', return_value=7), \
+                mock.patch.object(steps.extract, 'find_builder', side_effect=['xcx-builder', None]):
+            self.assertEqual([steps.Check().inputs(ctx), steps.Check().inputs(ctx)], [0, 14])
+
+        def merge(*_args, phase, progress):
+            for name in ('builder', 'copy', 'merge', 'index'):
+                phase(name)
+        with mock.patch.object(steps.extract, 'merge_update_romfs', merge), \
+                mock.patch.object(steps.extract, 'merge_space', return_value=14):
+            steps.Extract().merge(ctx, 'base', 'update', 'keys', self.tmp / 'romfs', {'romfs': {'size': 9}})
+        self.assertEqual(seen, [('merge', None), ('copy', 14), ('merge', 9), ('index', None)])
+
     def test_game_check_lets_a_run_with_nothing_to_change_go_on(self):
         from unittest import mock
         from installer import steps

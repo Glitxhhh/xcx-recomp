@@ -105,12 +105,15 @@ def main():
         sys.exit('build_builder: cargo not found on PATH or in ~/.cargo/bin')
 
     manifest = CRATE / 'Cargo.toml'
+    # the C runtime goes into the exe: a PC without the Visual C++ runtime has no VCRUNTIME140.dll to start it with
+    env = dict(os.environ, CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS='-C target-feature=+crt-static')
     vcvars = find_vcvars()
     if vcvars:
         cmd = f'call "{vcvars}" >nul && "{cargo}" build --release --locked --manifest-path "{manifest}"'
-        subprocess.run(cmd, shell=True, check=True)
+        subprocess.run(cmd, shell=True, check=True, env=env)
     else:
-        subprocess.run([str(cargo), 'build', '--release', '--locked', '--manifest-path', str(manifest)], check=True)
+        subprocess.run([str(cargo), 'build', '--release', '--locked', '--manifest-path', str(manifest)], check=True,
+                       env=env)
 
     built = CRATE / 'target' / 'release' / EXE
     if not built.is_file():

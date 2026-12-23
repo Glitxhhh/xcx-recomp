@@ -83,7 +83,7 @@ def windows_ui_language():
 
 
 def default_game_language(ui):
-    """en-US for every window language: the game cannot start in Russian (ini.PLAYABLE), the one other window language."""
+    """The game language chosen at first: en-US, as the window is in English."""
     return 'en-US'
 
 
@@ -101,6 +101,8 @@ def time_left(cat, seconds):
 
 def amount(cat, done, total, unit):
     """'6.0 / 16.0 GB', '120 / 4000 files'..., the progress of a phase whose size is known."""
+    if unit == 'bytes' and total < 1e9:
+        return cat('ui.amount_megabytes', done=round((done or 0) / 1e6), total=max(1, round(total / 1e6)))
     if unit == 'bytes':
         return cat('ui.amount_bytes', done=gib(done or 0), total=gib(total))
     id = f'ui.amount_{unit}'
@@ -428,5 +430,32 @@ class Process:
         return None
 
     def kill(self):
+        """Ends the process and everything it started, without a chance to clean up."""
+        if self.proc.poll() is not None:
+            return
+        if os.name == 'nt':
+            subprocess.run(['taskkill', '/T', '/F', '/PID', str(self.proc.pid)], capture_output=True,
+                           creationflags=CREATE_NO_WINDOW)
+        else:   # the tools run in sessions of their own (installer/steps.py run_tool), so no process group has them all
+            for pid in descendants(self.proc.pid):
+                try:
+                    os.kill(pid, signal.SIGKILL)
+                except OSError:
+                    pass
         if self.proc.poll() is None:
             self.proc.kill()
+
+
+def descendants(pid):
+    """Linux: the processes pid started, and those they started."""
+    children = {}
+    for stat in Path('/proc').glob('[0-9]*/stat'):
+        try:
+            parent = int(stat.read_bytes().rpartition(b')')[2].split()[1])   # after the command name: state, parent
+        except (OSError, IndexError, ValueError):
+            continue
+        children.setdefault(parent, []).append(int(stat.parent.name))
+    found = [pid]
+    for p in found:   # grows while it goes
+        found += children.get(p, [])
+    return found[1:]

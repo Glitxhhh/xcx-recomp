@@ -207,7 +207,8 @@ def merge_space(base, update, keys_path):
     return inputs[0][1]['size'] + inputs[1][1]['size']
 
 
-MERGE_PHASES = {'copy': '  copying the base and update Program NCAs', 'merge': '  merging with hactool',
+MERGE_PHASES = {'builder': '  merging with xcx-builder',
+                'copy': '  copying the base and update Program NCAs', 'merge': '  merging with hactool',
                 'diagnose': '  a hash check failed: checking the base Program NCA alone',
                 'index': '  hashing and indexing the merged image'}
 
@@ -255,12 +256,13 @@ def find_builder(hactool=None):
 
 
 class BuilderNotStarted(Exception):
-    """xcx-builder is there but the system does not run it."""
+    """xcx-builder is there but does not run here: the system refuses it, or ends it before it says what is wrong (a DLL
+    it needs is missing)."""
 
 
 def _run_builder_merge(builder, base, update, keys_path, output, log_path, phase, progress=None):
     """Run Rust xcx-builder merge-romfs in place (no 14.5 GB base NCA copy, parallel IVFC + SHA-256). Raises
-    BuilderNotStarted when the program does not start."""
+    BuilderNotStarted when the program does not start, or ends without a line of its own about the error."""
     cmd = [str(builder), 'merge-romfs', '--base', str(base), '--update', str(update),
            '--keys', str(keys_path), '--output', str(output), '--progress']
     try:
@@ -270,7 +272,7 @@ def _run_builder_merge(builder, base, update, keys_path, output, log_path, phase
         raise BuilderNotStarted(str(e)) from None
     err_lines = []
     try:
-        phase('merge')
+        phase('builder')
         for line in proc.stderr:
             s = line.strip()
             if s.startswith('{') and '"event":"progress"' in s:
@@ -292,7 +294,9 @@ def _run_builder_merge(builder, base, update, keys_path, output, log_path, phase
     log_path.parent.mkdir(parents=True, exist_ok=True)
     log_path.write_text('\n'.join(err_lines + [out_text]).strip() + '\n', encoding='utf-8')
     if code != 0:
-        detail = err_lines[-1] if err_lines else f'exit {code}'
+        detail = next((line for line in reversed(err_lines) if line.startswith('xcx-builder error:')), None)
+        if detail is None:
+            raise BuilderNotStarted(f'exit {code:#x}' if code > 255 else f'exit {code}')
         found = BUILDER_ERROR.match(detail)
         if found and DAMAGE_TEXT.search(found[2]):
             if found[1] == 'base or update':
@@ -317,7 +321,7 @@ def merge_update_romfs(base, update, keys_path, hactool, output, logs, phase=lam
             _run_builder_merge(builder, base, update, keys_path, output, log_path, phase, progress=progress)
             return
         except BuilderNotStarted as e:   # blocked by an antivirus program, or on a disk that runs no programs
-            say(f'  {builder.name} does not start ({e}); merging with hactool')
+            say(f'  {builder.name} does not run here ({e}); merging with hactool')
     tickets, inputs = program_ncas(base, update, keys_path)
     sections = [i for i in range(4) if inputs[1][2][0x400 + i * 512 + 4] == 4]
     require(len(sections) == 1, 'Expected one BKTR section')
