@@ -79,7 +79,10 @@ until someone joins; the game's screens see a squad from the start.
 **The words.** A room that does not answer, or a create or join that fails any other way, reports no text, so the
 failure window shows the game's own message in the game's language. Five texts are the add-on's and English only so
 far: "The squad is full.", the two toasts ("The squad has ended.", "You were removed from the squad."), the details
-screen's label "Players:" and its "Copied".
+screen's label "Players:" and its "Copied". The label, the toasts and "The squad is full." are written into rows of the
+game's English tables ([05-native-ui-hooks.md](../mods/05-native-ui-hooks.md), "The details screen"). In another
+language the rows are not found: the details screen shows the player count with no label beside it, a toast is not
+shown, and a full room gets the game's own message for a squad that was not found.
 
 ## A room from the settings
 
