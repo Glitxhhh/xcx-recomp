@@ -14,12 +14,15 @@ area: Graphics
 - **Then one or two lines** (two at most), each starting with `- `: what a player notices, in the words of the release notes. Say
   what is fixed or new, not how ("Crash after landing in the Lin Express mission", not "Re-check a texture's storage
   after an unmap"). Name the setting and its tab for a new setting.
-- **Issue numbers** in brackets at the end: `(#232)`, or `(#210, #211)`.
-- **Credit:** `by <GitHub name>` for a contributor other than the maintainer, inside the same brackets:
-  `(#208, by WarpedEdge)`, or `(by s-ilent)` without an issue. Name who built the change, not who opened the pull
-  request: work carried in from someone else's project or branch credits them (`by m90403, WarpedEdge`). Each name
-  credited here is on the F1 menu's Credits tab (`runtime/credits.inc`; `tests/credits_test.py` checks it), so a
-  first contribution adds a `CREDIT_CONTRIBUTOR` line in the same pull request.
+- **Number:** each line ends with a bracket that starts with the pull request's own number, the one in the file name:
+  `(#722, by ulvvi)`. The number of a report, request or discussion the change answers may follow it:
+  `(#702, #690, by ulvvi and TechnoOerba)`. Leave out the design issue of a bigger feature (label `design`) and pull
+  requests it only builds on: the check needs no network, so it can't see what those other numbers are.
+- **Credit:** `by <GitHub name>` for a contributor other than the maintainer, inside the same bracket, after the
+  numbers. Name who built the change, not who opened the pull request: work carried in from someone else's project
+  or branch credits them (`by m90403, WarpedEdge`). Each name credited here is on the F1 menu's Credits tab
+  (`runtime/credits.inc`; `tests/credits_test.py` checks it), so a first contribution adds a
+  `CREDIT_CONTRIBUTOR` line in the same pull request.
 - A pull request that changes nothing a player sees (build, tests, docs, developer tools) uses `area: Internal`.
 
 ## Highlights
@@ -42,12 +45,11 @@ picture: bloom.png
 - `setting: <key>` (optional) is the settings key the window offers to open, like `XCX_BLOOM`.
 - `picture: <file>` (optional) is a plain file name: `.png`, `.jpg` or `.jpeg`, since the game has no WebP decoder.
   It is recorded in the notes; the packages do not carry pictures yet.
-- A closing bracket with `by` in it is always read as credits, so word other brackets without it.
 - `Internal` changes cannot be highlights.
 - `python tools/gather_changelog.py --check` checks these lines too.
 
 At release time `--release` also writes `release-notes.json` (the version, the highlights, the lines by area without
-issue numbers and credits, and everyone credited with `by <name>` once). Before the release, a plain run
+numbers and credits, and everyone credited with `by <name>` once). Before the release, a plain run
 (`python tools/gather_changelog.py`) lists the proposals. Name the ones to show, one to three, in their order:
 `--release 0.3.0 --highlights 261,302`. Without `--highlights` the release has none, and the window shows only the
 lines by area. Commit it with the release: the packages
@@ -74,10 +76,11 @@ In the order of the release notes:
 python tools/gather_changelog.py                   # the notes for everything not released yet
 python tools/gather_changelog.py --since <tag>     # only what was added since a tag, for a test build (needs git)
 python tools/gather_changelog.py --release 0.1.23  # also add them to CHANGELOG.md and delete the files
-python tools/gather_changelog.py --check           # check the files' format
+python tools/gather_changelog.py --check           # check the files' format and closing brackets
 ```
 
-CI checks every file in this folder through `tests/changelog_test.py`, so a malformed entry fails its pull request.
+CI checks every file in this folder through `tests/changelog_test.py`, so a malformed entry fails its pull request;
+for a wrong closing bracket the error shows the one to type.
 `--release` refuses a version `CHANGELOG.md` already has, and changes nothing when any file is malformed.
 
 The output is a starting point: edit it on the release page as needed. Before publishing, read the release's credited
