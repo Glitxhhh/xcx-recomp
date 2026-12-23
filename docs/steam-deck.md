@@ -46,6 +46,7 @@
    | Bloom | `bloom` | your taste | no measurable cost (Off, Strong and Intense measured) |
    | Depth of field | `bokeh` | your taste | about 1 ms of GPU time and under 1 fps, any mode |
    | Camera rain droplets | `rain_droplets` | On (the default) | not measured on the Deck (the runs are in clear weather); Off only leaves draws out |
+   | Water reflections | `water_reflections` | Off (the default) | not measured on the Deck |
 
    ```ini
    [graphics]
