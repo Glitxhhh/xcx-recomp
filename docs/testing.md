@@ -103,7 +103,7 @@ shot result
 | `padpress <label>[ @n]` | Press the menu button shown as `<label>` (the n-th from the top when several are) the way a player would: the fake pad's D-pad steers the cursor there, then A. It finds the buttons ImGui draws with that label, such as Continue and Quit game; the settings rows draw their own text, so `focus` reaches those. The cursor has to be able to get there with the D-pad: from the Controls tab's binding table it can't, so open another tab first. |
 | `click <XCX_KEY> left\|right` | A mouse click on that row's arrow (needs `XCX_MENU_GEOM=1`). |
 | `tab <name>\|off`, `focus <XCX_KEY>`, `close` | Open the menu on a tab (display, graphics, game, sound, controls, advanced, mods, credits, cheats; another name is logged and opens Controls), put the cursor on a row, close the menu. |
-| `cal [nowait]`, `calwait`, `clear` | The Controls tab's Calibrate and Clear buttons; each calibration also saves `menu-cal-<step>-<name>-<n>.png`. |
+| `cal [nowait]`, `calwait`, `clear` | The Controls tab's Calibrate and Clear buttons (on its Controller page, which every `step` line opens; `tab controls` opens the tab's two panes); each calibration also saves `menu-cal-<step>-<name>-<n>.png`. |
 | `world <seconds>`, `scriptdone <seconds>`, `wait <frames>` | Wait until that long after the game starts loading a save (the title first), until that long after the input script's last press, or a number of frames. |
 | `probe <label>` | Log the pad's raw and shaped sticks. |
 | `until <cond> [<frames>]` | Wait until the condition holds, at most that many frames (default 600), then go on either way; logged as `menu: test until <cond>: met after N frames` or `timed out after N frames`. |

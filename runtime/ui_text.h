@@ -108,7 +108,11 @@ typedef enum {
     UI_MENU_RUMBLE_STRENGTH, UI_MENU_RUMBLE_STRENGTH_DESC,
     UI_MENU_RUMBLE_CURVE, UI_MENU_RUMBLE_CURVE_DESC,
     UI_MENU_RUMBLE_TRIGGERS, UI_MENU_RUMBLE_TRIGGERS_DESC,
-    UI_MENU_GLYPH_GROUP, UI_MENU_PAD_GROUP, UI_MENU_KEYBOARD_GROUP,   // group headings of the Controls tab
+    UI_MENU_GLYPH_GROUP, UI_MENU_WALK_GROUP,   // group headings of the Controls tab
+    // the Controls tab's two devices (a pane on its first page, then the page's name): the name, what is on the page,
+    // and the description while the pane is selected
+    UI_MENU_PAD_GROUP, UI_MENU_PAD_ABOUT, UI_MENU_PAD_DESC, UI_MENU_KEYBOARD_GROUP, UI_MENU_KEYBOARD_ABOUT, UI_MENU_KEYBOARD_DESC,
+    UI_MENU_DEVICE_IN_USE,   // on the pane of the device used last
     UI_MENU_GLYPH_STYLE, UI_MENU_GLYPH_STYLE_DESC, UI_MENU_GLYPH_UNSUPPORTED, UI_MENU_GLYPH_APPEARANCE, UI_MENU_GLYPH_APPEARANCE_DESC,
     UI_MENU_GLYPH_AUTOMATIC, UI_MENU_GLYPH_STEAM, UI_MENU_GLYPH_KEYBOARD,   // Controls: the button icon type list
     UI_MENU_GLYPH_COLORED, UI_MENU_GLYPH_STANDARD,                           // Controls: the button appearance list
@@ -131,7 +135,8 @@ typedef enum {
     UI_BINDS_CANCEL_HINT,     // "Esc cancels, or wait %d s"
     UI_BINDS_TAKEN,           // "%s was taken from %s": the key, the action that lost it
     UI_BINDS_SWAPPED,         // "%s swapped with %s": the two actions
-    UI_BINDS_RESET, UI_BINDS_RESET_DESC,
+    UI_BINDS_RESET_KEYS, UI_BINDS_RESET_KEYS_DESC, UI_BINDS_RESET_PAD, UI_BINDS_RESET_PAD_DESC,
+    UI_BINDS_GROUP_PAD, UI_BINDS_HELP_PAD,   // %s: the controller button that clears a cell
     // the actions, in action order (input_map.h B_A .. B_SR_DOWN)
     UI_BIND_A, UI_BIND_B, UI_BIND_X, UI_BIND_Y, UI_BIND_LCLICK, UI_BIND_RCLICK, UI_BIND_L, UI_BIND_R, UI_BIND_ZL,
     UI_BIND_ZR, UI_BIND_PLUS, UI_BIND_MINUS, UI_BIND_LEFT, UI_BIND_UP, UI_BIND_RIGHT, UI_BIND_DOWN,
