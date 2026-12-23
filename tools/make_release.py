@@ -334,9 +334,11 @@ def build_bin(out):
     for f in ('xcx_xlate.exe', 'xcx_xlate.id'):
         shutil.copy2(MAIN_ROOT / 'build' / 'xlate' / f, b / f)
     shutil.copy2(MAIN_ROOT / 'toolchain' / 'hactool' / 'hactool.exe', b / 'hactool.exe')
-    builder = MAIN_ROOT / 'toolchain' / 'builder' / 'xcx-builder.exe'
-    if builder.is_file():
-        shutil.copy2(builder, b / 'xcx-builder.exe')
+    for root in (ROOT, MAIN_ROOT):
+        builder = root / 'toolchain' / 'builder' / 'xcx-builder.exe'
+        if builder.is_file():
+            shutil.copy2(builder, b / 'xcx-builder.exe')
+            break
     dll = unpack('sdl3-dll') / 'SDL3.dll'
     if sha256_file(dll) != SDL3_DLL_SHA256:
         sys.exit(f'{dll}: not the pinned SDL3.dll')

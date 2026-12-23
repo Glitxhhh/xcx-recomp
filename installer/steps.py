@@ -838,10 +838,15 @@ class Extract(Step):
 
     def merge(self, ctx, base, update, keys, romfs, expected):
         dest, logs = ctx.dest, ctx.temp / 'logs'
-        ncas = extract.merge_space(base, update, keys)
-        watch = Watch(ctx.reporter, 'extract')
+        use_builder = extract.find_builder(ctx.layout.hactool) is not None
+        ncas = 0 if use_builder else extract.merge_space(base, update, keys)
+        watch = None if use_builder else Watch(ctx.reporter, 'extract')
 
         def phase(name):
+            if watch is None:
+                if name != 'merge':
+                    ctx.reporter.progress('extract', name, force=True)
+                return
             if name == 'copy':
                 watch.set('copy', lambda: size_of(dest.glob('update-merge-*/*.nca')), ncas)
             elif name == 'merge':
@@ -850,7 +855,8 @@ class Extract(Step):
             else:
                 watch.set(name)
 
-        watch.start()
+        if watch is not None:
+            watch.start()
         try:
             on_prog = lambda d, t: ctx.reporter.progress('extract', 'merge', d, t, 'bytes')
             extract.merge_update_romfs(base, update, keys, ctx.layout.hactool, romfs, logs,
@@ -862,7 +868,8 @@ class Extract(Step):
             raise InstallError('extract.romfs_merge_failed', detail=str(e), log=str(logs / 'merge_romfs-'
                                                                                      f'{dest.name}.log')) from None
         finally:
-            watch.stop()
+            if watch is not None:
+                watch.stop()
 
 
 # ---- 2b. add-on content
