@@ -217,7 +217,7 @@ curl on Linux, `runtime/mod_zip.c` unpacks), with the same checks and folder lay
 that it reads every name as UTF-8 and refuses one that is not (Setup reads a name without the zip's UTF-8 flag as
 CP437), refuses a path of 1024 bytes or more than 128 parts, and compares case in ASCII only. Both write
 `mods/<id>/library.ini` (name, author, version, kind; a part also group and group_name), so each sees the other's
-installs and updates. Both also read a mod's own descriptions there (`description`, `description.ru`,
+installs and updates. Both also read a mod's own descriptions there (`description`,
 `description.zh-Hans`), and neither removes a mod the build ships, which the game lists in `mods/builtin-mods.txt`
 ([builtin-mods.md](builtin-mods.md)). Its list holds 64 mods; past that, the tab says how many are not listed.
 

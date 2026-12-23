@@ -595,10 +595,10 @@ def installed(dest, notes=None):
 
 
 def local_descriptions(info):
-    """A mod's own description from its library.ini, by language ({'en': .., 'ru': ..}; only the ones it has):
-    description, description.ru, description.zh-Hans. Built-in mods carry them; the library's text wins otherwise."""
+    """A mod's own description from its library.ini, by language ({'en': .., 'zh-Hans': ..}; only the ones it has):
+    description, description.zh-Hans. Built-in mods carry them; the library's text wins otherwise."""
     out = {}
-    for lang, key in (('en', 'description'), ('ru', 'description.ru'), ('zh-Hans', 'description.zh-Hans')):
+    for lang, key in (('en', 'description'), ('zh-Hans', 'description.zh-Hans')):
         if info.get(key):
             out[lang] = info[key]
     return out
