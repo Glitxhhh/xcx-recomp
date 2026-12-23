@@ -86,6 +86,7 @@ How the game's file reads work, and the two bugs around them the recomp corrects
 - [h-a-forster](https://github.com/h-a-forster): A large CPU saving on Linux: each thread asks for its id once, not on every lock
 - [simonwjackson](https://github.com/simonwjackson): Linux builds from folders with special characters in their path
 - [ShannoonRuaaa](https://github.com/ShannoonRuaaa): Linux Setup that opens when a user Python package shares its name
+- [HK47196](https://github.com/HK47196): Fix for crashes above 1080p from the render-target pool running out, and the design of separate squad and co-op room checks
 
 Each setting in the F1 menu names who added it under its description; the Credits tab lists the people above, the authors whose mods the mod library lists, the projects below and the community cheat list's authors.
 

@@ -50,6 +50,7 @@ CREDIT_CONTRIBUTOR("tuwary", "An alpha-to-coverage fix for older AMD GPUs")
 CREDIT_CONTRIBUTOR("h-a-forster", "A large CPU saving on Linux: each thread asks for its id once, not on every lock")
 CREDIT_CONTRIBUTOR("simonwjackson", "Linux builds from folders with special characters in their path")
 CREDIT_CONTRIBUTOR("ShannoonRuaaa", "Linux Setup that opens when a user Python package shares its name")
+CREDIT_CONTRIBUTOR("HK47196", "Fix for crashes above 1080p from the render-target pool running out, and the design of separate squad and co-op room checks")
 
 CREDIT_PROJECT("TotK Recomp", "Valiantsin Dzerakh")
 CREDIT_PROJECT("Ryujinx", "the Ryujinx team")
