@@ -68,7 +68,7 @@ plates and a glowing cursor whose corners stick out. It is drawn in code, with n
 Roboto, since the game's font can't be shipped. **Glass** has a blue tone over a soft backdrop, which is computed at the
 window's size with numpy; without numpy the window takes the F1 menu's look.
 
-`python -m installer.gui --selftest --shots DIR` opens every page in every style and both languages, saves a picture of each
+`python -m installer.gui --selftest --shots DIR` opens every page in every style, saves a picture of each
 (on Windows without needing the window in front; needs Pillow) and fails when a part of a page is missing.
 
 ## Updating the port
@@ -454,12 +454,12 @@ python -m installer --base FILE --update FILE --keys FILE --lang CODE --dest DIR
 - Window (`python -m installer.gui`, `installer/gui.py` draws, `installer/guilogic.py` decides): form, step list with
   progress, space line, live log, Cancel (Ctrl+Break to the CLI's process group, then it waits for the exit),
   the result on the same Build tab with Open folder and Play; the Play tab first when Setup finds a finished build of its release
-  (`installer/play.py`, [command-line.md](command-line.md)). English or Russian, chosen from the Windows display language, switchable in the
-  window; every sentence is an id in `installer/text/<en|ru>.json`. A folder with `xcx-install.json` needs only the
+  (`installer/play.py`, [command-line.md](command-line.md)). The window is in
+  English; every sentence is an id in `installer/text/en.json`. A folder with `xcx-install.json` needs only the
   folder. An extracted game folder as the base game (`Form.extracted_game`, `installer/extracted.py` find) goes to the
   CLI as `--base FOLDER` without `--update`, and so does a `.nup` (`Form.nup_game`); a folder that is no extracted game
   is refused in the form.
-  `--selftest [--shots DIR]` builds every screen in both languages and closes itself. `--mods-index FILE|URL` gives
+  `--selftest [--shots DIR]` builds every screen in every style and closes itself. `--mods-index FILE|URL` gives
   the Mods page another library index (format 2 or 3; an `https://` link or a file), to try entries before they are
   published; the window says so in the warning color while one is in use.
 - `tests/installer_gui_test.py`: event model, form, catalogs, cancel, the self-closing window and one end-to-end run
@@ -477,13 +477,13 @@ The unpacked release; `tools/make_release.py` assembles it and `--zip` packs it:
 
 ```
 XCX-Setup.exe        starts python/pythonw.exe -m installer.gui (installer/launcher/launcher.c, no console)
-installer/            the installer: steps, CLI, window, en/ru text catalog
+installer/            the installer: steps, CLI, window, text catalog
 python/               Python 3.14.9 embeddable + numpy, lz4, cryptography, cffi, pycparser (+ tkinter for the window)
 recomp/, tools/       the lifter and the build, extraction and shader scripts the steps run (copied from the repo)
 llvm/                 llvm-mingw, x86_64-only subset (Apache-2.0 with LLVM exception; mingw-w64 parts permissive)
 runtime/              libxcxrt.a, libxcxrt-v2.a (CPUs without AVX2) and the headers the generated code and
                       modules.c/romfs.c/patches.c include
-bin/                  xcx_xlate.exe, hactool.exe, SDL3.dll, libopus-0.dll, ninja.exe, xcx-unpack.exe (RAR mods)
+bin/                  xcx_xlate.exe, hactool.exe, xcx-builder.exe, SDL3.dll, libopus-0.dll, ninja.exe, xcx-unpack.exe (RAR mods)
 data/                 expected hashes; no shader list (XCX's seed is the census, tools/shader_census.py)
 THIRD_PARTY_NOTICES.md
 xcx.ini.example, VERSION  the default ini; the release string (the repository's VERSION plus the commit)
@@ -507,7 +507,7 @@ under `XCX-Setup/` with the start script `xcx-setup`, for a launcher that deploy
 (a Flatpak sandbox has no FUSE). The player makes the AppImage executable and starts it; on a Steam Deck, from
 Desktop Mode. Building the release also needs Git, `make`, `pkg-config` and `file` (used by appimagetool).
 Use Xvfb for the installer selftests on a headless machine. The bundled Tcl/Tk 9.0.4 is rebuilt with
-Xft against the sniper sysroot so Russian text uses system TrueType fonts. The setup builds the game into the folder they pick, as on Windows, and the game is `xcx` there with
+Xft against the sniper sysroot so the window can use TrueType fonts. The setup builds the game into the folder they pick, as on Windows, and the game is `xcx` there with
 `libSDL3.so.0` beside it. The folder inside the AppImage:
 
 ```
@@ -523,13 +523,14 @@ llvm/                 LLVM 23 (clang, lld, llvm-ar) and llvm/sysroot: the files 
                       step's C++ build of fsr4up-vk
 runtime/              libxcxrt.a, libxcxrt-v2.a, headers, the install-side sources, xcx.png; deps/ with
                       the Vulkan headers, VMA and a static zstd
-bin/                  xcx_xlate, hactool, ninja, libSDL3.so.0, xcx-unpack (RAR mods)
+bin/                  xcx_xlate, hactool, xcx-builder, ninja, libSDL3.so.0, xcx-unpack (RAR mods)
 ```
 
 - What we compile is built against the sniper sysroot (glibc 2.31): the game, hostcheck, hactool and the translator
   need no newer glibc. The game links Opus, libvpx, zstd and libstdc++ statically and needs only glibc, the system's
   Vulkan loader and the SDL3 beside it. The setup itself needs glibc 2.34 (Ubuntu 22.04, Debian 12, Fedora 35,
-  SteamOS 3): the official LLVM binaries and the `cryptography` wheel are built against it. `make_release_linux.py`
+  SteamOS 3): the official LLVM binaries and the `cryptography` wheel are built against it, and
+  `xcx-builder`, which `tools/build_builder.py` links on the build machine, needs it too. `make_release_linux.py`
   checks every ELF file in the folder against that floor (`check_glibc`), and the setup's check step stops with one
   message on an older system.
 - The setup's temp folder is `.setup-temp` inside the install folder (`--temp` changes it): the AppImage is mounted
@@ -541,7 +542,7 @@ bin/                  xcx_xlate, hactool, ninja, libSDL3.so.0, xcx-unpack (RAR m
   (`installer/cli.py`), the game's settings, saves, logs, mods and caches live beside `xcx`, and the AppImage
   remembers no install folder unless `XCX_SETUP_RECENT` names a file for it (`installer/recent.py`). The one exception is the system's own font cache: the setup
   window's Tk asks fontconfig for fonts, and fontconfig may refresh `~/.cache/fontconfig` as it would for any program.
-- The window follows `LANG` for English or Russian, cancels through SIGTERM to the CLI's process group (the CLI handles
+- The window cancels through SIGTERM to the CLI's process group (the CLI handles
   it as Ctrl+Break on Windows) and opens the finished folder with `xdg-open`.
 - Requirements beyond Windows': Linux 6.7 or later (the write watch, `docs/building.md`) and glibc 2.34.
 - On Linux, a Steam Deck included, play this build, not the Windows release through Proton. On a Steam Deck OLED
@@ -602,8 +603,8 @@ For a release (which branch, and what goes into a patch: [releasing.md](releasin
 5. Publish the draft (a person, on the release page or with `gh release edit v<VERSION> --draft=false --latest`), then
    merge the release branch into `master` through a pull request ([releasing.md](releasing.md)).
 
-Without Actions, the same two scripts build the packages locally; on Windows run `tools/build_hactool.py` and
-`tools/build_xlate.py` first (`tools/make_release.py` copies their output).
+Without Actions, the same two scripts build the packages locally; run `tools/build_builder.py` first, on Windows
+also `tools/build_hactool.py` and `tools/build_xlate.py` (the scripts copy their output).
 
 ## Constraints
 

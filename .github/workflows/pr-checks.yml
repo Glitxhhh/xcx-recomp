@@ -251,9 +251,9 @@ jobs:
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           dotnet-version: "10.0.x"
+      - run: python tools/build_builder.py
       - uses: ./.github/actions/software-vulkan
       - run: sudo apt-get install -y make pkg-config
-      - run: python tools/build_builder.py
       - run: >-
           xvfb-run -a python tools/make_release_linux.py --out build/release/XCX-Setup-linux
           --appimage build/release/${{ env.PACKAGE }} --tarball build/release/${{ env.TARBALL }}

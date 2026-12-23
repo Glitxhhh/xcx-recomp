@@ -102,9 +102,9 @@ jobs:
         with:
           path: ${{ steps.keys.outputs.dl-linux-paths }}
           key: dl-${{ runner.os }}-${{ steps.keys.outputs.dl-linux }}
+      - run: python tools/build_builder.py
       - uses: ./.github/actions/software-vulkan
       - run: sudo apt-get install -y make pkg-config
-      - run: python tools/build_builder.py
       - run: >-
           xvfb-run -a python tools/make_release_linux.py --out build/release/XCX-Setup-linux
           --appimage build/release/${{ env.PACKAGE }} --tarball build/release/${{ env.TARBALL }}

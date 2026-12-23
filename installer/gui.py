@@ -5,7 +5,7 @@ install folder, runs `python -m installer ...` as a subprocess and shows its JSO
 this file only puts installer/widgets.py's controls on the pages. The window text is in installer/text/en.json under "ui.*" and "launcher.*" ids.
 
     --selftest [--shots DIR]   build every screen and close by itself (PNG per screen with --shots)
-    --lang en                  window language (English)
+    --lang LANG                accepted for older shortcuts; the window is in English
     --dest DIR                 the install folder to show (default: the one Setup finds, installer/play.py)
     --play                     start the game when this release built it in that folder, without a window; else open
                                the window there and start the game once the setup has finished
@@ -977,7 +977,7 @@ def unmapped(widget):
 
 
 def selftest(layout, shots=None):
-    """Every screen in both languages and every style; the window closes itself. Returns 0 when nothing raised."""
+    """Every screen in every style; the window closes itself. Returns 0 when nothing raised."""
     fix_tcl_paths()
     prepare_tk(layout)
     root = tk.Tk()
@@ -1083,7 +1083,7 @@ def parse(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0], allow_abbrev=False)
     ap.add_argument('--selftest', action='store_true')
     ap.add_argument('--shots', type=Path)
-    ap.add_argument('--lang', choices=UI_LANGUAGES)
+    ap.add_argument('--lang', help='accepted for older shortcuts (en, ru); the window is in English')
     ap.add_argument('--root', type=Path)
     ap.add_argument('--dest', type=Path, help='install folder')
     ap.add_argument('--play', action='store_true', help='start the game (after the setup, when it is needed)')

@@ -19,6 +19,7 @@ Versions are the ones the build was verified with; newer patch releases are fine
 | Vulkan SDK | 1.4.363 | winget `KhronosGroup.VulkanSDK` | validation layers, `vulkaninfo` |
 | uv | 0.13 | standalone installer from astral.sh | the two Python environments |
 | hactool | 1.4.0 @ `1d64a83` | `.venv\Scripts\python tools\build_hactool.py`, see below | NCA and update extraction |
+| Rust | stable, optional | rustup.rs, then `python tools/build_builder.py` | `xcx-builder`, which merges the update without copying the base game first, as hactool needs |
 
 MSYS2 packages, after `pacman -Syuu` (run it twice; the first pass updates the core and exits):
 

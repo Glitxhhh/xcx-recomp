@@ -334,11 +334,7 @@ def build_bin(out):
     for f in ('xcx_xlate.exe', 'xcx_xlate.id'):
         shutil.copy2(MAIN_ROOT / 'build' / 'xlate' / f, b / f)
     shutil.copy2(MAIN_ROOT / 'toolchain' / 'hactool' / 'hactool.exe', b / 'hactool.exe')
-    for root in (ROOT, MAIN_ROOT):
-        builder = root / 'toolchain' / 'builder' / 'xcx-builder.exe'
-        if builder.is_file():
-            shutil.copy2(builder, b / 'xcx-builder.exe')
-            break
+    copy_builder(out, 'xcx-builder.exe')
     dll = unpack('sdl3-dll') / 'SDL3.dll'
     if sha256_file(dll) != SDL3_DLL_SHA256:
         sys.exit(f'{dll}: not the pinned SDL3.dll')
@@ -367,6 +363,23 @@ def build_deps(out):
     for name in ('zstd.h', 'zstd_errors.h'):
         shutil.copy2(zstd / 'include' / name, d / 'include')
     shutil.copy2(zstd / 'lib' / 'libzstd.a', d / 'lib')
+
+
+def copy_builder(out, exe):
+    """bin/xcx-builder and the licences of its crates, as tools/build_builder.py left them, from this checkout or the main
+    one; only when they were built from this tree's sources."""
+    import build_builder
+    for root in dict.fromkeys((ROOT, MAIN_ROOT)):
+        built = root / 'toolchain' / 'builder'
+        stamp = built / 'identity.txt'
+        if stamp.is_file() and stamp.read_text(encoding='utf-8').strip() == build_builder.identity() \
+                and (built / exe).is_file() and (built / 'LICENSES.txt').is_file():
+            shutil.copy2(built / exe, out / 'bin' / exe)
+            (out / 'bin' / exe).chmod(0o755)
+            (out / 'licenses').mkdir(exist_ok=True)
+            shutil.copy2(built / 'LICENSES.txt', out / 'licenses' / 'xcx-builder-LICENSES.txt')
+            return
+    sys.exit(f'{exe} is missing or older than tools/xcx_builder: run python tools/build_builder.py first')
 
 
 def collect_licenses(out):
@@ -686,6 +699,7 @@ def main():
     out.mkdir(parents=True)
     if args.src:
         llvm = take_prebuilt(out, args.src.resolve())
+        copy_builder(out, 'xcx-builder.exe')   # an earlier release may have none, or an older one
     else:
         build_python(out)
         llvm = build_llvm(out)
