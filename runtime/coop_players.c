@@ -46,6 +46,10 @@ enum {
 // The bodies of other games that stand in this game's party: each other player, at the index of its station, and on a
 // game that is not the owner's, each of the owner's companions, after them at the index of the entry it has there.
 enum { STATIONS = COOP_MAX_PEERS, BODIES = STATIONS + ENTRIES, BUILD_MS = 5000, LOOKS_SIZE = 0x348, WHO_SIZE = 0x40 };
+// A Skell's record: its parts, gear and colours (main+0xd75c lays it out, main+0x34a830 fills it from the save). Its
+// object keeps it from +0x218 (the setter main+0x4380b8: the fields from +0x24 at the same offsets, the word +0x3fc at
+// +0x614), so the receiver's comparisons read both at the same offsets. The room is what the game's own callers give.
+enum { SKELL_RECORD = 0x218, SKELL_RECORD_ROOM = 0x420 };
 
 enum {
     AWAY,           // no entry
@@ -74,7 +78,7 @@ typedef struct {
 
 // Guest-visible memory for the calls.
 typedef struct {
-    uint8_t descriptor[0x60], data[DATA_SIZE], looks[LOOKS_SIZE];
+    uint8_t descriptor[0x60], data[DATA_SIZE], looks[LOOKS_SIZE], skell[SKELL_RECORD_ROOM];
     CoopPair out;
     uint64_t heap[2];
     float place[3];
@@ -756,6 +760,35 @@ static void skell_state(Cpu *c, uint16_t state) {
     scratch->out = (CoopPair){0, 0};
 }
 
+// The Skell's looks after the hangar. The game builds the Skell actor again when its parts, gear or colours change (the
+// Barracks, a gear change). In a mission the owner's refresh (main+0x462d80) then makes the record anew from the save
+// (main+0xd75c, main+0x34a830) and gives it to the Skell's object with its setter (main+0x4380b8), which raises the
+// object's appearance revision (+0x618); the other games' post-read turns that into the Skell built again. That refresh
+// finds the object by the session member's index as party entry, which outside a mission is not this game's entry 0, so
+// it is done here, each time this game's Skell is tied to a new actor after its object was made. Only when the record
+// differs by the comparison the receiving game makes before it builds a Skell again (main+0x4618c0..0x461910: parts
+// main+0x461ad0, gear main+0x461bc0, colours main+0x461cac, each 1 when equal, and the bytes +0x3f4 and +0x3f6): a
+// record compared byte by byte also differs in values that change in a fight, and a revision raised then builds the
+// other games' copy again, on foot, before its riding is restored.
+static int skell_looks_same(Cpu *c, uint64_t was, uint64_t now) {
+    uint16_t frame_was = 0, frame_now = 0;
+    if (!coop_read(was + 0x3f6, &frame_was, 2) || !coop_read(now + 0x3f6, &frame_now, 2)) return 1;
+    return (coop_call(c, COOP_MAIN(0x461ad0), was + 0x24, now + 0x24, 0, 0, 0) & 1) &&
+           (coop_call(c, COOP_MAIN(0x461bc0), was + 0x22c, now + 0x22c, 0, 0, 0) & 1) &&
+           (coop_call(c, COOP_MAIN(0x461cac), was + 0x364, now + 0x364, 0, 0, 0) & 1) &&
+           coop_u8(was, 0x3f4) == coop_u8(now, 0x3f4) && frame_was == frame_now;
+}
+static void skell_looks_tell(Cpu *c) {
+    uint64_t object = own_skell.object.object, now = coop_address(scratch->skell);
+    memset(scratch->skell, 0, sizeof scratch->skell);
+    coop_call(c, COOP_MAIN(0xd75c), now, 0, 0, 0, 0);
+    coop_call(c, COOP_MAIN(0x34a830), now, 0, 0, 0, 0);
+    if (skell_looks_same(c, object + SKELL_RECORD, now)) return;
+    uint8_t may_fly = (uint8_t)(coop_call(c, COOP_MAIN(0x173ac4), 0, 0, 0, 0, 0) & 1);
+    coop_call(c, COOP_MAIN(0x4380b8), object, now, may_fly, 0, 0);
+    rt_log("coop: this game's Skell looks different: the others are told");
+}
+
 // In a mission the setup makes each player's Skell object right after the player's (main+0x16c268): the same here, once
 // the player's object is tied. The Skell's own update (main+0x437af0) then tells the others what it does, and the state
 // it last posted (+0x1bb0) follows the state as the player's does, or a parked Skell sends its whole record of about
@@ -780,15 +813,20 @@ static void own_skell_update(Cpu *c) {
         own_skell_shown = 0;
         rt_log("coop: this game's Skell is back: the others are told");
     }
+    int made = 0;
     if (!own_skell.object.object) {
         // whether this game's player may fly a Skell yet: the mission setup's own question for its descriptor
         uint8_t may_fly = (uint8_t)(coop_call(c, COOP_MAIN(0x173ac4), 0, 0, 0, 0, 0) & 1);
         if (!object_make_with(c, &own_skell.object, 0, actor, SKELL_MAKE, SKELL_VTABLE, may_fly)) return;
         own_skell.posted = SKELL_POSTED;
+        made = 1;
         rt_log("coop: this game's Skell has its object (may fly: %u)", may_fly);
     }
     uint32_t handle = coop_u32(actor, ACTOR_HANDLE);
-    if (own_skell.handle != handle && !tie(c, &own_skell, actor, handle, 0)) return;
+    if (own_skell.handle != handle) {
+        if (!tie(c, &own_skell, actor, handle, 0)) return;
+        if (!made) skell_looks_tell(c);   // the object made now has the record already (main+0x443c34..0x443c50)
+    }
     coop_call(c, COOP_MAIN(0x437af0), own_skell.object.object, 0, 0, 0, 0);
     posted_follow(own_skell.object.object, SKELL_POSTED);
 }

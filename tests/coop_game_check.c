@@ -429,6 +429,8 @@ static struct {
     uint8_t descriptor_fly;
     int pairs, boardings, wakes, switches, standings, posted;
     uint16_t animation, events[8];
+    int looks;                          // records given to this game's Skell object by its setter
+    uint8_t saved[0x420];               // the Skell's record in the save, as main+0x34a830 fills it
 } sk;
 // An actor's parts, as the game's switch tests them (+0x1f8: no loader at +0x20, or its byte +0x20 set), with a
 // component at +0x1e0 whose handler (+0xe0 of its table) is the one given.
@@ -467,6 +469,19 @@ static int skell_call(Cpu *c, uint64_t fn, const uint64_t *a, uint64_t x8, uint6
         return 1;
     }
     case 0x173ac4: *result = (uint64_t)sk.may_fly; return 1;
+    case 0xd75c: memset((void *)(uintptr_t)a[0], 0xee, 0x404); return 1;
+    case 0x34a830: memcpy((void *)(uintptr_t)a[0], sk.saved, 0x404); return 1;
+    // the receiver's comparisons, 1 when equal: parts from +0x24, gear from +0x22c, colours from +0x364
+    case 0x461ad0: *result = !memcmp((void *)(uintptr_t)a[0], (void *)(uintptr_t)a[1], 0x208); return 1;
+    case 0x461bc0: *result = !memcmp((void *)(uintptr_t)a[0], (void *)(uintptr_t)a[1], 0x138); return 1;
+    case 0x461cac: *result = !memcmp((void *)(uintptr_t)a[0], (void *)(uintptr_t)a[1], 0x90); return 1;
+    case 0x4380b8:          // as the game's setter keeps a record: the fields from +0x24 at +0x218 + the same offsets
+        CHECK(a[0] == skell_object(0) && a[2] == (uint64_t)sk.may_fly, "the setter's object and may-fly");
+        if (!get8(a[0] + 0x622)) put8(a[0] + 0x618, (uint8_t)(get8(a[0] + 0x618) + 1));
+        put8(a[0] + 0x622, 0), put8(a[0] + 0x619, (uint8_t)a[2]);
+        memcpy((void *)(uintptr_t)(a[0] + 0x23c), (void *)(uintptr_t)(a[1] + 0x24), 0x3d8);
+        put32(a[0] + 0x614, get32(a[1] + 0x3fc)), sk.looks++;
+        return 1;
     case 0x1fb248: *result = (uint64_t)sk.loaded; return 1;
     case 0x438378: put8(a[0] + 0x1d8, (uint8_t)a[1]); return 1;
     case 0x447610:
@@ -1670,6 +1685,46 @@ static void skells(void) {
     CHECK(!owners(o) && !owners(skell_object(2)) && !owners(skell_object(3)), "the Skells' objects after the end: "
           "%lld %lld %lld", (long long)owners(o), (long long)owners(skell_object(2)), (long long)owners(skell_object(3)));
     CHECK(blocks == had, "%d blocks left", blocks - had);
+}
+
+// This game's Skell is built again (the hangar, a repair, new gear): its object is given the record anew only when the
+// receiver's own comparison would build the Skell again, not for values outside it that change in a fight.
+static void skell_looks(void) {
+    int had = blocks;
+    memset(&sk, 0, sizeof sk);
+    party_reset(0);
+    sk.may_fly = 1;
+    for (unsigned i = 0; i < 0x404; i++) sk.saved[i] = (uint8_t)(i * 7);
+    skell_in(0, 0);
+    players_room(2);
+    uint64_t o = skell_object(0);
+    memcpy((void *)(uintptr_t)(o + 0x23c), sk.saved + 0x24, 0x3d8);   // the creation gave it the record (main+0x443c34)
+    steps(1);
+    CHECK(!sk.looks, "a new object is not told again: %d", sk.looks);
+
+    actor_gone(get32(entry_at(0) + 0x10)), skell_in(0, 0);   // built again, the same Skell
+    steps(1);
+    CHECK(!sk.looks && !log_has("looks different"), "the same Skell is not told: %d", sk.looks);
+    sk.saved[0x10] ^= 0xff, sk.saved[0x3fd] ^= 0xff;         // outside what the receiver compares
+    actor_gone(get32(entry_at(0) + 0x10)), skell_in(0, 0);
+    steps(1);
+    CHECK(!sk.looks, "values outside the comparison are not told: %d", sk.looks);
+
+    static const unsigned changes[] = {0x100, 0x300, 0x370, 0x3f4, 0x3f7};   // parts, gear, colours, +0x3f4, +0x3f6
+    for (unsigned i = 0; i < sizeof changes / sizeof *changes; i++) {
+        sk.saved[changes[i]] ^= 0x5a;
+        actor_gone(get32(entry_at(0) + 0x10)), skell_in(0, 0);
+        steps(1);
+        CHECK(sk.looks == (int)i + 1 && get8(o + 0x618) == i + 1 && !memcmp((void *)(uintptr_t)(o + 0x23c), sk.saved + 0x24, 0x3d8),
+              "a change at +%#x is told once: %d", changes[i], sk.looks);
+        steps(3);
+        CHECK(sk.looks == (int)i + 1, "and not again: %d", sk.looks);
+    }
+    CHECK(log_has("this game's Skell looks different: the others are told"), "the log: %s", logged);
+
+    coop_game_room(0, 0);
+    steps(15);
+    CHECK(!owners(o) && blocks == had, "after the end: %lld owners, %d blocks", (long long)owners(o), blocks - had);
 }
 
 // The game's receiver after it looked up an event record's actor (the call at main+0x4413fc): none for that id.
@@ -3317,6 +3372,7 @@ int main(void) {
     too_much();
     three_players();
     skells();
+    skell_looks();
     riding_check();
     other_looks();
     one_request();
