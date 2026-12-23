@@ -697,14 +697,16 @@ site xcx60 main 9e5d84 5100052a @page:x10 b940ad4a 4b0a012a
 # share one consistent snapshot and 30 fps is 0-ULP bit-exact. x8 and s16 are caller-saved scratch registers dead before
 # bl main+0x1a1998.
 site xcx60 main 1946ec 1e204100 @page:x8 bd404d10 1e300908 1e204100
-# Inverted-polarity yaw turn smoothers (main+0x232190, main+0x23a560): originally computed 1 - 30 * dt * d (clamped to
-# [0, 1] and passed as a rotation increment to main+0x20c660), which approaches 1 as fps rises and collapses turn
-# damping. For normal positive frame steps (0 < dt < 1 and 30 * dt != 1), flip polarity so the turn factor scales
-# proportionally with elapsed time as 30 * (1 - d) * dt before the existing [0, 1] clamp (using incoming s0/s3 = -30 * d
-# and s8 = dt in seconds), while selecting the original fmadd at 30 fps (0-ULP) and on nonpositive or >= 1.0 s
-# special-time calls. s18-s22 are caller-saved scratch registers dead at both sites; NZCV is untouched.
-site xcx60 main 23239c 1f080409 1e2e1012 1e27d013 1e280a73 5ea0c914 7ea8e655 0e351e94 5e32e675 0e751e94 1f080416 1e27d009 1e202929 1e280929 2ef41ec9
-site xcx60 main 23a760 1f08046a 1e2e1012 1e27d013 1e280a73 5ea0c914 7ea8e655 0e351e94 5e32e675 0e751e94 1f080476 1e27d00a 1e23294a 1e28094a 2ef41eca
+# Art aim-window yaw tracking smoothers (main+0x232190 Skell, main+0x23a560 on foot): originally computed
+# 1 - 30 * dt * d (where d = RotHard, param 0x73, passed in as s0/s3 = -30 * d and s8 = dt) and multiplied that
+# turn factor by param 0x6a (the remaining angle to target, recomputed every frame at main+0x213ef4 / main+0x22146c),
+# collapsing retention toward 0 above 30 fps. Recover d = (-30 * d) / -30 and evaluate the same branchless Hermite
+# cubic d^(30 * dt) approximation as main+0x2447a0, returning turn = 1 - d^(30 * dt) when 0 < dt < 1 and 30 * dt != 1
+# (preserving instant snaps at d <= 0, 0.20 remaining after 1/30 s at d = 0.2, and 0 turn at d >= 1) while selecting the
+# original fmadd verbatim at 30 fps (0-ULP) and on dt <= 0 / dt >= 1 calls. w8, w9, and s16-s22 are caller-saved scratch
+# registers dead at both sites; s0 (0.0 at 23a760), s1 (1.0), s3, s8, and NZCV are untouched.
+site xcx60 main 23239c 1f080409 1f080409 1e27d012 1e320910 1e37d012 1e321811 1e2e1016 52a07008 1e270112 1e326a33 1e367a73 1e260268 53177d08 5101fd08 1e220112 1e260268 12005908 32091908 1e270113 1e363a73 529f58c8 72a7c4e8 1e270114 528a6508 72b7e368 1e270115 1f145674 52954768 72a7f708 1e270115 1f145674 1f144a72 1e300a52 1e2703f4 1e347a52 52b85f88 1e270114 1e346a52 1e300249 1e220134 1e343a53 53092129 529647e8 72a7b448 1e270114 529bd028 72a7cd08 1e270115 1f145674 528e4308 72a7e628 1e270115 1f145674 1f145a74 1e260288 0b090108 1e270114 1e367a94 5ea0ca32 5ea0ca13 0e331e52 0e321e94 1e343ad4 5ea0c912 7ea8e6d3 0e331e52 5e36e613 0e731e52 2eb21e89
+site xcx60 main 23a760 1f08046a 1f08046a 1e27d012 1e320910 1e37d012 1e321871 1e2e1016 52a07008 1e270112 1e326a33 1e367a73 1e260268 53177d08 5101fd08 1e220112 1e260268 12005908 32091908 1e270113 1e363a73 529f58c8 72a7c4e8 1e270114 528a6508 72b7e368 1e270115 1f145674 52954768 72a7f708 1e270115 1f145674 1f144a72 1e300a52 1e2703f4 1e347a52 52b85f88 1e270114 1e346a52 1e300249 1e220134 1e343a53 53092129 529647e8 72a7b448 1e270114 529bd028 72a7cd08 1e270115 1f145674 528e4308 72a7e628 1e270115 1f145674 1f145a74 1e260288 0b090108 1e270114 1e367a94 5ea0ca32 5ea0ca13 0e331e52 0e321e94 1e343ad4 5ea0c912 7ea8e6d3 0e331e52 5e36e613 0e731e52 2eb21e8a
 # Skell movement inverted-polarity smoothers (main+0x223a30, main+0x22a130, main+0x22f5f0): originally scaled the
 # retention weight linearly by 30 * dt (unclamped), collapsing smoothing at high fps. For 0 < dt < 1, 30 * dt != 1, and
 # 0 < d < 1, apply the guarded Pade (1,1) rational EMA approximation target_w = min((2 * s * w) / (2 - w + s * w), 1.0)
