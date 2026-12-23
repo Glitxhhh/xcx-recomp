@@ -67,10 +67,10 @@ def main():
     manifest = CRATE / 'Cargo.toml'
     vcvars = find_vcvars()
     if vcvars:
-        cmd = f'call "{vcvars}" >nul && "{cargo}" build --release --manifest-path "{manifest}"'
+        cmd = f'call "{vcvars}" >nul && "{cargo}" build --release --locked --manifest-path "{manifest}"'
         subprocess.run(cmd, shell=True, check=True)
     else:
-        subprocess.run([str(cargo), 'build', '--release', '--manifest-path', str(manifest)], check=True)
+        subprocess.run([str(cargo), 'build', '--release', '--locked', '--manifest-path', str(manifest)], check=True)
 
     built = CRATE / 'target' / 'release' / EXE
     if not built.is_file():

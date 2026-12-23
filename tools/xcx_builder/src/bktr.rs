@@ -14,11 +14,80 @@ use rayon::prelude::*;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::fs::{self, File};
+use std::fmt;
 use std::io::{BufWriter, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 type Aes128Ctr = ctr::Ctr128BE<aes::Aes128>;
+
+/// The game file a failed check is about. Either: the failing block holds data of both.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Input {
+    Base,
+    Update,
+    Either,
+}
+
+/// A failed merge. Its text names the game file, "base file: ...", "update file: ..." or "base or update file: ...";
+/// tools/extract.py (BUILDER_ERROR) reads it to tell the player which file to copy again.
+#[derive(Debug)]
+pub struct MergeError {
+    pub input: Option<Input>,
+    pub detail: String,
+}
+
+impl fmt::Display for MergeError {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        match self.input {
+            Some(Input::Base) => write!(f, "base file: {}", self.detail),
+            Some(Input::Update) => write!(f, "update file: {}", self.detail),
+            Some(Input::Either) => write!(f, "base or update file: {}", self.detail),
+            None => write!(f, "{}", self.detail),
+        }
+    }
+}
+
+impl From<String> for MergeError {
+    fn from(detail: String) -> Self {
+        MergeError { input: None, detail }
+    }
+}
+
+impl From<&str> for MergeError {
+    fn from(detail: &str) -> Self {
+        detail.to_string().into()
+    }
+}
+
+/// For map_err: the error is about this game file.
+fn of<E: Into<String>>(input: Input) -> impl Fn(E) -> MergeError {
+    move |e| MergeError {
+        input: Some(input),
+        detail: e.into(),
+    }
+}
+
+/// The folder a merge writes into, removed when the merge ends without renaming it to its final name. The name starts
+/// with update-merge- because the installer removes such leftovers of a killed run (installer/steps.py).
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn new(parent: &Path) -> Result<Self, String> {
+        let dir = parent.join(format!("update-merge-builder-{}", std::process::id()));
+        if dir.exists() {
+            fs::remove_dir_all(&dir).map_err(|e| format!("remove old temp: {e}"))?;
+        }
+        fs::create_dir_all(&dir).map_err(|e| format!("mkdir temp: {e}"))?;
+        Ok(TempDir(dir))
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0); // gone already after the rename
+    }
+}
 
 #[derive(Debug, Serialize)]
 pub struct MergeSummary {
@@ -135,6 +204,10 @@ fn parse_reloc_table(data: &[u8]) -> Result<(Vec<RelocEntry>, u64), String> {
     if entries.is_empty() {
         return Err("Empty BKTR relocation table".into());
     }
+    // A damaged table is caught here, before its wrong offsets make sound data of the base file fail its hash check
+    if entries.windows(2).any(|w| w[0].virt_offset > w[1].virt_offset) {
+        return Err("BKTR relocation table out of order".into());
+    }
     Ok((entries, total_size))
 }
 
@@ -164,37 +237,24 @@ fn parse_subsec_table(data: &[u8]) -> Result<Vec<SubsecEntry>, String> {
     if entries.is_empty() {
         return Err("Empty BKTR subsection table".into());
     }
+    if entries.windows(2).any(|w| w[0].offset > w[1].offset) {
+        return Err("BKTR subsection table out of order".into());
+    }
     Ok(entries)
 }
 
 impl BktrContext {
     /// Read a contiguous range from the virtual merged BKTR section into `out`.
-    fn read_virtual(&self, mut virt: u64, mut out: &mut [u8]) -> Result<(), String> {
+    fn read_virtual(&self, mut virt: u64, mut out: &mut [u8]) -> Result<(), MergeError> {
+        let bad_table = of(Input::Update);
         while !out.is_empty() {
-            // Find relocation entry covering `virt`
-            let idx = match self.relocs.binary_search_by_key(&virt, |e| e.virt_offset) {
-                Ok(i) => i,
-                Err(0) => return Err(format!("BKTR virtual offset {virt:#x} before first entry")),
-                Err(i) => i - 1,
-            };
-            let entry = self.relocs[idx];
-            let next_virt = if idx + 1 < self.relocs.len() {
-                self.relocs[idx + 1].virt_offset
-            } else {
-                self.reloc_total_size
-            };
-            let avail = next_virt
-                .checked_sub(virt)
-                .ok_or("BKTR relocation table out of order")?;
-            if avail == 0 {
-                return Err("Zero-length BKTR relocation span".into());
-            }
+            let (entry, avail) = self.span(virt).map_err(&bad_table)?;
             let take = (out.len() as u64).min(avail) as usize;
             let phys = entry.phys_offset + (virt - entry.virt_offset);
 
             if !entry.is_patch {
                 if phys + take as u64 > self.base_sec_size {
-                    return Err("BKTR base read out of section bounds".into());
+                    return Err(bad_table("BKTR base read out of section bounds".into()));
                 }
                 decrypt_ctr_range(
                     &self.base_file,
@@ -203,9 +263,11 @@ impl BktrContext {
                     &self.base_key,
                     &self.base_ctr_upper,
                     &mut out[..take],
-                )?;
+                )
+                .map_err(of(Input::Base))?;
             } else {
-                self.read_update_patch(phys, &mut out[..take])?;
+                self.read_update_patch(phys, &mut out[..take])
+                    .map_err(&bad_table)?;
             }
 
             virt += take as u64;
@@ -214,12 +276,77 @@ impl BktrContext {
         Ok(())
     }
 
+    /// The relocation entry that covers `virt`, and how many bytes from there on it holds.
+    fn span(&self, virt: u64) -> Result<(RelocEntry, u64), String> {
+        let idx = match self.relocs.binary_search_by_key(&virt, |e| e.virt_offset) {
+            Ok(i) => i,
+            Err(0) => return Err(format!("BKTR virtual offset {virt:#x} out of bounds")),
+            Err(i) => i - 1,
+        };
+        let next_virt = if idx + 1 < self.relocs.len() {
+            self.relocs[idx + 1].virt_offset
+        } else {
+            self.reloc_total_size
+        };
+        match next_virt.checked_sub(virt) {
+            None | Some(0) => Err(format!("BKTR virtual offset {virt:#x} out of bounds")),
+            Some(avail) => Ok((self.relocs[idx], avail)),
+        }
+    }
+
+    /// The game file or files that `len` bytes of the merged section at `virt` come from.
+    fn source(&self, virt: u64, len: u64) -> Input {
+        let (mut base, mut update) = (false, false);
+        let mut at = virt;
+        while at < virt + len {
+            let Ok((entry, avail)) = self.span(at) else {
+                return Input::Update; // the relocation table is the update's
+            };
+            if entry.is_patch {
+                update = true;
+            } else {
+                base = true;
+            }
+            at += avail.min(virt + len - at);
+        }
+        match (base, update) {
+            (true, true) => Input::Either,
+            (true, false) => Input::Base,
+            _ => Input::Update,
+        }
+    }
+
+    /// Check one block of IVFC level `level` that was read from `virt` against its hash in the level above, which has
+    /// passed its own check: a mismatch is damage in the file the block came from.
+    fn verify_block(
+        &self,
+        level: usize,
+        index: usize,
+        virt: u64,
+        data: &[u8],
+        block_size: usize,
+        expected: &[u8],
+    ) -> Result<(), MergeError> {
+        let mut h = Sha256::new();
+        h.update(data);
+        if data.len() < block_size {
+            h.update(vec![0u8; block_size - data.len()]);
+        }
+        if h.finalize().as_slice() == expected {
+            return Ok(());
+        }
+        Err(MergeError {
+            input: Some(self.source(virt, data.len() as u64)),
+            detail: format!("IVFC level {level} block {index} failed"),
+        })
+    }
+
     /// Read from the update NCA's BKTR section using subsection CTR values.
     fn read_update_patch(&self, mut phys: u64, mut out: &mut [u8]) -> Result<(), String> {
         while !out.is_empty() {
             let idx = match self.subsecs.binary_search_by_key(&phys, |e| e.offset) {
                 Ok(i) => i,
-                Err(0) => return Err(format!("BKTR subsection offset {phys:#x} before first entry")),
+                Err(0) => return Err(format!("BKTR subsection offset {phys:#x} out of bounds")),
                 Err(i) => i - 1,
             };
             let sub = self.subsecs[idx];
@@ -258,7 +385,8 @@ pub fn merge_update_romfs(
     keys_path: &Path,
     output_dir: &Path,
     progress: bool,
-) -> Result<MergeSummary, String> {
+) -> Result<MergeSummary, MergeError> {
+    let (base_err, upd_err) = (of::<String>(Input::Base), of::<String>(Input::Update));
     if output_dir.exists() {
         fs::remove_dir_all(output_dir).map_err(|e| format!("remove old output: {e}"))?;
     }
@@ -266,17 +394,19 @@ pub fn merge_update_romfs(
 
     let base_file = File::open(base_path).map_err(|e| format!("open base: {e}"))?;
     let base_size = base_file.metadata().map_err(|e| e.to_string())?.len();
-    let (_, base_entries) = container_entries(&base_file, base_size)?;
-    let mut tickets = common_tickets(&base_file, &base_entries)?;
-    let base_nca = select_program_nca(nca_inventory(&base_file, &base_entries, &keys)?, false)?;
+    let (_, base_entries) = container_entries(&base_file, base_size).map_err(&base_err)?;
+    let mut tickets = common_tickets(&base_file, &base_entries).map_err(&base_err)?;
+    let base_nca = nca_inventory(&base_file, &base_entries, &keys)
+        .and_then(|found| select_program_nca(found, false))
+        .map_err(&base_err)?;
 
     let upd_file = File::open(update_path).map_err(|e| format!("open update: {e}"))?;
     let upd_size = upd_file.metadata().map_err(|e| e.to_string())?.len();
-    let (upd_kind, upd_entries) = container_entries(&upd_file, upd_size)?;
+    let (upd_kind, upd_entries) = container_entries(&upd_file, upd_size).map_err(&upd_err)?;
     if upd_kind != "nsp" {
         return Err("Update must be an NSP".into());
     }
-    for (r, k) in common_tickets(&upd_file, &upd_entries)? {
+    for (r, k) in common_tickets(&upd_file, &upd_entries).map_err(&upd_err)? {
         if let Some(prev) = tickets.get(&r) {
             if prev != &k {
                 return Err("Conflicting common tickets".into());
@@ -284,7 +414,9 @@ pub fn merge_update_romfs(
         }
         tickets.insert(r, k);
     }
-    let upd_nca = select_program_nca(nca_inventory(&upd_file, &upd_entries, &keys)?, true)?;
+    let upd_nca = nca_inventory(&upd_file, &upd_entries, &keys)
+        .and_then(|found| select_program_nca(found, true))
+        .map_err(&upd_err)?;
 
     let base_key = nca_ctr_key(&base_nca.hdr, &keys, &tickets)?;
     let upd_key = nca_ctr_key(&upd_nca.hdr, &keys, &tickets)?;
@@ -296,7 +428,7 @@ pub fn merge_update_romfs(
             start != 0 && &base_nca.hdr[0x400 + i * 512 + 2..0x400 + i * 512 + 5] == &[0, 3, 3]
         })
         .ok_or("No RomFS section in base Program NCA")?;
-    verify_fs_header_hash(&base_nca.hdr, base_sec_idx)?;
+    verify_fs_header_hash(&base_nca.hdr, base_sec_idx).map_err(&base_err)?;
     let base_sec_start = u32_le(&base_nca.hdr, 0x240 + base_sec_idx * 16) as u64 * 512;
     let base_sec_end = u32_le(&base_nca.hdr, 0x244 + base_sec_idx * 16) as u64 * 512;
     let base_fs = &base_nca.hdr[0x400 + base_sec_idx * 512..0x600 + base_sec_idx * 512];
@@ -305,7 +437,7 @@ pub fn merge_update_romfs(
     let upd_sec_idx = (0..4)
         .find(|&i| upd_nca.hdr[0x400 + i * 512 + 4] == 4)
         .ok_or("Expected one BKTR section in update Program NCA")?;
-    verify_fs_header_hash(&upd_nca.hdr, upd_sec_idx)?;
+    verify_fs_header_hash(&upd_nca.hdr, upd_sec_idx).map_err(&upd_err)?;
     let upd_sec_start = u32_le(&upd_nca.hdr, 0x240 + upd_sec_idx * 16) as u64 * 512;
     let upd_sec_end = u32_le(&upd_nca.hdr, 0x244 + upd_sec_idx * 16) as u64 * 512;
     let upd_fs = &upd_nca.hdr[0x400 + upd_sec_idx * 512..0x600 + upd_sec_idx * 512];
@@ -357,8 +489,9 @@ pub fn merge_update_romfs(
         &upd_key,
         &upd_ctr_upper,
         &mut reloc_raw,
-    )?;
-    let (relocs, reloc_total_size) = parse_reloc_table(&reloc_raw)?;
+    )
+    .map_err(&upd_err)?;
+    let (relocs, reloc_total_size) = parse_reloc_table(&reloc_raw).map_err(&upd_err)?;
 
     let mut subsec_raw = vec![0u8; subsec_size];
     decrypt_ctr_range(
@@ -368,8 +501,9 @@ pub fn merge_update_romfs(
         &upd_key,
         &upd_ctr_upper,
         &mut subsec_raw,
-    )?;
-    let subsecs = parse_subsec_table(&subsec_raw)?;
+    )
+    .map_err(&upd_err)?;
+    let subsecs = parse_subsec_table(&subsec_raw).map_err(&upd_err)?;
 
     let ctx = BktrContext {
         base_file,
@@ -395,7 +529,7 @@ pub fn merge_update_romfs(
         let lvl = levels[lvl_idx];
         let num_blocks = ((lvl.size as usize) + lvl.block_size - 1) / lvl.block_size;
         if parent.len() < num_blocks * 32 {
-            return Err(format!("IVFC parent too small for level {lvl_idx}"));
+            return Err(format!("IVFC parent too small for level {lvl_idx}").into());
         }
         let mut buf = vec![0u8; lvl.size as usize];
         // Parallel read for large level 4 (~28 MiB)
@@ -410,16 +544,14 @@ pub fn merge_update_romfs(
         (0..num_blocks).into_par_iter().try_for_each(|bi| {
             let start = bi * lvl.block_size;
             let end = (start + lvl.block_size).min(buf.len());
-            let mut h = Sha256::new();
-            h.update(&buf[start..end]);
-            if end - start < lvl.block_size {
-                h.update(&vec![0u8; lvl.block_size - (end - start)]);
-            }
-            let digest = h.finalize();
-            if digest.as_slice() != &parent[bi * 32..(bi + 1) * 32] {
-                return Err(format!("IVFC level {lvl_idx} block {bi} failed"));
-            }
-            Ok(())
+            ctx.verify_block(
+                lvl_idx,
+                bi,
+                lvl.offset + start as u64,
+                &buf[start..end],
+                lvl.block_size,
+                &parent[bi * 32..(bi + 1) * 32],
+            )
         })?;
         parent = buf;
     }
@@ -435,14 +567,9 @@ pub fn merge_update_romfs(
 
     let parent_dir = output_dir.parent().ok_or("Invalid output directory")?;
     fs::create_dir_all(parent_dir).map_err(|e| format!("mkdir parent: {e}"))?;
-    let tmp_dir = parent_dir.join(format!(
-        ".xcx-builder-romfs-{}",
-        std::process::id()
-    ));
-    if tmp_dir.exists() {
-        let _ = fs::remove_dir_all(&tmp_dir);
-    }
-    fs::create_dir_all(&tmp_dir).map_err(|e| format!("mkdir temp: {e}"))?;
+    // Declared before the image's writer, so on an error the file is closed first: Windows deletes no open file
+    let temp = TempDir::new(parent_dir)?;
+    let tmp_dir = &temp.0;
 
     let image_path = tmp_dir.join("romfs.bin");
     let out_file = File::create(&image_path).map_err(|e| format!("create romfs.bin: {e}"))?;
@@ -477,18 +604,17 @@ pub fn merge_update_romfs(
                 for b in 0..n_blks {
                     let b_start = b * block_size;
                     let b_end = (b_start + block_size).min(stripe.len());
-                    let mut h = Sha256::new();
-                    h.update(&stripe[b_start..b_end]);
-                    if b_end - b_start < block_size {
-                        h.update(&vec![0u8; block_size - (b_end - b_start)]);
-                    }
-                    let d = h.finalize();
                     let blk_idx = first_blk + b;
-                    if d.as_slice() != &parent[blk_idx * 32..(blk_idx + 1) * 32] {
-                        return Err(format!("IVFC level 5 block {blk_idx} failed"));
-                    }
+                    ctx.verify_block(
+                        5,
+                        blk_idx,
+                        base_virt + s_off + b_start as u64,
+                        &stripe[b_start..b_end],
+                        block_size,
+                        &parent[blk_idx * 32..(blk_idx + 1) * 32],
+                    )?;
                 }
-                Ok(())
+                Ok::<(), MergeError>(())
             })?;
 
         writer
@@ -529,7 +655,7 @@ pub fn merge_update_romfs(
     fs::write(tmp_dir.join("index.json"), format!("{report_json}\n"))
         .map_err(|e| format!("write index.json: {e}"))?;
 
-    fs::rename(&tmp_dir, output_dir).map_err(|e| format!("rename romfs dir: {e}"))?;
+    fs::rename(tmp_dir, output_dir).map_err(|e| format!("rename romfs dir: {e}"))?;
 
     Ok(MergeSummary {
         status: "pass",
@@ -537,4 +663,151 @@ pub fn merge_update_romfs(
         sha256: digest_hex,
         romfs_size,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const BASE_KEY: [u8; 16] = [1; 16];
+    const UPD_KEY: [u8; 16] = [2; 16];
+    const BLOCK: usize = 64;
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("xcx-builder-test-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn encrypt(data: &mut [u8], at: u64, key: &[u8; 16], upper: [u8; 8]) {
+        let mut iv = [0u8; 16];
+        iv[..8].copy_from_slice(&upper);
+        iv[8..].copy_from_slice(&(at >> 4).to_be_bytes());
+        Aes128Ctr::new(key.into(), &iv.into()).apply_keystream(data);
+    }
+
+    /// A merged section of 256 bytes: 0..80 from the base file at 32, 80..256 from the update at 16, whose bytes from
+    /// 64 on have another subsection counter. Block 1 (64..128) holds data of both files.
+    fn context(dir: &Path) -> (BktrContext, Vec<u8>) {
+        let mut base: Vec<u8> = (0..128).collect();
+        let mut upd: Vec<u8> = (0..192).map(|i| 255 - i as u8).collect();
+        let mut merged = base[32..112].to_vec();
+        merged.extend(&upd[16..192]);
+        encrypt(&mut base, 0, &BASE_KEY, [3; 8]);
+        encrypt(&mut upd[..64], 0, &UPD_KEY, [4, 4, 4, 4, 0, 0, 0, 7]);
+        encrypt(&mut upd[64..], 64, &UPD_KEY, [4, 4, 4, 4, 0, 0, 0, 9]);
+        fs::write(dir.join("base"), &base).unwrap();
+        fs::write(dir.join("update"), &upd).unwrap();
+        let reloc = |virt_offset, phys_offset, is_patch| RelocEntry {
+            virt_offset,
+            phys_offset,
+            is_patch,
+        };
+        let ctx = BktrContext {
+            base_file: File::open(dir.join("base")).unwrap(),
+            base_nca_off: 0,
+            base_sec_off: 0,
+            base_sec_size: 128,
+            base_key: BASE_KEY,
+            base_ctr_upper: [3; 8],
+            upd_file: File::open(dir.join("update")).unwrap(),
+            upd_nca_off: 0,
+            upd_sec_off: 0,
+            upd_sec_size: 192,
+            upd_key: UPD_KEY,
+            upd_ctr_upper: [4; 8],
+            relocs: vec![reloc(0, 32, false), reloc(80, 16, true)],
+            reloc_total_size: 256,
+            subsecs: vec![
+                SubsecEntry { offset: 0, ctr_val: 7 },
+                SubsecEntry { offset: 64, ctr_val: 9 },
+            ],
+        };
+        (ctx, merged)
+    }
+
+    #[test]
+    fn reads_across_relocations_and_subsections() {
+        let dir = scratch("read");
+        let (ctx, merged) = context(&dir);
+        for (from, to) in [(0, 256), (5, 21), (70, 90), (120, 200)] {
+            let mut out = vec![0u8; to - from];
+            ctx.read_virtual(from as u64, &mut out).unwrap();
+            assert_eq!(out, merged[from..to], "{from}..{to}");
+        }
+        let past = ctx.read_virtual(250, &mut [0u8; 16]).unwrap_err();
+        assert_eq!(past.input, Some(Input::Update));
+        drop(ctx);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_failed_block_names_the_file_it_came_from() {
+        let dir = scratch("blame");
+        let (ctx, merged) = context(&dir);
+        for (block, text) in [
+            (0, "base file: IVFC level 5 block 0 failed"),
+            (1, "base or update file: IVFC level 5 block 1 failed"),
+            (2, "update file: IVFC level 5 block 2 failed"),
+        ] {
+            let at = block * BLOCK;
+            let mut data = merged[at..at + BLOCK].to_vec();
+            let hash = Sha256::digest(&data);
+            let check = |data: &[u8]| ctx.verify_block(5, block, at as u64, data, BLOCK, &hash);
+            check(&data).unwrap();
+            data[3] ^= 1;
+            assert_eq!(check(&data).unwrap_err().to_string(), text);
+        }
+        // the last block of a level is hashed as if zeros filled it
+        let mut padded = merged[..10].to_vec();
+        padded.resize(BLOCK, 0);
+        ctx.verify_block(5, 0, 0, &merged[..10], BLOCK, &Sha256::digest(&padded))
+            .unwrap();
+        drop(ctx);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_file_that_ends_early_is_named() {
+        let dir = scratch("short");
+        let (mut ctx, _) = context(&dir);
+        fs::write(dir.join("short"), [0u8; 40]).unwrap();
+        ctx.base_file = File::open(dir.join("short")).unwrap();
+        let e = ctx.read_virtual(0, &mut [0u8; 64]).unwrap_err();
+        assert_eq!(e.to_string(), "base file: Truncated input");
+        drop(ctx);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_table_out_of_order_is_refused() {
+        let table = |stride: usize, offsets: [u64; 2]| {
+            let mut t = vec![0u8; 0x8000];
+            t[4..8].copy_from_slice(&1u32.to_le_bytes());
+            t[0x4004..0x4008].copy_from_slice(&2u32.to_le_bytes());
+            for (i, o) in offsets.iter().enumerate() {
+                let e = 0x4010 + i * stride;
+                t[e..e + 8].copy_from_slice(&o.to_le_bytes());
+            }
+            t
+        };
+        assert_eq!(parse_reloc_table(&table(20, [0, 80])).unwrap().0.len(), 2);
+        assert!(parse_reloc_table(&table(20, [80, 0])).is_err());
+        assert_eq!(parse_subsec_table(&table(16, [0, 80])).unwrap().len(), 2);
+        assert!(parse_subsec_table(&table(16, [80, 0])).is_err());
+    }
+
+    #[test]
+    fn the_temp_folder_goes_with_a_failed_merge() {
+        let dir = scratch("temp");
+        let temp = TempDir::new(&dir).unwrap();
+        let path = temp.0.clone();
+        let name = path.file_name().unwrap().to_str().unwrap();
+        assert!(name.starts_with("update-merge-"));
+        fs::write(path.join("romfs.bin"), b"part").unwrap();
+        drop(temp);
+        assert!(!path.exists());
+        fs::remove_dir_all(dir).unwrap();
+    }
 }

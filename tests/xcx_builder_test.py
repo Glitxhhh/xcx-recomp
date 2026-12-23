@@ -22,6 +22,14 @@ def find_built_binary():
 
 
 class XcxBuilderTests(unittest.TestCase):
+    def test_the_crates_own_tests(self):
+        cargo = build_builder.find_cargo()
+        if cargo is None:
+            self.skipTest('no cargo')
+        r = subprocess.run([str(cargo), 'test', '--locked', '--manifest-path', str(build_builder.CRATE / 'Cargo.toml')],
+                           capture_output=True, text=True, encoding='utf-8', errors='replace')
+        self.assertEqual(r.returncode, 0, r.stdout[-3000:] + r.stderr[-3000:])
+
     def test_identity_is_deterministic(self):
         a = build_builder.identity()
         b = build_builder.identity()

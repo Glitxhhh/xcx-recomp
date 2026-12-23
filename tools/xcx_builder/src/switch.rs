@@ -378,6 +378,29 @@ pub fn nca_inventory(
     Ok(out)
 }
 
+fn is_bktr(hdr: &[u8; 0xc00]) -> bool {
+    (0..4).any(|i| hdr[0x400 + i * 512 + 4] == 4)
+}
+
+/// records without the update a combined XCI bundles (tools/package_select.py base_records): Meta NCAs of another
+/// title and BKTR Program NCAs. A package with no base Meta NCA is left as it is, so an update or another game still
+/// fails the checks of select_program_nca.
+fn base_records(records: Vec<NcaInfo>) -> Vec<NcaInfo> {
+    let has_base_meta = records
+        .iter()
+        .any(|r| r.content_type == 1 && r.title_id == XCX_BASE_TITLE_ID);
+    if !has_base_meta {
+        return records;
+    }
+    records
+        .into_iter()
+        .filter(|r| {
+            !(r.content_type == 1 && r.title_id != XCX_BASE_TITLE_ID)
+                && !(r.content_type == 0 && is_bktr(&r.hdr))
+        })
+        .collect()
+}
+
 pub fn select_program_nca(records: Vec<NcaInfo>, update: bool) -> Result<NcaInfo, String> {
     if update {
         if !records
@@ -394,11 +417,12 @@ pub fn select_program_nca(records: Vec<NcaInfo>, update: bool) -> Result<NcaInfo
         if p.title_id != XCX_BASE_TITLE_ID {
             return Err("Update belongs to another game".into());
         }
-        if !(0..4).any(|i| p.hdr[0x400 + i * 512 + 4] == 4) {
+        if !is_bktr(&p.hdr) {
             return Err("Expected a BKTR update, not a base game".into());
         }
         return Ok(p);
     }
+    let records = base_records(records);
     let meta_bad = records
         .iter()
         .filter(|r| r.content_type == 1)
@@ -425,4 +449,89 @@ pub fn verify_fs_header_hash(hdr: &[u8; 0xc00], section: usize) -> Result<(), St
         return Err(format!("FS header hash mismatch on section {section}"));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn unhex(s: &str) -> Vec<u8> {
+        decode_hex(s).unwrap()
+    }
+
+    /// IEEE P1619 AES-128-XTS vectors 1 and 2. The standard writes the sector number little-endian and an NCA header
+    /// big-endian, so vector 2's is passed byte-swapped.
+    #[test]
+    fn xts_matches_the_ieee_vectors() {
+        let cases = [
+            (
+                [0u8; 16],
+                [0u8; 16],
+                0u128,
+                "917cf69ebd68b2ec9b9fe9a3eadda692cd43d2f59598ed858c02c2652fbf922e",
+                [0u8; 32],
+            ),
+            (
+                [0x11; 16],
+                [0x22; 16],
+                0x3333333333u128 << 88,
+                "c454185e6a16936e39334038acef838bfb186fff7480adc4289382ecd6d394f0",
+                [0x44; 32],
+            ),
+        ];
+        for (k1, k2, sector, cipher, plain) in cases {
+            let mut out = [0u8; 32];
+            nca_xts_decrypt_sector(
+                &Aes128::new(&k1.into()),
+                &Aes128::new(&k2.into()),
+                sector,
+                &unhex(cipher),
+                &mut out,
+            );
+            assert_eq!(out, plain);
+        }
+    }
+
+    fn nca(name: &str, content_type: u8, title_id: u64, bktr: bool) -> NcaInfo {
+        let mut hdr = [0u8; 0xc00];
+        if bktr {
+            hdr[0x400 + 512 + 4] = 4;
+        }
+        NcaInfo {
+            name: name.into(),
+            offset: 0,
+            size: 0,
+            content_type,
+            title_id,
+            hdr,
+        }
+    }
+
+    #[test]
+    fn a_combined_xci_gives_its_base_program() {
+        let picked = select_program_nca(
+            vec![
+                nca("update meta", 1, XCX_UPDATE_TITLE_ID, false),
+                nca("update program", 0, XCX_BASE_TITLE_ID, true),
+                nca("base meta", 1, XCX_BASE_TITLE_ID, false),
+                nca("base program", 0, XCX_BASE_TITLE_ID, false),
+            ],
+            false,
+        );
+        assert_eq!(picked.unwrap().name, "base program");
+    }
+
+    #[test]
+    fn an_update_or_another_game_is_no_base() {
+        let update = || {
+            vec![
+                nca("meta", 1, XCX_UPDATE_TITLE_ID, false),
+                nca("program", 0, XCX_BASE_TITLE_ID, true),
+            ]
+        };
+        assert!(select_program_nca(update(), false).is_err());
+        assert_eq!(select_program_nca(update(), true).unwrap().name, "program");
+        let other = vec![nca("meta", 1, 1, false), nca("program", 0, 1, false)];
+        assert!(select_program_nca(other, false).is_err());
+    }
 }

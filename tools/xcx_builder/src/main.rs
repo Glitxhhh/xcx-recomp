@@ -110,7 +110,8 @@ fn cmd_merge_romfs(args: &[String]) -> Result<(), String> {
     let keys = keys.ok_or("missing --keys")?;
     let output = output.ok_or("missing --output")?;
 
-    let summary = bktr::merge_update_romfs(&base, &update, &keys, &output, progress)?;
+    let summary = bktr::merge_update_romfs(&base, &update, &keys, &output, progress)
+        .map_err(|e| e.to_string())?;
     println!("{}", serde_json::to_string(&summary).unwrap());
     Ok(())
 }

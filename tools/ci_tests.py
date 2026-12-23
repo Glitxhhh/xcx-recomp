@@ -30,7 +30,9 @@ LINUX = ('linux',)
 WINDOWS = ('win32',)
 TESTS = [
     (['tests/pr_checks_test.py', '-v'], BOTH, [], 'tools/pr_checks.py on a scratch repository'),
-    (['tests/hactool_log_test.py', '-v'], BOTH, [], "tools/extract.py's reading of hactool's merge log"),
+    (['tests/hactool_log_test.py', '-v'], BOTH, [], "tools/extract.py's reading of hactool's merge log and of xcx-builder's errors"),
+    (['tests/xcx_builder_test.py', '-v'], BOTH, [r'xcx-builder binary not built yet'],
+     "tools/xcx_builder's cargo tests: header decryption, picking the NCA, relocations, which file a failed block is from"),
     (['tests/wide_fit_test.py', '-v'], BOTH, [], 'Ultrawide interface fit'),
     (['tests/tex_trim_test.py', '-v'], BOTH, [],
      'Texture trim thresholds and headroom'),
