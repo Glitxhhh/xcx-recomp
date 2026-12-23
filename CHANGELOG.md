@@ -14,12 +14,10 @@ The release notes of each version, newest first. Built by `tools/gather_changelo
 - Setup now builds cheats that keep their code cave in the game's data, so they no longer stop the game with a "no function" error (#699, #681, by TechnoOerba)
 - Setup names the address when a cheat branches to code it can't build, instead of building a cheat that stops the game (#699, #681, by TechnoOerba)
 - Simulated online: mission objects no longer vanish while in a squad, such as the Skell wreckage of Data Miner (#703, #700, by TechnoOerba)
+- Simulated online: being in a squad no longer counts as being in a co-op room, the shared cause behind the Data Miner and Barracks problems, so any other part of the game that checks for a room gets the right answer too (#724, #707, by TechnoOerba and HK47196)
 
 **Setup and install**
 - Linux Setup now opens even when a Python package named installer is installed in your user site (#652, by ShannoonRuaaa)
-
-**Internal**
-- Simulated online: the game's "connected?" check answers its squad and its co-op room separately (#724, #707, by TechnoOerba)
 
 ## 0.2.0 (2026-12-16)
 
