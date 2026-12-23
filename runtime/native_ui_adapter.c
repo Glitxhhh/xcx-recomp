@@ -503,7 +503,7 @@ static void busy_set(Cpu *c, int on) {
 static int details_label_empty; // this open: the label pane is emptied every frame, after the screen filled it from the row
 static void details_label_apply(const char *label) {
     details_label_empty = 0;
-    // The in-squad screen has no countdown of its own to show: with no label from the add-on it gets the short "in squad" (en, ru, zh-Hans),
+    // The in-squad screen has no countdown of its own to show: with no label from the add-on it gets the short "in squad" text,
     // in the language of the game (it sits beside the game's own texts; English for any other). It must fit the row, which keeps the original's byte length.
     if (!label[0] && details_mode == ONLINE_ADDON_MODE_IN_SQUAD) label = ui_text(UI_NATIVE_IN_SQUAD_LABEL);
     if (!label[0]) return;
@@ -602,7 +602,7 @@ static void entry_main(void *arg) {
     (void)arg;
     static SwkbdRequest request; // one entry at a time: the phase stays OPEN until this returns
     memset(&request, 0, sizeof request);
-    swkbd_utf8_to_utf16(menu_text(UI_NATIVE_JOIN_CODE_PROMPT), request.prompt, sizeof request.prompt / sizeof request.prompt[0] - 1); // the menu's language: English, Russian or Simplified Chinese
+    swkbd_utf8_to_utf16(menu_text(UI_NATIVE_JOIN_CODE_PROMPT), request.prompt, sizeof request.prompt / sizeof request.prompt[0] - 1); // the menu's language
     request.max_len = ONLINE_ADDON_PASSCODE_MAX;
     request.min_len = 1;
     request.game_presents = 1; // the squad screen keeps running behind the entry, and the overlay draws it in the game's own presents
