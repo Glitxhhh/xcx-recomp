@@ -26,7 +26,7 @@ The output holds parts of the game's models, so it stays on your machine. Don't 
 python tools/beard_mod.py --romfs build/extracted/<version>/romfs --out mods/beards
 ```
 
-`--out` is the mod folder. Each head file pair comes to about 650 KB, so the seven take about 4.5 MB, and building all seven takes one to two minutes (measured on an i7-12700K, one thread), mostly in the placement of borrowed shapes. You'll see one line per head with the number of added draws, aliases, materials and textures.
+`--out` is the mod folder. Each head file pair comes to about 650 KB, so the seven take about 4.5 MB, and building all seven takes one to two minutes (measured on an i7-12700K, one thread), mostly in the placement of borrowed shapes. A CPU without AVX2 can place a few vertices differently (up to a few millimetres), because numpy's maths library uses other code there. You'll see one line per head with the number of added draws, aliases, materials and textures.
 
 To build only some heads, or fewer styles, while you're trying things:
 
