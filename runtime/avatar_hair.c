@@ -622,7 +622,6 @@ static int fit_one_bone(Cpu *c, uint64_t skin, uint64_t elem, uint64_t w, int fe
 // record, whichever controller's loop made it. The palette builder
 // (another thread) then decides once per skin whether one of the player's models
 // holds it, so a bone costs a lookup, and only the first bone of a new skin reads the controllers.
-#define RECORD_FACE 0x44        // u16: the base face's row of RSC_PcList
 #define RECORD_HAIR 0x46        // u16: the worn hairstyle's row of RSC_PcList (ITM_AvatarHairList's ResourceID)
 // A controller holds its model's parts as CTL_PARTS 16-byte entries from CTL_PART; a part keeps slots of SLOT_BYTES from
 // PART_SLOT whose first word points to a unit, which holds the skin the palette builder serves at UNIT_SKIN. The hair's
