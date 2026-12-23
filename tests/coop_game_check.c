@@ -1621,12 +1621,17 @@ static void skells(void) {
     actor_gone(get32(entry_at(0) + 0x10));
     steps(1);
     CHECK(get16(o + 0x64) == 2 && log_has("this game's Skell is gone"), "gone: state %u", get16(o + 0x64));
+    CHECK(get32(o + 0x1bb0) == 2, "the state it last posted follows to gone: %u", get32(o + 0x1bb0));
+    put8(o + 0x218 + 0x3f9, 1);                         // the game marks the object's record as destroyed
     steps(3);
-    CHECK(sk.states == 1, "told once: %d", sk.states);
+    CHECK(sk.states == 1 && get32(o + 0x1bb0) == 2, "told once: %d, posted %u", sk.states, get32(o + 0x1bb0));
+    CHECK(get8(o + 0x218 + 0x3f9) == 1, "the destroyed byte is left alone while the Skell is gone");
     uint64_t again = skell_in(0, 0);
     steps(1);
     CHECK(get16(o + 0x64) == 5 && coop_u64(again, 0x1c8) == o && log_has("this game's Skell is back"),
           "back: state %u", get16(o + 0x64));
+    CHECK(!get8(o + 0x218 + 0x3f9) && get32(o + 0x1bb0) == 5, "repaired: the object's destroyed byte is cleared (%u) "
+          "and the posted state follows (%u)", get8(o + 0x218 + 0x3f9), get32(o + 0x1bb0));
 
     // the room ends: every object is let go
     coop_game_room(0, 0);

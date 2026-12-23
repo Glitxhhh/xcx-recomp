@@ -139,7 +139,11 @@ at +0x619). It is tied to the Skell as the player's object is to the player, and
 frame with the state it last posted (+0x1bb0) kept current, because the mission's event step that writes it does not run
 in the open world; otherwise the update would publish the whole record every frame. A destroyed Skell stays gone until
 it is repaired in the Barracks: while the party entry has no Skell, the object's state is set to 2 (gone) with the
-class's own setter (main+0x447610, type 5), once, and back to the state it had when a Skell stands there again.
+class's own setter (main+0x447610, type 5), once, and back to the state it had when a Skell stands there again. The
+posted state follows to 2 as well, so a destroyed Skell sends nothing until it is repaired. The game sets the
+"destroyed" byte of the object's record (+0x218 + 0x3f9) when the Skell is destroyed, and the repair clears it in the
+save's record only; the byte is cleared in the object when the Skell is back, because the other games' builder
+(main+0xf44a0) stops at it (main+0x33e598) and would not build the repaired Skell.
 
 Another game's Skell object names the entry its Skell has in that game, 0 for its player. After each read of such an
 object (hook at main+0x438580) it is given the entry its player has here, with the class's own setter (main+0x438378),
