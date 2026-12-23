@@ -141,6 +141,9 @@
 # With bokeh on: bokeh_sky = 1 blurs the sky too, and bokeh_clouds = 1 the clouds; 0 (default) keeps each sharp.
 # bokeh_sky = 0
 # bokeh_clouds = 0
+# Water reflections: 1 lets lakes and rivers mirror what is on screen (sky, clouds, waterfalls, shores), 2 the sea too,
+# 0 (default) is the game's look. Changes take effect at once.
+# water_reflections = 0
 
 [game]
 # The look of the F1 menu: game (default; the shapes and colors of the game's own menus) or classic (the menu's earlier

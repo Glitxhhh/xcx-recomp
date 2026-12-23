@@ -475,6 +475,7 @@ void rt_frame_presented(const tex_t *t, uint64_t n) {
     rt_crowd_update();
     rt_day_length_update();
     rt_dawn_dusk_update();
+    rt_water_clock();
     rt_battle_results_update();
     rt_battle_spoils_update();
     rt_battle_music_update();
