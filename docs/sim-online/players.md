@@ -213,9 +213,10 @@ on the other game through the game's own records (`r11b`, `r11e`); both riding, 
 records of the owner's Skell that came before it stood were posted to it (`r11i`).
 
 What a pair sends: a parked Skell nothing more than its player on foot (3 packets, about 160 bytes a second); a ridden
-Skell driving about 5 KB a second; a ridden Skell standing still about 42 KB a second, one whole record of about 1.2 KB
-per update, because the game publishes a ridden Skell on every update and a publish with nothing changed sends the
-whole record (main+0xbb1d70, main+0xbb64a0). That is the game's own rate in a mission too, and it is kept.
+Skell driving about 5 KB a second; a ridden Skell standing still about 0.2 to 0.5 KB a second. As the game makes it,
+a standing Skell sends 33 to 42 KB a second, one whole record of about 1.2 KB per update, because two setters mark the
+record on every update and a publish with nothing changed sends the whole record (main+0xbb1d70, main+0xbb64a0); the
+rule under "The players' Skells" leaves those calls out for this game's own Skell.
 
 ## What stays the player's own
 
