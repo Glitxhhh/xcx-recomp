@@ -16,7 +16,7 @@ void rt_log(const char *fmt, ...) { (void)fmt; }
 #define FAIL(...) do { printf(__VA_ARGS__); printf("\n"); return 1; } while (0)
 
 enum { LAKE, NEW_LA, SEA, KINDS };
-enum { NO_DEPTH = 1, NO_MIRROR = 2, BIG_BLOCK = 4 };   // what a shader lacks, or has too much of
+enum { NO_DEPTH = 1, NO_MIRROR = 2, BIG_BLOCK = 4, ARRAYS = 8 };   // what a shader lacks, or has too much of
 enum { DEPTH_BINDING = 4, SCENE_BINDING = 5 };
 
 static uint32_t W[4096], N, next_id;
@@ -69,7 +69,7 @@ static void shader(int kind, int without) {
     op(32, 3, p_in4, 1u, t_v4), op(32, 3, p_in, 1u, t_f), op(32, 3, p_out4, 3u, t_v4), op(32, 3, p_out, 3u, t_f);
     op(32, 3, p_fn, 7u, t_f), op(32, 3, p_fn4, 7u, t_v4);
     op(30, 2, t_blk, t_v4), op(32, 3, p_blk, 2u, t_blk);
-    op(25, 8, t_2d, t_f, 1u, 0u, 0u, 0u, 1u, 0u), op(27, 2, t_s2d, t_2d), op(32, 3, p_s2d, 0u, t_s2d);
+    op(25, 8, t_2d, t_f, 1u, 0u, without & ARRAYS ? 1u : 0u, 0u, 1u, 0u), op(27, 2, t_s2d, t_2d), op(32, 3, p_s2d, 0u, t_s2d);
     op(25, 8, t_cube, t_f, 3u, 0u, 0u, 0u, 1u, 0u), op(27, 2, t_scube, t_cube), op(32, 3, p_scube, 0u, t_scube);
     for (uint32_t c = 0; c < 4; c++) op(43, 3, t_u, c_u[c], c);
     op(43, 3, t_f, c_m2, bits(without & NO_MIRROR ? -3 : -2)), op(43, 3, t_f, c_8160, bits(without & NO_DEPTH ? 8161 : 8160));
@@ -184,14 +184,17 @@ static int fields(void) {
     if (fabsf((packed - o[15]) / o[14] - w) > 1e-3f) FAIL("fields: the scene depth");
     for (int k = 16; k < WATER_FLOATS; k++) if (o[k]) FAIL("fields: field %d is not zero", k);
     if (water_fields(NULL, o)) FAIL("fields: no block");
-    c[26] = 0, c[27] = 1;
+    c[3] = c[7] = 0, c[14] = NAN;
+    if (water_fields(c, o)) FAIL("fields: an invalid number was taken");
+    c[14] = 0.01f, c[26] = 0, c[27] = 1;
     if (water_fields(c, o)) FAIL("fields: an orthographic camera was taken");
     return 0;
 }
 
 int main(int argc, char **argv) {
     for (int k = 0; k < KINDS; k++)
-        if (rewrite(k, argc > 1 ? argv[1] : NULL) || left_alone(k, NO_DEPTH) || left_alone(k, NO_MIRROR) || left_alone(k, BIG_BLOCK))
+        if (rewrite(k, argc > 1 ? argv[1] : NULL) || left_alone(k, NO_DEPTH) || left_alone(k, NO_MIRROR) || left_alone(k, BIG_BLOCK) ||
+            left_alone(k, ARRAYS))
             return 1;
     if (fields()) return 1;
     printf("ok\n");

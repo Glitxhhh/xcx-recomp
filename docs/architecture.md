@@ -196,7 +196,7 @@ Every guest thread is a host thread. XCX assumes Horizon's scheduler: three appl
   draw takes that version once its pipeline is built and the game's own until then. Its fields follow the support buffer
   (`WATER_SUPPORT_OFFSET`), in a buffer of the draw's own. `vk_water_hist.c` supplies the colors: last frame's scene at
   half size, taken as the post passes begin, and in one of its small levels a map of the sky by direction. At `1`
-  (*Lakes and rivers*) the open sea, told by its shader having no cube map, stays the game's and no sky map is made;
+  (*Lakes and rivers*) the open sea, told by its shader having no cube map, stays the game's and the sky map is not kept;
   `2` (*All water*) does both.
 - [Target lines](target-lines.md) (`target_lines`, `vk_lines.c`, live, off by default). A few triangles drawn into the
   window image after the draw that brings the scene there and before the interface's, so the interface covers them.

@@ -6,8 +6,8 @@
 // and the tonemap) is blitted to half size, together with the camera it was drawn with (scene_camera.c). The next
 // frame's rewritten water draws read it through a texture of their own (gfx_shader_water adds it to the shader's
 // resources with the slot GFX_SLOT_WATER_HIST) and find a hit in it with the matrix from this frame's view to the
-// picture's (vk_water_fields, support buffer). It counts only when taken on the previous present with a camera nearby: a
-// cut or a fast travel starts again, fading in over a few frames.
+// picture's (vk_water_fields, support buffer). It counts only when taken on the previous present, at about the same
+// hour, with a camera nearby: a cut, a fast travel or a change of time starts again, fading in over a few frames.
 // The picture's smaller level H.lod holds the sky map: the sky's color by world direction (shaders/water_sky.comp), which
 // the open sea mirrors where its rays leave the screen. A compute pass makes it from the picture and the scene depth as
 // the picture is taken, into H.sky, and a copy puts it into the level, so the water reads both through one texture.
@@ -49,6 +49,7 @@ static struct {
     uint64_t serial, taken;      // presents so far; the one the picture was taken in
     float pic[24];               // the picture's camera (scene_camera.h: view rows, projection rows)
     int pic_ok;
+    double eye[3], hour;         // where and when it was taken: the camera's place, the game's hour (below 0: not known)
     float ramp;                  // the weight, rising while the picture stays usable
     uint64_t ramp_serial;
     // the sky map
@@ -62,11 +63,10 @@ static struct {
     VkImage sky;
     VmaAllocation sky_mem;
     VkImageView sky_view;
-    uint64_t sky_ns;    // when the map was last updated, and the camera's place then
-    double sky_eye[3], sky_hour;
+    uint64_t sky_ns;    // when the map was last updated
     double sky_age;     // seconds since the map started over
     double hold;        // seconds since the last such step
-} H = {.seen = ~0u};
+} H = {.seen = ~0u, .hour = -1};
 
 static int depth32(VkFormat f) { return f == VK_FORMAT_D32_SFLOAT || f == VK_FORMAT_D32_SFLOAT_S8_UINT; }
 
@@ -205,25 +205,33 @@ void rt_water_clock(void) {
     __atomic_store_n(&clock_min, h < 0 ? -60 : (int)(h * 60), __ATOMIC_RELAXED);
 }
 
+static double clock_hour(void) { return __atomic_load_n(&clock_min, __ATOMIC_RELAXED) / 60.0; }   // below 0: none
+
+static void eye_of(const float *view, double eye[3]) {   // the camera's place, from its view rows
+    for (int c = 0; c < 3; c++) {
+        eye[c] = 0;
+        for (int r = 0; r < 3; r++) eye[c] -= (double)view[r * 4 + c] * view[r * 4 + 3];
+    }
+}
+
+// Another time or place than the last picture's: neither it nor the sky map fits, and the directions off the screen
+// would hold the old sky for as long as SKY_HOLD. The clock is read as a frame is presented, so a change of time can count
+// a frame early (SKY_SETTLE covers that, as it does the light's own delay) or late (that frame still reads the old map).
+static int elsewhere(const double eye[3], double hour) {
+    double moved = 0, turned = fabs(hour - H.hour);
+    for (int c = 0; c < 3; c++) moved += (eye[c] - H.eye[c]) * (eye[c] - H.eye[c]);
+    return moved > SKY_JUMP * SKY_JUMP || (hour >= 0 && H.hour >= 0 && fmin(turned, 24 - turned) > SKY_HOURS);
+}
+
 // The sky map from the picture just taken and the scene depth it was drawn with.
 static void sky_update(VkExec *ex) {
-    if (!H.pic_ok || !sky_init()) return;
+    if (!sky_init()) return;
     const VkExecTarget *z = &H.depth;
     VkImageView zv = vk_exec_target_view(z->img, z->format, VK_IMAGE_VIEW_TYPE_2D, VK_IMAGE_ASPECT_DEPTH_BIT, z->level,
                                          z->base_layer, 1, 0);
     if (!zv) return;
     uint64_t now = plat_now_ns();
-    double dt = (double)(now - H.sky_ns) * 1e-9, moved = 0;
-    for (int c = 0; c < 3; c++) {
-        double eye = 0;
-        for (int r = 0; r < 3; r++) eye -= (double)H.pic[r * 4 + c] * H.pic[r * 4 + 3];
-        moved += (eye - H.sky_eye[c]) * (eye - H.sky_eye[c]), H.sky_eye[c] = eye;
-    }
-    // Another time or place: the directions off the screen would hold the old sky for as long as SKY_HOLD.
-    double hour = __atomic_load_n(&clock_min, __ATOMIC_RELAXED) / 60.0, turned = fabs(hour - H.sky_hour);
-    if (hour >= 0 && H.sky_hour >= 0 && fmin(turned, 24 - turned) > SKY_HOURS) H.sky_have = 0;
-    if (moved > SKY_JUMP * SKY_JUMP) H.sky_have = 0;
-    H.sky_hour = hour;
+    double dt = (double)(now - H.sky_ns) * 1e-9;
     if (dt > 0.1) dt = 0.1;
     H.sky_age = H.sky_have ? H.sky_age + dt : 0;
     H.sky_ns = now;
@@ -279,6 +287,12 @@ static void capture(VkExec *ex) {
     full_barrier(ex->cb);
     ex->recorded += 3;
     H.taken = H.serial, H.pic_ok = scene_camera_now(H.pic);
+    if (!H.pic_ok) return;
+    double eye[3], hour = clock_hour();
+    eye_of(H.pic, eye);
+    if (elsewhere(eye, hour)) H.sky_have = 0;
+    memcpy(H.eye, eye, sizeof eye);
+    if (hour >= 0) H.hour = hour;   // a moment without a clock keeps the last one
     if (H.on > 1) sky_update(ex);   // only the open sea reads it
 }
 
@@ -313,6 +327,9 @@ void vk_water_hist_swap(VkDescriptorImageInfo *d) {
 // coordinates of ten kilometers cancel before they meet a float.
 int vk_water_fields(const float *f, float o[WATER_FLOATS]) {
     if (!water_fields(f, o)) return 0;
+    double eye[3];
+    eye_of(f, eye);
+    if (elsewhere(eye, clock_hour())) return 1;   // the scene copy alone, until this frame's picture. Only this draw: H stays
     if (H.sky_have) o[3] = (float)H.lod;   // the sky map holds over a cut
     if (!H.view || !H.pic_ok || H.taken + 1 != H.serial) return 1;   // weight 0: the scene copy alone
     const float *h = H.pic;

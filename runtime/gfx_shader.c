@@ -2294,7 +2294,7 @@ const GfxShader *gfx_shader_water(const GfxShader *shader, int sea) {
     if (!w) return NULL;
     int nt = w->nres[GFX_RES_TEX];   // the texture the rewrite added: last frame's picture
     GfxShaderRes *r = realloc(w->res[GFX_RES_TEX], (size_t)(nt + 1) * sizeof *r);
-    if (!r) return NULL;
+    if (!r) return shader_free(w), NULL;
     r[nt] = (GfxShaderRes){.binding = (uint16_t)(hist - 1), .slot = GFX_SLOT_WATER_HIST, .type = 3, .cbuf_slot = -1, .count = 1};
     w->res[GFX_RES_TEX] = r, w->nres[GFX_RES_TEX] = nt + 1;
     rt_log("%s: shader %02x%02x%02x%02x rewritten in %.2f ms", what, s->key[0], s->key[1], s->key[2], s->key[3],

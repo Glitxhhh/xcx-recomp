@@ -10,7 +10,8 @@
 // little above the water so shore rays do not dive into the lake bed, and marches it in view space, in samples spaced
 // evenly on screen between the pixel and the ray's vanishing point, at most DIST meters. Each sample is projected with
 // the camera's projection (water_fields) and compared with the scene's depth: the first one behind the scene by less than
-// 1.5 times its own depth span plus THICK is the hit, refined between the last two samples. With no hit, but the last
+// its own depth span (SEA_SPAN, LAKE_SPAN) plus THICK is the hit, refined between the last two samples unless the one before
+// was behind something nearer. With no hit, but the last
 // sample on screen and the scene beyond it (sky or a far ridge), that sample's color counts as a hit at infinity.
 // The cube map's decoded reflection refl_c (per channel, before the shader scales it by k and mixes it with the refraction
 // by its fresnel) becomes mix(refl_c, screen color / k, fade). The fade falls to zero over the outer tenth of the screen
@@ -31,6 +32,10 @@
 
 #define DIST 4000.0f       // meters a ray is followed
 #define THICK 0.5f         // meters: how thick a thing on screen is taken to be, on top of the sample's own depth span
+// That span, in depth steps of the ray. The sea's last step is so long that 1.5 of it reach back past the camera, and
+// anything near would count as hit. A lake's stays short of it; there 1.0 leaves holes in what stands behind trees and creatures.
+#define SEA_SPAN 1.0f
+#define LAKE_SPAN 1.5f
 #define FLAT 0.5f          // how far the rippled normal is eased toward the water's flat up
 #define LAKE_SHARE 0.6f    // the screen's share of a lake's or river's reflection; the cube map holds the rest, such as spray
 #define SEA_SHARE 1.0f     // the open sea's, and under New LA
@@ -52,6 +57,8 @@ int water_fields(const float *f, float o[WATER_FLOATS]) {
     o[8] = f[12], o[9] = f[17], o[10] = f[14], o[11] = f[18];
     // The water's vertex shader writes the scene's packed depth as (clip z - c3[23].y) * c3[23].z = za * w + zb.
     o[12] = f[15], o[13] = f[19], o[14] = -f[22] * f[94], o[15] = (f[23] - f[93]) * f[94];
+    for (int k = 0; k < 16; k++)
+        if (!isfinite(o[k])) return 0;
     return 1;
 }
 
@@ -459,7 +466,7 @@ static uint32_t body(Ssr *S, const Mod *m, const SsrParts *parts, uint32_t mixc[
     }
     uint32_t kk = parts->k ? load(S, S->tf, parts->k) : K(1);
     // The eye direction mirrored about the eased normal, lifted off the water.
-    uint32_t inv = S_x(S, GLSL_ISQRT, 1, DOT(nd, nd), 0, 0), r[3];
+    uint32_t inv = S_x(S, GLSL_ISQRT, 1, MAX(DOT(nd, nd), K(1e-6f)), 0, 0), r[3];
     for (int c = 0; c < 3; c++) nd[c] = MUL(nd[c], inv);
     uint32_t ndv = DOT(nd, vv);
     for (int c = 0; c < 3; c++) r[c] = FMA(MUL(K(-2), ndv), nd[c], vv[c]);
@@ -473,7 +480,7 @@ static uint32_t body(Ssr *S, const Mod *m, const SsrParts *parts, uint32_t mixc[
     uint32_t ar = neg(S, r[2]), w0 = neg(S, p[2]);
     uint32_t scale = MIN(B(OP_FDIV, w0, MAX(ar, K(1e-3f))), K(DIST)), iza = B(OP_FDIV, K(1), za);
     uint32_t qp[3] = {p[0], p[1], p[2]}, qh[3] = {p[0], p[1], p[2]};   // the last sample, the hit
-    uint32_t found = 0, uh = K(0.5f), vh = K(0.5f), dprev = K(-1), uprev = 0, vprev = 0, wprev = w0, lin = 0;
+    uint32_t found = 0, dprev = K(-1), wprev = w0, lin = 0;
     for (int i = 1; i <= m->steps; i++) {
         float ui = 0.97f * (float)i / (float)m->steps;
         uint32_t t = MIN(MUL(scale, K(ui / (1 - ui))), K(DIST)), q[3], u, v, ch[3];
@@ -483,31 +490,32 @@ static uint32_t body(Ssr *S, const Mod *m, const SsrParts *parts, uint32_t mixc[
         texel(S, m, m->t_depth, parts->depth, u, v, K(0), ch, 3);
         uint32_t zs = FMA(ch[2], K(8160), FMA(ch[1], K(31.875f), MUL(ch[0], K(0.124512f))));
         uint32_t diff = SUB(cw, MUL(SUB(zs, zb), iza));   // view meters the ray is behind the scene
-        uint32_t thick = FMA(ABS(SUB(cw, wprev)), K(1.5f), K(THICK));
+        uint32_t thick = FMA(ABS(SUB(cw, wprev)), K(m->sea ? SEA_SPAN : LAKE_SPAN), K(THICK));
         uint32_t in = AND(inside(S, u, v), GT(cw, K(0.3f)));
         uint32_t hit = AND(in, AND(GT(diff, K(0)), LT(diff, thick)));
         uint32_t fresh = found ? AND(hit, S_not(S, found)) : hit;
-        uint32_t hu = u, hv = v, hq[3] = {q[0], q[1], q[2]};
-        if (uprev) {   // where the depth difference crossed zero between the last sample and this one
+        uint32_t hq[3] = {q[0], q[1], q[2]};
+        if (i > 1) {   // where the depth difference crossed zero between the last sample and this one
             uint32_t fx = S_sat(S, B(OP_FDIV, dprev, SUB(dprev, diff)));
-            hu = MIX(uprev, u, fx), hv = MIX(vprev, v, fx);
+            fx = S_sel(S, GT(dprev, K(0)), K(1), fx);   // the last sample was behind something nearer: this one
             for (int c = 0; c < 3; c++) hq[c] = MIX(qp[c], q[c], fx);
         }
         for (int c = 0; c < 3; c++) qh[c] = S_sel(S, fresh, hq[c], qh[c]), qp[c] = q[c];
-        uh = S_sel(S, fresh, hu, uh), vh = S_sel(S, fresh, hv, vh);
         found = found ? S_cmp(S, OP_LOGICAL_OR, found, hit) : hit;
-        dprev = diff, uprev = u, vprev = v, wprev = cw, lin = in;
+        dprev = diff, wprev = cw, lin = in;
     }
     uint32_t far = AND(S_not(S, found), AND(lin, S_not(S, GT(dprev, K(0)))));   // sky or a far ridge: a hit at infinity
-    uint32_t fu = S_sel(S, found, uh, uprev), fv = S_sel(S, found, vh, vprev), col[3];
+    // Projected here, not mixed from the samples' places on screen: those do not move evenly along the ray.
+    uint32_t xs[3], fu, fv, col[3];
+    for (int c = 0; c < 3; c++) xs[c] = S_sel(S, found, qh[c], qp[c]);
+    on_screen(S, proj, prest, xs, B(OP_FDIV, K(1), MAX(neg(S, xs[2]), K(0.05f))), &fu, &fv);
     texel(S, m, m->t_scene, parts->scene, fu, fv, K(0), col, 3);
     clean(S, col);
 
     // Last frame's finished picture (vk_water_hist.c) has what is drawn after the scene copy: clouds, falls, spray. The hit
     // goes into that picture's view and is projected; a sky pixel goes by its direction only. Hits at or under the water's
     // own level keep the scene copy: there the picture shows water, which would mirror itself.
-    uint32_t tw = S_sel(S, found, K(1), K(0)), xs[3], x[3], xu, xv, h[3];
-    for (int c = 0; c < 3; c++) xs[c] = S_sel(S, found, qh[c], qp[c]);
+    uint32_t tw = S_sel(S, found, K(1), K(0)), x[3], xu, xv, h[3];
     for (int c = 0; c < 3; c++) x[c] = FMA(f[4 + c][3], tw, DOT(f[4 + c], xs));
     uint32_t xw = neg(S, x[2]);
     on_screen(S, f[7], f[8], x, B(OP_FDIV, K(1), MAX(xw, K(0.05f))), &xu, &xv);
@@ -522,8 +530,8 @@ static uint32_t body(Ssr *S, const Mod *m, const SsrParts *parts, uint32_t mixc[
 
     uint32_t edge = MUL(MUL(S_sat(S, MUL(fu, K(10))), S_sat(S, MUL(SUB(K(1), fu), K(10)))),
                         MUL(S_sat(S, MUL(fv, K(10))), S_sat(S, MUL(SUB(K(1), fv), K(10)))));
-    uint32_t facing = STEP(K(0), K(0.25f), ar);
-    uint32_t fade = MUL(S_sel(S, S_cmp(S, OP_LOGICAL_OR, found, far), MUL(edge, facing), K(0)), K(m->share));
+    uint32_t trust = S_sel(S, S_cmp(S, OP_LOGICAL_OR, found, far), MUL(edge, STEP(K(0), K(0.25f), ar)), K(0));
+    uint32_t fade = MUL(trust, K(m->share));
     if (m->sea) {
         uint32_t land = MIX(K(SEA_LAND_NEAR), K(SEA_LAND), STEP(K(15.0f * 15.0f), K(120.0f * 120.0f), DOT(over, over)));
         uint32_t share = S_sel(S, found, land, K(1));
@@ -540,18 +548,28 @@ static uint32_t body(Ssr *S, const Mod *m, const SsrParts *parts, uint32_t mixc[
         texel(S, m, m->t_scene, m->hist, FMA(DOT(r, xa), sc, K(0.5f)), FMA(DOT(r, wz), sc, K(0.5f)), sky_lod, mc, 4);
         clean(S, mc);
         uint32_t known = S_sel(S, GT(sky_lod, K(0)), S_sat(S, mc[3]), K(0));
-        uint32_t dim = MIX(K(1), K(SEA_ZENITH), STEP(K(0.2f), K(0.9f), ru)), take = S_not(S, far);
+        uint32_t dim = MIX(K(1), K(SEA_ZENITH), STEP(K(0.2f), K(0.9f), ru));
+        // The screen's own picture turns into the map's sky toward the screen's edge, where the map alone goes on. Its
+        // share is of the fade below, so sky meets sky however much of the map is known; land does once the map is.
+        uint32_t own = B(OP_FDIV, trust, MAX(MIX(trust, K(1), known), K(1e-3f)));
         for (int c = 0; c < 3; c++) {
-            uint32_t sk = MUL(mc[c], dim), lc = MIX(col[c], MIX(sk, col[c], land), known);
-            col[c] = S_sel(S, take, S_sel(S, found, lc, sk), col[c]);
+            uint32_t sk = MUL(mc[c], dim), lc = MIX(col[c], MIX(sk, col[c], MUL(land, trust)), known);
+            col[c] = S_sel(S, found, lc, S_sel(S, far, MIX(sk, col[c], own), sk));
         }
         // The sky goes on past the screen's edge and behind the camera, so its map needs no fade; while little is known of
         // the sky, less of it.
-        fade = MUL(S_sel(S, take, MIX(fade, K(m->share), known), MUL(facing, K(m->share))),
-                   S_sel(S, take, MIX(share, K(1), known), K(1)));
+        fade = MUL(MIX(fade, K(m->share), known), MIX(share, K(1), known));
     }
     for (int c = 0; c < 3; c++) mixc[c] = B(OP_FDIV, col[c], MAX(kk, K(1e-3f)));   // the scene copy is lit already
     return fade;
+}
+
+// A plain 2D float texture (not an array, not multisampled): what the body's reads need of the depth and the scene copy.
+static int plain_2d(const Sg *g, const uint32_t *pointee, uint32_t var) {
+    uint32_t t = pointee[g->w[g->at[var] + 1]];
+    if (sg_op(g, t) != OP_TYPE_SAMPLED_IMAGE) return 0;
+    const uint32_t im = g->w[g->at[t] + 2], *i = g->w + (im < g->bound ? g->at[im] : 0);
+    return sg_op(g, im) == OP_TYPE_IMAGE && i[0] >> 16 >= 9 && sg_op(g, i[2]) == OP_TYPE_FLOAT && i[3] == 1 && !i[5] && !i[6];
 }
 
 int water_spirv(const uint32_t *w, uint64_t n, uint32_t **out, uint64_t *out_n, int *sea) {
@@ -626,8 +644,10 @@ int water_spirv(const uint32_t *w, uint64_t n, uint32_t **out, uint64_t *out_n, 
             rt_log("water reflections: a shader that reads the scene's depth is not of this formula (%s): it stays the game's", why);
         goto done;
     }
-    if (!glsl || !t_uint || !t_float || !m.t_v2 || !m.t_v4 || !t_bool || !m.p_in_f || !sup || !func_at || !types_at) {
-        rt_log("water reflections: a water shader's types were not found: it stays the game's");
+    if (!glsl || !t_uint || !t_float || !m.t_v2 || !m.t_v4 || !t_bool || !m.p_in_f || !sup || !func_at || !types_at ||
+        sg_op(&g, sup_t) != OP_TYPE_STRUCT || at[m.t_v4] > at[sup_t] || !plain_2d(&g, pointee, parts.depth) ||
+        !plain_2d(&g, pointee, parts.scene)) {
+        rt_log("water reflections: a water shader's types are not the expected ones: it stays the game's");
         goto done;
     }
     uint32_t members = (w[at[sup_t]] >> 16) - 2, hbind = 0, hset = 0, next = bound;

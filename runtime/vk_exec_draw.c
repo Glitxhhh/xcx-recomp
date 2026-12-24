@@ -1746,7 +1746,8 @@ static void bind_resources(VkExec *ex, const VkPipeInfo *info) {
         if (n_sets == 2 && i == lo[1]) d0[1] = nd;
         VkDescSlot *o = &d[nd];
         int st = nvn_stage_of(b->stage), kind = 0;   // kind: 0 buffer, 1 image, 2 texel buffer view
-        if (b->kind == VK_PIPE_SUPPORT && water_in) {   // a buffer of its own: the draws after it keep theirs
+        if (b->kind == VK_PIPE_SUPPORT && water_in && (b->stages & VK_SHADER_STAGE_FRAGMENT_BIT)) {
+            // a buffer of its own: the draws after it keep theirs
             float in[3];
             VkDeviceSize so;
             support_in(ex, in);
