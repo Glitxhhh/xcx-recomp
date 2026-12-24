@@ -551,9 +551,7 @@ int rt_coop_behaviour_move(Cpu *c) {
 // put their weapons away on the owner's game only (the split-screen mod's V450 and V452 readouts). On the owner's game,
 // an event from those five calls to the Skell of one of its companions that has an object is also published, with the
 // second half of main+0x1f0650 (the animation from main+0x1f81a0 and main+0x1f0700); the local queue call runs as
-// before. The AI's calls come from its own job threads as well as the game's; the companions' ties are read as they
-// stand, and the publisher is the one the game calls from any thread for a person's Skell. Brought over from the mod's
-// V451 and V453.
+// before. The AI's calls come on the game's thread (run s11f4). Brought over from the mod's V451 and V453.
 void rt_coop_skell_ai_event(Cpu *c) {
     static const struct { uint32_t event, back; } ways[] = {
         {0x29, 0x48060}, {0x29, 0x48300}, {2, 0x3c7c44}, {0x2c, 0x3c7c44}, {0x2c, 0x3c78a4}, {1, 0x3c7ca8}};
@@ -561,7 +559,8 @@ void rt_coop_skell_ai_event(Cpu *c) {
     unsigned w = 0;
     while (w < sizeof ways / sizeof ways[0] && (ways[w].event != event || COOP_MAIN(ways[w].back) != c->x[30])) w++;
     if (w == sizeof ways / sizeof ways[0]) return;
-    if (!atomic_load_explicit(&on, memory_order_acquire) || own_station != owner_station) return;
+    if (!atomic_load_explicit(&on, memory_order_acquire) || thread != plat_thread_id() || own_station != owner_station)
+        return;
     uint64_t component = c->x[0];
     for (unsigned e = 1; e < ENTRIES; e++) {
         Tie *t = &companions[e].skell;
