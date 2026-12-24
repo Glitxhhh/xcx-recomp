@@ -66,6 +66,9 @@ jobs:
           C:\msys64\usr\bin\bash.exe -lc "pacman -S --noconfirm --needed make mingw-w64-ucrt-x86_64-gcc"
       - run: python tools/build_hactool.py
       - run: python tools/build_xlate.py
+      - run: python tools/build_builder.py
+      - run: python -m pip install -r tools/requirements-installer.txt   # for the next line
+      - run: python tests/xcx_builder_test.py -v   # the xcx-builder this package ships
       - run: python tools/make_release.py --out build/release/XCX-Setup --zip build/release/${{ env.PACKAGE }}
       - uses: actions/upload-artifact@v7
         with:
@@ -101,6 +104,9 @@ jobs:
         with:
           path: ${{ steps.keys.outputs.dl-linux-paths }}
           key: dl-${{ runner.os }}-${{ steps.keys.outputs.dl-linux }}
+      - run: python tools/build_builder.py
+      - run: python -m pip install -r tools/requirements-installer.txt   # for the next line
+      - run: python tests/xcx_builder_test.py -v   # the xcx-builder this package ships
       - uses: ./.github/actions/software-vulkan
       # glslang-tools compiles the shaders of libffx_fsr3_vk.so (tools/fsr3lib/build.py), spirv-tools checks each of them
       - run: sudo apt-get install -y make pkg-config glslang-tools spirv-tools

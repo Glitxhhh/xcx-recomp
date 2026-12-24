@@ -267,7 +267,7 @@ Each save writes a temporary file and atomically replaces the previous file. Fai
 `host.settings.register{version=2, ...}` takes the version 2 page: everything version 1 has, plus descriptions,
 sections, translations, `applies` and `shown_when`. It is the same page a game-file mod declares in its `mod.json`,
 checked by the same rules, so its format is in [mod-settings.md](mod-settings.md); in Lua it is a table of the same
-shape (`{version=2, id='options', title='Options', sections={...}, text={ru={...}}}`, keys with a dash written
+shape (`{version=2, id='options', title='Options', sections={...}, text={fr={...}}}`, keys with a dash written
 `['x-note']=...`). Version 2 refuses keys it doesn't know, where version 1 ignores them. Pages may have actions, as in
 version 1.
 

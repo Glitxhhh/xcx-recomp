@@ -160,7 +160,7 @@
 # lang =
 # Settings and overlay language (live). Leave unset to follow the system UI language (some overlays, such as the update
 # card, follow the game language instead).
-# Values: en, ru, zh-Hans, zh-Hant, ja, ko, fr, it, es, de, nl, pt. Regional variants use the same menu text.
+# Values: en, zh-Hans, zh-Hant, ja, ko, fr, it, es, de, nl, pt. Regional variants use the same menu text.
 # Chinese, Japanese and Korean require a matching system font. Without one the menu uses English.
 # This setting does not change the game's text or voices.
 # menu_lang =

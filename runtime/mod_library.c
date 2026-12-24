@@ -829,7 +829,6 @@ static int scan_entry(const char *name, int kind, uint64_t size, void *ctx) {
         if (!valid_id(r.group)) r.group[0] = 0;
         // A mod's own description (a built-in's, or one installed by hand), for when the library has none.
         ini_value(ini, "description", r.description, sizeof r.description);
-        ini_value(ini, "description.ru", r.description_ru, sizeof r.description_ru);
         ini_value(ini, "description.zh-Hans", r.description_zh_hans, sizeof r.description_zh_hans);
         free(ini);
     }
@@ -866,7 +865,6 @@ static void rescan(void) {
                 r.update = strcmp(have[k].version, r.version) != 0;
                 r.builtin = have[k].builtin;
                 if (!r.description[0]) memcpy(r.description, have[k].description, sizeof r.description);
-                memcpy(r.description_ru, have[k].description_ru, sizeof r.description_ru);
                 memcpy(r.description_zh_hans, have[k].description_zh_hans, sizeof r.description_zh_hans);
                 have[k].id[0] = 0;   // joined
             }

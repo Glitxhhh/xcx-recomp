@@ -696,10 +696,9 @@ static bool library(float scale,bool focus_first) {
             }
         }
         if(r.author[0])ImGui::TextDisabled(menu_text(UI_MODS_BY),r.author);
-        {   // the mod's description in the menu language when its library.ini has one (built-in mods carry all three)
+        {   // the mod's description in the menu language when its library.ini has one (built-in mods carry both)
             const char *lang=menu_lang(),*d=r.description;
-            if(!strcmp(lang,"ru")&&r.description_ru[0])d=r.description_ru;
-            else if(!strcmp(lang,"zh-Hans")&&r.description_zh_hans[0])d=r.description_zh_hans;
+            if(!strcmp(lang,"zh-Hans")&&r.description_zh_hans[0])d=r.description_zh_hans;
             if(d[0])ImGui::TextWrapped("%s",d);
         }
         if(r.notes[0]){ImGui::PushTextWrapPos(0);ImGui::TextDisabled("%s",r.notes);ImGui::PopTextWrapPos();}

@@ -192,11 +192,11 @@ may lack, or has switched off. Such a mod says so in its `mod.json`:
 - Cost: each change of the enabled mods reads each enabled mod's `mod.json` once more. The other readers and the Mods
   tab ask the kept answers (a mod listed since the last change is asked directly until the next one). Nothing per
   frame or per file the game opens.
-- **XCX Setup's Mods window** says the same. Setup can't know what a build has, so the game writes what it
+- **XCX Setup's Mods tab** says the same. Setup can't know what a build has, so the game writes what it
   registered to `mods/capabilities.txt` at boot, after the boot's own registrations (`mod_capabilities_publish`,
   called from `runtime/boot.c`), and again at each later registration or switch. Lines starting with `#` are
   comments; each other line names a capability, then `on` or `off` (a reader ignores any words after those). A build
-  that registers none writes the comments alone. With that file, the window's State column for such a mod reads "On,
+  that registers none writes the comments alone. With that file, the window's Mods tab says for such a mod "On,
   not loaded: needs globe" (or the same words about a `requires` that is not a list of names), and an Off mod reads
   "Off. Needs: globe" while the build lacks it. Without it, or with one older than the game's exe (the game never
   ran, or ran before there was a `mods` folder, a build from before the file, or an update not yet started: the game

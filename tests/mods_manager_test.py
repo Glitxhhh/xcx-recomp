@@ -164,7 +164,6 @@ class ModsTest(unittest.TestCase):
         self.assertEqual(self.states()['needy'], 'On')
         self.caps('# a build that registers none\n')
         self.assertEqual(self.states()['needy'], 'On, not loaded: needs globe, tides')
-        self.assertEqual(self.states(lang='ru')['needy'], 'Включён, не загружен: нужно globe, tides')
 
     def test_an_update_shows_under_the_requirement(self):
         self.needy('needy', '{"requires": ["globe"]}')
@@ -202,7 +201,6 @@ class ModsTest(unittest.TestCase):
         self.assertEqual(states['old'], 'On, not applied at the last start: made for game version 1.0.1; this game '
                                         'is 2.0.0')
         self.assertEqual((states['fine'], states['resting']), ('On', 'Off'))   # off: nothing the game said counts
-        self.assertTrue(self.states(lang='ru')['old'].startswith('Включён, не применён при последнем запуске: '))
         (self.dest / 'mods' / mods.STATUS_FILE).unlink()
         self.assertEqual(self.states()['whole'], 'On', 'the game never ran')
 

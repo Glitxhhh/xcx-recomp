@@ -1140,8 +1140,17 @@ static void test_on_the_way(void) {
 }
 
 static int again[2];                    // joins through relay 0 and 1 that got no answer and were begun again
+// The three games agree on a room of three that holds each of them. The seats need not be 1, 2 and 3: a join begun
+// again while the hub still holds the seat of the try before it is given the next free one (#658).
 static int three_joined(void) {
-    return coop_tp_roster(games[0].tp) == 7 && coop_tp_roster(games[1].tp) == 7 && coop_tp_roster(games[2].tp) == 7;
+    unsigned room = coop_tp_roster(games[0].tp), members = 0;
+    for (unsigned r = room; r; r &= r - 1) members++;
+    if (members != 3) return 0;
+    for (int g = 0; g < 3; g++) {
+        unsigned self = coop_tp_self(games[g].tp);
+        if (coop_tp_roster(games[g].tp) != room || !self || !(room >> (self - 1) & 1)) return 0;
+    }
+    return 1;
 }
 
 // As a player does: a join that got no answer is begun again. So is one told FULL, which is what the hub answers while

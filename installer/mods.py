@@ -595,10 +595,10 @@ def installed(dest, notes=None):
 
 
 def local_descriptions(info):
-    """A mod's own description from its library.ini, by language ({'en': .., 'ru': ..}; only the ones it has):
-    description, description.ru, description.zh-Hans. Built-in mods carry them; the library's text wins otherwise."""
+    """A mod's own description from its library.ini, by language ({'en': .., 'zh-Hans': ..}; only the ones it has):
+    description, description.zh-Hans. Built-in mods carry them; the library's text wins otherwise."""
     out = {}
-    for lang, key in (('en', 'description'), ('ru', 'description.ru'), ('zh-Hans', 'description.zh-Hans')):
+    for lang, key in (('en', 'description'), ('zh-Hans', 'description.zh-Hans')):
         if info.get(key):
             out[lang] = info[key]
     return out
@@ -1131,7 +1131,7 @@ def status(dest, index, notes=None):
 
 
 def state_text(cat, row):
-    """A row's State column in the Mods window (installer/gui_mods.py); cat looks a text up by its key."""
+    """A row's state on the Mods page (installer/gui_mods.py); cat looks a text up by its key."""
     if not row['installed']:
         return cat('mods.state_available')
     state = cat('mods.state_update' if row.get('update') else 'mods.state_on' if row['enabled'] else 'mods.state_off')
