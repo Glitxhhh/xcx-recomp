@@ -154,6 +154,8 @@ TESTS = [
     (['tests/headroom_reserve_test.py', '-v'], BOTH, [], 'System memory reserve for spare Vulkan blocks'),
     (['tests/mem_readable_test.py', '-v'], BOTH, [], "plat_mem_readable on the real platform file: owned memory, the null "
      "page, ranges that wrap past the top"),
+    (['tests/kern_prio_test.py', '-v'], BOTH, [],
+     "the virtual cores' priority inheritance table against the wait-list walk it replaces, on random wait lists"),
     (['tests/collectopedia_pictures_test.py', '-v'], BOTH, [],
      "tools/collectopedia_pictures.py's BC7 encoder, DDS files and banner grading, on pictures made in the test"),
     (['tests/grass_bend_test.py', '-v'], BOTH, [],

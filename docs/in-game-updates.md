@@ -172,9 +172,9 @@ are different versions, each with its own notes and its own first start. The gam
 in `update/whats-new-seen.txt`; a start on another version with notes for it shows the window, and the window records
 the new version as soon as it opens. Going back to an older version counts as another version too, and so does a start
 with nothing recorded. A start with What's new off records the version all the same, so turning it on later never
-brings up an older release's notes. Notes with neither highlights nor changes (a release of only internal changes)
-show nothing. When the game folder can't be written, the record can't be kept and the window shows at every start,
-like the update check's own state.
+brings up an older release's notes. Notes with neither highlights nor changes (a release of only documentation and
+internal changes) show nothing. When the game folder can't be written, the record can't be kept and the window shows at
+every start, like the update check's own state.
 
 ![What's new at the title screen: three highlights, the release's contributors and the changes by area.](images/in-game-updates-whats-new.webp)
 *What's new in the Game menu style (a test release)*

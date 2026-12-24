@@ -131,6 +131,8 @@ def run_steps(steps, ctx):
                 rep.step(s.id, 'skipped', reason=why if why and why != 'failed' else ctx.reasons[s.id])
                 continue
             current = s.id
+            if not s.always:
+                statefile.mark_done(ctx.dest, None)   # a launcher must not see a finished build while it changes
             if not s.always and 'complete' in ctx.state:
                 # the folder is about to change: no longer a finished build to play (installer/play.py) until the
                 # run ends well
@@ -153,6 +155,7 @@ def run_steps(steps, ctx):
         ctx.state['release'] = ctx.layout.release
         ctx.state['complete'] = ctx.layout.release   # a finished build of this release (installer/play.py)
         ctx.save()
+        statefile.mark_done(ctx.dest, ctx.layout.release)
         return 'ok'
     except InstallError as e:
         rep.error(e.id, e.params, step=current)

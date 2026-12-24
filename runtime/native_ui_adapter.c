@@ -618,7 +618,7 @@ static void entry_main(void *arg) {
     (void)arg;
     static SwkbdRequest request; // one entry at a time: the phase stays OPEN until this returns
     memset(&request, 0, sizeof request);
-    swkbd_utf8_to_utf16(menu_text(UI_NATIVE_JOIN_CODE_PROMPT), request.prompt, sizeof request.prompt / sizeof request.prompt[0] - 1); // the menu's language: English, Russian or Simplified Chinese
+    swkbd_utf8_to_utf16(menu_text(UI_NATIVE_JOIN_CODE_PROMPT), request.prompt, sizeof request.prompt / sizeof request.prompt[0] - 1); // the menu's language
     request.max_len = ONLINE_ADDON_PASSCODE_MAX;
     request.min_len = 1;
     request.game_presents = 1; // the squad screen keeps running behind the entry, and the overlay draws it in the game's own presents
