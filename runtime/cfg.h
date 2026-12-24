@@ -1,5 +1,6 @@
 // Settings: the XCX_* environment variables, with xcx.ini next to xcx.exe behind them.
 #pragma once
+#include <stddef.h>
 
 // getenv for a setting: the environment variable when set, else the xcx.ini key (the name without "XCX_", any
 // case), else the device profile's default (cfg.c: the Steam Deck), else NULL. Same string semantics as getenv; the pointer stays valid for the process (a value cfg_set replaces
@@ -60,6 +61,9 @@ void cfg_each_active(void (*cb)(const char *key, const char *value, int from_env
 // The same for text a player posts: a value of COOP_SECRET, COOP_ADDRESS or COOP_START (a way into their room, their
 // addresses) is given as "(set)", from xcx.ini and from the environment alike.
 void cfg_each_shown(void (*cb)(const char *key, const char *value, int from_env, void *ctx), void *ctx);
+// The text of an xcx.ini for the same use: those settings' values replaced, also in a line without '=' and in one that
+// is commented out. malloc'd, with a closing zero that *out_n leaves out; NULL without memory.
+char *cfg_ini_shown(const char *text, size_t n, size_t *out_n);
 
 // What the menu knows about a setting. key: without XCX_, upper case. def: what the consumer uses when the key is
 // unset ("" = no fixed default, the consumer picks per machine). values: "0|1", "mailbox|fifo|immediate", a range

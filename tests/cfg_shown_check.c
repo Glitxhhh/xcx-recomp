@@ -34,7 +34,7 @@ void rt_fatal(const char *fmt, ...) {
 }
 void plat_mutex_lock(PlatMutex *m) { (void)m; }
 void plat_mutex_unlock(PlatMutex *m) { (void)m; }
-int plat_setenv(const char *name, const char *value) { (void)name, (void)value; return 0; }
+int plat_setenv(const char *name, const char *value) { (void)name, (void)value; return 1; }
 int plat_file_exists(const char *path) { (void)path; return 1; }
 uint8_t *plat_file_read(const char *path, uint64_t *size) {
     (void)path;
@@ -73,6 +73,37 @@ int main(void) {
     CHECK(strstr(logged, "line 5"), "the log doesn't name the line without '=': '%s'", logged);
     for (size_t i = 0; i < sizeof PRIVATE / sizeof *PRIVATE; i++)
         CHECK(!strstr(logged, PRIVATE[i]), "'%s' is in the log: '%s'", PRIVATE[i], logged);
+
+    // the xcx.ini of a bug report: every private value replaced, with and without '=', commented out or not
+    const char *ini = "[online]\r\ncoop_secret = SECRET77\r\n# coop_start=JOINCODE\r\n;XCX_COOP_ADDRESS 192.0.2.44\n"
+                      "\tCoop_Start = \"JOIN CODE\"\ncoop_secret =\ncoop_network = 1\ncoop_secrets = kept\n\ncoop_secret LINESECRET";
+    const char *shown_ini = "[online]\r\ncoop_secret = (set)\r\n# coop_start=(set)\r\n;XCX_COOP_ADDRESS (set)\n"
+                            "\tCoop_Start = (set)\ncoop_secret =\ncoop_network = 1\ncoop_secrets = kept\n\ncoop_secret (set)";
+    size_t got_n = 0;
+    char *got = cfg_ini_shown(ini, strlen(ini), &got_n);
+    CHECK(got && got_n == strlen(shown_ini) && !strcmp(got, shown_ini), "the xcx.ini of a report:\n%s", got ? got : "none");
+    free(got);
+    static const char *const lines[][2] = {
+        {"\xEF\xBB\xBF" "coop_secret = SECRET77", "\xEF\xBB\xBF" "coop_secret = (set)"},   // with an editor's BOM
+        {"coop_secret SECRET77 = x\r\n", "coop_secret (set)\r\n"}, {"coop_secret\r = X", "coop_secret\r = (set)"},
+        {"coop_secret = \rX\r\n", "coop_secret = \r(set)\r\n"}, {"coop_secret = \r\n", "coop_secret = \r\n"}};
+    for (size_t i = 0; i < sizeof lines / sizeof *lines; i++) {
+        got = cfg_ini_shown(lines[i][0], strlen(lines[i][0]), &got_n);
+        CHECK(got && got_n == strlen(lines[i][1]) && !strcmp(got, lines[i][1]), "line %d: '%s'", (int)i, got ? got : "none");
+        free(got);
+    }
+    got = cfg_ini_shown("", 0, &got_n);
+    CHECK(got && !got_n && !*got, "an empty xcx.ini");
+    free(got);
+
+    // --set KEY=VALUE: the log names a private setting without its value
+    char *args[] = {"xcx", "--set", "coop_secret=ENVSECRET", "--set", "coop_network=1", NULL};
+    int argc = 5;
+    logged[0] = 0;
+    CHECK(cfg_args(&argc, args) && argc == 1, "--set was refused");
+    cfg_init();
+    CHECK(strstr(logged, "XCX_COOP_SECRET=(set)") && strstr(logged, "XCX_COOP_NETWORK=1") && !strstr(logged, "ENVSECRET"),
+          "--set in the log: '%s'", logged);
 
     // an empty value says it is empty, not that it is set
     at = 0, text[0] = 0;
