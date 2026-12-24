@@ -29,7 +29,7 @@
 //                      is first ready, with no plan: for a person framing a view by hand.
 //   spot <name>        warp to a saved test spot, restore its zoom and turn the camera to its yaw and pitch
 //   spotsave <name> [note]   save the place and view as it is now (spots.jsonl and a picture, below)
-//   turn <deg>|@<yaw> [pitch], turn relearn   turn the camera with the fake pad's right stick
+//   turn <deg>|@<yaw>|to:<x>,<z>|target [pitch], turn relearn   turn the camera with the fake pad's right stick
 // turn and spot need XCX_FAKE_PAD (the stick they turn the camera with).
 #include "battle_actors.h"
 #include "cfg.h"
@@ -390,8 +390,10 @@ static int spot_find(const char *name, Spot *out) {
 // camera behind the leader after a fast travel while the 12 frames run) would park the camera facing the opposite way
 // for good (yaw) or pinned at its limit (pitch), so while an axis's stick is held, every 30 frames its error must have
 // shrunk; if not, that axis's direction is flipped (in a run of 62 views, 5 ended ~180 degrees off in yaw
-// and 3 pinned at pitch +51 while asked for -20 before this check).
-typedef struct { int frames; int sign[2], learned[2], pushed[2]; float start[2]; int held[2]; float held_err[2]; } FaceState;
+// and 3 pinned at pitch +51 while asked for -20 before this check). What a yaw that moves (turn target) adds to the
+// error is taken out of both, so they see the camera's own way only; a jump to the other side (a new target) starts
+// both over.
+typedef struct { int frames; int sign[2], learned[2], pushed[2]; float start[2]; int held[2]; float held_err[2], want; } FaceState;
 static FaceState FS;
 static void face_begin(void) {   // the stick's direction per axis is learned once per boot and kept
     static int first = 1;
@@ -425,16 +427,22 @@ static int face_step(float want_yaw, float want_pitch, float tol, float *ey_out,
     if (ey_out) *ey_out = ey;
     if (ep_out) *ep_out = ep;
     if (fabsf(ey) < tol && fabsf(ep) < tol * 2) { input_fake_pad_set(ax); return 1; }
+    const float moved = wrap180(want_yaw - FS.want);   // 0 but in a turn target; a new turn sets both below afresh
+    FS.want = want_yaw, FS.start[0] += moved, FS.held_err[0] += moved;
+    if (fabsf(moved) > 10 && (ey > 0) != (wrap180(ey - moved) > 0)) {   // the stick turns around for the target's sake
+        FS.held[0] = 0;
+        if (!FS.learned[0]) FS.pushed[0] = 0;
+    }
     int f = FS.frames++;
     const float err[2] = {ey, ep};
     for (int i = 0; i < 2; i++) {
         if (FS.learned[i] && fabsf(err[i]) > 8) {   // this axis's stick is held: it must be getting closer
-            if (!FS.held[i]) FS.held_err[i] = fabsf(err[i]);
+            if (!FS.held[i]) FS.held_err[i] = err[i];
             if (++FS.held[i] >= 30) {
-                if (fabsf(err[i]) > FS.held_err[i] - 1) {
+                if (fabsf(err[i]) > fabsf(FS.held_err[i]) - 1) {
                     FS.sign[i] = -FS.sign[i];
                     rt_log("world probe: turn: %s error %.1f not shrinking over 30 frames (from %.1f): stick direction flipped",
-                           i ? "pitch" : "yaw", err[i], FS.held_err[i]);
+                           i ? "pitch" : "yaw", err[i], fabsf(FS.held_err[i]));
                 }
                 FS.held[i] = 0;
             }
@@ -699,8 +707,16 @@ static struct {
     int phase;                    // 0 idle, 1 the move, 4 the stream-in until T.until_ns, 2 zoom, 3 face
     uint64_t until, start, moved, until_ns;
     float zoom_want, zoom_last, yaw, pitch;
+    int foe;                      // face the leader's target, wherever it goes: a fight can't wait for an exact view
     char what[64];
 } T;
+
+// The way from the leader to the enemy they target. 0, and out untouched, without one.
+static int target_yaw(float *out) {
+    const uint64_t leader = battle_actor_leader();
+    uint64_t foe = 0;
+    return battle_actor_target(leader, &foe) && battle_actor_yaw(leader, foe, out);
+}
 
 static int turn_frame(uint64_t frame) {
     if (T.phase == 1) {
@@ -742,8 +758,9 @@ static int turn_frame(uint64_t frame) {
     if (frame < T.until) return -1;
     float ey = 0, ep = 0;
     if (!T.start) T.start = frame, face_begin();
-    int there = face_step(T.yaw, T.pitch, 1.0f, &ey, &ep);
-    if (!there && frame - T.start < 900) return -1;
+    if (T.foe) target_yaw(&T.yaw);   // a target that is gone: the last way to it
+    int there = face_step(T.yaw, T.pitch, T.foe ? 6.0f : 1.0f, &ey, &ep);
+    if (!there && frame - T.start < (T.foe ? 150 : 900)) return -1;
     int16_t zero[4] = {0, 0, 0, 0};
     input_fake_pad_set(zero);
     float pl[3] = {0, 0, 0}, yaw = 0, pitch = 0;
@@ -753,7 +770,7 @@ static int turn_frame(uint64_t frame) {
            "%.3f %.3f %.3f", T.what, there ? "facing" : "NOT facing", yaw, T.yaw, pitch, T.pitch,
            (unsigned long long)(frame - T.start), pl[0], pl[1], pl[2]);
     T.phase = 0;
-    return 20;   // the camera settles before the next line (a picture)
+    return T.foe ? 0 : 20;   // the camera settles before the next line (a picture); a fight goes on
 }
 
 static int need_fake_pad(const char *what) {
@@ -762,7 +779,8 @@ static int need_fake_pad(const char *what) {
     return 0;
 }
 
-// turn <degrees>|@<yaw> [pitch]: turn the camera by that much yaw (right +), or to that yaw; pitch kept or set
+// turn <degrees>|@<yaw>|to:<x>,<z>|target [pitch]: turn the camera by that much yaw (right +), to that yaw, or the way from
+// the leader to that place or to the enemy they target; pitch kept or set
 static int line_turn(const char *args, uint64_t frame) {
     if (T.phase) return turn_frame(frame);
     if (!strcmp(args, "relearn")) {
@@ -772,10 +790,32 @@ static int line_turn(const char *args, uint64_t frame) {
     }
     snprintf(T.what, sizeof T.what, "turn %.56s", args);
     float yaw = 0, pitch = 0, d = 0, want_pitch = 1000;
-    int absolute = args[0] == '@', used = 0;
-    int n = sscanf(args + absolute, "%f%n %f%n", &d, &used, &want_pitch, &used);
-    if (n < 1 || args[absolute + used] || !isfinite(d) || (n == 2 && !(want_pitch >= -90 && want_pitch <= 90))) {
-        rt_log("menu: test %s: not <degrees>|@<yaw> [pitch -90 to 90] or relearn", T.what);
+    const int foe = !strncmp(args, "target", 6) && (!args[6] || args[6] == ' ');
+    const int place = !strncmp(args, "to:", 3), absolute = foe || place || args[0] == '@';
+    const char *rest = args + (foe ? 6 : place ? 3 : absolute);
+    int used = 0, n;   // the values read: the way (1), then the pitch
+    float z = 0, p[3];
+    if (foe) n = 1 + (sscanf(rest, " %f%n", &want_pitch, &used) == 1);
+    else if (place) {
+        int at = 0;
+        n = sscanf(rest, "%f,%f%n %f%n", &d, &z, &at, &want_pitch, &used) - 1;
+        if (n < 2) used = at;
+        if (n >= 1 && rest[at] && rest[at] != ' ') n = 0;
+    }
+    else n = sscanf(rest, "%f%n %f%n", &d, &used, &want_pitch, &used);
+    if (n < 1 || rest[used] || !isfinite(d) || !isfinite(z) || (n == 2 && !(want_pitch >= -90 && want_pitch <= 90))) {
+        rt_log("menu: test %s: not <degrees>|@<yaw>|to:<x>,<z>|target [pitch -90 to 90] or relearn", T.what);
+        return 0;
+    }
+    if (place) {
+        if (!dev_warp_player_pos(p)) {
+            rt_log("menu: test %s: no party leader%s", T.what, no_leader_why());
+            return 0;
+        }
+        d = atan2f(d - p[0], z - p[2]) * 57.29578f;   // 0 is +z, 90 is +x
+    }
+    if (foe && !target_yaw(&d)) {
+        rt_log("menu: test %s: no target", T.what);
         return 0;
     }
     if (!need_fake_pad(T.what)) return 0;
@@ -783,7 +823,7 @@ static int line_turn(const char *args, uint64_t frame) {
         rt_log("menu: test %s: no camera yet", T.what);
         return 0;
     }
-    T.phase = 3, T.start = 0, T.until = 0, T.yaw = wrap180(absolute ? d : yaw + d);
+    T.phase = 3, T.start = 0, T.until = 0, T.foe = foe, T.yaw = wrap180(absolute ? d : yaw + d);
     T.pitch = n == 2 ? want_pitch : pitch;
     return -1;
 }
@@ -806,7 +846,7 @@ static int line_spot(const char *name, uint64_t frame) {
     }
     s.player[1] += 1.0f;   // a little above the ground: the leader drops onto it
     if (!move_start(T.what, s.zone, s.player, NAN)) return 0;
-    T.yaw = s.yaw, T.pitch = s.pitch, T.zoom_want = s.cam_dist;
+    T.foe = 0, T.yaw = s.yaw, T.pitch = s.pitch, T.zoom_want = s.cam_dist;
     T.phase = 1, T.start = 0;
     (void)frame;
     return -1;
