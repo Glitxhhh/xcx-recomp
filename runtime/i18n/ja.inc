@@ -16,6 +16,12 @@ static const char *const text_ja[UI_TEXT_COUNT] = {
     [UI_CREDITS_THANKS] = "謝辞",
     [UI_NATIVE_JOIN_CODE_PROMPT] = "参加コード",
     [UI_NATIVE_IN_SQUAD_LABEL] = "参加中",
+    [UI_COOP_SQUAD_FULL] = "スコードは満員です。",
+    [UI_COOP_REMOVED] = "スコードから外されました。",
+    [UI_COOP_ENDED] = "スコードは解散しました。",
+    [UI_COOP_PLAYERS] = "プレイヤー：",
+    // the passcode field draws with the game's numeral font (ASCII and Latin-1 only): the English word stays
+    [UI_COOP_COPIED] = "Copied",
     [UI_MODS_NEEDS] = "有効ですが未読込です。%s が必要です。",
     [UI_MODS_NEEDS_BAD] = "有効ですが未読込です。mod.json の requires に名前のリストが必要です。",
     [UI_MODS_NUMBERED] = "有効ですが未読込です。追加項目に名前ではなく番号が使われています。%s",

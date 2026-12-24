@@ -16,6 +16,12 @@ static const char *const text_ko[UI_TEXT_COUNT] = {
     [UI_CREDITS_THANKS] = "감사의 말",
     [UI_NATIVE_JOIN_CODE_PROMPT] = "참가 코드",
     [UI_NATIVE_IN_SQUAD_LABEL] = "참가 중",
+    [UI_COOP_SQUAD_FULL] = "스쿼드 인원이 가득 찼습니다.",
+    [UI_COOP_REMOVED] = "스쿼드에서 제외되었습니다.",
+    [UI_COOP_ENDED] = "스쿼드가 해산되었습니다.",
+    [UI_COOP_PLAYERS] = "플레이어:",
+    // the passcode field draws with the game's numeral font (ASCII and Latin-1 only): the English word stays
+    [UI_COOP_COPIED] = "Copied",
     [UI_MODS_NEEDS] = "활성화했지만 불러오지 못했습니다. %s 필요",
     [UI_MODS_NEEDS_BAD] = "활성화했지만 불러오지 못했습니다. mod.json의 requires 항목에 이름 목록이 필요합니다.",
     [UI_MODS_NUMBERED] = "활성화했지만 불러오지 못했습니다. 추가 항목에 이름 대신 번호가 있습니다. %s",

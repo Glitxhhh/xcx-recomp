@@ -16,6 +16,12 @@ static const char *const text_zh_hant[UI_TEXT_COUNT] = {
     [UI_CREDITS_THANKS] = "致謝",
     [UI_NATIVE_JOIN_CODE_PROMPT] = "加入代碼",
     [UI_NATIVE_IN_SQUAD_LABEL] = "小隊中",
+    [UI_COOP_SQUAD_FULL] = "特遣隊已滿員。",
+    [UI_COOP_REMOVED] = "你已被移出特遣隊。",
+    [UI_COOP_ENDED] = "特遣隊已解散。",
+    [UI_COOP_PLAYERS] = "玩家：",
+    // the passcode field draws with the game's numeral font (ASCII and Latin-1 only): the English word stays
+    [UI_COOP_COPIED] = "Copied",
     [UI_MODS_NEEDS] = "已啟用但未載入。需要 %s",
     [UI_MODS_NEEDS_BAD] = "已啟用但未載入。mod.json 的 requires 必須是名稱清單。",
     [UI_MODS_NUMBERED] = "已啟用但未載入。新增項目使用編號而非名稱。%s",
