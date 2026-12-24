@@ -52,6 +52,8 @@ The install folder (`main.c` `portable_paths()` reads this layout; it stays port
   logs/                          xcx.log of the last run, xcx.1.log to xcx.4.log of the runs before it
   shader and pipeline caches     prepared by the setup
   xcx-install.json              what built this folder: release version, input hashes, finished steps
+  xcx-install.done              there only while the folder holds a finished build: written when a run finishes,
+                                 removed before a run or an update swap changes the folder ("Command line")
   whats-new.json                 the "What's new" data of this version, only when the package carried notes for it;
                                  every setup run rewrites or removes it ("Making a release")
 ```
@@ -393,6 +395,8 @@ python -m installer --rollback --dest GAME [--wait-pid PID] [--relaunch]
 - `--rollback`: swaps `update/previous/` back in the same way; the build it replaces becomes `update/previous/`, so a
   second rollback undoes the first. One build back only, and refused when that build was made for other game files
   (`update.previous_stale`), or was not kept by the swap that brought in the build now in place.
+- `xcx-install.done` does not move with the build. A swap removes it before its first rename, and writes it again as
+  the folder's record says once the renames are done or undone.
 - A swap writes each rename to `update/swap.json` before it makes it. A rename that fails, or a cancel, puts back the
   ones done before it at once (every one is tried). A swap cut short by a crash or power loss is undone by the next run
   of an action that waits for the game, or finished when only storing `previous/` was left; `--stage` refuses until
@@ -433,6 +437,8 @@ python -m installer --base FILE --update FILE --keys FILE --lang CODE --dest DIR
   downloading one; `--fsr4` runs the FidelityFX step (step 7) as the window's row does, on by default there;
   `--progress-lines` prints `progress 0.4 Text` lines instead of JSON events. Empty values
   (`--dlc=`, `--update=`, a launcher's optional input left empty) count as not given.
+- `recomplauncher.json` lists `xcx-install.done` as `prepare.done`, so RecompLauncher takes a folder without it as not
+  built. `xcx-install.json` cannot say that by its presence: it is saved after every step.
 - `--play` (`installer/play.py`): once the folder holds a finished build of this release, start the game and wait for
   it; the exit code is then the game's. A folder that already holds one, given no game files, starts at once without
   running the steps. With `--play`, arguments the installer does not know and all after a lone `--` go to the game
