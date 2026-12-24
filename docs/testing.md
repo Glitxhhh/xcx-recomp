@@ -114,6 +114,8 @@ shot result
 | `shot <label>` | This frame as `menu-shot-<step>-<name>-<label>.png` in `XCX_MENU_TEST_DIR` (characters a file name can't hold become `_`). A `shot` line that `again` comes back to adds `-2`, `-3` and so on. |
 | `hideui on\|off` | As `XCX_HIDE_UI`, from this point (the plan waits 3 frames for it to reach the picture). |
 | `cam <label>`, `pos <label>` | Log the camera, or the party leader's position, zone and facing. |
+| `fight <label>` | Log the fight as text: the HP, TP and buffs (`<BTL_BuffList row>:<level>:<seconds left>`, `inf` without a time limit) of the leader (on foot or in a Skell) and of their target, with its row, the part they go for and the distance, the art under the palette's cursor, and the leader's Overdrive. A `?` stands for what can't be read. |
+| `foes <label> [<row>]` | Log where the loaded enemies are, how far from the leader and how much higher, and their HP: those of that `CHR_EnList` row, or without one those within 300 m. After 32 only how many more there are. `?` as for `fight`. |
 | `warp [<zone>:]<x>,<y>,<z> [@<degrees>]`, `warp +<dx>,<dy>,<dz> [@<degrees>]` | Move the party there with `runtime/dev_warp.c` (within 250 units at once, farther by the game's map jump with its load), facing as the leader faces now or the way given (0 is +z, 90 is +x). The plan waits until the leader stands within 2 units of x,z and the new place is drawn (up to 60 s), logging `arrived` or `NOT moved`, then half a second (a map jump: 1.5 s, its fade-in). A zone is needed only for a target in zones 6000 and 7000; each coordinate is at most 100000. A target the leader already stands on is no move, and its `@` facing is not applied. |
 | `jump <id>` | The game's own fast travel to a jump (skip travel) id, 1 to 65535 (fade, load, the party placed as the game does it); the plan goes on at once. The id is not checked against the game's table: 60000, past its end, put the party below the ground at (0, 0, 0) of Sylvalum. |
 | `spotsave <name> [note]`, `spot <name>` | Save the place and view as they are now, with a picture (`<name>`: letters, digits, `-` and `_`, up to 48, not a Windows device name such as `CON`; matched without regard to case; default `spot-<date>-<time>`; saved again, the last line wins); go back to a saved one (warp, 2.5 s for the world to stream in, zoom, then the camera turned to its yaw and pitch with the fake pad's right stick). |
@@ -191,7 +193,7 @@ line is refused when the plan is read. A plan line is split at spaces, `|`, `&` 
 for a literal `|`, `\x26` for a `&` and `\x2f` for a `/`. To wait for one of several lines, join log terms with `|` like any other
 terms, and for all of them with `&` (at most 8 log terms in a condition).
 
-The party lines (`pos`, `warp`, `jump`, `spot`) work on the 2.0.0 game only, and the moves not together with
+The party lines (`pos`, `fight`, `foes`, `warp`, `jump`, `spot`, `turn to:`, `turn target`) work on the 2.0.0 game only, and the moves not together with
 `XCX_DEV_WARP`, whose warp after every load would undo theirs. `warp`, `jump` and `spot` first wait, up to 60 s, until the field is ready:
 the world loaded, the party leader there for a second, the camera (when captured) drawn near them, and a `jump` asked
 for before has landed; the game drops a move asked for during a load. Moves and jumps discover landmarks as the

@@ -17,6 +17,8 @@
 // world loaded, the leader present for a second and, with the capture on, the camera drawn near them, and a jump
 // asked for before has landed. A move asked for during a load is dropped by the game.
 //   pos <label>        log the leader's position, zone and facing
+//   fight <label>      log the fight: the leader's and their target's HP, TP and buffs, the cursor, the Overdrive
+//   foes <label> [<row>]   log where the loaded enemies are
 //   warp [<zone>:]<x>,<y>,<z> [@<deg>], warp +<dx>,<dy>,<dz> [@<deg>]   move the party there: within 250 units at once,
 //                      farther by the game's map jump (fade, load), facing as now or <deg> (0 +z, 90 +x). The line
 //                      waits for the arrival (move_wait), up to 60 s, logs "menu: test warp ...: arrived", then lets
@@ -29,6 +31,7 @@
 //   spotsave <name> [note]   save the place and view as it is now (spots.jsonl and a picture, below)
 //   turn <deg>|@<yaw> [pitch], turn relearn   turn the camera with the fake pad's right stick
 // turn and spot need XCX_FAKE_PAD (the stick they turn the camera with).
+#include "battle_actors.h"
 #include "cfg.h"
 #include "dev_warp.h"
 #include "host.h"
@@ -467,6 +470,83 @@ static int line_pos(const char *label, uint64_t frame) {
     return 0;
 }
 
+static void put_fighter(char *s, int size, uint64_t act) {
+    uint32_t hp, max, tp;
+    BattleBuff b[BATTLE_BUFFS];
+    char h[32] = "?", t[16] = "?";   // what can't be read
+    if (battle_actor_hp(act, &hp, &max)) snprintf(h, sizeof h, "%u/%u", hp, max);
+    if (battle_actor_tp(act, &tp)) snprintf(t, sizeof t, "%u", tp);
+    const int n = battle_actor_buffs(act, b);
+    int at = snprintf(s, (size_t)size, "hp %s tp %s buffs%s", h, t, n < 0 ? " ?" : "");
+    for (int i = 0; i < n && at < size; i++)
+        at += snprintf(s + at, (size_t)(size - at), " %u:%u:%.1f", b[i].row, b[i].level, (double)b[i].left);
+}
+
+// fight <label>: what the battle screen shows, as text: the leader's and their target's HP, TP and buffs
+// (<row>:<level>:<seconds left>), the art under the palette's cursor, the leader's Overdrive. "?" is what can't be read.
+static int line_fight(const char *label, uint64_t frame) {
+    const uint64_t leader = battle_actor_leader();
+    uint64_t foe = 0;
+    char s[1400], r[16] = "?", p[16] = "?", away[24] = "?";
+    uint32_t row, part, cursor, hits;
+    float d, left;
+    if (!leader) return rt_log("menu: test fight %s: none (no party leader%s)", label, no_leader_why()), 0;
+    put_fighter(s, sizeof s, leader);
+    rt_log("menu: test fight %s: frame %llu leader %s", label, (unsigned long long)frame, s);
+    if (battle_actor_cursor(leader, &cursor)) rt_log("menu: test fight %s: cursor on art %u", label, cursor);
+    else rt_log("menu: test fight %s: cursor ?", label);
+    if (!battle_actor_target(leader, &foe)) rt_log("menu: test fight %s: target ?", label);
+    else if (!foe) rt_log("menu: test fight %s: target none", label);
+    else {
+        if (battle_actor_row(foe, &row)) snprintf(r, sizeof r, "%u", row);
+        if (battle_actor_aim(leader, &part)) snprintf(p, sizeof p, "%u", part);
+        if (battle_actor_dist(leader, foe, &d)) snprintf(away, sizeof away, "%.1f", (double)d);
+        put_fighter(s, sizeof s, foe);
+        rt_log("menu: test fight %s: target %s part %s at %s m %s", label, r, p, away, s);
+    }
+    if (!battle_overdrive(&hits, &left)) rt_log("menu: test fight %s: overdrive ?", label);
+    else if (left > 0) rt_log("menu: test fight %s: overdrive %u hits, %.1f s left", label, hits, (double)left);
+    else rt_log("menu: test fight %s: overdrive none", label);
+    return 0;
+}
+
+// foes <label> [<row>]: where the loaded enemies are, those of that CHR_EnList row, or without one those within 300 m.
+static int line_foes(const char *args, uint64_t frame) {
+    enum { SHOWN = 32, ACTORS = 512 };
+    static BattleActor a[ACTORS];
+    char label[48] = "", num[8] = "";
+    int at = 0, used = 0;
+    const int words = sscanf(args, "%47s%n %7s%n", label, &at, num, &used);
+    const long want = words == 2 && strspn(num, "0123456789") == strlen(num) ? atol(num) : 0;
+    if (words < 1 || (args[at] && args[at] != ' ') || args[words == 2 ? used : at] || (words == 2 && (want < 1 || want > 0xFFFF)))
+        return rt_log("menu: test foes %.60s: not <label> [<row 1 to 65535>]", args), 0;
+    float me[3];
+    if (!dev_warp_player_pos(me))
+        return rt_log("menu: test foes %s: none (no party leader%s)", label, no_leader_why()), 0;
+    int found = 0, blank = 0;
+    const int n = battle_actors(a, ACTORS, 0);
+    if (!n) return rt_log("menu: test foes %s: ? (the fighters cannot be read)", label), 0;   // the leader is one of them
+    for (int i = 0; i < n; i++) {
+        if (a[i].side != ACTOR_ENEMY) continue;
+        uint32_t row, hp, max;
+        const float d = hypotf(a[i].pos[0] - me[0], a[i].pos[2] - me[2]);
+        char h[32] = "?", r[16] = "?";
+        if (battle_actor_row(a[i].act, &row)) snprintf(r, sizeof r, "%u", row);
+        else if (want) { blank++; continue; }
+        if (want ? row != (uint32_t)want : d > 300) continue;
+        if (++found > SHOWN) continue;
+        if (battle_actor_hp(a[i].act, &hp, &max)) snprintf(h, sizeof h, "%u/%u", hp, max);
+        rt_log("menu: test foes %s: frame %llu row %s at %.1f %.1f %.1f, %.1f m away and %+.1f up, hp %s%s", label,
+               (unsigned long long)frame, r, (double)a[i].pos[0], (double)a[i].pos[1], (double)a[i].pos[2], (double)d,
+               (double)(a[i].pos[1] - me[1]), h, a[i].fighting ? ", in a fight" : "");
+    }
+    if (found > SHOWN) rt_log("menu: test foes %s: %d more left out", label, found - SHOWN);
+    if (blank) rt_log("menu: test foes %s: %d with a row that cannot be read", label, blank);
+    if (n == ACTORS) rt_log("menu: test foes %s: %d fighters looked at, any past them not", label, ACTORS);
+    if (!found) rt_log("menu: test foes %s: frame %llu none", label, (unsigned long long)frame);
+    return 0;
+}
+
 // A move (warp and spot): asked for, then waited for. dev_warp makes it at the game's next frame update; it has arrived
 // once the leader has left where they stood, stands within ARRIVE_XZ of the target in x and z (y is where the ground or
 // the sea puts them), and the scene camera, in a frame drawn after the move, is within ARRIVE_CAM of them. A map jump
@@ -793,6 +873,7 @@ static void probe_frame(uint64_t frame) {
 // The plan lines; camera: a plan with this line turns the camera capture on from its first frame.
 static const struct { const char *name; TestPlanOp run; int camera; } OPS[] = {
     {"cam", line_cam, 1},   {"pos", line_pos, 0},   {"warp", line_warp, 1},         {"jump", line_jump, 1},
+    {"fight", line_fight, 0}, {"foes", line_foes, 0},
     {"turn", line_turn, 1}, {"spot", line_spot, 1}, {"spotsave", line_spotsave, 1},
 };
 

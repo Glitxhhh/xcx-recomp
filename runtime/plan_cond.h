@@ -1,6 +1,6 @@
-// The conditions of the test plan's until, press, skipif and again lines (docs/testing.md, "Test plans"): what a condition's
-// text says, and whether it holds now. The plan itself is in ui/menu.cpp, the log: term in plan_log.h. Test-hook code:
-// called for a plan's lines only, from the plan's thread.
+// The conditions of the test plan's until, press, skipif and again lines (docs/testing.md, "Test plans"): what a
+// condition's text says, and whether it holds now. The plan itself is in ui/menu.cpp, the log: term in plan_log.h.
+// Test-hook code: called for a plan's lines only, from the plan's thread.
 #pragma once
 
 #ifdef __cplusplus
