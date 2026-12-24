@@ -77,8 +77,29 @@ In the order of the release notes:
 | `Documentation` | `README.md` and the pages under `docs/` about the game, its features, Setup and modding |
 | `Internal` | code changes nobody notices yet, builds, tests, developer tools, how the project is run, and the docs on those |
 
-`Documentation` and `Internal` are not for players: on the release page they are only inside HTML comments (seen while
-editing, not shown), in `CHANGELOG.md` under their own headings, and the "What's new" window leaves them out.
+`Documentation` and `Internal` are not for players: on the release page they are in a collapsed list below the players'
+part, in `CHANGELOG.md` under their own headings, and the game's "What's new" and update windows leave them out. Write
+an `Internal` line for the people who build the project: what they can do now, or what got faster or safer, not only
+what was changed ("Test plans can wait on a line of the game's log", not "Add a regex branch to the plan parser").
+
+## For contributors
+
+The release page has a short section, "For contributors", between the players' part and the collapsed list. It says how
+the project's health improved and what that means for people who contribute, or are thinking about it. Whoever makes
+the release writes it from the `Documentation` and `Internal` lines:
+
+- Three to six points, each saying what a contributor gains, with its numbers and credit like any other line.
+- Shorter waits, easier testing, clearer guides and safer changes belong there. Housekeeping (merge-backs, version
+  bumps) and groundwork nobody can use yet do not.
+- Measure a number on release day and compare it with the last release, not with a low point in between.
+- End with a link to the contributing guide for people who are new, as a full address
+  (`https://github.com/jmars125/xcx-recomp/blob/master/CONTRIBUTING.md`): a relative link does not work on a release page.
+- A release with nothing to say there, as many patches, goes without the section.
+
+The line `<!-- xcx: players end -->`, which the script prints, ends the players' part: the game's update window shows
+nothing below it. Keep it above this section and the list of pull requests, and put what players should read, such as
+the thanks to testers and new contributors, above it. A release with no lines for players needs a sentence there, or
+the window says it has no notes.
 
 ## Release notes
 
