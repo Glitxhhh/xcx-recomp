@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "cfg.h"
+#include "coop_couch.h"
 #include "host.h"
 #include "mod_fetch.h"
 #include "platform/platform.h"
@@ -372,7 +373,9 @@ static int64_t now_s(void) { return upd_clock ? upd_clock() : (int64_t)(plat_uni
 static void gen_bump(void) { __atomic_fetch_add(&g_gen, 1, __ATOMIC_RELEASE); }
 
 static int g_launcher = -1;           // RECOMPLAUNCHER, read once (atomic: two threads may both ask first)
+// Also the second player's game (coop_couch.h): the first one does the updating, in the same folder.
 static bool launcher(void) {
+    if (coop_couch_guest()) return true;
     int v = __atomic_load_n(&g_launcher, __ATOMIC_ACQUIRE);
     if (v < 0) {
         const char *e = getenv("RECOMPLAUNCHER");

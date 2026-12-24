@@ -36,6 +36,7 @@ extern "C" {
 extern "C" {
 #include "cfg.h"
 #include "clipboard_text.h"
+#include "coop_couch.h"
 #include "dev_state.h"   // the test plan's until / press / skipif conditions
 #include "plan_log.h"    // ... and the log: condition
 #include "cheats.h"
@@ -46,9 +47,11 @@ extern "C" {
 #include "mod_settings.h"
 #include "mod_menu.h"
 #include "mod_data_pages.h"
+#include "gfx.h"
 #include "input.h"
 #include "input_map.h"
 #include "input_wsys.h"
+#include "pad_choice.h"
 #include "perfmon.h"
 #include "platform/platform.h"
 #include "romfs_mods.h"
@@ -106,6 +109,12 @@ static std::atomic<int> g_reset;    // opened or closed since the last laid-out 
 // The Quit Game prompt (menu_quit_prompt) is up in place of the menu: 1 it opened the menu state and closes it with No,
 // 2 it came up over the open menu and No returns there. Closing the menu ends it.
 static std::atomic<int> g_quit;
+// The prompt that asks for the two controllers (menu_pads_prompt), as g_quit: 1 it opened the menu state, 2 it came up
+// over the open menu.
+static std::atomic<int> g_pads;
+static std::atomic<int> g_pads_row;   // frames until the cursor is back on the row the prompt came from: the menu coming back
+                                      // puts it on the first tab in its first frame
+static std::atomic<int> g_pads_new;   // it has just come up: start at its first question
 
 // g_open, the input block and the log line change together under open_lock, so they cannot disagree when the window thread
 // (F1, Esc), the polling thread (combo) and the present path (Continue, B) race.
@@ -119,6 +128,7 @@ static int change_open(int want) {
         g_open.store(open);
         if(!open)mod_ui_interaction(0);
         if (!open) g_quit.store(0);
+        if (!open && g_pads.exchange(0)) input_pads_done();   // closed over its prompt (F1)
         g_reset.store(1);
         input_menu(open);
         rt_log("menu: %s", open ? "open" : "closed");
@@ -146,6 +156,16 @@ extern "C" void menu_quit_prompt(void) {
     g_reset.store(1);   // the held combination does not press anything in the prompt
     change_open(1);
     rt_log("menu: quit prompt");
+}
+
+extern "C" void menu_pads_prompt(void) {
+    if (g_failed_flag() || menu_text_active() || g_quit.load() || g_pads.load()) return;
+    g_pads_new.store(1);
+    g_pads.store(g_open.load() ? 2 : 1);
+    g_reset.store(1);
+    change_open(1);
+    rt_log("menu: controllers prompt");
+    if (coop_couch_split()) gfx_window_ask_focus();   // Enter answers for the keyboard: it has to come here
 }
 
 // ---- events from the window adapter, queued while the menu is open; the present path hands them to ImGui
@@ -790,7 +810,9 @@ static const char *present_note(void) {
 static void tab_display(float scale) {
     opt_begin("##display", scale);
     static const UiTextId mode[] = {UI_MENU_MODE_WINDOW, UI_MENU_MODE_BORDERLESS, UI_MENU_MODE_FULLSCREEN};
+    if (coop_couch_half()) opt_disable_next(UI_COUCH_FIXED);
     opt_choice("XCX_FULLSCREEN", UI_MENU_FULLSCREEN, mode, 3, UI_MENU_FULLSCREEN_DESC);
+    if (coop_couch_half()) opt_disable_next(UI_COUCH_FIXED);
     row_window_size();
     row_output_res();
     opt_toggle("XCX_UI_FIT", UI_MENU_UI_FIT, UI_MENU_UI_FIT_DESC);
@@ -1085,8 +1107,27 @@ static void tab_game(float scale) {
         if (sim_rows_off) opt_disable_next(sim_unused);
         opt_choice_list("XCX_SIM_ACTIVITY", UI_MENU_SIM_ACTIVITY, act_values, act_names, 3, UI_MENU_SIM_ACTIVITY_DESC);
     }
+    {   // a second player on this computer (coop_couch.h), whatever the Online mode above says
+        opt_group(UI_COUCH_GROUP);
+        static const UiTextId couch_why[] = {UI_COUCH_ADD, UI_COUCH_NO_SPLIT, UI_MENU_NEEDS_GAME_200, UI_COUCH_IN_ROOM,
+                                             UI_COUCH_THERE};   // by COUCH_
+        static const UiTextId couch_wrong[] = {UI_COUCH_ADD, UI_COUCH_FAILED, UI_COUCH_NO_START, UI_COUCH_OWN};   // likewise
+        if (g_pads_row.load() && !--g_pads_row) opt_focus_key(coop_couch_split() ? "##couch_pads" : "##couch_add");
+        const int couch_no = coop_couch_blocked(), couch_bad = coop_couch_failed();
+        const bool couch_again = coop_couch_split() && !couch_no;   // the second game has ended: only that one starts
+        if (couch_no) opt_disable_next(couch_why[couch_no]);
+        if (opt_button("##couch_add", couch_again ? UI_COUCH_REOPEN : UI_COUCH_ADD,
+                       couch_again ? UI_COUCH_REOPEN_DESC : UI_COUCH_ADD_DESC,
+                       couch_bad ? menu_text(couch_wrong[couch_bad]) : "") && !couch_no) {
+            if (couch_again) coop_couch_reopen();
+            else menu_pads_prompt();
+        }
+        bool pads = coop_couch_split() != 0;   // the first game chooses for both
+        if (!pads) opt_disable_next(coop_couch_guest() ? UI_PADS_TOP_ONLY : UI_PADS_ADD_FIRST);
+        if (opt_button("##couch_pads", UI_PADS_CHOOSE, UI_PADS_CHOOSE_DESC) && pads) menu_pads_prompt();
+    }
     opt_group(UI_UPD_GROUP);   // in-game updates (update_check.c): the daily check at the title screen
-    if (upd_ui_launcher()) opt_disable_next(UI_UPD_LAUNCHER_NOTE);   // the launcher does the updating
+    if (upd_ui_launcher()) opt_disable_next(coop_couch_guest() ? UI_COUCH_UPDATES : UI_UPD_LAUNCHER_NOTE);   // who updates
     static const char *const upd_values[] = {"daily", "off"};
     const char *upd_names[] = {menu_text(UI_UPD_DAILY), menu_text(UI_MENU_OFF)};
     opt_choice_list("XCX_UPDATE_CHECK", UI_UPD_CHECK, upd_values, upd_names, 2, UI_UPD_CHECK_DESC);
@@ -2806,6 +2847,85 @@ static void layout_quit(uint32_t w, uint32_t h) {
     ImGui::End();
 }
 
+// The controllers prompt: each player presses a button on the one they want, the top half first, and a last press
+// takes both. Any controller answers, so it reads them all (input_pads_see) and not the menu's.
+static void layout_pads(uint32_t w, uint32_t h) {
+    static struct { int step; char name[2][80], choice[2][PAD_CHOICE_MAX]; uint32_t dev[8]; int held[8], n; } p;
+    const bool fresh = g_pads_new.exchange(0) != 0;
+    if (fresh) memset(&p, 0, sizeof p);
+    InputPad now[8];
+    int n = input_pads_see(now, 8), pressed = -1;
+    if (!g_pads.load()) {   // F1 closed it meanwhile
+        input_pads_done();
+        return;
+    }
+    bool back = ImGui::IsKeyPressed(ImGuiKey_Escape, false);
+    // Enter answers from both halves, as the controllers do: the keyboard may still be with the other one
+    static int enter_held;
+    const int enter_other = !menu_keys_off() && ikb_down(KEY_ENTER) && gfx_window_other_half() == 2;
+    const bool enter = !fresh && ((enter_other && !enter_held) || ImGui::IsKeyPressed(ImGuiKey_Enter, false) ||
+                                  ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false));
+    enter_held = enter_other;
+    for (int i = 0; i < n; i++) {
+        int was = 1;   // one that has just come up counts as held: its press answers nothing
+        for (int k = 0; k < p.n; k++) if (p.dev[k] == now[i].dev) was = p.held[k];
+        if (!now[i].held || was) continue;
+        if (now[i].back) back = true;
+        else pressed = i;
+    }
+    p.n = n;
+    for (int i = 0; i < n; i++) p.dev[i] = now[i].dev, p.held[i] = now[i].held;
+    if (back) {
+        if (p.step) p.step--, p.choice[p.step][0] = 0;
+        else {
+            input_pads_done();
+            if (g_pads.exchange(0) == 1) set_open(0);
+            else g_pads_row.store(3);
+            return;
+        }
+    } else if (pressed >= 0 || enter) {
+        if (p.step < 2) {
+            const char *choice = pressed >= 0 ? now[pressed].choice : PAD_CHOICE_KEYBOARD;
+            const char *name = pressed >= 0 ? now[pressed].name : menu_text(UI_PADS_KEYBOARD);
+            if (!p.step || strcmp(p.choice[0], choice)) {   // not the same one for both
+                snprintf(p.choice[p.step], sizeof p.choice[0], "%s", choice);
+                snprintf(p.name[p.step], sizeof p.name[0], "%s%s", name, p.step && !strcmp(p.name[0], name) ? " (2)" : "");
+                p.step++;
+            }
+        } else {
+            input_pads_done();
+            g_pads.store(0);
+            if (coop_couch_split()) coop_couch_pads(p.choice[0], p.choice[1]), set_open(0);
+            else if (coop_couch_pads(p.choice[0], p.choice[1]) && coop_couch_add()) set_open(0);
+            else {   // the menu stays, on the row that says so
+                g_pads_row.store(3);
+                rt_log("couch: the player could not be added");
+            }
+            return;
+        }
+    }
+    ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(0, 0), ImVec2((float)w, (float)h), IM_COL32(0, 0, 0, 120));
+    ImGui::SetNextWindowPos(ImVec2(w * 0.5f, h * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowFocus();
+    ImGui::Begin("##pads", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
+                                        ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_AlwaysAutoResize);
+    ImGui::TextUnformatted(menu_text(UI_PADS_TITLE));
+    ImGui::Separator();
+    const char *half[2] = {menu_text(UI_PADS_TOP), menu_text(UI_PADS_BOTTOM)};
+    float col = fmaxf(ImGui::CalcTextSize(half[0]).x, ImGui::CalcTextSize(half[1]).x) + ImGui::GetFontSize() * 1.5f;
+    for (int i = 0; i < 2; i++) {
+        ImGui::TextUnformatted(half[i]);
+        ImGui::SameLine(ImGui::GetStyle().WindowPadding.x + col);
+        if (i < p.step) ImGui::TextColored(ImVec4(0.49f, 0.86f, 0.90f, 1), "%s", p.name[i]);
+        else ImGui::TextDisabled("...");
+    }
+    ImGui::Spacing();
+    ImGui::TextUnformatted(menu_text(p.step == 0 ? UI_PADS_ASK_TOP : p.step == 1 ? UI_PADS_ASK_BOTTOM
+                                     : coop_couch_split() ? UI_PADS_USE : UI_PADS_ADD));
+    ImGui::TextDisabled("%s", menu_text(UI_PADS_KEYS));
+    ImGui::End();
+}
+
 static int g_save_pending;   // a changed setting still waits for its write to xcx.ini (opt_save_tick)
 
 // ---- the performance overlay (XCX_PERF_OVERLAY), in the top right corner. "fps": the frame rate over the presents of
@@ -4425,6 +4545,7 @@ extern "C" int menu_overlay_frame(uint64_t frame, const MenuTarget *t, const cha
     } else if (open) {
         if (g_style_game) ImGui::GetStyle() = g_game_scaled;   // the Menu style is the menu's own
         if (g_quit.load()) layout_quit(t->width, t->height);
+        else if (g_pads.load()) layout_pads(t->width, t->height);
         else {
             layout_menu(t->width, t->height, scale);
             char version[96];

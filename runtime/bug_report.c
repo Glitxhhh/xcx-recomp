@@ -7,6 +7,7 @@
 #include <time.h>
 
 #include "bug_report.h"
+#include "cfg.h"
 #include "host.h"
 #include "mod_zip.h"
 #include "platform/platform.h"
@@ -242,7 +243,7 @@ const char *bug_report_write(int with_save, const char *sysinfo, char *out, size
             else snprintf(entry, sizeof entry, "crash.txt");
             zip_file(&z, entry, path);
         }
-    snprintf(path, sizeof path, "%s/xcx.ini", exe_dir);
+    snprintf(path, sizeof path, "%s", cfg_path());
     zip_file(&z, "xcx.ini", path);
 
     // system info: the version line first, then the paths a support question asks about

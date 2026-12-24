@@ -664,6 +664,11 @@ static char ini_path[1024];
 
 static int find_ini(void) {
     if (ini_path[0]) return 1;
+    const char *couch = getenv("XCX_COUCH_DIR");   // the second player's copy (coop_couch.c) has settings of its own
+    if (couch && *couch) {
+        snprintf(ini_path, sizeof ini_path, "%s/xcx.ini", couch);
+        return 1;
+    }
     // Test hook (test_hooks.h): XCX_INI=<file> reads and writes that file instead, so an unattended test that changes
     // settings leaves the player's xcx.ini alone. From the environment, as every test key is.
 #ifndef XCX_NO_TEST_HOOKS
@@ -682,6 +687,8 @@ static int find_ini(void) {
     snprintf(ini_path, sizeof ini_path, "%s", path);
     return 1;
 }
+
+const char *cfg_path(void) { return find_ini() ? ini_path : ""; }
 
 static int saves_held;
 

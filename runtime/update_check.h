@@ -35,6 +35,7 @@ typedef struct UpdRelease {
 typedef enum {
     UPD_OFF,                 // setting off
     UPD_LAUNCHER,            // RECOMPLAUNCHER set: never checks (RecompLauncher's rule)
+                             // or the split screen's second game (coop_couch.h)
     UPD_IDLE,                // nothing known yet (no check this session, no saved result) and not checking
     UPD_CHECKING,            // nothing known yet and a check runs
 
@@ -92,7 +93,8 @@ void upd_installed(char *out, size_t n);   // the installed version without its 
 bool upd_card_due(const char *tag);    // the title card for that release has not been shown yet (a newer tag is due again)
 void upd_card_shown(const char *tag);  // records it in state.json ("card_shown"); never under the launcher
 void upd_folder(char *out, size_t n);  // <game folder>/update (the state file's, the download's and Setup's folder)
-bool upd_launcher(void);               // RecompLauncher started the game (RECOMPLAUNCHER set): nothing of ours updates
+// RecompLauncher (RECOMPLAUNCHER set) or the split screen's first game does the updating: this one does none.
+bool upd_launcher(void);
 bool upd_check_off(void);              // the player set Check for updates to Off
 
 // What Setup's update helper last did, from the result.json it writes (installer/update.py): the action
