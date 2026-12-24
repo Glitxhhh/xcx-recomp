@@ -606,6 +606,19 @@ static void check_field(void) {
     hold(&unknown, 1, copy_near);
     CHECK(!unchanged(fhair, elem(ftbl, 1)), "the player's hair is not fitted while copies are kept");
     CHECK(unchanged(copy_near, elem(ntbl2, 1)), "the unknown avatar's hair next to the player's hair was fitted");
+    // the equipment screen's preview wears the player's file: fitted; a party member's preview another one: not
+    Ctl preview = make_ctl(0xc);
+    uint8_t *prev_block = calloc(1, 0x8000), *ptbl, *ptbl2;
+    uint8_t *prev = place_skin(prev_block, 1, &ptbl), *prev_member = place_skin(prev_block + 0x4000, 1, &ptbl2);
+    other_file(ptbl2, 4);
+    answer(A(preview.ctl), PLAYER_MODEL_PREVIEW);
+    loop(&preview);
+    hold(&preview, 6, prev);
+    CHECK(!unchanged(prev, elem(ptbl, 1)), "the preview's hair of the player's file was not fitted");
+    hold(&preview, 6, prev_member);
+    CHECK(unchanged(prev_member, elem(ptbl2, 1)), "the preview's hair of another file was fitted");
+    answer(A(preview.ctl), PLAYER_MODEL_NO);   // the screen builds another model there: the place is given back
+    loop(&preview);
     // the player's file on a model no kept controller holds (a hired avatar) keeps the game's bind
     CHECK(unchanged(other, elem(otbl, 1)), "the hired avatar's hair of the player's file was fitted");
     // the present's re-ask leaves it a copy

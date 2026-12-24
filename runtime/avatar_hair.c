@@ -616,11 +616,12 @@ static int fit_one_bone(Cpu *c, uint64_t skin, uint64_t elem, uint64_t w, int fe
 //
 // Which model is the player's: the model controller's facial-hair loop (avatar_hair_field_ctl, the game's thread) asks
 // runtime/player_model.c about an avatar controller of the record's gender, and the answer is kept in a short list of
-// controllers. A cutscene builds a copy of the avatar that has no holder record (not known to player_model.c); it is
-// kept as a copy, and its hair is fitted when it is a file met on the player's model (own_hair). A copy is kept as the
-// player's model once player_model.c knows it: the present asks again about the kept copies (avatar_hair_present). The
-// palette builder (another thread) then decides once per skin whether one of these models holds it, so a bone costs a
-// lookup, and only the first bone of a new skin reads the controllers.
+// controllers. A cutscene builds a copy of the avatar that has no holder record (not known to player_model.c), and the
+// equipment screen a preview of the player or of a party member; they are kept as copies, and their hair is fitted when it
+// is a file met on the player's model (own_hair). A copy is kept as the player's model once player_model.c knows it: the
+// present asks again about the kept copies (avatar_hair_present). The palette builder (another thread) then decides
+// once per skin whether one of these models holds it, so a bone costs a lookup, and only the first bone of a new skin
+// reads the controllers.
 #define RECORD_HAIR 0x46        // u16: the worn hairstyle's row of RSC_PcList (ITM_AvatarHairList's ResourceID)
 // A controller holds its model's parts as CTL_PARTS 16-byte entries from CTL_PART; a part points to its unit at PART_UNIT,
 // which holds the skin the palette builder serves at UNIT_SKIN. A part is 0x180 bytes and the parts of the models of a
@@ -808,7 +809,7 @@ void avatar_hair_present(void) {
         if (!copies[k].ask) continue;
         if (trace_on()) tr_count(&tr.questions, 1);
         if (player_model_is_players(copies[k].ctl) != PLAYER_MODEL_YES) {
-            if (trace_on()) rt_log("avatar hair: the copy %#llx is still not known", (unsigned long long)copies[k].ctl);
+            if (trace_on()) rt_log("avatar hair: the copy %#llx is still not known as the player's", (unsigned long long)copies[k].ctl);
             continue;
         }
         plat_mutex_lock(&field_lock);
@@ -880,7 +881,7 @@ void avatar_hair_field_ctl(uint64_t ctl) {
     int at = -1;
     for (int i = 0; i < FIELD_CTLS; i++)
         if (field_ctls[i].ctl == ctl) at = i;
-    int copy = answer == PLAYER_MODEL_UNKNOWN;
+    int copy = answer != PLAYER_MODEL_YES;   // of the answers that keep it: not known, or the equipment screen's preview
     if (answer == PLAYER_MODEL_NO) {
         // A kept controller that is no longer the player's avatar (the game built another model at its address) is dropped.
         if (at >= 0) {
@@ -955,9 +956,9 @@ static int own_hair_known(uint32_t res, uint32_t print) {
 // The model's clothes list the skeleton's hair bones too, so a skin counts as such a hair only when its bones sit where
 // the other gender's do (skin_facts without a hairstyle word), and only for the model whose own part holds it: a companion
 // beside the player may be an avatar of the other gender, whose hair and clothes look the same to skin_facts. A copy is a
-// model player_model.c does not know: a cutscene's copy of the avatar, or another avatar whose holder was not found. Its
-// hair is the player's when it is a file found on the player's model (own_hair); else it is SKIN_OTHERS, which is asked
-// again.
+// model player_model.c does not know (a cutscene's copy of the avatar, or another avatar whose holder was not found) or
+// the equipment screen's preview. Its hair is the player's when it is a file found on the player's model (own_hair); else
+// it is SKIN_OTHERS, which is asked again.
 static int skin_decide(uint64_t skin, uint64_t tbl) {
     if (!table_is_hair(tbl)) return SKIN_NO_HAIR;
     FieldCtl ctls[FIELD_CTLS];
