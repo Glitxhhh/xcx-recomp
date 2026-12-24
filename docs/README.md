@@ -68,6 +68,7 @@ Each page covers one group of settings in the F1 menu: what each option does and
 |---|---|
 | [Installer](installer.md) | how XCX-Setup builds the game from your own copy |
 | [Controls](controls.md) | gamepad, keyboard and mouse, and which button confirms |
+| [Split screen](split-screen.md) | two players on one PC: a second game on the bottom half, with its own controller and save |
 | [Command line](command-line.md) | options for `xcx.exe` and XCX-Setup, for launchers and shortcuts |
 | [Steam Deck](steam-deck.md) | the best way to set it up on the Deck |
 | [Achievements](achievements.md) | earning achievements when you start the game from RecompLauncher |
