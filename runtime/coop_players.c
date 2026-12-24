@@ -551,7 +551,9 @@ int rt_coop_behaviour_move(Cpu *c) {
 // put their weapons away on the owner's game only (the split-screen mod's V450 and V452 readouts). On the owner's game,
 // an event from those five calls to the Skell of one of its companions that has an object is also published, with the
 // second half of main+0x1f0650 (the animation from main+0x1f81a0 and main+0x1f0700); the local queue call runs as
-// before. Brought over from the mod's V451 and V453.
+// before. The AI's calls come from its own job threads as well as the game's; the companions' ties are read as they
+// stand, and the publisher is the one the game calls from any thread for a person's Skell. Brought over from the mod's
+// V451 and V453.
 void rt_coop_skell_ai_event(Cpu *c) {
     static const struct { uint32_t event, back; } ways[] = {
         {0x29, 0x48060}, {0x29, 0x48300}, {2, 0x3c7c44}, {0x2c, 0x3c7c44}, {0x2c, 0x3c78a4}, {1, 0x3c7ca8}};
@@ -559,8 +561,7 @@ void rt_coop_skell_ai_event(Cpu *c) {
     unsigned w = 0;
     while (w < sizeof ways / sizeof ways[0] && (ways[w].event != event || COOP_MAIN(ways[w].back) != c->x[30])) w++;
     if (w == sizeof ways / sizeof ways[0]) return;
-    if (!atomic_load_explicit(&on, memory_order_acquire) || thread != plat_thread_id() || own_station != owner_station)
-        return;
+    if (!atomic_load_explicit(&on, memory_order_acquire) || own_station != owner_station) return;
     uint64_t component = c->x[0];
     for (unsigned e = 1; e < ENTRIES; e++) {
         Tie *t = &companions[e].skell;
@@ -1182,17 +1183,17 @@ int coop_players_rides(void) {
     return own_rides;
 }
 
-// The same for the owner's companions (11f): bit e for the companion in party entry e that rides, read the same way
-// while that entry is settled, and only for an entry that shows a companion to the others.
+// The same for the owner's companions (11f): bit e for the companion in party entry e that rides, for an entry that
+// shows a companion to the others. A companion's entry never has the byte that says the player's is settled (it stays
+// 0; the split-screen mod's V333 readout, and run s11f2 here, where reading it so left a riding companion walking): the
+// entry rides while it has its character and its Skell and the on-foot byte is 0, as the mod's V334 read it.
 unsigned coop_players_companions_ride(void) {
     if (!atomic_load_explicit(&on, memory_order_acquire) || own_station != owner_station) return 0;
-    unsigned rides = own_companions_ride;
-    for (unsigned e = 1; e < ENTRIES; e++) {
-        uint8_t on_foot = coop_u8(PARTY, ENTRY_ON_FOOT + ENTRY_SIZE * e);
-        if (!companions[e].tie.object.object) rides &= ~(1u << e);
-        else if (coop_u8(PARTY, ENTRY_ON_FOOT - 1 + ENTRY_SIZE * e) == 1 && on_foot <= 1)
-            rides = on_foot ? rides & ~(1u << e) : rides | 1u << e;
-    }
+    unsigned rides = 0;
+    for (unsigned e = 1; e < ENTRIES; e++)
+        if (companions[e].tie.object.object && coop_u32(PARTY, ENTRY_HANDLE + ENTRY_SIZE * e) &&
+            coop_u32(PARTY, ENTRY_SKELL + ENTRY_SIZE * e) && !coop_u8(PARTY, ENTRY_ON_FOOT + ENTRY_SIZE * e))
+            rides |= 1u << e;
     if (rides != own_companions_ride) {
         for (unsigned e = 1; e < ENTRIES; e++)
             if ((rides ^ own_companions_ride) & 1u << e)

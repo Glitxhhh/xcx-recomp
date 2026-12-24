@@ -2151,13 +2151,14 @@ static void owner_companion_skells(void) {
     CHECK(sk.published == 3, "published only from the AI's calls to a companion's own Skell: %d", sk.published);
     // the companion boards: the owner reports it once its entry is settled
     CHECK(!coop_players_companions_ride(), "the companion walks");
-    put8(entry_at(1) + 0x15, 1), put8(entry_at(1) + 0x16, 0);
+    put8(entry_at(1) + 0x15, 0), put8(entry_at(1) + 0x16, 0);     // a companion's entry: the settled byte stays 0
     CHECK(coop_players_companions_ride() == 2u && log_has("party entry 1's companion rides its Skell"),
           "the companion rides: %#x", coop_players_companions_ride());
-    put8(entry_at(1) + 0x15, 0), put8(entry_at(1) + 0x16, 1);
-    CHECK(coop_players_companions_ride() == 2u, "an entry being built again keeps the answer from before");
-    put8(entry_at(1) + 0x15, 1);
-    CHECK(!coop_players_companions_ride(), "settled again: on foot");
+    uint32_t its_skell = get32(entry_at(1) + 0x10);
+    put32(entry_at(1) + 0x10, 0);
+    CHECK(!coop_players_companions_ride(), "no Skell in the entry: not riding");
+    put32(entry_at(1) + 0x10, its_skell), put8(entry_at(1) + 0x16, 1);
+    CHECK(!coop_players_companions_ride() && log_has("party entry 1's companion is on foot"), "on foot again");
 
     // another member stands in entry 1: its record, and this time a new revision
     go(in_entry(1)), steps(3);
