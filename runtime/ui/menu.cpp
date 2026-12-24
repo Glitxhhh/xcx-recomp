@@ -36,7 +36,7 @@ extern "C" {
 extern "C" {
 #include "cfg.h"
 #include "clipboard_text.h"
-#include "plan_cond.h"   // the test plan's until / press / skipif conditions
+#include "plan_cond.h"   // the test plan's until / press / skipif / again conditions
 #include "plan_log.h"    // ... and the log: condition
 #include "cheats.h"
 #include "credits.h"
@@ -510,7 +510,9 @@ extern "C" void menu_vk_release(void) {
 //                                  condition holds (checked every frame), at most <frames> (default 600); no press
 //                                  while it holds but waits out its /n frames; logs as until with the press count
 //   skipif <cond> <label>          when the condition holds now, go on after "label <label>" (forward only)
-//   label <name>                   a place skipif can go to; does nothing itself
+//   again <cond> <label> [<times>]  when the condition holds now, go back to after the nearest "label <label>" above in
+//                                  this step, at most <times> times (default 200); a shot done again gets "-2", "-3"...
+//   label <name>                   a place skipif and again can go to; does nothing itself
 //                                  Conditions: flag:<bits>:<index><op><value> (op = == != >= <= > <; '=' is ==),
 //                                  event<op><value> (the game's event state: 0 normal play, 1 field talk, 2+ cutscene),
 //                                  log:<regex> (until and press: a line written to the log after the wait began
@@ -3203,12 +3205,12 @@ static void perf_full_draw(const MenuTarget *t, float scale) {
 // ---- the test plan (XCX_MENU_TEST_CAL; test hooks, test_hooks.h; the lines are in the test hooks' comment above)
 // op: s step, k set, p pad, w wobble (ax[0] axis, ax[1] amplitude), c cal (ax[0] 1: nowait), C calwait, l clear,
 // u unplug, g plug, W world, S scriptdone, x close, z wait, r probe, h shot, T tab, F focus, B button, P padpress,
-// q click, Z hideui, 1 until, 2 press, 3 skipif, 4 label, e a line another file handles (run).
+// q click, Z hideui, 1 until, 2 press, 3 skipif, 4 label, 5 again, e a line another file handles (run).
 enum { PLAN_MAX = 1024 };
 // How long a plan line waits before it logs that it is stuck and goes on: a calibration, a settings write, a pad
 // plugged back in; and the title and the save's load (a cold shader cache makes that slow).
 static const uint64_t PLAN_WAIT_NS = 120ull * 1000000000ull, PLAN_LOAD_NS = 900ull * 1000000000ull;
-struct PlanCmd { char op; char text[160]; int16_t ax[4]; TestPlanOp run; };
+struct PlanCmd { char op; char text[160]; int16_t ax[4]; TestPlanOp run; int went; };   // went: an again line's jumps, a shot's pictures so far
 
 // The items ImGui laid out, by label and box (its test engine hooks: IMGUI_ENABLE_TEST_ENGINE, which
 // tools/build_game.py sets unless --no-test-hooks), so the plan's padpress can find a button by its label and steer
@@ -3288,6 +3290,7 @@ static const SeenItem *seen_by_id(ImGuiID id) {
 static struct {
     PlanCmd *cmd;   // PLAN_MAX lines, allocated by plan_parse
     int n, pc, steps, step, cals;   // cals: calibrations so far in this step
+    int pass;                       // how often an again line went back, all of them together
     int first, total;               // the box and the log number the steps first.. of total (count line)
     uint64_t start, resume;         // the frame the plan starts; the frame it may go on
     int done, block;                // block: the plan waits for a calibration or a Clear and its write
@@ -3342,9 +3345,10 @@ static int plan_cond(const char *cond, uint64_t frame) {
 
 static int plan_button_bit(const char *name);
 
-// until / press / skipif / label lines whose words make sense, so a typo is refused at the start (logged with its line)
-// instead of a wait that only times out. The same shapes plan_frame reads: until <cond> [<frames>], press <BUTTON>
-// <every> <cond> [<frames>], skipif <cond> <label> (a condition held now, so no /<n>), label <name>.
+// until / press / skipif / again / label lines whose words make sense, so a typo is refused at the start (logged with its
+// line) instead of a wait that only times out. The same shapes plan_frame reads: until <cond> [<frames>], press <BUTTON>
+// <every> <cond> [<frames>], skipif <cond> <label> and again <cond> <label> [<times>] (a condition held now, so no /<n>),
+// label <name>.
 static int plan_closed_ok(char op, const char *rest) {
     char buf[200], *w[6];
     int n = 0;
@@ -3359,9 +3363,10 @@ static int plan_closed_ok(char op, const char *rest) {
     if (op == '2')
         return (n == 3 || (n == 4 && plan_count_ok(w[3]))) && plan_button_bit(w[0]) >= 0 && plan_count_ok(w[1]) &&
                plan_cond_ok(w[2]);
-    // skipif looks once, at a moment, so a log line "since the wait began" has nothing to be: no log terms there
-    if (op == '3')
-        return n == 2 && !strchr(w[0], '/') && strlen(w[1]) < 64 && !plan_log_terms(w[0]) && plan_cond_ok(w[0]);
+    // skipif and again look once, at a moment, so a log line "since the wait began" has nothing to be: no log terms there
+    if (op == '3' || op == '5')
+        return (n == 2 || (op == '5' && n == 3 && plan_count_ok(w[2]))) && !strchr(w[0], '/') &&
+               strlen(w[1]) < 64 && !plan_log_terms(w[0]) && plan_cond_ok(w[0]);
     return n == 1 && strlen(w[0]) < 64;   // label <name>
 }
 
@@ -3456,6 +3461,7 @@ static void plan_parse(void) {
         else if (!strcmp(op, "press") && plan_closed_ok('2', rest)) c.op = '2', g_plan.pad_input = 1;
         else if (!strcmp(op, "skipif") && plan_closed_ok('3', rest)) c.op = '3';
         else if (!strcmp(op, "label") && plan_closed_ok('4', rest)) c.op = '4';
+        else if (!strcmp(op, "again") && plan_closed_ok('5', rest)) c.op = '5';
         else if (!strcmp(op, "padpress") && *rest) c.op = 'P', g_plan.pad_input = 1, g_plan.padpress = 1;
         else if (!strcmp(op, "click") && sscanf(rest, "%*s %15s", dir) == 1 && (!strcmp(dir, "left") || !strcmp(dir, "right")))
             c.op = 'q', g_plan.pad_input = 1;
@@ -3804,6 +3810,12 @@ static void plan_frame(uint64_t frame) {
         case 'h':   // the label is part of a file name: characters no file system takes become _
             snprintf(g_plan.shot_label, sizeof g_plan.shot_label, "%s", c.text);
             for (char *p = g_plan.shot_label; *p; p++) if (strchr("/\\:*?\"<>| ", *p)) *p = '_';
+            if (int &went = g_plan.cmd[g_plan.pc - 1].went; ++went > 1) {   // again came back: not over its first picture
+                char pass[16];
+                const size_t n = (size_t)snprintf(pass, sizeof pass, "-%d", went), room = sizeof g_plan.shot_label - 1 - n;
+                const size_t at = strlen(g_plan.shot_label);
+                memcpy(g_plan.shot_label + (at < room ? at : room), pass, n + 1);
+            }
             return;
         case 'Z':   // hideui on|off: from the frames recorded after this one, so the plan waits for them (a "shot"
                     // right after would show the frame already drawn)
@@ -3892,6 +3904,19 @@ static void plan_frame(uint64_t frame) {
         }
         case '4':
             break;
+        case '5': {   // again <cond> <label> [<times>]: back to the line after the nearest "label <label>" above
+            const char *why;
+            const int to = plan_again([](int i) { PlanCmd &l = g_plan.cmd[i]; return PlanLine{l.op, l.text, &l.went}; },
+                                      g_plan.pc - 1, &why);
+            if (to < 0) {
+                rt_log("menu: test again %s: %s, after %d times", c.text, why, c.went);
+                break;
+            }
+            rt_log("menu: test again %s: pass %d", c.text, ++g_plan.pass);
+            g_plan.pc = to;
+            g_plan.resume = frame + 1;   // a pass takes a frame at least, so a loop of nothing can't hang the game
+            return;
+        }
         case 'B': {   // button <NAME>[+<NAME2>] [frames]: Switch button(s) pressed on the fake pad (default 6 frames);
                       // with +, the second is held together with the first (R+UP: the camera zoom)
             char nm[32] = "", nm2[16] = "";

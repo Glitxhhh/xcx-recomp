@@ -124,11 +124,72 @@ static void fight(void) {
     for (size_t i = 0; i < sizeof none / sizeof *none; i++) FALSE(none[i]);
 }
 
+// ---- again: the lines of a plan, done one after another
+static PlanLine plan[12];
+static int went[12];
+static PlanLine line_at(int i) { return plan[i]; }
+
+// Does the plan from its first line: an again line goes back as plan_again says, a skipif line ('3') goes on two lines further
+// the skip-th time it is reached, 'x' lines are counted. Returns the count, or -1 when it does not end.
+static int does(int skip, const char **why) {
+    int x = 0;
+    memset(went, 0, sizeof went);
+    for (int pc = 0, k = 0; plan[pc].op; k++) {
+        if (k > 5000) return -1;
+        const char op = plan[pc].op;
+        int to = op == PLAN_AGAIN ? plan_again(line_at, pc, why) : -1;
+        x += op == 'x';
+        pc = to >= 0 ? to : op == '3' && --skip == 0 ? pc + 2 : pc + 1;
+    }
+    return x;
+}
+#define PLAN(...) do { \
+    const struct { char op; const char *text; } l_[] = {__VA_ARGS__}; \
+    memset(plan, 0, sizeof plan); \
+    for (int i_ = 0; i_ < (int)(sizeof l_ / sizeof *l_); i_++) plan[i_] = (PlanLine){l_[i_].op, l_[i_].text, &went[i_]}; \
+} while (0)
+#define DOES(want, skip, reason) do { \
+    const char *why_ = ""; \
+    const int got_ = does(skip, &why_); \
+    WANT(got_ == (want) && !strcmp(why_, reason), "%d times, not %d: %s", got_, want, why_); \
+} while (0)
+
+static void again(void) {
+    event_state = 0;
+    PLAN({'4', "a"}, {'x', ""}, {'5', "event==1 a 3"});
+    DOES(1, 0, "does not hold");
+    PLAN({'4', "a"}, {'x', ""}, {'5', "event==0 a 1"});
+    DOES(2, 0, "the limit");
+    PLAN({'4', "a"}, {'x', ""}, {'5', "event==0 a 3"});
+    DOES(4, 0, "the limit");
+    PLAN({'4', "a"}, {'x', ""}, {'5', "event==0 a"});
+    DOES(201, 0, "the limit");
+    PLAN({'4', "a"}, {'x', ""}, {'4', "a"}, {'x', ""}, {'5', "event==0 a 2"});   // the nearest one
+    DOES(4, 0, "the limit");
+    PLAN({'x', ""}, {'5', "event==0 a 2"}, {'4', "a"});   // below only
+    DOES(1, 0, "no such label above in this step");
+    PLAN({'4', "a"}, {'s', "two"}, {'x', ""}, {'5', "event==1 a 2"});   // named whether the condition holds or not
+    DOES(1, 0, "no such label above in this step");
+    PLAN({'s', "one"}, {'4', "a"}, {'x', ""}, {'5', "event==0 a 2"});
+    DOES(3, 0, "the limit");
+    // a loop in a loop is done in full each time, also when a skipif left it early
+    PLAN({'4', "o"}, {'4', "i"}, {'x', ""}, {'5', "event==0 i 3"}, {'5', "event==0 o 2"});
+    DOES(12, 0, "the limit");
+    PLAN({'4', "o"}, {'4', "i"}, {'x', ""}, {'3', ""}, {'5', "event==0 i 3"}, {'5', "event==0 o 1"});
+    DOES(7, 3, "the limit");   // left in its third pass, then all four
+    PLAN({'4', "o"}, {'4', "i"}, {'x', ""}, {'4', "m"}, {'x', ""}, {'5', "event==0 m 1"}, {'5', "event==0 i 1"}, {'5', "event==0 o 1"});
+    DOES(12, 0, "the limit");   // three deep
+    // two loops that overlap: the second one's jump starts the first afresh
+    PLAN({'4', "a"}, {'x', ""}, {'4', "b"}, {'x', ""}, {'5', "event==0 a 1"}, {'5', "event==0 b 1"});
+    DOES(7, 0, "the limit");
+}
+
 int main(void) {
     shapes();
     now();
     joined();
     fight();
+    again();
     printf("%d checks, %d failed\n", checks, fails);
     return fails != 0;
 }

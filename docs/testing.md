@@ -110,7 +110,8 @@ shot result
 | `until <cond> [<frames>]` | Wait until the condition holds, at most that many frames (default 600), then go on either way; logged as `menu: test until <cond>: met after N frames` or `timed out after N frames`. |
 | `press <BUTTON> <every> <cond> [<frames>]` | Press the fake pad button (as `button`, 6 frames) every `<every>` frames (8 at least) until the condition holds, at most that many frames (default 600); no press while the condition already holds and only waits out its `/<n>`, so a talk that just closed is not opened again. Logged as `until`, with the presses. |
 | `skipif <cond> <label>`, `label <name>` | When the condition holds now (no `/<n>`), go on after the next `label <name>` further down (a step passed over still counts in the box, and the last one passed over is the step from there, its box shown first as its step line would); a label does nothing itself. Logged when it holds, with `no such label ahead` when the label is missing. |
-| `shot <label>` | This frame as `menu-shot-<step>-<name>-<label>.png` in `XCX_MENU_TEST_DIR` (characters a file name can't hold become `_`). |
+| `again <cond> <label> [<times>]` | When the condition holds now (no `/<n>`), go back to after the nearest `label <name>` above it, at most that many times (default 200) and never across a `step` line, so a fight can go on art by art until it is over. A pass takes at least a frame and is logged with its number, counted over the whole plan. Logged too when it goes on instead: the condition does not hold (or can't be read), the limit, or no such label. |
+| `shot <label>` | This frame as `menu-shot-<step>-<name>-<label>.png` in `XCX_MENU_TEST_DIR` (characters a file name can't hold become `_`). A `shot` line that `again` comes back to adds `-2`, `-3` and so on. |
 | `hideui on\|off` | As `XCX_HIDE_UI`, from this point (the plan waits 3 frames for it to reach the picture). |
 | `cam <label>`, `pos <label>` | Log the camera, or the party leader's position, zone and facing. |
 | `warp [<zone>:]<x>,<y>,<z> [@<degrees>]`, `warp +<dx>,<dy>,<dz> [@<degrees>]` | Move the party there with `runtime/dev_warp.c` (within 250 units at once, farther by the game's map jump with its load), facing as the leader faces now or the way given (0 is +z, 90 is +x). The plan waits until the leader stands within 2 units of x,z and the new place is drawn (up to 60 s), logging `arrived` or `NOT moved`, then half a second (a map jump: 1.5 s, its fade-in). A zone is needed only for a target in zones 6000 and 7000; each coordinate is at most 100000. A target the leader already stands on is no move, and its `@` facing is not applied. |
@@ -128,7 +129,7 @@ shot result
 | `watch <hex address>\|alias+<hex offset>\|main+<hex offset>` | Arm the `XCX_WATCH` write watchpoint on an address found while running (Windows; see [Debug traces](#debug-traces)). |
 | `meta <label>` | A dump of the game data object now, as `XCX_SAVE_META`'s, named after the label (letters, digits, `-` and `_`, up to 32; needs `XCX_SAVE_META=1`). |
 
-A condition (`until`, `press`, `skipif`) is one term or several joined by `&` (all of them hold) and `|` (any of them
+A condition (`until`, `press`, `skipif`, `again`) is one term or several joined by `&` (all of them hold) and `|` (any of them
 holds; `a&b|c` is a and b, or c), with an optional
 `/<n>`: it has to hold n frames in a row (n from 1 to 10000000). A term is `flag:<bits>:<index><op><value>`, a flag
 store value as `XCX_DEV_STATE` writes it (bits 1, 2, 4, 8, 16 or 32; a mission's state is `flag:2:<its index>`), or
@@ -169,8 +170,8 @@ much depends on, let an `until` with a `/<n>` see the same values settle.
 A log term, `log:<regex>`, holds once the game has written a log line that matches the regex, which takes the guesswork
 out of a press timed by frame counts: `press A 45 log:^\[host\]\sexample:\sready 900` presses A every 45 frames until
 a line that starts `[host] example: ready` is written, or gives up after 900 frames as any `press` does (the plan then
-goes on, and the line is logged as `timed out`). It is for `until` and `press`; `skipif` looks once and has no wait for
-a line to come after, so it refuses a log term.
+goes on, and the line is logged as `timed out`). It is for `until` and `press`; `skipif` and `again` look once and have no wait for
+a line to come after, so they refuse a log term.
 
 Only lines written after the `until` or `press` line began waiting count, so a line from before it can never satisfy it.
 That also means a line an earlier plan line causes in the very frame it ends is missed: start the action in the waiting

@@ -94,7 +94,7 @@ static const char *term_place(const char *s, float at[2]) {
     return s;
 }
 
-// until / press / skipif conditions. One term: flag:<bits>:<index><op><value> (a flag store value, dev_state.c
+// until / press / skipif / again conditions. One term: flag:<bits>:<index><op><value> (a flag store value, dev_state.c
 // dev_state_flag), event<op><value> (the game's event state, dev_state_event), log:<regex> (a line written to the
 // log since the wait began, plan_log.cpp; until and press only) or one about a fight (kFightTerms, art:, buff:) or a place
 // (near:); terms joined by '&' hold when all do, by '|' when any does, '&' binding tighter; a trailing
@@ -187,3 +187,21 @@ static int cond_read(const char *cond, int check) {
 
 int plan_cond_ok(const char *cond) { return cond_read(cond, 1); }
 int plan_cond_now(const char *cond) { return cond_read(cond, 0); }
+
+int plan_again(PlanLine (*line)(int i), int at, const char **why) {
+    char cond[160] = "", label[64] = "";
+    int times = 200, to = at - 1;
+    const PlanLine me = line(at);
+    sscanf(me.text, "%159s %63s %d", cond, label, &times);
+    for (; to >= 0; to--) {
+        const PlanLine l = line(to);
+        if (l.op == PLAN_STEP) to = 0;   // a step is never done twice
+        else if (l.op == PLAN_LABEL && !strcmp(l.text, label)) break;
+    }
+    *why = to < 0 ? "no such label above in this step" : !plan_cond_now(cond) ? "does not hold" : *me.went >= times ? "the limit" : NULL;
+    if (*why) return -1;
+    ++*me.went;
+    for (int i = to + 1; i < at; i++)
+        if (line(i).op == PLAN_AGAIN) *line(i).went = 0;
+    return to + 1;
+}
