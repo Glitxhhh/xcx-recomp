@@ -27,6 +27,7 @@ enum {
     ACTOR_ENTRY = 0x28e,
     TYPE_CHARACTER = 2, TYPE_SKELL = 4,
     SKELL_POSTED = 0x1bb0, SKELL_GIVEN = 0x1b58, DESCRIPTOR_MAY_FLY = 0x35,
+    SKELL_DESTROYED = 0x218 + 0x3f9,    // in a Skell's object: its record's "destroyed" byte
     MODE_PLAYER = 1, MODE_FOLLOWER = 2, MODE_OTHER = 0x20,    // RECORD_MODE
     FLAG_ACTIVE = 1u << 5, FLAG_REMOTE = 1u << 6, FLAG_GOING = 1u << 16,
 };
@@ -772,10 +773,18 @@ static void own_skell_update(Cpu *c) {
             skell_state(c, 2);
             rt_log("coop: this game's Skell is gone: the others are told");
         }
-        if (own_skell.object.object) coop_call(c, COOP_MAIN(0x437af0), own_skell.object.object, 0, 0, 0, 0);
+        // the posted state follows to 2 as well, or the object sends its whole record on every update until the repair
+        if (own_skell.object.object) {
+            coop_call(c, COOP_MAIN(0x437af0), own_skell.object.object, 0, 0, 0, 0);
+            posted_follow(own_skell.object.object, SKELL_POSTED);
+        }
         return;
     }
     if (own_skell_shown) {
+        // The repair clears the "destroyed" byte in the save's record only. The object's copy would go on to the other
+        // games, whose builder (main+0xf44a0) stops at that byte (main+0x33e598) and never builds the Skell again.
+        uint8_t standing = 0;
+        memcpy((void *)(uintptr_t)(own_skell.object.object + SKELL_DESTROYED), &standing, sizeof standing);
         skell_state(c, own_skell_shown);
         own_skell_shown = 0;
         rt_log("coop: this game's Skell is back: the others are told");

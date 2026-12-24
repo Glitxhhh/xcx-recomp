@@ -183,6 +183,11 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_CHEATS_ALL_OFF_AGAIN] = "press again",
     [UI_NATIVE_JOIN_CODE_PROMPT] = "Join code",
     [UI_NATIVE_IN_SQUAD_LABEL] = "In squad",
+    [UI_COOP_SQUAD_FULL] = "The squad is full.",
+    [UI_COOP_REMOVED] = "You were removed from the squad.",
+    [UI_COOP_ENDED] = "The squad has ended.",
+    [UI_COOP_PLAYERS] = "Players:",
+    [UI_COOP_COPIED] = "Copied",
     [UI_CHEATS_GROUP_SPEED] = "Moves this many times as fast.",
     [UI_CHEATS_GROUP_HOVER] = "Hold ZL to stay at the current height; while holding it, B goes up and X goes down. "
                               "The 20 m values are the console cheats: each press moves 20 m. 0.5 m Steps is for "
@@ -271,6 +276,10 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_MENU_UPSCALER_FSR] = "AMD FSR 1", [UI_MENU_UPSCALER_BILINEAR] = "Bilinear",
     [UI_MENU_UPSCALER_DLSS] = "NVIDIA DLSS", [UI_MENU_UPSCALER_FSR4] = "AMD FSR 4", [UI_MENU_UPSCALER_FSR3] = "AMD FSR 3",
     [UI_MENU_UPSCALER_RCAS] = "Bilinear + sharpen",
+    [UI_MENU_UPSCALER_OFF_NGX] = "off: NGX core missing",
+    [UI_MENU_UPSCALER_OFF_LIBRARY] = "off: library missing",
+    [UI_MENU_UPSCALER_OFF_FOREIGN] = "off: another program's file",
+    [UI_MENU_UPSCALER_OFF_LOG] = "off: see the log",
     [UI_MENU_PICTURE_FIT] = "Picture shape",
     [UI_MENU_PICTURE_FIT_DESC] = "When the window's shape differs from the game resolution's (a 16:9 game on the Steam "
                                  "Deck's 16:10 screen), keep the picture's proportions with black bars, or stretch it "
@@ -1078,6 +1087,10 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MENU_UPSCALER_FSR] = "AMD FSR 1", [UI_MENU_UPSCALER_BILINEAR] = "Билинейное",
     [UI_MENU_UPSCALER_DLSS] = "NVIDIA DLSS", [UI_MENU_UPSCALER_FSR4] = "AMD FSR 4", [UI_MENU_UPSCALER_FSR3] = "AMD FSR 3",
     [UI_MENU_UPSCALER_RCAS] = "Билинейное + резкость",
+    [UI_MENU_UPSCALER_OFF_NGX] = "выкл.: нет ядра NGX",
+    [UI_MENU_UPSCALER_OFF_LIBRARY] = "выкл.: нет библиотеки",
+    [UI_MENU_UPSCALER_OFF_FOREIGN] = "выкл.: чужой файл",
+    [UI_MENU_UPSCALER_OFF_LOG] = "выкл.: см. журнал",
     [UI_MENU_PICTURE_FIT] = "Пропорции картинки",
     [UI_MENU_PICTURE_FIT_DESC] = "Когда форма окна отличается от формы разрешения игры (игра 16:9 на экране Steam Deck "
                                  "16:10), сохранять пропорции картинки с чёрными полосами или растягивать её на всё окно.",
@@ -1713,6 +1726,10 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_UPSCALER_DLSS] = "NVIDIA DLSS",
     [UI_MENU_UPSCALER_FSR4] = "AMD FSR 4",
     [UI_MENU_UPSCALER_FSR3] = "AMD FSR 3",
+    [UI_MENU_UPSCALER_OFF_NGX] = "未启用：缺少 NGX 核心",
+    [UI_MENU_UPSCALER_OFF_LIBRARY] = "未启用：缺少库文件",
+    [UI_MENU_UPSCALER_OFF_FOREIGN] = "未启用：被其他程序的文件替换",
+    [UI_MENU_UPSCALER_OFF_LOG] = "未启用：见日志",
     [UI_MENU_PICTURE_FIT] = "画面适配",
     [UI_MENU_PICTURE_FIT_DESC] = "当窗口比例与游戏分辨率不一致时（例如 16:9 的游戏运行在 Steam Deck 的 16:10 屏幕上），用黑边保持画面比例，或拉伸铺满整个窗口。",
     [UI_MENU_PICTURE_FIT_KEEP] = "保持（黑边）",
@@ -2351,6 +2368,12 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_CHEATS_ALL_OFF_AGAIN] = "再按一次",
     [UI_NATIVE_JOIN_CODE_PROMPT] = "加入代码",
     [UI_NATIVE_IN_SQUAD_LABEL] = "在队伍中",
+    [UI_COOP_SQUAD_FULL] = "特遣队已满员。",
+    [UI_COOP_REMOVED] = "你已被移出特遣队。",
+    [UI_COOP_ENDED] = "特遣队已解散。",
+    [UI_COOP_PLAYERS] = "玩家：",
+    // the passcode field draws with the game's numeral font (ASCII and Latin-1 only): the English word stays
+    [UI_COOP_COPIED] = "Copied",
     [UI_CHEATS_GROUP_SPEED] = "移动速度变为这个倍数。",
     [UI_CHEATS_GROUP_HOVER] = "按住 ZL 停留在当前高度；按住时，B 上升，X 下降。20 m 的选项是主机版金手指：每按一次移动 20 米。"
                               "0.5 m Steps 适合步行时的平台边缘、洞穴和室内：每按一次移动半米，按住 B 或 X 则持续缓慢移动。",

@@ -25,6 +25,7 @@
 #include "coop_session.h"
 #include "host.h"
 #include "platform/platform.h"
+#include "ui_text.h"
 
 static const char addon_name[] = "co-op";
 
@@ -79,11 +80,12 @@ static const char *reason_words(unsigned reason) {
     }
 }
 
-// The words of the game's failure window for a join or create that did not get a seat (75 printable characters at
-// most, host.h online_addon_report). NULL: the game's own message, in the game's language ("squad not found" for a
-// join, "could not create" for a create). Only a full room needs words the game's message does not have; they are
-// English, as the toasts and the details screen's label are so far (addon.md, "The words").
-static const char *failure_text(unsigned reason) { return reason == COOP_TP_FULL ? "The squad is full." : NULL; }
+// The words of the game's failure window for a join or create that did not get a seat (host.h online_addon_report).
+// NULL: the game's own message, in the game's language ("squad not found" for a join, "could not create" for a
+// create). Only a full room needs words the game's message does not have. They and the add-on's other words on the
+// game's screens (the toasts, the details screen's label and field) are in the game's language, from the text catalog
+// (runtime/ui_text.c, runtime/i18n; addon.md, "The words").
+static const char *failure_text(unsigned reason) { return reason == COOP_TP_FULL ? ui_text(UI_COOP_SQUAD_FULL) : NULL; }
 
 _Static_assert(COOP_INVITE_MAX <= ONLINE_ADDON_PASSCODE_MAX, "an invite fits the cards' passcode");
 
@@ -135,8 +137,9 @@ static void on_session(void *context, int started, unsigned reason) {
             char passcode[ONLINE_ADDON_PASSCODE_MAX + 1], status[ONLINE_ADDON_STATUS_MAX + 1];
             passcode_of(&g.room, passcode, sizeof passcode);
             snprintf(status, sizeof status, "%u / %u", coop_roster_count(g.session), (unsigned)COOP_MAX_PEERS);
-            OnlineAddonDetails details = {.passcode = passcode, .mode = ONLINE_ADDON_MODE_DEFAULT, .label = "Players:",
-                                          .status = status, .field = g.room.invite.count ? "Copied" : NULL};
+            OnlineAddonDetails details = {.passcode = passcode, .mode = ONLINE_ADDON_MODE_DEFAULT,
+                                          .label = ui_text(UI_COOP_PLAYERS), .status = status,
+                                          .field = g.room.invite.count ? ui_text(UI_COOP_COPIED) : NULL};
             if (online_addon_report_details(g.wait, &details)) {
                 g.count_due = 1, g.count_shown = coop_roster_count(g.session);
                 rt_log("coop: the details screen shows %s", status);
@@ -160,7 +163,7 @@ static void on_session(void *context, int started, unsigned reason) {
         online_addon_report(g.wait, ONLINE_ADDON_FAILED, failure_text(reason));
         g.wait = 0;
     } else if (g.told_on && !g.leaving) {
-        online_addon_toast(reason == COOP_HUB_KICKED ? "You were removed from the squad." : "The squad has ended.");
+        online_addon_toast(ui_text(reason == COOP_HUB_KICKED ? UI_COOP_REMOVED : UI_COOP_ENDED));
     }
     if (g.told_on) {
         coop_game_room(0, 0);
