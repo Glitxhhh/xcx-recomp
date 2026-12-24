@@ -80,6 +80,7 @@ typedef struct {
     uint64_t heap[2];
     float place[3];
     uint32_t handle;
+    uint8_t event[0x20];                // an actor's event record, as the game's receiver hands it on (main+0x441414)
 } Scratch;
 
 static Scratch *scratch;
@@ -102,13 +103,25 @@ static Tie own;
 static Tie own_skell;                   // this game's player's Skell and its object
 static uint16_t own_skell_shown;        // the state its object had while the Skell stood; 0 while it is shown
 // The other players' Skells, by station: the object of each one's Skell, held with an owner's reference.
+enum { KEPT_EVENTS = 48 };
 typedef struct {
     CoopPair object;
     int built;                          // its Skell has stood here: a new world asks for it again
     uint32_t leftover;                  // this game's own Skell that was asked to go from the entry, and when
     uint64_t leftover_ms;
+    // Riding (11b): whether the slot here rides as its player's game reports, and what was done to make it so.
+    uint8_t wanted, attempts, woken;
+    uint64_t mismatch_ms, next_ms;
+    uint32_t parked_handle;             // the Skell actor whose parked animation is counted
+    unsigned parked;                    // updates in a row in the parked animation while ridden
+    uint32_t seen;                      // what riding() last saw, logged when it changes
+    // Event records of its Skell that came while its copy did not stand yet, in their order.
+    struct { uint16_t event, movement; uint64_t parameter; } kept[KEPT_EVENTS];
+    unsigned kept_count, kept_lost;
 } Received;
 static Received received[STATIONS + 1];
+static unsigned reports_known, reports_rides;   // stations whose game reported its player, and those that ride
+static int own_rides;                           // what this game last reported of its own player (coop_players_rides)
 // A received Skell's object goes as a received player's does (done): the session lets go of it, then our reference.
 static void skell_drop(Cpu *c, Received *r, int attached) {
     if (attached) coop_call(c, COOP_MAIN(0xbae8b0), r->object.object, 0, 0, 0, 0);
@@ -135,6 +148,7 @@ static void clear(void) {
     memset(&own_skell, 0, sizeof own_skell);
     own_skell_shown = 0;
     memset(received, 0, sizeof received);
+    reports_known = reports_rides = 0, own_rides = 0;
     memset(companions, 0, sizeof companions);
     dressed = 0;
     world = 0;
@@ -923,6 +937,8 @@ static int skell_loaded(Cpu *c, uint64_t actor) {
 // differs from the one it last posted. It posts only while the interface's events byte is set, which outside a mission
 // is clear, so it is set for that call only. A Skell is built after its player stands here and its entry's record is a
 // network member's (the game names a Skell's model from that record), and one at a time.
+static void kept_post(Cpu *c, Received *r, unsigned station, uint64_t actor);
+static void riding(Cpu *c, Received *r, unsigned station, unsigned entry, uint64_t skell);
 static void skells_update(Cpu *c) {
     uint64_t interface = coop_u64(controller, CONTROLLER_INTERFACE);
     uint64_t actors[STATIONS + 1] = {0};
@@ -977,7 +993,186 @@ static void skells_update(Cpu *c) {
         if (!events) *(volatile uint8_t *)(uintptr_t)(interface + INTERFACE_EVENTS) = 1;
         coop_call(c, COOP_MAIN(0x437af0), object, 0, 0, 0, 0);
         if (!events) *(volatile uint8_t *)(uintptr_t)(interface + INTERFACE_EVENTS) = 0;
+        if (built) kept_post(c, r, s, actors[s]);
+        riding(c, r, s, p->entry, built ? actors[s] : 0);
     }
+}
+
+// ---- riding (11b)
+// Each game reports whether its player rides with its status (coop_game.c, STATUS_RIDES): the party's first entry names
+// the Skell as the body (its on-foot byte +0x16 is 0) and a Skell stands there.
+// Read only while this game's own entry is settled: its byte +9 is 1 and the on-foot byte 0 or 1. A world reset or a
+// travel builds the entry again (the joiner's first travel to the owner among them), and its Skell's actor is away
+// meanwhile; the answer from before holds then, so the other games do not see the player get out and in again.
+int coop_players_rides(void) {
+    uint8_t on_foot = coop_u8(PARTY, ENTRY_ON_FOOT);
+    if (coop_u8(PARTY, ENTRY_ON_FOOT - 1) == 1 && on_foot <= 1 && own_rides != !on_foot) {
+        own_rides = !on_foot;
+        rt_log("coop: this game's player %s", own_rides ? "rides its Skell" : "is on foot");
+    }
+    return own_rides;
+}
+
+// What the other games last reported: `known`, the stations whose game reported its player in the world; `rides`, those
+// whose player rides.
+void coop_players_reports(unsigned known, unsigned rides) {
+    reports_known = known, reports_rides = rides & known;
+}
+
+// The game's own test before it switches an actor (main+0x1f8168, main+0x1f8068 on the actor's part +0x1f8): the part
+// has no loader at +0x20, or the loader's byte +0x20 is set. main+0x111d68 leaves an actor alone that fails it.
+static int actor_ready(uint64_t actor) {
+    uint64_t part = coop_u64(actor, 0x1f8), loader = part ? coop_u64(part, 0x20) : 0;
+    return part && (!loader || coop_u8(loader, 0x20));
+}
+
+// An actor's event record as the game's receiver hands it to the actor (main+0x441414 to main+0x441434: the event,
+// the movement, the parameter), with the game's own call (main+0x1f07dc).
+static void event_post(Cpu *c, uint64_t actor, uint16_t event, uint16_t movement, uint64_t parameter) {
+    memset(scratch->event, 0, sizeof scratch->event);
+    uint32_t id = event;
+    memcpy(scratch->event, &id, 4), memcpy(scratch->event + 4, &movement, 2), memcpy(scratch->event + 8, &parameter, 8);
+    coop_call(c, COOP_MAIN(0x1f07dc), actor, coop_address(scratch->event), 0, 0, 0);
+}
+
+static uint16_t u16_at(uint64_t base, unsigned offset) {
+    uint16_t v = 0;
+    return coop_read(base + offset, &v, sizeof v) ? v : 0;
+}
+
+// After the game's receiver looked up the actor of an event record (the call at main+0x4413fc to main+0x1f57d0). With no
+// actor it drops the record (main+0x441408); in a mission every Skell stands before anybody can board or fly. Here a
+// received Skell is built again after each world reset, and its first events after a fast travel (a jump, a take-off)
+// can come before it stands: its copy then flew with ground animations. The records of a received Skell that has no
+// actor yet are kept in their order and posted to its copy once it stands (kept_post). The game drops them as before.
+void rt_coop_skell_event(Cpu *c) {
+    if (!atomic_load_explicit(&on, memory_order_acquire) || thread != plat_thread_id()) return;
+    uint64_t record = c->x[19], frame = c->x[29];
+    uint32_t handle = 0;
+    if (!coop_read(frame - 4, &handle, sizeof handle) || (handle & 0x8007ffff)) return;
+    uint64_t id = coop_u64(record, 0);
+    for (unsigned s = 1; s <= STATIONS; s++) {
+        Received *r = &received[s];
+        if (!id || !r->object.object || coop_u64(r->object.object, 0x20) != id) continue;
+        if (r->kept_count < KEPT_EVENTS)
+            r->kept[r->kept_count++] = (typeof(r->kept[0])){u16_at(record, 8), u16_at(record, 0xa),
+                                                            coop_u64(record, 0x10)};
+        else
+            r->kept_lost++;
+        return;
+    }
+}
+
+// The kept records go to the copy once its motion part is ready (the handlers' own test, main+0x1f8068).
+static void kept_post(Cpu *c, Received *r, unsigned station, uint64_t actor) {
+    if (!r->kept_count) return;
+    uint64_t part = coop_u64(actor, 0x1f8), child = part ? coop_u64(part, 0x20) : 0;
+    if (!child || !coop_u8(child, 0x20)) return;
+    unsigned n = r->kept_count;
+    for (unsigned k = 0; k < n; k++) event_post(c, actor, r->kept[k].event, r->kept[k].movement, r->kept[k].parameter);
+    rt_log("coop: %u event records of station %u's Skell came while it was being built: posted to it in their order "
+           "(first %x, last %x; %u not kept)",
+           n, station, r->kept[0].event, r->kept[n - 1].event, r->kept_lost);
+    r->kept_count = 0, r->kept_lost = 0;
+}
+
+// A Skell's event to its own handler (main+0x196400, the Skell action component's +0xe0): 0x3d is the boarding, which on
+// a copy wakes a parked Skell (main+0x196d2c) and gives its part the request. The movement field is the Skell's present
+// animation (main+0x1f81a0 of its part), as a record would carry it. 1 when it was made.
+static int skell_wake(Cpu *c, uint64_t skell) {
+    uint64_t component = coop_u64(skell, 0x1e0), part = coop_u64(skell, 0x1f8);
+    if (!component || !part || coop_u64(coop_u64(component, 0), 0xe0) != COOP_MAIN(0x196400)) return 0;
+    uint16_t movement = (uint16_t)coop_call(c, COOP_MAIN(0x1f81a0), part, 0, 0, 0, 0);
+    memset(scratch->event, 0, sizeof scratch->event);
+    uint32_t id = 0x3d;
+    memcpy(scratch->event, &id, 4), memcpy(scratch->event + 4, &movement, 2);
+    coop_call(c, COOP_MAIN(0x196400), component, coop_address(scratch->event), 0, 0, 0);
+    return 1;
+}
+
+// Between games a party entry's "on foot or riding" travels only with the boarding and dismount records. A received
+// Skell can be built after those passed: after a world reset (the borrowed entry comes back on foot from this game's
+// save, and the other player, who never got out, sends no boarding), at the join of a player whose save loads riding,
+// or when a record came before the copy stood. The game keeps it per entry in the on-foot byte (+0x16; 0: the Skell is
+// the body) and applies it to the entry's two actors with one function (main+0x111d68(entry, 1, 0)); each of its own
+// changes is the setter main+0x1753ec(entry, value) and then that function. Ridden is: the byte 0, the Skell active
+// (flag bit 3), and the pilot aboard (pilot flag bit 0 clear). On foot is: the byte 1 and the character active.
+//
+// When the entry here differs from what the player's game reports, the game's own steps are made:
+// - At once while both actors have no unfinished request, the moment the game's world set-up makes that pair (right
+//   after it builds an entry's actors).
+// - Otherwise after 2 s, which leave the boarding or dismount record its turn, every 500 ms, 40 times at most. Toward
+//   riding, the boarding's own routine for the pilot first (main+0x1ab580 on the pilot's action component, as event
+//   0x3d makes it on a copy) and the Skell's handler with event 0x3d if its part's object is not enabled yet. A
+//   character left without the active bit on foot gets the function's own call for it (main+0xf94f8), and a Skell whose
+//   active bit the pair did not change gets the function's own switch (main+0xfc040), which it skips while the Skell's
+//   part has an unfinished request.
+// A ridden Skell still in the parked animation (0x2c) after 120 updates gets event 0x3d again, at most three times.
+// Brought over from the split-screen mod (its V225 to V229, V332 to V342, V406 to V408, V429, V433, V455).
+static void riding(Cpu *c, Received *r, unsigned station, unsigned entry, uint64_t skell) {
+    if (!(reports_known & 1u << station)) return;
+    int wanted = !!(reports_rides & 1u << station);
+    uint64_t pilot = coop_actor(coop_u32(PARTY, ENTRY_HANDLE + ENTRY_SIZE * entry));
+    uint8_t on_foot = coop_u8(PARTY, ENTRY_ON_FOOT + ENTRY_SIZE * entry);
+    uint32_t pf = pilot ? coop_u32(pilot, ACTOR_FLAGS) : 0, sf = skell ? coop_u32(skell, ACTOR_FLAGS) : 0;
+    int rides = skell && !on_foot && (sf & 8) && !(pf & 1), walks = on_foot && (pf & 8);
+    uint32_t seen = 1u | (uint32_t)wanted << 1 | (uint32_t)rides << 2 | (uint32_t)walks << 3 | (uint32_t)!!skell << 4 |
+                    (uint32_t)(on_foot & 3) << 5 | (pilot ? 1u << 7 : 0);
+    if (seen != r->seen) {
+        r->seen = seen;
+        rt_log("coop: party entry %u (station %u): its player %s; here the on-foot byte %u, character %08x, Skell %08x%s",
+               entry, station, wanted ? "rides" : "walks", on_foot, pf, sf, skell ? "" : " (none)");
+    }
+    if (!pilot || coop_u8(pilot, ACTOR_TYPE) != TYPE_CHARACTER || (pf & FLAG_GOING) || (sf & FLAG_GOING)) return;
+    if (wanted && !skell) return;                   // the Skell is built first
+    uint64_t now = plat_now_ms();
+    if (wanted ? rides : walks) {
+        r->mismatch_ms = 0, r->attempts = 0;
+        if (!wanted) return;
+        uint16_t animation = (uint16_t)coop_call(c, COOP_MAIN(0x1f81a0), coop_u64(skell, 0x1f8), 0, 0, 0, 0);
+        uint32_t handle = coop_u32(skell, ACTOR_HANDLE);
+        if (r->parked_handle != handle) r->parked_handle = handle, r->parked = 0, r->woken = 0;
+        if (animation != 0x2c) {
+            r->parked = 0;
+        } else if (++r->parked >= 120 && r->woken < 3 && skell_wake(c, skell)) {
+            r->parked = 0, r->woken++;
+            rt_log("coop: station %u's ridden Skell stayed parked for 120 updates: event 0x3d to its handler (%u)",
+                   station, r->woken);
+        }
+        return;
+    }
+    if (r->wanted != wanted) r->wanted = (uint8_t)wanted, r->mismatch_ms = 0, r->attempts = 0;
+    int early = wanted && actor_ready(skell) && actor_ready(pilot);
+    if (!r->mismatch_ms) {
+        r->mismatch_ms = now, r->next_ms = early ? now : now + 2000;
+        if (!early) return;
+    }
+    if (now < r->next_ms || r->attempts >= 40) return;
+    r->attempts++, r->next_ms = now + 500;
+    if (wanted && !early) {
+        uint64_t component = coop_u64(pilot, 0x1e0), part = coop_u64(skell, 0x1f8);
+        uint64_t object = part ? coop_u64(part, 0x20) : 0;
+        if (component && coop_u64(coop_u64(component, 0), 0xe0) == COOP_MAIN(0x1a8ab0)) {
+            coop_call(c, COOP_MAIN(0x1ab580), component, 0, 0, 0, 0);
+            if (object && !coop_u8(object, 0x20)) skell_wake(c, skell);
+        }
+    }
+    coop_call(c, COOP_MAIN(0x1753ec), entry, wanted ? 0 : 1, 0, 0, 0);
+    coop_call(c, COOP_MAIN(0x111d68), entry, 1, 0, 0, 0);
+    uint32_t pf2 = coop_u32(pilot, ACTOR_FLAGS);
+    if (!wanted && !(pf2 & 8)) {
+        uint64_t part = coop_u64(pilot, 0x1f8);
+        if (part) coop_call(c, COOP_MAIN(0xf94f8), pilot, 0, (coop_call(c, COOP_MAIN(0x1f8168), part, 0, 0, 0, 0) & 1) ? 0 : 1, 0, 0);
+    }
+    if (skell && (!early || r->attempts > 6) && !!(coop_u32(skell, ACTOR_FLAGS) & 8) != wanted) {
+        uint64_t part = coop_u64(skell, 0x1f8);
+        uint64_t pending = part ? coop_call(c, COOP_MAIN(0x1f8168), part, 0, 0, 0, 0) : 1;
+        coop_call(c, COOP_MAIN(0xfc040), skell, wanted ? 2 : 0, (pending & 1) ? 0 : 1, 0, 0);
+    }
+    if (r->attempts == 1 || r->attempts == 40)
+        rt_log("coop: party entry %u (station %u) %s here while its player %s: the game's own steps%s, attempt %u",
+               entry, station, wanted ? "stands on foot" : "rides", wanted ? "rides" : "walks",
+               early ? ", at once" : "", r->attempts);
 }
 
 // ---- once per update

@@ -166,6 +166,42 @@ joiner the owner's Skell stands where the owner parked it (`s11d`); without this
 piece nothing stands there (`s11n`). With the same save on both games (`s11c`) every game built the other's Skell, also
 when the joiner left and joined again.
 
+## Riding
+
+The game carries "rides or not" between games only in the boarding and getting-out records of a Skell's object, which
+come once. A player who already rides when the session starts, or whose Skell is built again after a fast travel, never
+sends one, and a record that comes before the Skell stands here is dropped. Each game therefore tells the others whether
+its player rides, as a bit of the status it sends four times a second ([provider.md](provider.md)): its party entry 0
+with the on-foot byte (+0xa) 0, read only while the entry is settled (its byte +9 is 1 and the on-foot byte 0 or 1); a
+travel builds the entry again, and the answer from before holds meanwhile.
+
+On the other games the entry of that player is compared with the report. Ridden here means the on-foot byte 0, the
+Skell the active body (actor flag bit 3) and its pilot aboard (bit 0 clear); on foot, the byte 1 and the character the
+active body. When they differ, the game's own steps make it so: the on-foot setter (main+0x1753ec) and the entry's
+function that applies it (main+0x111d68(entry, 1, 0)), as the game's world setup does. While both actors have no request
+of their own pending this happens at once; otherwise the record the game sends for a boarding or a getting-out has its
+turn first, and the steps come after two seconds, for a boarding with the boarding's own routine for the pilot
+(main+0x1ab580) and the Skell's boarding event (0x3d to its handler) before them. A character left without the
+active-body bit gets it from the actor's own switch (main+0xf94f8), a Skell from its own (main+0xfc040). It tries again
+every half second, 40 times at most. A ridden Skell that stays in its parked animation (0x2c) for 120 updates gets the
+boarding event again, three times at most.
+
+The game's receiver drops an event record whose actor it does not find (main+0x441404). After it looked up the actor
+(the call at main+0x4413fc), the records of a received Skell that does not stand yet are kept, 48 at most, and posted to
+the Skell in their order (main+0x1f07dc) once its motion part is ready; a take-off right after a fast travel is such a
+record.
+
+In the game (owner on the Skell save, joiner on another save riding its own Skell, no cheats): the joiner's ridden
+Skell is ridden on the owner from the join (`r11b`); the owner's boarding and getting out, and the joiner's, are seen
+on the other game through the game's own records (`r11b`, `r11e`); both riding, the owner fast travels to FN Site 110
+(skip travel 94): the joiner follows, each game builds the other's Skell again, it is ridden at once, and three event
+records of the owner's Skell that came before it stood were posted to it (`r11i`).
+
+What a pair sends: a parked Skell nothing more than its player on foot (3 packets, about 160 bytes a second); a ridden
+Skell driving about 5 KB a second; a ridden Skell standing still about 42 KB a second, one whole record of about 1.2 KB
+per update, because the game publishes a ridden Skell on every update and a publish with nothing changed sends the
+whole record (main+0xbb1d70, main+0xbb64a0). That is the game's own rate in a mission too, and it is kept.
+
 ## What stays the player's own
 
 - **The save.** A story member that is away stays in the save's party list. When the Active Members screen closes, the
@@ -183,8 +219,8 @@ member's record is put back without its character. The game shows the member whe
 ## Not in this piece
 
 The rest of a fight (the enemy's list of who fights it, quests) comes with later pieces; travelling with the owner, its
-fast travels and its game over are in [world.md](world.md). A player who rides a Skell is not shown riding yet, and the
-companions' Skells are not shown. A player's weapon files that the receiving game has never loaded are not loaded ahead:
+fast travels and its game over are in [world.md](world.md). The companions' Skells are not shown. A Skell that is
+destroyed and comes back after a repair is covered by the stand-in tests only. A player's weapon files that the receiving game has never loaded are not loaded ahead:
 the game does that when it loads a mission.
 
 ## What is tested
@@ -203,6 +239,10 @@ version, the objects updated each frame, another member in an entry, a change of
 and the end. For the Skells: this game's Skell object and its flight flag, the state it last posted, two other players'
 Skell objects given their entries here, a Skell of this game's own asked to go first, one Skell built at a time until
 the first has loaded, a parked Skell read before its player had an entry, this game's Skell destroyed and back, and the
-objects let go at the end.
+objects let go at the end. For riding: a report that the other player rides, made at once while both actors are free,
+event records kept for a Skell that does not stand yet and posted in order (one of another object left alone), a ridden
+Skell left parked woken once after 120 updates and three times at most, the getting-out after two seconds, a boarding
+with the boarding's own routines when the Skell's part is busy, and this game's own report, kept while its entry is
+built again.
 
 It does not show that the game builds and moves the characters. That needs two copies of the game.

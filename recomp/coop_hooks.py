@@ -12,8 +12,8 @@ messages go through the messaging service's three functions on a topic: its allo
 
 Seven more are for the players (runtime/coop_players.c, docs/sim-online/players.md): the step after a player's object was
 read (main+0x43ebbc), where another game's player is given its party entry here, and the same step of a Skell's object
-(main+0x438580), where another game's player's Skell is given that entry; the queue of records for the other
-games (main+0x4568d0), which an online mission's own state does not enter; the action pool's discard (main+0x4579b0),
+(main+0x438580), where another game's player's Skell is given that entry; the
+queue of records for the other games (main+0x4568d0), which an online mission's own state does not enter; the action pool's discard (main+0x4579b0),
 which hands the batches to the pool's publisher instead, as a mission does; a behaviour task's movement input for an
 actor (main+0x1ee8ec), which a companion's copy on a joined game does without; the function that builds a party
 member again after a change of gear (main+0x12bae0), which only takes note that this game's player looks different; and
@@ -44,7 +44,8 @@ When a station leaves, the game takes the number of its player for a party entry
 Skell that stand there (main+0x44661c), which is right in a mission only. The two calls that look them up
 (main+0x44663c, main+0x446664) get a number without an entry instead. When a session is over, the game
 tells a part of the world (the call at main+0x446e78), which is gone once the player is back at the title: the call is
-left out then. Another build gets no hook.
+left out then. When the event receiver has looked up an event record's actor (the call at main+0x4413fc), the
+records of a received Skell that does not stand yet are kept for it. Another build gets no hook.
 """
 
 BUILD = 'ec4ed46bbc4a9ebbe7ce0af7a4a8ebbc09e5724a'
@@ -54,7 +55,9 @@ UPDATE_CALL, UPDATE_TARGET = 0x45fd80, 0x4dd480
 LEFT_CALLS = {0x44663c: 0x174eec, 0x446664: 0x1751f8}   # a left station's character and Skell, by party entry
 OVER_CALL, OVER_TARGET = 0x446e78, 0x166ec8             # the end of a session, told to a part of the world
 DEFEAT_CALL, DEFEAT_TARGET = 0x1a426c, 0x48088          # a death handler's actor, right after the defeat call or its skip
-CALLS = {UPDATE_CALL: UPDATE_TARGET, **LEFT_CALLS, OVER_CALL: OVER_TARGET, DEFEAT_CALL: DEFEAT_TARGET}
+EVENT_CALL, EVENT_TARGET = 0x4413fc, 0x1f57d0           # an event record's actor, looked up by the record's id
+CALLS = {UPDATE_CALL: UPDATE_TARGET, **LEFT_CALLS, OVER_CALL: OVER_TARGET, DEFEAT_CALL: DEFEAT_TARGET,
+         EVENT_CALL: EVENT_TARGET}
 HOOKS = {
     0x3bb5f0: 'if (rt_coop_start_host(c)) return;',
     0x3bbe90: 'if (rt_coop_start_join(c)) return;',
@@ -94,6 +97,8 @@ WORDS = {
     0x1a424c: 0x373000e8,     # tbnz w8, #6, main+0x1a4268: a copy's death skips the defeat call
     0x1a4264: 0x97fd2d0b,     # bl main+0xef690: the defeat call
     DEFEAT_CALL: 0x97fa8f87,  # bl main+0x48088
+    EVENT_CALL: 0x97f6d0f5,   # bl main+0x1f57d0: the actor of an event record, into [x29, #-4]
+    0x441408: 0x540045a0,     # b.eq main+0x441cbc: no actor, and the record is dropped
     0x3bb5f0: 0xd10343ff,     # sub sp, sp, #0xd0
     0x3bbe90: 0xd10343ff,     # sub sp, sp, #0xd0
     0x4df2a0: 0xa9bf7bfd,     # stp x29, x30, [sp, #-0x10]!
@@ -157,6 +162,8 @@ def call(mod, address, target):
         return f'if (!rt_coop_start_over(c)) f_{target:x}(c);'
     if site == DEFEAT_CALL:
         return f'f_{target:x}(c); rt_coop_enemy_defeated(c);'
+    if site == EVENT_CALL:
+        return f'f_{target:x}(c); rt_coop_skell_event(c);'
     return f'f_{target:x}(c); rt_coop_controller_update(c, c->x[19]);'   # x19: the controller, kept by the callee
 
 
