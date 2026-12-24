@@ -29,6 +29,10 @@
 // its value at +4. A Decoy keeps the hits it still takes there, 6 at level V, counted down.
 // Overdrive: [main+0x1dfc988], four entries of 0x30 bytes from +8 by party position (main+0x8b54c): 1 at +0 while it
 // runs, the hits counted at +4, the seconds left at +0x18.
+// Morale: the soul voices' object at [[main+0x1d55738]], the level at +0x10a8 (0 to 3), its seconds left at +0x10ac
+// (main+0x97dfc raises it). A party member's soul voices are at +8 of it (main+0x95b64), 0x410 bytes a place in the party
+// (the halfword at +0x28e of the actor), 16 voices of 0x28 bytes from +0x3c: +0 the cue, +0x20 the state (0 and 4 idle).
+// One at a time is out.
 // The button challenges: while one is up, bit 0x20 of the byte at +0xb0 of the input object at [[main+0x1d55ec0]] is set,
 // and X and Y do nothing in the fight, while the D-pad and A work (tried in game). The ring is an object of 0x160 bytes
 // inside its screen's, at +0x78, and that screen's +0x1d8 points at it while it exists. Screens are found as the game
@@ -50,6 +54,7 @@ extern const char rt_game_name[];
 #define HANDLES_GOT 0x1d55130u
 #define PARTY_GOT 0x1d55110u
 #define OVERDRIVE 0x1dfc988u
+#define SOUL_GOT 0x1d55738u
 #define INPUT_GOT 0x1d55ec0u
 #define SCREENS_GOT 0x1d54e40u
 #define GROUPS 32
@@ -206,6 +211,26 @@ int battle_overdrive(uint32_t *hits, float *left) {
     struct { uint32_t on, hits, pad[4]; float left; } e;   // the leader's entry, the first
     if (!table || !rd(table + 8, &e, sizeof e)) return 0;
     *hits = e.on ? e.hits : 0, *left = e.on ? e.left : 0;
+    return 1;
+}
+
+int battle_morale(uint32_t *level, float *left) {
+    const uint64_t soul = battle_actors_available() ? rd64(rd64(MAIN + SOUL_GOT)) : 0;
+    struct { uint32_t level; float left; } m;
+    if (!soul || !rd(soul + 0x10a8, &m, sizeof m) || m.level > 3 || !isfinite(m.left)) return 0;
+    *level = m.level, *left = m.level ? m.left : 0;
+    return 1;
+}
+
+int battle_soul_cue(uint64_t act, uint32_t *out) {
+    const uint64_t soul = battle_actors_available() ? rd64(rd64(MAIN + SOUL_GOT)) : 0;
+    struct { uint16_t cue, pad[15]; uint32_t state, rest; } v[16];
+    _Static_assert(sizeof v[0] == 0x28, "a soul voice");
+    uint16_t place;
+    if (!soul || !act || !rd(act + 0x28e, &place, 2) || place > 3 || !rd(soul + 8 + place * 0x410ull + 0x3c, v, sizeof v)) return 0;
+    *out = 0;
+    for (int i = 0; i < 16 && !*out; i++)
+        if (v[i].state & ~4u) *out = v[i].cue;
     return 1;
 }
 

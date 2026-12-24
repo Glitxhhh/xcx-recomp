@@ -42,6 +42,8 @@ typedef struct {
 int battle_actor_buffs(uint64_t act, BattleBuff out[BATTLE_BUFFS]);
 // The leader's Overdrive: the hits counted (100 at most, shown as MAX) and the seconds left; both 0 without one.
 int battle_overdrive(uint32_t *hits, float *left);
+int battle_morale(uint32_t *level, float *left);   // the squad's morale, 0 to 3, and the seconds left of it (0 at level 0)
+int battle_soul_cue(uint64_t act, uint32_t *out);  // the cue (BTL_SoulTrigger row) of its soul voice that is out now, 0 none
 // The button challenge on the screen: the closing ring with B in it. While one is up the game skips X and Y. The ring's
 // time runs from 30 to 0, and a press of B is judged by it: perfect from 12 to 6.9, good before that from 15 on and after
 // it to the end, missed above 15 and without a press (main+0x5c64c0).

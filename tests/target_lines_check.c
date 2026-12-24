@@ -1,7 +1,7 @@
 // runtime/battle_actors.c and runtime/target_lines.c on a fake game memory, for tests/target_lines_test.py: the actor
 // registry's walk, handles with their serials (on foot and the second block), the leader on foot and in a Skell, which
 // arcs each value of the setting gives, fighters that join, fall or change target between two walks, the body part the
-// player goes for, a fight's button challenges, and the arcs' shape and motion (runtime/target_arcs.c). No game files.
+// player goes for, a fight's morale, soul voices and button challenges, and the arcs' shape and motion (runtime/target_arcs.c). No game files.
 #include <stdio.h>
 #include "../runtime/battle_actors.c"
 #include "../runtime/target_lines.c"
@@ -18,7 +18,7 @@ static int fails, checks;
 enum {
     HEAP_SIZE = 0x200000, TABLE = 0x1000, REG = 0x60000, PARTY_OBJ = 0x61000, GROUP0 = 0x62000, NODES = 0x70000,
     ACTORS = 0x100000, BODIES = 0x180000, PARTS = 0x1c0000, OD_TABLE = 0x1f0000,
-    INPUT = 0x1f3000, SCREENS = 0x80000, RINGS = 0x1f4000,   // SCREENS + 0x94d80 lies in an actor no test makes
+    SOUL = 0x1f1000, INPUT = 0x1f3000, SCREENS = 0x80000, RINGS = 0x1f4000,   // SCREENS + 0x94d80 lies in an actor no test makes
 };
 #define HEAP 0x400000000ull
 static uint8_t heap[HEAP_SIZE];
@@ -26,6 +26,7 @@ static uint32_t event_state;
 static int reads, movie, no_slots;
 static int no_table;   // the handle table cannot be read
 static int no_input;   // nor the input object
+static int no_soul;    // no soul voices' object yet
 static uint64_t now = 1000000000ull;
 static unsigned version;
 static const char *setting = "off";
@@ -42,7 +43,8 @@ int plat_mem_read(uint64_t a, void *out, size_t n) {
     else if (a == MAIN + PARTY_GOT) v = HEAP + PARTY_OBJ;
     else if (a == MAIN + 0x1fefaf4) v = event_state;
     else if (a == MAIN + OVERDRIVE) v = HEAP + OD_TABLE;
-    else if (a == MAIN + INPUT_GOT || a == MAIN + SCREENS_GOT) v = a + 0x100000;   // a variable's address
+    else if (a == MAIN + SOUL_GOT || a == MAIN + INPUT_GOT || a == MAIN + SCREENS_GOT) v = a + 0x100000;   // a variable's address
+    else if (a == MAIN + SOUL_GOT + 0x100000) v = no_soul ? 0 : HEAP + SOUL;
     else if (a == MAIN + INPUT_GOT + 0x100000) v = HEAP + INPUT;
     else if (a == MAIN + SCREENS_GOT + 0x100000) v = HEAP + SCREENS;
     else {
@@ -315,6 +317,29 @@ static void shape(void) {
 // ---- the button challenges: the flag, the ring found among the listeners, its time and result
 enum { SCREEN = RINGS + 0x1000, RING = SCREEN + 0x78 };
 static void wf(uint32_t o, float v) { memcpy(heap + o, &v, 4); }
+static void soul(void) {
+    uint32_t level = 7, cue = 7;
+    float secs = 7;
+    const uint32_t me = ACTORS + 0x7f000, voice = SOUL + 8 + 2 * 0x410 + 0x3c;   // an actor no test makes, third in the party
+    no_soul = 1;
+    WANT(!battle_morale(&level, &secs) && !battle_soul_cue(HEAP + me, &cue) && level == 7 && secs == 7 && cue == 7, "no soul voices to read");
+    no_soul = 0;
+    w32(SOUL + 0x10a8, 2), wf(SOUL + 0x10ac, 31.5f);
+    WANT(battle_morale(&level, &secs) && level == 2 && secs == 31.5f, "morale %u for %g s", level, secs);
+    w32(SOUL + 0x10a8, 0);
+    WANT(battle_morale(&level, &secs) && level == 0 && secs == 0, "no morale, an old time in its place");
+    w32(SOUL + 0x10a8, 4);
+    WANT(!battle_morale(&level, &secs), "a level there is not");
+    w32(SOUL + 0x10a8, 1), wf(SOUL + 0x10ac, NAN);
+    WANT(!battle_morale(&level, &secs), "a time that is no number");
+    heap[me + 0x28e] = 2, heap[voice] = 1, heap[voice + 15 * 0x28] = 15, w32(voice + 0x20, 4);
+    WANT(battle_soul_cue(HEAP + me, &cue) && !cue, "voices that wait: cue %u", cue);
+    w32(voice + 15 * 0x28 + 0x20, 1);
+    WANT(battle_soul_cue(HEAP + me, &cue) && cue == 15 && !battle_soul_cue(0, &cue), "the voice out: cue %u", cue);
+    heap[me + 0x28e] = 4;
+    WANT(!battle_soul_cue(HEAP + me, &cue) && cue == 15, "a place there is not");
+    heap[me + 0x28e] = 0;
+}
 static void challenges(void) {
     BattleChallenge c = {.left = 7};
     no_input = 1;
@@ -351,6 +376,7 @@ static void challenges(void) {
 
 int main(void) {
     shape();
+    soul();
     challenges();
     const Who cross = actor(2, 0, 1), elma = actor(2, 0, 2), skell = actor(4, 1, 3);
     const Who foe = actor(5, 1, 10), foe2 = actor(5, 1, 20), idle = actor(5, 1, 30), prop = actor(7, 0, 40);
