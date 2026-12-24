@@ -1004,7 +1004,10 @@ static uint32_t open_file(uint64_t *out, const char *path, int mode) {
         else if (mode == FS_OPEN_READ && minimap_tiles_file(path, p, sizeof p)) fs_trace("tiles", path);
         else if (mode == FS_OPEN_READ && collect_sheets_file(path, p, sizeof p)) fs_trace("collect", path);
         else if (mode == FS_OPEN_READ && tutorials_file(path, p, sizeof p)) fs_trace("tutorials", path);
-        else if (mode == FS_OPEN_READ && romfs_mod_file(path, p, sizeof p)) fs_trace("mod", path);
+        else if (mode == FS_OPEN_READ && romfs_mod_file(path, p, sizeof p)) {
+            fs_trace("mod", path);
+            avatar_beard_icons_mod_opened(path);   // a mod's own icon sheet: the game has no cells of ours to draw
+        }
         else if (mode == FS_OPEN_READ && creator_layout_file(path, p, sizeof p)) fs_trace("creator", path);
         else if (mode == FS_OPEN_READ && avatar_beard_icons_file(path, p, sizeof p)) fs_trace("creator", path);
         else return romfs_open(out, path, mode);

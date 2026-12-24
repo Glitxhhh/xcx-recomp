@@ -43,7 +43,7 @@ The game's icons of the two come from `ui/image/icon_avatarmake_m_moustache_img.
 - A picture has the 104 and 52 pixel sizes. The smaller sizes of the sheet's 8 do not fit whole BC7 blocks and stay empty for our cells.
 - They are of the styles of one list of donor heads. A mod built with fewer styles (`--upper`, `--lower`) has the same first shapes and shows them; a mod with another list, or without a `styles` line, keeps the game's icon.
 - The grids keep the game's icon, with an `avatar beard: pictures off:` log line, when the installed styles are not the pictures', the game's sheet is not the expected two cells, or the file cannot be written. A mod that ships one of the two sheets itself wins, and that grid keeps the game's ids. Without pictures the category row, which asks for the picked style's id, is answered as the grid's items are, with the sample picture.
-- Whether the pictures are on follows the game's last look-up of the sheet: after a change of the mods that brings them back, they show once the game loads the sheet again.
+- Whether the pictures are on follows the game's last look-up of the sheet, or its open of a mod's copy of it (`runtime/fs_host.c`): after a change of the mods that brings them back, they show once the game loads the sheet again.
 
 ## The picks file
 

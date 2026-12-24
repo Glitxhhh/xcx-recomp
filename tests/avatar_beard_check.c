@@ -1142,6 +1142,27 @@ static void check_pictures(void) {
 
     // the Mustache sheet failed once: off for the run. A mod switched on with the sheet itself takes the Beard's over.
     CHECK(look_up() == 1 && cell_of(8, 1) == 29, "the Beard sheet again");
+
+    // the game loads a mod's copy of the sheet (fs_host.c open_file) and the mod is switched off before the next cell
+    // lookup: the game still holds the mod's sheet, so our cells stay off until it looks the sheet up again
+    mod_has_sheet = 1;
+    generation++;
+    avatar_beard_icons_mod_opened("rom:/" MUSTACHE_KEY);
+    avatar_beard_icons_mod_opened("rom:/ui/image/x.wilay");
+    CHECK(avatar_beard_icons_on(1) == 0, "a mod has the sheet: on");
+    mod_has_sheet = 0;
+    generation++;
+    CHECK(look_up() == 1 && cell_of(8, 1) == 29, "the Beard sheet after the mod");
+    avatar_beard_icons_mod_opened("rom:/ui/image/x.wilay");
+    CHECK(avatar_beard_icons_on(1) == 1, "another file of a mod: off");
+    mod_has_sheet = 1;
+    generation++;
+    avatar_beard_icons_mod_opened("rom:/" BEARD_KEY);
+    mod_has_sheet = 0;
+    generation++;
+    CHECK(avatar_beard_icons_on(1) == 0 && cell_of(8, 1) == -1 && item_id_of(8, 4, 4, vec) == 2,
+          "the mod's sheet was opened: our cells still answered");
+    CHECK(look_up() == 1 && cell_of(8, 1) == 29, "the game has the grown sheet again");
     mod_has_sheet = 1;
     generation++;
     CHECK(cell_of(8, 1) == -1 && item_id_of(8, 4, 4, vec) == 2, "a mod has the sheet: our cells still answered");

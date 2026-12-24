@@ -184,6 +184,11 @@ int avatar_beard_icons_file(const char *file, char *out, size_t cap) {
     return !out || snprintf(out, cap, "%s", path[i]) < (int)cap;
 }
 
+void avatar_beard_icons_mod_opened(const char *file) {
+    int i = sheet_of(file);
+    if (i >= 0) __atomic_store_n(&served[i], 0, __ATOMIC_RELEASE);
+}
+
 int avatar_beard_icons_on(int beard) {
     if (!__atomic_load_n(&served[beard], __ATOMIC_ACQUIRE)) return 0;
     // A mod with the sheet itself is not asked about here (romfs_mods.c asks only for files no mod has), so after the
