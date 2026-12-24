@@ -9,7 +9,9 @@ extern "C" {
 
 int plan_count_ok(const char *w);       // a frame count in a plan line: digits only, 1 to 10000000
 int plan_cond_ok(const char *cond);     // the text is a condition, its /<n> too (the plan's parse)
-int plan_cond_now(const char *cond);    // it holds now; a value that cannot be read does not. The /<n> is the caller's
+// It holds now; a value that cannot be read does not. The /<n> is the caller's. The game's threads go on while its terms are
+// read one by one, so a single look can meet a fighter that is just being removed; an /<n> looks again.
+int plan_cond_now(const char *cond);
 
 #ifdef __cplusplus
 }

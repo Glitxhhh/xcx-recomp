@@ -128,17 +128,43 @@ shot result
 | `watch <hex address>\|alias+<hex offset>\|main+<hex offset>` | Arm the `XCX_WATCH` write watchpoint on an address found while running (Windows; see [Debug traces](#debug-traces)). |
 | `meta <label>` | A dump of the game data object now, as `XCX_SAVE_META`'s, named after the label (letters, digits, `-` and `_`, up to 32; needs `XCX_SAVE_META=1`). |
 
-A condition (`until`, `press`, `skipif`) is one term or several joined by `|` (any of them holds), with an optional
+A condition (`until`, `press`, `skipif`) is one term or several joined by `&` (all of them hold) and `|` (any of them
+holds; `a&b|c` is a and b, or c), with an optional
 `/<n>`: it has to hold n frames in a row (n from 1 to 10000000). A term is `flag:<bits>:<index><op><value>`, a flag
 store value as `XCX_DEV_STATE` writes it (bits 1, 2, 4, 8, 16 or 32; a mission's state is `flag:2:<its index>`), or
 `event<op><value>`, the game's event state (0 in normal play, 1 in a field talk, 2 or more in a cutscene); `<op>` is
-`==` (or `=`), `!=`, `>=`, `<=`, `>` or `<`, and the value a whole number that fits the width. A third term, for
-`until` and `press` only, is `log:<regex>`, below. So
+`==` (or `=`), `!=`, `>=`, `<=`, `>` or `<`, and the value a whole number that fits the width. Below are the
+terms about a fight, written the same way, and `log:<regex>`, for `until` and `press` only. So
 `press A 45 event==0/40 2700` presses A through a talk until it has been closed for 40 frames, and
 `until flag:2:1234>=2 1800` waits for a mission step to be done. A value that cannot be read (another build than 2.0.0,
 the store not there yet) counts as not holding; a line whose words do not fit these shapes (a frame count is 1 to
 10000000) is refused when the plan is read, as any line not understood. Frames are the frames the game presents, so 600
 is 10 s at 60 fps. The presses go to the game only while our menu is closed: use `nomenu`, or `tab off` after a `step`.
+
+The terms about a fight read the game's memory each time they are asked and change nothing (2.0.0 only;
+`runtime/battle_actors.c`). The leader is the character the player drives, on foot or in a Skell. Values that are not whole
+are rounded up, so use `<=` and `>` for a limit: `dist<=8` holds up to 8.0 m, `dist<8` only up to 7.0.
+
+| Term | The value |
+|---|---|
+| `battle` | 1 while the leader is in a fight, else 0. |
+| `target` | The `CHR_EnList` row of the enemy they target, 0 without one. |
+| `part` | The part of it they go for, from 1 in the enemy's part list; 0 the body, or no target. R+A and R+Y switch it. |
+| `dist` | The meters to that enemy, heights left out. Holds for nothing without a target. |
+| `hp`, `foehp` | The HP of the leader and of that enemy, in percent. |
+| `foehpleft` | That enemy's HP itself. Like `foehp`, it holds for nothing without a target. |
+| `tp` | The leader's TP (GP in a Skell). |
+| `cursor` | The art under the palette's cursor, 0 on the ring in the middle or an empty slot. |
+| `art:<id>` | How far that art of the leader's palette is charged: 0 recharging, 1 ready, 2 and 3 its further cooldowns. Holds for nothing when it is not on the palette. |
+| `buff:<row>` | The seconds left of that `BTL_BuffList` row on the leader: 0 when it is not there, 9999 without a time limit. |
+| `decoy` | How many hits the leader's Decoy still takes, 0 without one. |
+| `hits`, `clock` | The leader's Overdrive: the hits counted (at most 100, which the screen shows as MAX) and the seconds left, both 0 without one. |
+| `near:<x>,<z>` | The meters from the leader to that place, heights left out. Not only in a fight. Plain numbers, at most 100000. |
+
+`press RIGHT 14 cursor==141 120` moves the cursor to art 141 even when a press is lost, `until art:141>=1&dist<=8 900` waits
+until it is ready and the enemy in reach, and `press A 10 art:141==0 120` uses it and stops when it went off. Being out of
+reach does not show in `art`. Ids and rows are 1 to 65535. The game goes on while a condition is read, so before a `skipif` that
+much depends on, let an `until` with a `/<n>` see the same values settle.
 
 A log term, `log:<regex>`, holds once the game has written a log line that matches the regex, which takes the guesswork
 out of a press timed by frame counts: `press A 45 log:^\[host\]\sexample:\sready 900` presses A every 45 frames until
@@ -160,9 +186,9 @@ from that match.
 
 The regex is ECMAScript syntax, case sensitive, searched anywhere in the line. The line is matched whole as written,
 with the `[host] ` start that most log lines carry and without its newline. The regex is 1 to 100 characters and has to compile, or the plan
-line is refused when the plan is read. A plan line is split at spaces, `|` and `/`, so write `\s` for a space, `\x7c`
-for a literal `|` and `\x2f` for a `/`. To wait for one of several lines, join log terms with `|` like any other
-terms (at most 8 log terms in a condition).
+line is refused when the plan is read. A plan line is split at spaces, `|`, `&` and `/`, so write `\s` for a space, `\x7c`
+for a literal `|`, `\x26` for a `&` and `\x2f` for a `/`. To wait for one of several lines, join log terms with `|` like any other
+terms, and for all of them with `&` (at most 8 log terms in a condition).
 
 The party lines (`pos`, `warp`, `jump`, `spot`) work on the 2.0.0 game only, and the moves not together with
 `XCX_DEV_WARP`, whose warp after every load would undo theirs. `warp`, `jump` and `spot` first wait, up to 60 s, until the field is ready:

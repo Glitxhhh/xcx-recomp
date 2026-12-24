@@ -514,8 +514,12 @@ extern "C" void menu_vk_release(void) {
 //                                  Conditions: flag:<bits>:<index><op><value> (op = == != >= <= > <; '=' is ==),
 //                                  event<op><value> (the game's event state: 0 normal play, 1 field talk, 2+ cutscene),
 //                                  log:<regex> (until and press: a line written to the log after the wait began
-//                                  matches it; \s for a space, \x7c for '|', \x2f for '/'),
-//                                  or several joined by '|' (any holds); a trailing /<n> means it must hold n frames
+//                                  matches it; \s for a space, \x7c for '|', \x26 for '&', \x2f for '/'),
+//                                  battle, target, part, dist, hp, foehp, foehpleft, tp, cursor, art:<id>, buff:<row>,
+//                                  decoy, hits, clock (a fight as the leader is in it) or near:<x>,<z> with <op><value>
+//                                  (docs/testing.md has each),
+//                                  or several joined by '&' (all hold) and '|' (any holds; '&' binds tighter); a
+//                                  trailing /<n> means it must hold n frames
 //                                  in a row (event==0/90: no talk for 1.5 s at 60 fps). A line that is not one of
 //                                  these shapes is refused at the start, as any line not understood
 //   tab <name>|off                 open the menu on that tab (kTabIds), or close it
@@ -3847,7 +3851,7 @@ static void plan_frame(uint64_t frame) {
             }
             // no press while the condition holds and only waits out its /n frames: a press then would reopen the
             // talk that just closed (press A 45 event==0/30)
-            if (c.op == '2' && frame >= g_plan.cl_next && !g_plan.btn_up && !plan_cond_now(cond)) {
+            if (c.op == '2' && frame >= g_plan.cl_next && !g_plan.btn_up && !g_plan.cl_held) {   // as plan_cond has just seen it
                 int bit = plan_button_bit(nm);
                 if (bit >= 0 && plan_hold(bit, frame + 6)) g_plan.cl_presses++;
                 else if (!g_plan.cl_nopad++) rt_log("menu: test press %s: no fake pad button gives it", nm);
