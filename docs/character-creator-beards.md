@@ -42,7 +42,7 @@ The game's icons of the two come from `ui/image/icon_avatarmake_m_moustache_img.
 - The pictures are `mustache.bc7` and `beard.bc7` in [assets/creator-facial-hair](../assets/creator-facial-hair/README.md), built into the program: nothing is encoded in the game. The game's two cells stay cells 0 and 1; picture `n` is cell `2 + n`, so style `s` (0: none) of face `f` is cell `2 + f * 5 + s` (mustache) or `2 + f * 9 + s` (beard).
 - A picture has the 104 and 52 pixel sizes. The smaller sizes of the sheet's 8 do not fit whole BC7 blocks and stay empty for our cells.
 - They are of the styles of one list of donor heads. A mod built with fewer styles (`--upper`, `--lower`) has the same first shapes and shows them; a mod with another list, or without a `styles` line, keeps the game's icon.
-- The grids keep the game's icon, with an `avatar beard: pictures off:` log line, when the installed styles are not the pictures', the game's sheet is not the expected two cells, or the file cannot be written. A mod that ships one of the two sheets itself wins, and that grid keeps the game's ids.
+- The grids keep the game's icon, with an `avatar beard: pictures off:` log line, when the installed styles are not the pictures', the game's sheet is not the expected two cells, or the file cannot be written. A mod that ships one of the two sheets itself wins, and that grid keeps the game's ids. Without pictures the category row, which asks for the picked style's id, is answered as the grid's items are, with the sample picture.
 - Whether the pictures are on follows the game's last look-up of the sheet: after a change of the mods that brings them back, they show once the game loads the sheet again.
 
 ## The picks file
@@ -98,7 +98,7 @@ Nothing ties a holder to its model: a freed model's holder that a look meets on 
 | Facial-hair loop entry `main+0x32c8a4` | once per loop run | one thread-local store |
 | `HigeType` reader entry `main+0x5461e8` | each call of the reader | one compare of the return address |
 | Grid item loop, after two instructions per grid | while a Mustache or Beard grid is built | one call per item |
-| Cell lookup entry `main+0x546aec` | each time an icon is set, not per frame | another kind: two loads and a compare; a Mustache or Beard id: one flag without pictures |
+| Cell lookup entry `main+0x546aec` | each time an icon is set, not per frame | another kind: two loads and a compare; a Mustache or Beard id: a few loads and compares without pictures |
 | Pick handler, record loader | once per pick or apply | a record hash; no file access |
 | Component setter, field | as above, outside the creator | without picks for the player's record: the feature check (`feature_on`), `frame_step_ticks` and two atomic loads, and at most once per 30 ticks a record hash and a lookup under a lock (`side_find`). With them: one question per facial-hair loop of a male avatar: a bsearch and a 112-byte read when the model's holder was found in the last second; else a scan of 16 entries, and one look (0.2 to 1.2 ms) unless the model was found not known in the last 100 ms |
 | Creator UI update `main+0x768d50` (`runtime/creator_ui.c` calls `avatar_beard_tick`) | each frame while the creator is up; never otherwise, since it is the creator's own update | without the mod: two atomic loads and a compare. With it: about twenty loads, and the picks file's write a second after a change |

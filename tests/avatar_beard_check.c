@@ -1062,6 +1062,17 @@ static int64_t cell_of(uint16_t kind, uint32_t id) {
     c.x[0] = addr(s);
     return avatar_beard_icon_cell(&c) ? (int64_t)c.x[0] : -1;
 }
+// The id the cell lookup leaves in the struct it was asked with, for the game's own table.
+static uint32_t id_left(uint16_t kind, uint32_t id) {
+    uint8_t s[8] = {0};
+    memcpy(s, &id, 4);
+    memcpy(s + 4, &kind, 2);
+    Cpu c;
+    memset(&c, 0, sizeof c);
+    c.x[0] = addr(s);
+    avatar_beard_icon_cell(&c);
+    return get32(s);
+}
 // The game looks both sheets up, as at the creator's opening: how many of them the runtime serves.
 static int look_up(void) { return avatar_beard_icons_claims(MUSTACHE_KEY) + avatar_beard_icons_claims(BEARD_KEY); }
 
@@ -1134,6 +1145,14 @@ static void check_pictures(void) {
     mod_has_sheet = 1;
     generation++;
     CHECK(cell_of(8, 1) == -1 && item_id_of(8, 4, 4, vec) == 2, "a mod has the sheet: our cells still answered");
+    // Without pictures a category row asks for 1 + the picked style, past the two ids of the game's table: it gets the
+    // sample picture of the grid's items. The Mustache sheet is off since its sheet of 3 cells, the Beard's since the mod.
+    CHECK(id_left(8, 6) == 2 && id_left(8, 9) == 2 && id_left(7, 3) == 2, "no pictures: the row's ids %u %u %u",
+          id_left(8, 6), id_left(8, 9), id_left(7, 3));
+    CHECK(cell_of(8, 6) == -1, "no pictures: a cell is answered");
+    CHECK(id_left(8, 1) == 1 && id_left(8, 2) == 2 && id_left(5, 6) == 6, "no pictures: another id changed");
+    no_mod();
+    CHECK(id_left(8, 6) == 6 && id_left(7, 3) == 3, "no mod: an id changed");
     CHECK(avatar_beard_icons_match(4, 8, 0x6f9959d2fc1c5c69ull) && avatar_beard_icons_match(0, 8, 0x0be61df512f92a9cull) &&
           !avatar_beard_icons_match(5, 8, 0x6f9959d2fc1c5c69ull), "the style lists' hashes");
 }

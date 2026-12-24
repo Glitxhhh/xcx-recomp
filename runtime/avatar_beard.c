@@ -464,14 +464,20 @@ uint32_t avatar_beard_item(uint64_t ui, int kind, uint32_t index, uint32_t cur, 
 }
 
 // Entry of the cell lookup of an icon id (x0: {u32 id, u16 kind}). Mustache and Beard ids are 1 (none) and 1 + style,
-// asked for by the grid's items and by the category row (1 + the picked item).
+// asked for by the grid's items and by the category row (1 + the picked item). Without pictures the game's table answers,
+// and it has ids 1 and 2 only: a style past the first is asked as 2, the sample picture its grid item shows. Every
+// caller builds x0's struct for this one call.
 int avatar_beard_icon_cell(Cpu *c) {
     uint64_t s = c->x[0];
     if (!s) return 0;
     uint32_t kind = LD16(s + 4);
     if (kind != ICON_MUSTACHE && kind != ICON_BEARD) return 0;
     int beard = kind == ICON_BEARD;
-    if (!pictures(beard) || !feature_on()) return 0;
+    if (!feature_on()) return 0;
+    if (!pictures(beard)) {
+        if (LD32(s) > 2) ST32(s, 2);
+        return 0;
+    }
     uint64_t ui = creator_ui();
     if (!ui) return 0;
     uint32_t face = face_of(ui), id = LD32(s);
