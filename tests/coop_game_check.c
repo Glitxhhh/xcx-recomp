@@ -1587,6 +1587,7 @@ static void three_players(void) {
     CHECK(blocks == had, "%d blocks left", blocks - had);
 }
 
+static void putf(uint64_t at, float v) { memcpy((void *)(uintptr_t)at, &v, 4); }
 static int read_skell(unsigned station) {
     Cpu reader = {0};
     reader.x[0] = skell_object(station);
@@ -1611,6 +1612,31 @@ static void skells(void) {
     put16(o + 0x64, 5);
     steps(1);
     CHECK(get32(o + 0x1bb0) == 5 && sk.made == 1, "the state it last posted follows its state: %u", get32(o + 0x1bb0));
+
+    // its two field setters: the first call goes through, an unchanged value is left out, a change of more than 1e-6
+    // goes through (and is compared with from then on), another object's call always goes through
+    {
+        uint64_t given = GAME(SKELL_MODELS_AT) + 0x31000;   // the values the caller gives
+        Cpu set = {0};
+        set.x[0] = o, set.x[1] = given;
+        put8(o + 0x1b58, 0);
+        for (unsigned i = 0; i < 7; i++) put32(o + 0x1b5c + 4 * i, 0);     // the values the setters stored
+        for (unsigned i = 0; i < 4; i++) put32(given + 4 * i, 0);
+        CHECK(!rt_coop_skell_set(&set, 0x1b5c, 3), "a new object's first call goes through");
+        put8(o + 0x1b58, 1);                                    // the game's setter set it
+        CHECK(rt_coop_skell_set(&set, 0x1b5c, 3) && rt_coop_skell_set(&set, 0x1b68, 4), "unchanged values are left out");
+        putf(given + 4, 5e-7f);
+        CHECK(rt_coop_skell_set(&set, 0x1b5c, 3), "a change within 1e-6 is left out");
+        putf(given + 4, 3e-6f);
+        CHECK(!rt_coop_skell_set(&set, 0x1b5c, 3), "a change of more than 1e-6 goes through");
+        putf(given + 4, 0), putf(given + 12, 1.0f);
+        CHECK(!rt_coop_skell_set(&set, 0x1b68, 4), "the fourth float counts");
+        putf(given + 12, NAN);
+        CHECK(!rt_coop_skell_set(&set, 0x1b68, 4), "a value that is no number goes through");
+        putf(given + 12, 0);
+        set.x[0] = o + 0x4000;
+        CHECK(!rt_coop_skell_set(&set, 0x1b5c, 3), "another object's call goes through");
+    }
 
     // the other two players arrive and stand here, then their Skells' objects
     for (unsigned s = 2; s <= 3; s++) arrives(s), read_player(s);

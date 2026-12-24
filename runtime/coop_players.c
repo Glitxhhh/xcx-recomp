@@ -26,7 +26,7 @@ enum {
     ACTOR_CLEANUP = 0xd6, ACTOR_HANDLE = 0x130, ACTOR_EQUIPMENT = 0x180, ACTOR_HOLDER = 0x1c8, ACTOR_NETWORK = 0x1d8,
     ACTOR_ENTRY = 0x28e,
     TYPE_CHARACTER = 2, TYPE_SKELL = 4,
-    SKELL_POSTED = 0x1bb0, DESCRIPTOR_MAY_FLY = 0x35,
+    SKELL_POSTED = 0x1bb0, SKELL_GIVEN = 0x1b58, DESCRIPTOR_MAY_FLY = 0x35,
     SKELL_DESTROYED = 0x218 + 0x3f9,    // in a Skell's object: its record's "destroyed" byte
     MODE_PLAYER = 1, MODE_FOLLOWER = 2, MODE_OTHER = 0x20,    // RECORD_MODE
     FLAG_ACTIVE = 1u << 5, FLAG_REMOTE = 1u << 6, FLAG_GOING = 1u << 16,
@@ -900,6 +900,28 @@ int rt_coop_skell_read(Cpu *c) {
         *c = saved;
     }
     return 0;
+}
+
+// ---- this game's Skell, unchanged
+// Two setters of the Skell object store a field group and mark the record for publishing without comparing the value
+// with the one stored: +0x1b5c (3 floats, main+0x4384ac) and +0x1b68 (4 floats, main+0x4384fc), each called once per
+// update (from main+0x44b5ec and main+0x44b5f8). Each sets +0x1b58 to 1 and bit 2 of +0x1b88, which publishes the whole
+// record: about 30 packets and 35 KB a second for a Skell that stands still (runs sbase and sval6). The player's setters
+// (main+0x43e4e0, main+0x43e534) store each time and mark only when a value moved by more than 1e-6. For this game's own
+// Skell the hook (entry of both setters) leaves out a call whose values are the stored ones within the same 1e-6, store
+// and mark both, so the next comparison is always against the last value that was marked and a slow drift is still sent
+// once it adds up. While +0x1b58 is 0 (a new object: only these two setters write it, main+0x438538 reads it) the call
+// goes through, so the byte and its first publication are as the game makes them. Another game's Skell and every other
+// object go through unchanged. 1: the call is left out.
+int rt_coop_skell_set(Cpu *c, unsigned at, unsigned n) {
+    if (!atomic_load_explicit(&on, memory_order_acquire) || !own_skell.object.object ||
+        c->x[0] != own_skell.object.object || !coop_u8(c->x[0], SKELL_GIVEN))
+        return 0;
+    float now[4], was[4];
+    if (n > 4 || !coop_read(c->x[1], now, 4 * n) || !coop_read(c->x[0] + at, was, 4 * n)) return 0;
+    for (unsigned i = 0; i < n; i++)
+        if (!(fabsf(now[i] - was[i]) <= 1e-6f)) return 0;
+    return 1;
 }
 
 // A Skell of this game's own that still stands in an entry another player now holds: the game gives a new Skell the heap
