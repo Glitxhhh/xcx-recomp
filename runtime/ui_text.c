@@ -92,7 +92,7 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_CREDITS_THANKS] = "Thanks",
     [UI_MENU_CHEATS] = "Cheats",
     [UI_MENU_CHEATS_DESC] = "Shows the Cheats tab, where cheats are switched on one by one. Off keeps every cheat off; "
-                            "the ones chosen are kept for the next time.",
+                            "the ones chosen are kept for the next time. F3 opens it.",
     [UI_CHEATS_CREDITS] = "Cheat codes by pspmaster, TomSwitch, ranma99vn, Nic87, zzpong, WiduraGoez and TechnoOerba, "
                           "collected by Muezaa. Thank you!",
     [UI_CHEATS_WARN] = "Cheats change the running game and the save it writes. Back up your saves first.",
@@ -228,11 +228,11 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_MENU_FULLSCREEN_DESC] = "Window: a window of the size below. Borderless: a window without a frame over the "
                                 "whole monitor; the taskbar and Alt+Tab work over it. Fullscreen: the game may take the "
                                 "monitor for itself, at the desktop's resolution. F11 switches between the window and "
-                                "the last full mode.",
+                                "the last full mode. F5 goes through the three.",
     [UI_MENU_MODE_WINDOW] = "Window", [UI_MENU_MODE_BORDERLESS] = "Borderless", [UI_MENU_MODE_FULLSCREEN] = "Fullscreen",
     [UI_MENU_WINDOW_SIZE] = "Window size", [UI_MENU_WINDOW_SIZE_DESC] = "Size of the game window when not fullscreen.",
     [UI_MENU_WINDOW_SIZE_CUSTOM] = "Custom",
-    [UI_MENU_PRESENT] = "Presentation", [UI_MENU_PRESENT_DESC] = "How finished frames reach the screen.",
+    [UI_MENU_PRESENT] = "Presentation", [UI_MENU_PRESENT_DESC] = "How finished frames reach the screen. F6 changes it.",
     [UI_MENU_PRESENT_MAILBOX] = "Mailbox", [UI_MENU_PRESENT_VSYNC] = "VSync", [UI_MENU_PRESENT_IMMEDIATE] = "Immediate",
     [UI_MENU_PRESENT_IN_USE] = "in use: %s",
     [UI_MENU_GPU] = "Graphics card", [UI_MENU_GPU_DESC] = "The Vulkan device that draws the game.",
@@ -1678,7 +1678,7 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_SAVE_FAILED] = "无法保存设置",
     [UI_MENU_VERSION] = "XCX Recomp %s，游戏 %s",
     [UI_MENU_FULLSCREEN] = "显示模式",
-    [UI_MENU_FULLSCREEN_DESC] = "窗口：下方指定大小的窗口。无边框：覆盖整个显示器的无边框窗口，任务栏和 Alt+Tab 可在其上使用。全屏：游戏可独占显示器，使用桌面分辨率。F11 在窗口和上次的全屏模式间切换。",
+    [UI_MENU_FULLSCREEN_DESC] = "窗口：下方指定大小的窗口。无边框：覆盖整个显示器的无边框窗口，任务栏和 Alt+Tab 可在其上使用。全屏：游戏可独占显示器，使用桌面分辨率。F11 在窗口和上次的全屏模式间切换。F5 依次切换三种模式。",
     [UI_MENU_MODE_WINDOW] = "窗口",
     [UI_MENU_MODE_BORDERLESS] = "无边框",
     [UI_MENU_MODE_FULLSCREEN] = "全屏",
@@ -1686,7 +1686,7 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_WINDOW_SIZE_DESC] = "非全屏时游戏窗口的大小。",
     [UI_MENU_WINDOW_SIZE_CUSTOM] = "自定义",
     [UI_MENU_PRESENT] = "呈现方式",
-    [UI_MENU_PRESENT_DESC] = "已完成的帧如何送到屏幕。",
+    [UI_MENU_PRESENT_DESC] = "已完成的帧如何送到屏幕。按 F6 切换。",
     [UI_MENU_PRESENT_MAILBOX] = "邮箱模式",
     [UI_MENU_PRESENT_VSYNC] = "垂直同步",
     [UI_MENU_PRESENT_IMMEDIATE] = "立即",
@@ -2290,7 +2290,7 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_CREDITS_BUILT_ON] = "基于",
     [UI_CREDITS_THANKS] = "致谢",
     [UI_MENU_CHEATS] = "金手指",
-    [UI_MENU_CHEATS_DESC] = "显示「金手指」标签页，可逐项开启金手指。关闭时所有金手指都不生效；已选的会保留到下次。",
+    [UI_MENU_CHEATS_DESC] = "显示「金手指」标签页，可逐项开启金手指。关闭时所有金手指都不生效；已选的会保留到下次。按 F3 可直接打开。",
     [UI_CHEATS_CREDITS] = "金手指代码：pspmaster、TomSwitch、ranma99vn、Nic87、zzpong、WiduraGoez 和 TechnoOerba；"
                           "Muezaa 收集。感谢！",
     [UI_CHEATS_WARN] = "金手指会改变运行中的游戏及其写入的存档。请先备份存档。",
