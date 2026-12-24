@@ -349,7 +349,8 @@ void rt_crowd_init(void);                                  // after rt_patches_i
 void rt_crowd_update(void);                                // at every present: applies a changed crowd distance
 int rt_crowd_available(void);                              // the crowd patch set exists (the 2.0.0 update)
 // The Effects rows can apply on this game build (the 2.0.0 update; vk_exec_draw.c): the menu grays them otherwise, and
-// the depth of field stays off whatever xcx.ini or the environment says (vk_bokeh.c read_setting).
+// the depth of field and the water reflections stay off whatever xcx.ini or the environment says (vk_bokeh.c read_setting,
+// vk_water_hist.c vk_water_on).
 int rt_effects_available(void);
 // Simulated online (sim_online.c): the 2.0.0 update's online play with no server.
 void sim_online_init(void);                                // after rt_patches_init, before hostfn_seal
@@ -546,6 +547,7 @@ int rt_day_length_state(void);                             // 0 not this game bu
 double rt_day_length_hours(void);                          // the time of day in hours [0, 24), -1 without the clock
 void rt_dawn_dusk_init(void);                              // after rt_patches_init: its four sets off, page neutral
 void rt_dawn_dusk_update(void);                            // every present: Dawn and dusk, Night darkness (dawn_dusk.c)
+void rt_water_clock(void);                                 // at every present: the hour for the water's sky map (vk_water_hist.c)
 
 // ---- boot (boot.c, main.c)
 typedef struct { const char *exefs, *romfs, *profile; int boot; double seconds; const char *shot, *gpu; } RtConfig;
