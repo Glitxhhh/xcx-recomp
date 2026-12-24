@@ -202,7 +202,11 @@ In the game (owner on the Skell save, joiner on another save riding its own Skel
 Skell is ridden on the owner from the join (`r11b`); the owner's boarding and getting out, and the joiner's, are seen
 on the other game through the game's own records (`r11b`, `r11e`); both riding, the owner fast travels to FN Site 110
 (skip travel 94): the joiner follows, each game builds the other's Skell again, it is ridden at once, and three event
-records of the owner's Skell that came before it stood were posted to it (`r11i`).
+records of the owner's Skell that came before it stood were posted to it (`r11i`). The owner gets out and boards again: the joiner shows it on foot, then riding, and the getting out is not undone;
+on the owner the joiner's riding Skell is ridden at the first attempt (`r11bf`). The owner changes its Skell to vehicle
+form (the left stick press), drives about 50 m, changes back and does it again: each change and drive reaches the joiner
+as event records of the Skell's object (0x3, 0xe, 0xd, 0x1, each followed by 0x7b), the game takes every one at once,
+and the joiner shows the owner's Skell in the form and place the owner shows (`sform4`). Nothing is added for this.
 
 What a pair sends: a parked Skell nothing more than its player on foot (3 packets, about 160 bytes a second); a ridden
 Skell driving about 5 KB a second; a ridden Skell standing still about 42 KB a second, one whole record of about 1.2 KB
