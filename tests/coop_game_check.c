@@ -436,6 +436,10 @@ static struct {
     uint64_t record_from;           // the last one's source
     int pairs, boardings, wakes, switches, standings, posted;
     uint16_t animation, events[8];
+    int published;                  // event records given to the publisher (main+0x1f0700), and the last one
+    uint32_t published_event;
+    uint16_t published_animation;
+    uint64_t published_payload;
 } sk;
 // An actor's parts, as the game's switch tests them (+0x1f8: no loader at +0x20, or its byte +0x20 set), with a
 // component at +0x1e0 whose handler (+0xe0 of its table) is the one given.
@@ -509,6 +513,11 @@ static int skell_call(Cpu *c, uint64_t fn, const uint64_t *a, uint64_t x8, uint6
         return 1;
     }
     case 0x1ab580: sk.boardings++; return 1;
+    case 0x1f0700:
+        CHECK(get64(a[0] + 0x1d0) && get32(a[1] + 0x10) == 0, "a record for the publisher");
+        sk.published++, sk.published_event = get32(a[1]), sk.published_animation = get16(a[1] + 4);
+        sk.published_payload = get64(a[1] + 8);
+        return 1;
     case 0x196400:
         CHECK(get32(a[1]) == 0x3d, "a Skell's event %#x", get32(a[1]));
         sk.wakes++;
@@ -2115,6 +2124,41 @@ static void owner_companion_skells(void) {
     CHECK(get16(k + 0x64) == 5 && coop_u64(again, 0x1c8) == k && log_has("party entry 1's companion has its Skell again"),
           "back: state %u", get16(k + 0x64));
 
+    // its AI's events that the game posts to the Skell's queue alone (11f): those five calls are also published
+    uint64_t component = again + 0x3a0;
+    put64(again + 0x1d0, k - 0x20);         // the network part the game gave it
+    sk.animation = 46;
+    Cpu ai = {0};
+    ai.x[0] = component, ai.x[1] = 0x29, ai.x[2] = 1, ai.x[30] = GAME(0x48060);
+    rt_coop_skell_ai_event(&ai);
+    CHECK(sk.published == 1 && sk.published_event == 0x29 && sk.published_payload == 1 && sk.published_animation == 46,
+          "a take-off published: %d %#x %llu %u", sk.published, sk.published_event,
+          (unsigned long long)sk.published_payload, sk.published_animation);
+    ai.x[1] = 0x2c, ai.x[2] = 378, ai.x[30] = GAME(0x3c78a4);
+    rt_coop_skell_ai_event(&ai);
+    ai.x[1] = 1, ai.x[2] = 0, ai.x[30] = GAME(0x3c7ca8);
+    rt_coop_skell_ai_event(&ai);
+    CHECK(sk.published == 3 && sk.published_event == 1, "an Art start and a stop: %d", sk.published);
+    ai.x[1] = 0x29, ai.x[30] = GAME(0x1f067c);      // a person's Skell: the game published it itself
+    rt_coop_skell_ai_event(&ai);
+    ai.x[1] = 0x17, ai.x[30] = GAME(0x48060);       // another event from that call
+    rt_coop_skell_ai_event(&ai);
+    ai.x[1] = 0x29, ai.x[0] = first + 0x3a0;        // the queue of a Skell that is not the companion's now
+    rt_coop_skell_ai_event(&ai);
+    put32(again + 0xd0, get32(again + 0xd0) | 1u << 6), ai.x[0] = component;    // a copy
+    rt_coop_skell_ai_event(&ai);
+    put32(again + 0xd0, get32(again + 0xd0) & ~(1u << 6));
+    CHECK(sk.published == 3, "published only from the AI's calls to a companion's own Skell: %d", sk.published);
+    // the companion boards: the owner reports it once its entry is settled
+    CHECK(!coop_players_companions_ride(), "the companion walks");
+    put8(entry_at(1) + 0x15, 1), put8(entry_at(1) + 0x16, 0);
+    CHECK(coop_players_companions_ride() == 2u && log_has("party entry 1's companion rides its Skell"),
+          "the companion rides: %#x", coop_players_companions_ride());
+    put8(entry_at(1) + 0x15, 0), put8(entry_at(1) + 0x16, 1);
+    CHECK(coop_players_companions_ride() == 2u, "an entry being built again keeps the answer from before");
+    put8(entry_at(1) + 0x15, 1);
+    CHECK(!coop_players_companions_ride(), "settled again: on foot");
+
     // another member stands in entry 1: its record, and this time a new revision
     go(in_entry(1)), steps(3);
     put8(data_at(1), 77);
@@ -2164,6 +2208,28 @@ static void joiner_companion_skells(void) {
     steps(1);
     CHECK(skell_at(1) && coop_u64(skell_at(1), 0x1c8) == k && log_has("the Skell of station 1's entry 1 stands in party "
           "entry 1"), "built: %s", logged);
+    // a behaviour request that names the target the copy has: its set-target call is left out (11f)
+    uint64_t copy = skell_at(1), target = GAME(SKELL_MODELS_AT) + 0x31000;
+    put32(copy + 0x138, 0x80020011), put32(target, 0x80020011);
+    Cpu set = {0};
+    set.x[0] = copy, set.x[1] = target, set.x[30] = GAME(0x441c24);
+    CHECK(rt_coop_skell_copy_target(&set) && !set.x[0], "the same target: left out");
+    put32(target, 0x80020012), set.x[0] = copy;
+    CHECK(!rt_coop_skell_copy_target(&set), "another target is set");
+    put32(target, 0x80020011), set.x[30] = GAME(0x44149c + 4);
+    CHECK(!rt_coop_skell_copy_target(&set), "another caller");
+    // the owner reports its companion riding: the entry here follows (11f)
+    uint64_t pilot = coop_actor(in_entry(1));
+    parts_of(pilot, 0x1a8ab0);
+    put32(pilot + 0xd0, get32(pilot + 0xd0) | 9);
+    status(1, BOTH | 1u << (STATUS_COMPANIONS + 1));
+    steps(3);
+    CHECK(!get8(entry_at(1) + 0x16) && (get32(copy + 0xd0) & 8) && log_has("stands on foot here while its companion "
+          "rides"), "the companion rides here: byte %u: %s", get8(entry_at(1) + 0x16), logged);
+    status(1, BOTH);
+    steps(30);
+    CHECK(get8(entry_at(1) + 0x16) == 1 && log_has("(station 1's entry 1): its companion walks"), "and gets out: %s",
+          logged);
     // a read after the game named another entry in it keeps the same object
     put8(k + 0x1d8, 3);
     CHECK(!read_skell_object(k) && owners(k) == 2 && get8(k + 0x1d8) == 1, "read again: entry %u", get8(k + 0x1d8));
