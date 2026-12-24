@@ -87,6 +87,7 @@ int rt_coop_topic_allocator(Cpu *c);    // coop_topic.c, its messages
 int rt_coop_topic_subscribe(Cpu *c);
 int rt_coop_topic_publish(Cpu *c);
 int rt_coop_player_read(Cpu *c);        // coop_players.c, the players in the world
+int rt_coop_skell_read(Cpu *c);         // coop_players.c, the players' Skells
 int rt_coop_record_queue(Cpu *c);
 int rt_coop_behaviour_move(Cpu *c);   // coop_players.c: a behaviour's movement input, left out for a companion's copy
 int rt_coop_record_publish(Cpu *c);   // main+0x4579b0: the action pool's batches go to its publisher (coop_players.c)
@@ -113,6 +114,7 @@ int rt_sim_connected(Cpu *c);          // sim_online.c: 1 = answered the game's 
 void rt_dev_warp_frame(Cpu *c);         // dev_warp.c: makes XCX_DEV_WARP's and requested warps, on the game thread
 void rt_dev_console_command(Cpu *c);    // dev_warp.c: logs the barracks console's opening behind TEST_HOOKS_ON() (main+0x3f2cb0)
 void dev_grant_frame(Cpu *c);           // dev_grant.c: XCX_DEV_GRANT's grants, from rt_dev_warp_frame behind TEST_HOOKS_ON()
+void test_avatar_frame(Cpu *c);         // test_avatar.c: the plan line "face"'s call, the same way
 int rt_render_job(Cpu *c);                 // render_lists.c: the render job and its command lists against the slot flip
 void rt_render_list_open(Cpu *c);
 void rt_render_list_close(Cpu *c);

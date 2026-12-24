@@ -408,16 +408,18 @@ enum { ONLINE_ADDON_DETAILS = 1 };
 enum { ONLINE_ADDON_PASSCODE_MAX = 64 };
 int online_addon_register(const OnlineAddon *addon);        // 1 = accepted; reads only the fields that fit in size
 const OnlineAddon *online_addon(void);                      // the registered add-on (fields it lacked are zero), or NULL
-// A toast with the add-on's own words (1 to 46 printable ASCII characters, one line), shown by the game's own toast while the
-// squad screen is open (mod_native_ui.c). 1 when accepted; 0 when no add-on is registered or the text is not valid. The latest
+// A toast with the add-on's own words (1 to 72 bytes of UTF-8 without control characters, one line), shown by the game's own toast
+// while the squad screen is open (mod_native_ui.c). It is shown only when it fits the toast row in the game's language (46 bytes in
+// English, up to 72 in others: runtime/message_text.h); a longer one is dropped and logged. 1 when accepted; 0 when no add-on is registered or the text is not valid. The latest
 // request wins while one has not been shown yet.
 int online_addon_toast(const char *text);
 // The add-on's answer to a pending create or join (mod_native_ui.c): ONLINE_ADDON_OK when the squad is up, ONLINE_ADDON_FAILED when it
 // is not. Every create or join opens a wait with a number. online_addon_wait() is the number of the open wait, 0 when none is open; read it
 // inside create or join, which run right after the wait opens, on the same thread, and pass it back to online_addon_report. Only a wait
 // that is open and has no answer yet takes one, once, so a late answer of an attempt that timed out cannot settle a retry. text, only
-// with ONLINE_ADDON_FAILED, may be NULL: the words of the failure window (1 to 75 printable ASCII characters, a newline is allowed);
-// without it the game's own failure text is shown. 1 when accepted; 0 when no add-on is registered, wait is 0, the text is not valid
+// with ONLINE_ADDON_FAILED, may be NULL: the words of the failure window (1 to 134 bytes of UTF-8 without control characters but
+// newlines; a spare row with room for it in the game's language holds it, 52 bytes or more in every language); without it, or when
+// no row has room, the game's own failure text is shown. 1 when accepted; 0 when no add-on is registered, wait is 0, the text is not valid
 // for the answer, or when no wait is open or it already has its answer.
 enum { ONLINE_ADDON_FAILED = 0, ONLINE_ADDON_OK = 1 };
 unsigned online_addon_wait(void);
@@ -427,10 +429,13 @@ int online_addon_report(unsigned wait, int ok, const char *text);
 // field is not valid. passcode: 1 to ONLINE_ADDON_PASSCODE_MAX letters, digits or hyphens, or NULL for none (the field is then empty or shows `field`).
 // A passcode longer than ONLINE_ADDON_FIELD_MAX does not fit the screen's passcode field: the field shows `field` (or stays empty) and the whole
 // passcode is copied to the clipboard for the player. mode: ONLINE_ADDON_MODE_*, DEFAULT for the mode the card implies (created, joined).
-// field: ONLINE_ADDON_FIELD_MAX printable ASCII characters at most. label replaces the label of the timer and status its countdown, both
-// printable ASCII (ONLINE_ADDON_LABEL_MAX and ONLINE_ADDON_STATUS_MAX characters at most); NULL leaves the screen's own.
+// field: ONLINE_ADDON_FIELD_MAX characters of UTF-8 at most (ONLINE_ADDON_FIELD_BYTES bytes). label replaces the label of the timer:
+// UTF-8 of at most ONLINE_ADDON_LABEL_BYTES bytes, written when it fits the label row in the game's language (13 bytes in English, up
+// to 24 in others), else the label is left empty. status replaces its countdown: printable ASCII, ONLINE_ADDON_STATUS_MAX characters at
+// most. NULL leaves the screen's own. A mod (Lua) keeps to printable ASCII and ONLINE_ADDON_LABEL_MAX for all three.
 enum { ONLINE_ADDON_MODE_DEFAULT = -1, ONLINE_ADDON_MODE_CREATED = 0, ONLINE_ADDON_MODE_JOINED = 1, ONLINE_ADDON_MODE_IN_SQUAD = 2 };
-enum { ONLINE_ADDON_FIELD_MAX = 6, ONLINE_ADDON_LABEL_MAX = 13, ONLINE_ADDON_STATUS_MAX = 8 };
+enum { ONLINE_ADDON_FIELD_MAX = 6, ONLINE_ADDON_LABEL_MAX = 13, ONLINE_ADDON_STATUS_MAX = 8, ONLINE_ADDON_FIELD_BYTES = 24,
+       ONLINE_ADDON_LABEL_BYTES = 24 };
 typedef struct { const char *passcode; int mode; const char *field, *label, *status; } OnlineAddonDetails;
 int online_addon_report_details(unsigned wait, const OnlineAddonDetails *details);
 int online_addon_details_status(const char *status);        // changes the countdown text while the screen is open; 1 when accepted, 0 when no screen is open (or the text is not valid)

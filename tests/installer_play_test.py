@@ -182,6 +182,7 @@ class ArgsTest(unittest.TestCase):
         self.assertEqual(game, ['--fullscreen', '--set', 'FPS_LIMIT=30'])
 
     def test_after_double_dash_all_go_to_the_game(self):
+        self.assertEqual(gui.parse(['--lang', 'ru', '--play'])[1], [])   # an older shortcut still starts
         args, game = gui.parse(['--dest', 'D', '--', '--lang', 'ru', '--set=A=1'])
         self.assertEqual((args.dest, args.lang), (Path('D'), None))
         self.assertEqual(game, ['--lang', 'ru', '--set=A=1'])
