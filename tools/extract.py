@@ -49,8 +49,11 @@ HACTOOL_HASH_FAIL = re.compile(r'^\s*(?:Level \d|Superblock Hash|Hash Table) \(F
 # Errors of the vendored extractors (tools/vendor/macnativegames) that mean a game file's data does not match its own
 # hashes or ends early: the file is damaged or was not copied completely. DAMAGE finds them in a script's log.
 DAMAGE_TEXT = re.compile(r'hash mismatch|hash-table mismatch|FS header hash|IVFC level \d+ block \d+ failed|Truncated|'
-                         r'out of bounds|Section bounds')
+                         r'out of bounds|out of order|Section bounds')
 DAMAGE = re.compile(rf'^\w*Error: (.*(?:{DAMAGE_TEXT.pattern}).*)$', re.M)
+
+# The last line of a failed xcx-builder merge (tools/xcx_builder/src/bktr.rs MergeError): the game file and the check
+BUILDER_ERROR = re.compile(r'^xcx-builder error: (base|update|base or update) file: (.*)$')
 
 
 class DamagedFile(ValueError):
@@ -213,7 +216,8 @@ def merge_space(base, update, keys_path):
     return inputs[0][1]['size'] + inputs[1][1]['size']
 
 
-MERGE_PHASES = {'copy': '  copying the base and update Program NCAs', 'merge': '  merging with hactool',
+MERGE_PHASES = {'builder': '  merging with xcx-builder',
+                'copy': '  copying the base and update Program NCAs', 'merge': '  merging with hactool',
                 'diagnose': '  a hash check failed: checking the base Program NCA alone',
                 'index': '  hashing and indexing the merged image'}
 
@@ -222,6 +226,12 @@ def run_hactool(command, environment):
     """(exit code, stdout and stderr with long hex strings removed). hactool prints UTF-8 (its manifest)."""
     completed = subprocess.run(command, env=environment, capture_output=True, encoding='utf-8', errors='replace')
     return completed.returncode, LONG_HEX.sub('<hex removed>', completed.stdout + completed.stderr)
+
+
+def either_damaged(base, update, log_path):
+    """The error for a failed hash check that does not tell which of the two files is damaged."""
+    return ValueError(f'the game data fails the hash check: the base game file {base} or the update file {update} is '
+                      f'damaged or incomplete. Copy them again from their source and retry; see {shown(log_path)}')
 
 
 def damaged_merge_input(hactool, hactool_keys, environment, base, update, base_nca, log_path):
@@ -237,18 +247,90 @@ def damaged_merge_input(hactool, hactool_keys, environment, base, update, base_n
         return DamagedFile(base, f'its game data fails the hash check; see {shown(log_path)}')
     if all(re.search(rf'Level {i} \(GOOD\)', log) for i in range(6)):
         return DamagedFile(update, f'its game data fails the hash check; see {shown(log_path)}')
-    return ValueError(f'the game data fails the hash check: the base game file {base} or the update file {update} is '
-                      f'damaged or incomplete. Copy them again from their source and retry; see {shown(log_path)}')
+    return either_damaged(base, update, log_path)
 
 
-def merge_update_romfs(base, update, keys_path, hactool, output, logs, phase=lambda name: say(MERGE_PHASES[name])):
-    """extract_update_romfs.merge() without its Darwin-only bounded view of the base: the base Program NCA is copied out.
+def find_builder(hactool=None):
+    """Return the path to the Rust xcx-builder binary if built/bundled, else None."""
+    exe = 'xcx-builder.exe' if os.name == 'nt' else 'xcx-builder'
+    candidates = []
+    if hactool:
+        candidates.append(Path(hactool).parent / exe)
+    candidates.append(ROOT / 'toolchain' / 'builder' / exe)
+    candidates.append(ROOT / 'tools' / 'xcx_builder' / 'target' / 'release' / exe)
+    for c in candidates:
+        if c.is_file():
+            return c
+    return None
 
-    Needs room for both Program NCAs (about 17 GB together) and the merged image (about 17 GB). phase(name) is called
-    as each part of MERGE_PHASES starts.
+
+class BuilderNotStarted(Exception):
+    """xcx-builder is there but does not run here: the system refuses it, or ends it before it says what is wrong (a DLL
+    it needs is missing)."""
+
+
+def _run_builder_merge(builder, base, update, keys_path, output, log_path, phase, progress=None):
+    """Run Rust xcx-builder merge-romfs in place (no 14.5 GB base NCA copy, parallel IVFC + SHA-256). Raises
+    BuilderNotStarted when the program does not start, or ends without a line of its own about the error."""
+    cmd = [str(builder), 'merge-romfs', '--base', str(base), '--update', str(update),
+           '--keys', str(keys_path), '--output', str(output), '--progress']
+    try:
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding='utf-8',
+                                errors='replace')
+    except OSError as e:
+        raise BuilderNotStarted(str(e)) from None
+    err_lines = []
+    try:
+        phase('builder')
+        for line in proc.stderr:
+            s = line.strip()
+            if s.startswith('{') and '"event":"progress"' in s:
+                if progress:
+                    try:
+                        ev = json.loads(s)
+                        progress(int(ev['done']), int(ev['total']))
+                    except (ValueError, KeyError):
+                        pass
+            elif s:
+                err_lines.append(s)
+        out_text = proc.stdout.read()
+        code = proc.wait()
+    finally:   # a canceled run: the builder is stopped, and its part of the image (up to 17 GB) goes at once
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+        shutil.rmtree(output.parent / f'update-merge-builder-{proc.pid}', ignore_errors=True)
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    log_path.write_text('\n'.join(err_lines + [out_text]).strip() + '\n', encoding='utf-8')
+    if code != 0:
+        detail = next((line for line in reversed(err_lines) if line.startswith('xcx-builder error:')), None)
+        if detail is None:
+            raise BuilderNotStarted(f'exit {code:#x}' if code > 255 else f'exit {code}')
+        found = BUILDER_ERROR.match(detail)
+        if found and DAMAGE_TEXT.search(found[2]):
+            if found[1] == 'base or update':
+                raise either_damaged(base, update, log_path)
+            raise DamagedFile(base if found[1] == 'base' else update, found[2])
+        raise ValueError(f'xcx-builder merge failed ({detail}); see {shown(log_path)}')
+
+
+def merge_update_romfs(base, update, keys_path, hactool, output, logs, phase=lambda name: say(MERGE_PHASES[name]),
+                       progress=None):
+    """Merge base + update RomFS into output/romfs.bin and output/index.json.
+
+    Uses the parallel Rust xcx-builder in place when available (no 14.5 GB base NCA copy and single-pass
+    IVFC + SHA-256 verification), falling back to hactool when xcx-builder is absent or does not start.
     """
     if output.exists():
         shutil.rmtree(output)
+    log_path = logs / f'merge_romfs-{output.parent.name}.log'
+    builder = find_builder(hactool)
+    if builder is not None:
+        try:
+            _run_builder_merge(builder, base, update, keys_path, output, log_path, phase, progress=progress)
+            return
+        except BuilderNotStarted as e:   # blocked by an antivirus program, or on a disk that runs no programs
+            say(f'  {builder.name} does not run here ({e}); merging with hactool')
     tickets, inputs = program_ncas(base, update, keys_path)
     sections = [i for i in range(4) if inputs[1][2][0x400 + i * 512 + 4] == 4]
     require(len(sections) == 1, 'Expected one BKTR section')

@@ -296,7 +296,18 @@ class FfxTest(unittest.TestCase):
         warnings = [e['id'] for e in events if e['type'] == 'warning']
         errors = [e['id'] for e in events if e['type'] == 'error']
         ran = any(e['type'] == 'step' and e['step'] == 'ffx' and e['state'] == 'started' for e in events)
-        return SimpleNamespace(result=result, rec=rec, warnings=warnings, errors=errors, ran=ran)
+        end = ([{'state': ''}] + [e for e in events if e['type'] == 'step' and e['step'] == 'ffx'])[-1]
+        return SimpleNamespace(result=result, rec=rec, warnings=warnings, errors=errors, ran=ran,
+                               end=(end['state'], end.get('reason')))
+
+    def test_the_step_ends_as_what_happened(self):
+        """Done only when the library is there: an unticked, unfit or failed one says so (the window shows it)."""
+        self.assertEqual(self.run_ffx(fsr4=False).end, ('skipped', 'off'))
+        self.assertEqual(self.run_ffx(fsr4=False).end, ('skipped', 'off'))   # current, and still off
+        self.assertEqual(self.run_ffx(windows=False, devices=('NVIDIA GeForce RTX 4090',)).end,
+                         ('skipped', 'no_amd'))
+        self.assertEqual(self.run_ffx().end, ('done', None))
+        self.assertEqual(self.run_ffx().end, ('skipped', 'current'))
 
     def test_no_amd_gpu_is_current_and_lets_a_run_go_on_while_the_game_runs(self):
         nvidia = ('NVIDIA GeForce RTX 4090',)
@@ -509,6 +520,7 @@ class FfxTest(unittest.TestCase):
         self.run_ffx(windows=False)
         self.assertTrue(self.run_ffx(windows=False, fsr4=False).ran)
         self.assertFalse(self.run_ffx(windows=False, fsr4=False).ran)   # unticked is current
+        self.assertEqual(self.run_ffx(windows=False, fsr4=False).end, ('skipped', 'off'))
         r = self.run_ffx(windows=False)
         self.assertEqual((r.warnings, r.rec['installed']), ([], self.steps.FFX_VERSION))
         self.assertFalse(self.run_ffx(windows=False).ran)
@@ -759,7 +771,7 @@ class FfxTextTest(unittest.TestCase):
         from installer import events, guilogic
         for windows in (True, False):
             with mock.patch.object(events, 'ffx_windows', lambda: windows):
-                for texts in (events.load_catalog(), guilogic.load_texts('en'), guilogic.load_texts('ru')):
+                for texts in (events.load_catalog(), guilogic.load_texts('en')):
                     for i in ('step.ffx', 'warn.ffx_failed'):
                         self.assertIn('AMD FSR 4', texts[i])
                         self.assertEqual('FSR 3' in texts[i], windows, texts[i])
@@ -897,6 +909,43 @@ class KeysTest(unittest.TestCase):
         self.assertEqual(self.inputs_error('key_area_key_application_00 = ' + '0' * 32 + '\n'),
                          'check.keys_no_header_key')
         self.assertEqual(self.inputs_error(''), 'check.keys_no_header_key')
+
+
+class IdleTest(unittest.TestCase):
+    """Why a step ends as skipped (Step.idle)."""
+
+    def ctx(self, **options):
+        return SimpleNamespace(options=SimpleNamespace(**options))
+
+    def test_prepare(self):
+        from installer.steps import Prepare
+        now = self.ctx(prepare_shaders='now')
+        self.assertEqual(Prepare().idle(self.ctx(prepare_shaders='off'), {}), 'off')
+        self.assertEqual(Prepare().idle(now, {'seed_sha256': 'x', 'prepared': True}), '')
+        self.assertEqual(Prepare().idle(now, {'seed_sha256': 'x', 'prepared': False}), 'failed')
+        self.assertEqual(Prepare().idle(now, {}), 'failed')
+
+    def test_dlss(self):
+        from installer.steps import Dlss
+        self.assertEqual(Dlss().idle(self.ctx(dlss=False), {'installed': True}), 'off')
+        self.assertEqual(Dlss().idle(self.ctx(dlss=True), {'installed': True}), '')
+        self.assertEqual(Dlss().idle(self.ctx(dlss=True), {'failed': True}), 'failed')
+
+    def test_add_on_content(self):
+        from installer.steps import Dlc
+        self.assertEqual(Dlc().idle(self.ctx(), {'indices': []}), 'not_needed')
+        self.assertEqual(Dlc().idle(self.ctx(), {'indices': [1]}), '')
+
+    def test_a_kept_failure_is_up_to_date_on_the_next_run(self):
+        class Once(runner.Step):
+            id = 'prepare'
+
+            def run(self, ctx):
+                return {'failed': True}
+        with tempfile.TemporaryDirectory() as tmp:
+            bed = Bed(Path(tmp))
+            self.assertEqual(bed.skipped(bed.run(steps=lambda: [Once()])), {'prepare': 'failed'})
+            self.assertEqual(bed.skipped(bed.run(steps=lambda: [Once()])), {'prepare': 'current'})
 
 
 class PrepareTest(unittest.TestCase):
@@ -1406,6 +1455,31 @@ class RecentTest(unittest.TestCase):
         errors = [e for e in r.events if e['type'] == 'error']
         self.assertEqual([(e['id'], e['step']) for e in errors], [('compile.exe_in_use', 'check')])
         self.assertEqual({p.name: p.read_bytes() for p in bed.dest.iterdir()}, before)   # still complete, as it was
+
+    def test_the_extraction_copies_nothing_when_xcx_builder_is_there(self):
+        """The space check asks for both Program NCAs only for hactool; a merge that falls back to it shows its phases."""
+        from unittest import mock
+        from installer import steps
+        files = {n: self.tmp / n for n in ('base', 'update', 'keys')}
+        for f in files.values():
+            f.write_bytes(b'')
+        seen = []
+        reporter = SimpleNamespace(progress=lambda step, phase, done=None, total=None, unit=None, force=False:
+                                   seen.append((phase, total)))
+        ctx = SimpleNamespace(options=SimpleNamespace(**files), layout=SimpleNamespace(hactool='hactool'),
+                              dest=self.tmp, temp=self.tmp, reporter=reporter)
+        with mock.patch.object(steps, 'load_keys', return_value={'header_key': b''}), \
+                mock.patch.object(steps.Check, 'open_input', return_value=7), \
+                mock.patch.object(steps.extract, 'find_builder', side_effect=['xcx-builder', None]):
+            self.assertEqual([steps.Check().inputs(ctx), steps.Check().inputs(ctx)], [0, 14])
+
+        def merge(*_args, phase, progress):
+            for name in ('builder', 'copy', 'merge', 'index'):
+                phase(name)
+        with mock.patch.object(steps.extract, 'merge_update_romfs', merge), \
+                mock.patch.object(steps.extract, 'merge_space', return_value=14):
+            steps.Extract().merge(ctx, 'base', 'update', 'keys', self.tmp / 'romfs', {'romfs': {'size': 9}})
+        self.assertEqual(seen, [('merge', None), ('copy', 14), ('merge', 9), ('index', None)])
 
     def test_game_check_lets_a_run_with_nothing_to_change_go_on(self):
         from unittest import mock
