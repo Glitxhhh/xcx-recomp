@@ -116,6 +116,7 @@ int rt_sim_connected(Cpu *c);          // sim_online.c: 1 = answered the game's 
 void rt_dev_warp_frame(Cpu *c);         // dev_warp.c: makes XCX_DEV_WARP's and requested warps, on the game thread
 void rt_dev_console_command(Cpu *c);    // dev_warp.c: logs the barracks console's opening behind TEST_HOOKS_ON() (main+0x3f2cb0)
 void dev_grant_frame(Cpu *c);           // dev_grant.c: XCX_DEV_GRANT's grants, from rt_dev_warp_frame behind TEST_HOOKS_ON()
+void fight_lab_frame(Cpu *c);           // fight_lab.c: the plan line "lab"'s changes, the same way
 void test_avatar_frame(Cpu *c);         // test_avatar.c: the plan line "face"'s call, the same way
 int rt_render_job(Cpu *c);                 // render_lists.c: the render job and its command lists against the slot flip
 void rt_render_list_open(Cpu *c);

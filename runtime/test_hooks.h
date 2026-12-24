@@ -88,6 +88,7 @@ const char *rt_perf_step_setting(void);
 int rt_perf_step_status(char *out, size_t n);
 int rt_perf_step_frames(const PerfStats *s, int want, float *avg, float *p99, float *max);
 void test_dev_grant_init(void);     // dev_grant.c: XCX_DEV_GRANT, a Skell, flight, items, named settings, ride
+void test_fight_lab_init(void);     // fight_lab.c: plan line "lab", which changes a running fight
 void test_save_meta_init(void);     // save_meta.c: XCX_SAVE_META*, plan line "meta"
 void test_traces_init(void);        // test_traces.c: plan lines fnrec and watch
 // save_meta.c, behind TEST_HOOKS_ON() (fs_host.c, a save written): the next present dumps the game data object

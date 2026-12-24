@@ -120,6 +120,10 @@ shot result
 | `jump <id>` | The game's own fast travel to a jump (skip travel) id, 1 to 65535 (fade, load, the party placed as the game does it); the plan goes on at once. The id is not checked against the game's table: 60000, past its end, put the party below the ground at (0, 0, 0) of Sylvalum. |
 | `spotsave <name> [note]`, `spot <name>` | Save the place and view as they are now, with a picture (`<name>`: letters, digits, `-` and `_`, up to 48, not a Windows device name such as `CON`; matched without regard to case; default `spot-<date>-<time>`; saved again, the last line wins); go back to a saved one (warp, 2.5 s for the world to stream in, zoom, then the camera turned to its yaw and pitch with the fake pad's right stick). |
 | `turn <degrees>\|@<yaw>\|to:<x>,<z>\|target [pitch]`, `turn relearn` | Turn the camera by an angle, to a yaw, toward a place or toward the enemy the leader targets (pitch -90 to 90) with the fake pad's right stick; learn its stick directions again. `target` follows an enemy that moves and is done within 6 degrees, or after 150 frames, so a fight goes on. Walking goes by the camera: `turn to:<x>,<z>`, `pad 0 -32000 0 0` (the leader only walks at 30000), then `until near:<x>,<z><=2 600` and `pad 0 0 0 0` walks to a place. A `turn` lets go of the left stick too, so walk on with another `pad`. `turn` and `spot` need `XCX_FAKE_PAD`. |
+| `lab foehp <n>\|<percent>%`, `lab hp <n>\|<percent>%`, `lab tp <n>` | Set the HP of the enemy the leader targets, or the leader's own HP or TP (a Skell's: GP). At most the maximum, HP at least 1; a percentage may have decimals (`lab foehp 60.05%`). See [The fight lab](#the-fight-lab). |
+| `lab cool` | The leader's palette arts ready again, at their first level. The plan goes on once they are (one being performed: once it ends), or after 900 frames, and the log says which. |
+| `lab buff me\|foe <row> <level>`, `lab unbuff me\|foe <row>` | Put a buff or debuff (`BTL_BuffList` row 1 to 246, level 1 to 6) on the leader or the enemy they target, or end it, and log ten frames later whether it is there. Refused when the game would not put it on: immune, or a buff as strong holds its place. |
+| `lab put <x>,<y>,<z> [<row>]`, `lab put off` | Put the targeted enemy, or the nearest one of that `CHR_EnList` row, at a place and keep it there. One enemy at a time. |
 | `time HH:MM` | Move the clock there (forward only, as `XCX_TIME_OF_DAY`). The plan goes on once the set holds and the light has followed (1.5 s after the write), or once it was logged `MISSED`, so a picture after it shows the new light; after 120 s without a usable clock the line is withdrawn (logged) and never applied later. |
 | `weather <row>\|clear\|game` | The next weather change applies that row (needs `XCX_WEATHER` set, which arms the weather patch). |
 | `face <0..6>` | The player's record names that base face of the player's gender, and the game copies the record into the player's party member, as when the world starts (2.0.0 only). The head on screen stays as it was until the model is built again: `warp` to another zone and back before the picture. Nothing is saved unless the plan saves the game. |
@@ -440,6 +444,23 @@ python tools/run_game.py build/upd --plan dump.txt --tag dump-hidden --env XCX_D
 
 The first writes `build/dumps/cap01`; the second takes the same picture with those draws hidden.
 
+## The fight lab
+
+The plan line `lab` (`runtime/fight_lab.c`, the 2.0.0 game only) changes a running fight, so that a question about a boss, such as
+what it does at 30% of its HP, need not be fought out from the start each time. It goes through the game's own functions on the
+game thread (only the charge of the arts is written directly), and the plan goes on once it is done.
+
+- To see what comes at an HP mark, set the HP just over it and let a hit cross it, such as `lab foehp 60.05%` for a mark at 60%.
+  A percentage is rounded down to a whole HP. What the boss does at the marks in between is skipped.
+- `lab put` puts the enemy back where it should be each frame, so it can fly or walk nowhere, calm or in a fight, but it turns and
+  fights as it likes. It ends with `lab put off`, with the enemy's death and with a load.
+
+It is a test tool: **a win with a `lab` line in it is not a win**. Every use writes `fight lab: USED ...` to the log, and a line
+that was refused writes `fight lab: NOT done <line>: <why>`. Search a log
+for `fight lab: USED` before counting its win. To the game such a win is a real one, with its rewards and achievements, so use a
+test profile.
+A log that reached 64 MiB, which its last line says, does not have the rest of the run.
+
 ## Mirror coverage
 
 Set `XCX_MIRROR_COVERAGE=1` with `--set memory=mirror` or `--set memory=verify`. Every 600 frames,
@@ -558,9 +579,9 @@ function that applies a weather change (a few times per area, not per frame):
 | `main.c`, `rt_log_raw` | every log write | before the plan's `log:` watch queues its complete lines, with no regex work on that thread (nothing is armed unless a plan line waits on a log term) |
 | `romfs_mods.c`, `romfs_mod_declines` | every file the game looks up | before the romfs trace |
 | `ui/mods_page.cpp`, the Mods tab | twice per frame while the tab is open | before the focus trace |
-| `boot.c`, start-up | once | before the time and weather pins, the world probe, the draw tools, the debug traces, the dev grant, the save metadata and the perf stepper start |
+| `boot.c`, start-up | once | before the time and weather pins, the world probe, the draw tools, the debug traces, the dev grant, the save metadata, the fight lab and the perf stepper start |
 | `boot.c`, the run's end (`--seconds`, a plan's end) | once | before waiting for the save metadata's dumps |
-| `dev_warp.c`, `rt_dev_warp_frame` (2.0.0 game only) | every game frame update | before the dev grant |
+| `dev_warp.c`, `rt_dev_warp_frame` (2.0.0 game only) | every game frame update | before the dev grant, the fight lab and the plan line `face` |
 | `dev_warp.c`, `rt_dev_console_command` (2.0.0 game only) | the barracks console's first script command, a few times per console opened | the function's first statement; the call itself is one `rt_dev_console_command(c)` at the command's entry |
 | `fs_host.c`, a save's commit | each save the game writes | before noting it for the save metadata |
 | `ui/menu.cpp`, the overlay's update | every frame | before the perf log (and the stepper's run test that turns it on) |
