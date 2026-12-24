@@ -32,7 +32,8 @@
 #define SKY_HOLD 20.0      // seconds a direction off the screen takes to drift to its neighbors' color (63%)
 #define SKY_JUMP 100.0     // meters the camera moves between two pictures (a fast travel) after which the sky map starts over
 #define SKY_HOURS 0.5      // hours the game's clock moves between two pictures (a change of time) after which it does
-#define SKY_SETTLE 3.0     // seconds after a start in which nothing is held: the light follows the clock a second late
+#define SKY_SETTLE 3.0     // seconds after a start in which nothing is held
+#define SKY_AGAIN 1.5      // seconds after a jump when it takes the light anew: the light follows the clock a second late
 #define SKY_HOLD_STEP 0.5  // seconds between its steps: a frame's share is less than a half float can add
 
 static struct {
@@ -54,6 +55,7 @@ static struct {
     uint64_t ramp_serial;
     // the sky map
     int sky_tried, sky_have;   // sky_have: the map holds something
+    int again;                 // after a jump: the map takes the light anew at SKY_AGAIN
     uint32_t lod, sw, sh;              // its level in img and its size
     PFN_vkCmdPushDescriptorSetKHR push;
     VkDescriptorSetLayout dsl;
@@ -216,7 +218,7 @@ static void eye_of(const float *view, double eye[3]) {   // the camera's place, 
 
 // Another time or place than the last picture's: neither it nor the sky map fits, and the directions off the screen
 // would hold the old sky for as long as SKY_HOLD. The clock is read as a frame is presented, so a change of time can count
-// a frame early (SKY_SETTLE covers that, as it does the light's own delay) or late (that frame still reads the old map).
+// a frame early (SKY_AGAIN covers that, as it does the light's own delay) or late (that frame still reads the old map).
 static int elsewhere(const double eye[3], double hour) {
     double moved = 0, turned = fabs(hour - H.hour);
     for (int c = 0; c < 3; c++) moved += (eye[c] - H.eye[c]) * (eye[c] - H.eye[c]);
@@ -234,13 +236,15 @@ static void sky_update(VkExec *ex) {
     double dt = (double)(now - H.sky_ns) * 1e-9;
     if (dt > 0.1) dt = 0.1;
     H.sky_age = H.sky_have ? H.sky_age + dt : 0;
+    float start = H.sky_have ? 0.0f : 1.0f;
+    if (H.again && H.sky_age >= SKY_AGAIN) start = 2, H.again = 0;
     H.sky_ns = now;
     float step = 0;
     if ((H.hold += dt) >= SKY_HOLD_STEP) step = (float)(1 - exp(-H.hold / SKY_HOLD)), H.hold = 0;
     if (H.sky_age < SKY_SETTLE) step = (float)(1 - exp(-dt / SKY_EASE));
     const float *f = H.pic;
     float pc[20] = {f[0], f[1], f[2], (float)H.lod, f[4], f[5], f[6], (float)(1 - exp(-dt / SKY_EASE)),
-                    f[8], f[9], f[10], H.sky_have ? 0.0f : 1.0f, f[12], f[17], f[14], f[18],
+                    f[8], f[9], f[10], start, f[12], f[17], f[14], f[18],
                     f[22], f[23], SKY_DIST, step};
     VkDescriptorImageInfo ii[3] = {{H.near, zv, VK_IMAGE_LAYOUT_GENERAL}, {H.samp, H.view, VK_IMAGE_LAYOUT_GENERAL},
                                    {VK_NULL_HANDLE, H.sky_view, VK_IMAGE_LAYOUT_GENERAL}};
@@ -290,7 +294,7 @@ static void capture(VkExec *ex) {
     if (!H.pic_ok) return;
     double eye[3], hour = clock_hour();
     eye_of(H.pic, eye);
-    if (elsewhere(eye, hour)) H.sky_have = 0;
+    if (elsewhere(eye, hour)) H.sky_have = 0, H.again = 1;
     memcpy(H.eye, eye, sizeof eye);
     if (hour >= 0) H.hour = hour;   // a moment without a clock keeps the last one
     if (H.on > 1) sky_update(ex);   // only the open sea reads it

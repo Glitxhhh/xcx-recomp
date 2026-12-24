@@ -295,8 +295,8 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_MENU_WATER_REFL] = "Water reflections",
     [UI_MENU_WATER_REFL_DESC] = "Water mirrors what is on screen, such as the sky, clouds, waterfalls and creatures on the "
                                 "shore. Lakes and rivers keep the game's own reflection where the mirrored spot is off "
-                                "screen. All water adds the sea, which takes the colors of the sky. Off is the game's "
-                                "original look. Applies at once.",
+                                "screen. All water adds the sea, which takes the colors of the sky toward the horizon. "
+                                "Off is the game's original look. Applies at once.",
     [UI_MENU_WATER_REFL_INLAND] = "Lakes and rivers", [UI_MENU_WATER_REFL_ALL] = "All water",
     [UI_MENU_RAIN_DROPLETS] = "Camera rain droplets",
     [UI_MENU_RAIN_DROPLETS_DESC] = "In rain the game draws round droplets just in front of the camera. They follow your "

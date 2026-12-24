@@ -209,7 +209,8 @@ ways:
 
 - *Lakes and rivers* adds what stands around the water to a reflection that is already there. The open sea stays the
   game's own.
-- *All water* does the open sea too, which takes on the colors of the sky and changes the mood of a whole view.
+- *All water* does the open sea too. It takes the colors of the sky toward the horizon and stays the game's dark blue
+  where you look down into it.
 
 ![A river with the game's own dark water under rock pillars.](images/effects-water-river-off.webp)
 *Water reflections Off, Biahno River*
@@ -217,10 +218,10 @@ ways:
 ![The same river mirroring the rock pillars and the cliffs behind them.](images/effects-water-river-on.webp)
 *Lakes and rivers, Biahno River*
 
-![The open sea at dusk, dark gray under an orange sky.](images/effects-water-sea-off.webp)
+![The open sea at dusk, evenly dark under an orange sky.](images/effects-water-sea-off.webp)
 *Water reflections Off, the open sea at 17:30*
 
-![The same sea in the colors of the evening sky.](images/effects-water-sea-on.webp)
+![The same sea, orange toward the horizon and dark blue up close.](images/effects-water-sea-on.webp)
 *All water, the open sea at 17:30*
 
 ![The sea at night under a cliff, evenly dark blue.](images/effects-water-moon-off.webp)
@@ -235,7 +236,7 @@ ways:
 ![The river mirrors the cliffs; the sea behind the spray is still dark.](images/effects-water-mouth-inland.webp)
 *Lakes and rivers, the same river mouth: the sea is the game's own*
 
-![The river mirrors the cliffs, and the sea has the colors of the evening sky.](images/effects-water-mouth-all.webp)
+![The river mirrors the cliffs, and the sea takes some of the evening sky's color.](images/effects-water-mouth-all.webp)
 *All water, the same river mouth*
 
 <details>
@@ -257,10 +258,12 @@ ways:
 
 - **Lakes and rivers** keep part of the game's own reflection under the new one, and all of it where the mirrored spot
   is not on screen.
-- **The open sea** mirrors mostly sky. Where a reflection would leave the screen it goes on with the sky you have seen
-  in that direction, so the color doesn't break off at the edge of the picture. The moon's streak stays in the water
-  when the camera pitches down and leaves the moon above the picture, and fades over some 20 seconds. A change of
-  time or a fast travel starts that memory over. Land shows faintly, as moving water scatters it.
+- **The open sea** mirrors mostly sky, and the more so the flatter you look across it. Up close only what is brighter
+  than the rest of the sky shines in it: the sun's glow, lit clouds, the moon. Where a reflection would leave the
+  screen it goes on with the sky you have seen in that direction, so the color doesn't break off at the edge of the
+  picture. The moon's streak stays in the water when the camera pitches down and leaves the moon above the picture,
+  and fades over some 20 seconds. A change of time or a fast travel starts that memory over. Land shows faintly, as
+  moving water scatters it.
 
 ### How it works
 
@@ -276,7 +279,8 @@ and rivers* leaves it alone.
 The scene copy is made before clouds and spray are drawn. So `runtime/vk_water_hist.c` keeps the last frame's finished
 scene at half size, and the water reads the hit from there, moved to where it was a frame ago. From the same picture
 with *All water* a small compute pass (`runtime/shaders/water_sky.comp`) keeps a map of the sky by direction, which
-the sea reads where its rays leave the screen.
+the sea reads where its rays leave the screen. One corner of the map holds the sky's average, which tells the shader
+what counts as bright.
 
 ## Cost
 

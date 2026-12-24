@@ -48,6 +48,12 @@
 #define SEA_LAND 0.1f
 #define SEA_LAND_NEAR 0.5f
 #define SEA_ZENITH 0.4f    // the sky overhead against the map's color: steep rays see it darker
+// How much of its own dark sea the game gives up to the mirrored sky: all at the horizon, SEA_DOWN straight down, falling
+// with the power SEA_FALL between. Sky from the average brightness up to SEA_BRIGHT times it shows at any angle, up to SEA_GLINT.
+#define SEA_DOWN 0.05f
+#define SEA_FALL 12.0f
+#define SEA_BRIGHT 1.8f
+#define SEA_GLINT 0.85f
 
 int water_fields(const float *f, float o[WATER_FLOATS]) {
     memset(o, 0, WATER_FLOATS * sizeof *o);
@@ -74,8 +80,8 @@ enum {
     OP_FORD_GT = 186, OP_PHI = 245, OP_LABEL = 248,
     DEC_LOCATION = 30, DEC_BINDING = 33, DEC_SET = 34, DEC_OFFSET = 35, SC_INPUT = 1, SC_UNIFORM = 2, SC_OUTPUT = 3,
     SC_FUNCTION = 7, IMG_LOD = 2,
-    GLSL_FABS = 4, GLSL_EXP2 = 29, GLSL_ISQRT = 32, GLSL_FMIX = 46, GLSL_SMOOTHSTEP = 49, GLSL_FMA = 50, GLSL_NMIN = 79,
-    GLSL_NMAX = 80
+    GLSL_FABS = 4, GLSL_POW = 26, GLSL_EXP2 = 29, GLSL_ISQRT = 32, GLSL_FMIX = 46, GLSL_SMOOTHSTEP = 49, GLSL_FMA = 50,
+    GLSL_NMIN = 79, GLSL_NMAX = 80
 };
 
 typedef struct { uint32_t *o; uint64_t n, cap; int bad; } Out;
@@ -552,13 +558,32 @@ static uint32_t body(Ssr *S, const Mod *m, const SsrParts *parts, uint32_t mixc[
         // The screen's own picture turns into the map's sky toward the screen's edge, where the map alone goes on. Its
         // share is of the fade below, so sky meets sky however much of the map is known; land does once the map is.
         uint32_t own = B(OP_FDIV, trust, MAX(MIX(trust, K(1), known), K(1e-3f)));
+        uint32_t full[3];   // the same without dim, to tell how bright it is: only the map's share is dimmed
         for (int c = 0; c < 3; c++) {
-            uint32_t sk = MUL(mc[c], dim), lc = MIX(col[c], MIX(sk, col[c], MUL(land, trust)), known);
-            col[c] = S_sel(S, found, lc, S_sel(S, far, MIX(sk, col[c], own), sk));
+            uint32_t from = col[c], solid = MUL(land, trust);
+            for (int k = 0; k < 2; k++) {
+                uint32_t sk = k ? MUL(mc[c], dim) : mc[c], lc = MIX(from, MIX(sk, from, solid), known);
+                *(k ? &col[c] : &full[c]) = S_sel(S, found, lc, S_sel(S, far, MIX(sk, from, own), sk));
+            }
         }
         // The sky goes on past the screen's edge and behind the camera, so its map needs no fade; while little is known of
         // the sky, less of it.
         fade = MUL(MIX(fade, K(m->share), known), MIX(share, K(1), known));
+        // The game's own dark sea stays where one looks down into it, and the sky takes over toward the horizon, as on real
+        // water. Up close only what is brighter than the sky's average (the map's corner) shines: the sun's glow, lit
+        // clouds, the moon. All of a sunset in the sea would leave none of its blue.
+        uint32_t avg[4], luma[2];
+        texel(S, m, m->t_scene, m->hist, K(0), K(0), sky_lod, avg, 4);
+        clean(S, avg);
+        for (int k = 0; k < 2; k++) {
+            const uint32_t *c = k ? avg : full;
+            luma[k] = FMA(c[0], K(0.2126f), FMA(c[1], K(0.7152f), MUL(c[2], K(0.0722f))));
+        }
+        uint32_t level = SUB(K(1), S_sat(S, ABS(ndv)));
+        uint32_t ang = MIX(K(SEA_DOWN), K(1), S_x(S, GLSL_POW, 2, MAX(level, K(1e-4f)), K(SEA_FALL), 0));
+        uint32_t hi = STEP(K(1), K(SEA_BRIGHT), B(OP_FDIV, luma[0], MAX(luma[1], K(1e-4f))));
+        hi = S_sel(S, AND(GT(sky_lod, K(0)), GT(avg[3], K(0))), MUL(hi, K(SEA_GLINT)), K(0));
+        fade = MUL(fade, MAX(ang, hi));
     }
     for (int c = 0; c < 3; c++) mixc[c] = B(OP_FDIV, col[c], MAX(kk, K(1e-3f)));   // the scene copy is lit already
     return fade;

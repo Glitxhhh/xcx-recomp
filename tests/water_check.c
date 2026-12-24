@@ -125,7 +125,7 @@ static int count(const uint32_t *w, uint64_t n, uint32_t o) {
 
 static int rewrite(int kind, const char *dir) {
     static const char *const name[] = {"lake", "new-la", "sea"};
-    static const int samples[] = {24 + 2, 24 + 2, 12 + 3};   // the march, the scene copy, the picture; the sea's sky map
+    static const int samples[] = {24 + 2, 24 + 2, 12 + 4};   // the march, the scene copy, the picture; the sea's sky map
     shader(kind, 0);
     uint32_t before[4096], *o = NULL;
     uint64_t n = 0;
