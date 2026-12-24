@@ -166,8 +166,7 @@
         { "label": "Spanish (Latin America)", "set": { "language/lang": "es-419" } },
         { "label": "Dutch", "set": { "language/lang": "nl" } },
         { "label": "Portuguese", "set": { "language/lang": "pt" } },
-        { "label": "Portuguese (Brazil)", "set": { "language/lang": "pt-BR" } },
-        { "label": "Russian", "set": { "language/lang": "ru" } }
+        { "label": "Portuguese (Brazil)", "set": { "language/lang": "pt-BR" } }
       ],
       "defaults": { "language/lang": "en-US" }
     }
