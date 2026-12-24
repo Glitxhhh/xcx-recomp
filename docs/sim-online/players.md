@@ -227,8 +227,12 @@ member's record is put back without its character. The game shows the member whe
 
 The rest of a fight (the enemy's list of who fights it, quests) comes with later pieces; travelling with the owner, its
 fast travels and its game over are in [world.md](world.md). The companions' Skells are not shown. A Skell that is
-destroyed and comes back after a repair, and new looks from the hangar, are covered by the stand-in tests only: in the
-game, the runs show only that a fast travel and a join tell nothing (`s11cr`). A player's weapon files that the receiving game has never loaded are not loaded ahead:
+destroyed and comes back after a repair is covered by the stand-in tests only. New looks from the hangar were run once
+without the hangar (`s11c7`): a test line wrote other colours into the joiner's save record of its current Skell
+(save block +0xc368 + index x 0x400, colours at +0x364) before it boarded. When the joiner's Skell was built at the
+boarding, the joiner told the others once, and the owner's game built its copy of that Skell again. Neither game drew
+the Skell in the new colours, so what reaches the screen after a real hangar change is not shown. The other runs show
+that a fast travel and a join tell nothing (`s11cr`). A player's weapon files that the receiving game has never loaded are not loaded ahead:
 the game does that when it loads a mission.
 
 ## What is tested
