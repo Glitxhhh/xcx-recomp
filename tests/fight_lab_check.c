@@ -37,8 +37,12 @@ static uint8_t *real(uint64_t a) {
     return NULL;
 }
 static void store32(uint64_t a, uint32_t v) { memcpy(real(a), &v, 4); }
+static uint64_t clock_ns;
+uint64_t plat_now_ns(void) { return clock_ns += 16666667; }
 static int version = 1;
 int battle_actors_available(void) { return version; }
+static uint32_t zone_now = 6000;
+uint32_t dev_warp_zone(void) { return zone_now; }
 static uint64_t hole;   // an address that cannot be read
 int plat_mem_read(uint64_t a, void *out, size_t n) {
     if (hole && a == hole) return 0;
@@ -51,6 +55,31 @@ void rt_log(const char *fmt, ...) {
     va_start(ap, fmt), vsnprintf(last, sizeof last, fmt, ap), va_end(ap);
     used += !strncmp(last, "fight lab: USED ", 16), refused += !strncmp(last, "fight lab: NOT done ", 20);
 }
+static int jumps, warps, up_after;   // the warp line of world_probe.c: two frames a move
+static int armed, moved, stuck;      // stuck 1: a warp is refused, 2: the game drops the map jump, 3: the last step
+static float stand[3] = {11, 20, 30};
+static char warped[2][96];
+static int warp_line(const char *args, uint64_t frame) {
+    static int busy;
+    (void)frame;
+    if ((busy = !busy)) return -1;
+    snprintf(warped[warps++ & 1], sizeof warped[0], "%s", args);
+    const char *at = strchr(args, ':');
+    const int dropped = stuck == 1 || (stuck == 2 && armed) || (stuck == 3 && !armed);
+    if (stuck != 1) moved = armed ? DEV_WARP_MAP_JUMP : DEV_WARP_NEAR, armed = 0;
+    if (!dropped) sscanf(at ? at + 1 : args, "%f,%f,%f", &stand[0], &stand[1], &stand[2]);
+    return 0;
+}
+TestPlanOp test_plan_find(const char *name) { return strcmp(name, "warp") ? NULL : warp_line; }
+int world_probe_jump_next(int on) {
+    const int was = armed;
+    return jumps += on, armed = on, was;
+}
+int dev_warp_last_move(void) { return moved; }
+int dev_warp_player_pos(float p[3]) { return memcpy(p, stand, sizeof stand), 1; }
+static int drawn, seated;
+int battle_actor_fights(uint64_t a) { return a && drawn; }
+int battle_actor_pilots(BattlePilot out[BATTLE_PARTY]) { return out[0] = (BattlePilot){9, 8, seated}, 1; }
 void test_plan_op(const char *name, TestPlanOp run) { (void)name, (void)run; }
 
 uint64_t battle_actor_leader(void) { return leader ? low(&me) : 0; }
@@ -58,13 +87,14 @@ int battle_actor_target(uint64_t a, uint64_t *out) { return a && !blind ? *out =
 int battle_actor_dist(uint64_t a, uint64_t b, float *out) { (void)a; *out = b == low(&boss) ? 20 : b == low(&far) ? 90 : 50; return 1; }
 int battle_actor_row(uint64_t a, uint32_t *out) { *out = a == low(&me) ? 1 : a == low(&boss) ? 3662 : 2528; return 1; }
 int battle_actor_hp(uint64_t a, uint32_t *hp, uint32_t *max) {
+    if (up_after && !--up_after) w32(part_me, 0x250, 7619);   // the game has them back on their feet
     const uint8_t *p = a == low(&me) ? part_me : part_boss;
     *hp = r32(p, 0x250), *max = r32(p, 0x254);
     return 1;
 }
 int battle_actor_tp(uint64_t a, uint32_t *out) { (void)a; *out = r32(part_me, 0x268); return 1; }
 int battle_actor_read(uint32_t h, uint32_t side, BattleActor *out) {
-    Act *a = h == 2 ? &boss : h == 3 ? &other : &far;
+    Act *a = h == 2 ? &boss : h == 3 ? &other : h == 9 ? &me : &far;
     if (gone) return 0;
     *out = (BattleActor){.act = low(a), .handle = h, .side = side};
     memcpy(out->pos, a->b + 0x50, 12);
@@ -169,14 +199,14 @@ int main(void) {
                                         "put 1,2,3 -1", "put 1,2,3 4294969824", "buff", "unbuff", "unbuff me 46x", "unbuff me 46 x",
                                         "hp 5%%", "cool 1", "buff foe 85", "buff foe 85 7", "buff foe 85 6 1", "buff you 85 6", "buff me 0 1",
                                         "buff me 247 1", "unbuff me 46 1", "put", "put 1,2", "put 1,2,3x", "put 1,2,3 0", "put 1,2,3 5 6",
-                                        "put 1, 2,3", "put 1,2,200000", "put off now", "kill"};
+                                        "put 1, 2,3", "put 1,2,200000", "put off now", "kill", "again", "again 1,2", "again 1,2,3 90", "again 1,2,3 @", "again 1,2,3 @90x", "again off", "again 1,2,3 @0000000000000090"};
     for (size_t i = 0; i < sizeof wrong / sizeof *wrong; i++) refuse(wrong[i]);
     refuse("put off");
     refuse("put 1,2,3 9");
     target = 0, refuse("foehp 5%"), refuse("buff foe 85 6"), refuse("put 1,2,3"), target = 1;
     blind = 1, refuse("foehp 5%"), blind = 0;
     WANT(strstr(last, "cannot be read"), "%s", last);
-    version = 0, refuse("tp 1"), version = 1;
+    version = 0, refuse("tp 1"), refuse("again 1,2,3"), version = 1;
     leader = 0, refuse("hp 5%"), leader = 1;
     w32(part_me, 0x250, 0), refuse("hp 100%"), w32(part_me, 0x250, 7000);
     w32(&boss, 0xd0, 0x40), refuse("buff foe 85 6"), w32(&boss, 0xd0, 0);
@@ -198,6 +228,30 @@ int main(void) {
     refuse("put 1,2,3"), refuse("put 1,2,3 3662"); WANT(strstr(last, "down already"), "a beaten one is not held: %s", last);
     w32(part_boss, 0x250, 9);
     run("put 1,2,3"), gone = 1, fight_lab_frame(&cpu); WANT(!holding && strstr(last, "gone"), "%s", last); gone = 0;
+
+    w32(part_me, 0x250, 0), up_after = 50, run("again 10,20,30 @90");
+    WANT(jumps == 1 && warps == 2 && !strcmp(warped[0], "6000:7.000,21.000,30.000 @90"), "a jump beside it first: %s", warped[0]);
+    WANT(!strcmp(warped[1], "6000:10.000,20.000,30.000 @90") && strstr(last, "hp 7619 of 7619") && !over.stage, "%s, %s", warped[1], last);
+    w32(part_me, 0x250, 0), run("again 10,20,30");
+    WANT(strstr(last, "NOT done") && jumps == 1 && !over.stage, "never up: %s", last); w32(part_me, 0x250, 7619);
+
+    stand[0] = 5, run("again 10,20,30"); WANT(!strcmp(warped[(warps - 2) & 1], "6000:13.000,21.000,30.000"), "%s", last);
+    zone_now = 1401, stand[0] = 5, run("again 10,20,30");   // the one world: an id would make the last step a jump too
+    WANT(!strcmp(warped[(warps - 2) & 1], "13.000,21.000,30.000") && !strcmp(warped[(warps - 1) & 1], "10.000,20.000,30.000"), "%s", last);
+
+    const int before_drawn = warps, uses = used;
+    drawn = seated = 1, run("again 10,20,30");
+    WANT(strstr(last, "NOT done") && strstr(last, "weapon drawn") && used == uses && warps == before_drawn && !armed && !over.stage, "%s", last);
+    seated = 0, run("again 10,20,30"); WANT(strstr(last, "still in a fight") && warps == before_drawn + 2, "on foot it goes: %s", last);
+    drawn = 0, seated = 1, run("again 10,20,30"); WANT(strstr(last, "no fight") && warps == before_drawn + 4, "weapon away: %s", last);
+    seated = 0;
+
+    stuck = 1, moved = DEV_WARP_NEAR, run("again 10,20,30");
+    WANT(strstr(last, "NOT done") && !armed && !over.stage, "refused, and the next warp is a plain one: %s", last);
+    stuck = 2, run("again 10,20,30");   // the leader stands there already: only the missing jump shows
+    WANT(strstr(last, "NOT done") && strstr(last, "did not land") && !over.stage, "%s", last);
+    stuck = 3, run("again 40,20,30"), stuck = 0;
+    WANT(strstr(last, "did not get there") && !over.stage, "%s", last);
 
     const int before = refused;   // the game's frame update never comes
     for (uint64_t f = 1000000; line_lab("tp 1", f) < 0 && f < 1001000; f++) {}

@@ -32,7 +32,7 @@ test hooks: on (XCX_FAKE_PAD XCX_MENU_TEST_CAL)
 | `XCX_HIDE_UI=1` | Skip the game's UI draws (HUD, minimap, prompts) and the plan's box, for clean pictures. |
 | `XCX_TIME_OF_DAY=HH:MM` | Set the game's clock (forward only: an earlier time is the next day's, as the game's own Change Time does). It is set once the clock can be used (the save loaded, the clock running and read as one: the same check as the Game tab's Day length), and only while the game's clock update runs (not on the title screen or during a load). `XCX_TIME_OF_DAY_AT=<s>` picks the moment on the run's clock, which starts at the first presented frame, the title screen included (default 2: as soon as the clock can be used), `XCX_TIME_OF_DAY_THEN=HH:MM@<s>,...` adds up to 8 jumps on the same clock (any order: the one due earliest is set first), `XCX_TIME_OF_DAY_LOG=<s>` logs the clock every that many seconds (from 0.5). Each set is logged once it holds (`tod: set 06:10 -> 18:30: clock reads 18:30`); one the game undoes is written again for up to 10 s, then logged `MISSED`. A save made afterwards keeps the new time: run on a copy of the profile. Game build 2.0.0 only; a clock the Game tab's Day length gives up on drops the sets still asked for (logged). |
 | `XCX_WEATHER=<row>\|clear\|game` | Every weather roll the game makes applies that row (1..64) of the continent's weather table instead (`clear`: row 1, clear in Primordia; `game`: the game's own). Each row the table accepts is logged (`weather: applied row 1 (the game asked for row 4)`; the same row again within 5 s is counted). A roll the game's table checks skip (no table yet, or a row outside it, such as a pinned row the continent's table lacks) is never accepted: every 5 s the log says how many rolls were asked for and how many accepted, when fewer were accepted. One path in the game applies weather without the rolls (not traced): it is neither pinned nor logged. Game build 2.0.0 only (another build logs that it has no weather patch). |
-| `XCX_CAM_LOG=<presents>`, `XCX_CAM_PROBE=1` | Log the camera (position, look, yaw, pitch, field of view) every that many presents (1 to 1000000); or capture it without the log. A plan with a `cam`, `warp`, `jump`, `turn`, `spot` or `spotsave` line turns the capture on itself. |
+| `XCX_CAM_LOG=<presents>`, `XCX_CAM_PROBE=1` | Log the camera (position, look, yaw, pitch, field of view) every that many presents (1 to 1000000); or capture it without the log. A plan with a `cam`, `warp`, `jump`, `turn`, `spot`, `spotsave` or `lab again` line turns the capture on itself. |
 | `XCX_SPOT_DIR=<folder>` | Where test spots are kept (up to 511 characters; default `<profile>/test-spots`, so give a test that copies its profile a folder of its own): `spots.jsonl`, one line per spot, and a picture each. |
 | `XCX_TEST_CREATOR_LAYOUT=1` | Serve the character creator's 8-row list layout although nothing wants it yet ([creator-layout.md](creator-layout.md)): the log says `creator layout: the 8-row list made <path>` the first time and `... uses <path> (checked)` when an earlier run's copy is the same, and every creator tab looks as without the key. |
 | `XCX_START_JUMP=<id>` | The game's own fast travel to that jump (skip travel) id (1 to 65535), 8 s after the field is first ready (below), with no plan: for framing a view by hand. Like any test key, it turns the test hooks on by itself. |
@@ -121,6 +121,7 @@ shot result
 | `spotsave <name> [note]`, `spot <name>` | Save the place and view as they are now, with a picture (`<name>`: letters, digits, `-` and `_`, up to 48, not a Windows device name such as `CON`; matched without regard to case; default `spot-<date>-<time>`; saved again, the last line wins); go back to a saved one (warp, 2.5 s for the world to stream in, zoom, then the camera turned to its yaw and pitch with the fake pad's right stick). |
 | `turn <degrees>\|@<yaw>\|to:<x>,<z>\|target [pitch]`, `turn relearn` | Turn the camera by an angle, to a yaw, toward a place or toward the enemy the leader targets (pitch -90 to 90) with the fake pad's right stick; learn its stick directions again. `target` follows an enemy that moves and is done within 6 degrees, or after 150 frames, so a fight goes on. Walking goes by the camera: `turn to:<x>,<z>`, `pad 0 -32000 0 0` (the leader only walks at 30000), then `until near:<x>,<z><=2 600` and `pad 0 0 0 0` walks to a place. A `turn` lets go of the left stick too, so walk on with another `pad`. `turn` and `spot` need `XCX_FAKE_PAD`. |
 | `lab foehp <n>\|<percent>%`, `lab hp <n>\|<percent>%`, `lab tp <n>` | Set the HP of the enemy the leader targets, or the leader's own HP or TP (a Skell's: GP). At most the maximum, HP at least 1; a percentage may have decimals (`lab foehp 60.05%`). See [The fight lab](#the-fight-lab). |
+| `lab again <x>,<y>,<z> [@<degrees>]` | Start the fight over at that place, in the world the leader is in now (not in an interior of its own), without a new boot: after a win, after a death or in the middle of it. The plan waits until the leader stands there, or logs why not: they have 60 s to get up, then the limits of `warp` count. |
 | `lab cool` | The leader's palette arts ready again, at their first level. The plan goes on once they are (one being performed: once it ends), or after 900 frames, and the log says which. |
 | `lab buff me\|foe <row> <level>`, `lab unbuff me\|foe <row>` | Put a buff or debuff (`BTL_BuffList` row 1 to 246, level 1 to 6) on the leader or the enemy they target, or end it, and log ten frames later whether it is there. Refused when the game would not put it on: immune, or a buff as strong holds its place. |
 | `lab put <x>,<y>,<z> [<row>]`, `lab put off` | Put the targeted enemy, or the nearest one of that `CHR_EnList` row, at a place and keep it there. One enemy at a time. |
@@ -198,7 +199,7 @@ for a literal `|`, `\x26` for a `&` and `\x2f` for a `/`. To wait for one of sev
 terms, and for all of them with `&` (at most 8 log terms in a condition).
 
 The party lines (`pos`, `fight`, `foes`, `warp`, `jump`, `spot`, `turn to:`, `turn target`) work on the 2.0.0 game only, and the moves not together with
-`XCX_DEV_WARP`, whose warp after every load would undo theirs. `warp`, `jump` and `spot` first wait, up to 60 s, until the field is ready:
+`XCX_DEV_WARP`, whose warp after every load would undo theirs. `warp`, `jump`, `spot` and `lab again` first wait, up to 60 s, until the field is ready:
 the world loaded, the party leader there for a second, the camera (when captured) drawn near them, and a `jump` asked
 for before has landed; the game drops a move asked for during a load. Moves and jumps discover landmarks as the
 game's own travel does (experience, achievements), so run them on a test profile.
@@ -452,11 +453,51 @@ game thread (only the charge of the arts is written directly), and the plan goes
 
 - To see what comes at an HP mark, set the HP just over it and let a hit cross it, such as `lab foehp 60.05%` for a mark at 60%.
   A percentage is rounded down to a whole HP. What the boss does at the marks in between is skipped.
+- `lab again` makes a map jump, however near the place is; let go of the stick before it (`pad 0 0 0 0`), or the line may miss
+  that they landed. Its load brings the enemies back at full HP (one that was just beaten too)
+  and the party back on its feet, with arts ready and no Overdrive; TP stays as it is, or is 0 after a death. After a death it first
+  waits for the game, which takes the party to the last landmark by itself after about three seconds. After a win, close the Battle
+  Spoils (`button X`, then `button A`), which may open only after the jump: until then the buttons go to that window. In a Skell,
+  put the weapon away first (`button B`, then `until battle==0 600`): with it drawn a map jump leaves the Skell stuck, so the
+  line is refused.
 - `lab put` puts the enemy back where it should be each frame, so it can fly or walk nowhere, calm or in a fight, but it turns and
   fights as it likes. It ends with `lab put off`, with the enemy's death and with a load.
 
+A plan that looks at a boss at 60% twice, `at60.txt`; the save stands in the field, and the boss is in reach of the place:
+
+```
+world 10
+wait 240
+lab again 2670,30,5688 @90
+press R 25 target>=1 600
+button A 5
+until battle==1 900
+pad 0 -32000 0 0    # walk up to it, until a hit lands
+until foehp<100 900
+pad 0 0 0 0
+lab foehp 60.05%
+until foehp<=60 1200
+fight first
+lab again 2670,30,5688 @90
+wait 240
+button X 6    # the Battle Spoils, if the enemy was beaten
+wait 60
+button A 6
+wait 90
+press R 25 target>=1 600
+until foehp==100 60
+button A 5
+until battle==1 900
+pad 0 -32000 0 0
+until foehp<100 900
+pad 0 0 0 0
+lab foehp 60.05%
+until foehp<=60 1200
+fight second
+```
+
 It is a test tool: **a win with a `lab` line in it is not a win**. Every use writes `fight lab: USED ...` to the log, and a line
-that was refused writes `fight lab: NOT done <line>: <why>`. Search a log
+that was refused writes `fight lab: NOT done <line>: <why>` (a `lab again` that went wrong after its jump writes both). Search a log
 for `fight lab: USED` before counting its win. To the game such a win is a real one, with its rewards and achievements, so use a
 test profile.
 A log that reached 64 MiB, which its last line says, does not have the rest of the run.

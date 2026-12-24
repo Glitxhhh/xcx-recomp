@@ -5,10 +5,11 @@
 //   lab hp <n>|<percent>%, lab tp <n>     the driven character's own
 //   lab cool                              their arts ready again, at the first level
 //   lab buff me|foe <row> <level>, lab unbuff me|foe <row>   a buff or debuff (BTL_BuffList row, level 1 to 6) on or off
+//   lab again <x>,<y>,<z> [@<deg>]       start over at that place, after a win, a death or in the middle of a fight
 //   lab put <x>,<y>,<z> [<row>], lab put off   the targeted enemy (or the nearest of that CHR_EnList row) at a place, kept there
 //
 // A fight with any of this is no honest win: every use logs "fight lab: USED ...", and one that was refused "fight lab: NOT
-// done ...". Every line logs one of the two.
+// done ...". Every line logs one of the two, and an "again" that went wrong after its jump logs both.
 //
 // The plan runs in the present; the changes are made on the game thread, from the hook at the entry of the game's frame
 // update (dev_warp.c rt_dev_warp_frame), one request at a time, with the game's own functions (the arts' charge apart):
@@ -25,6 +26,12 @@
 //   +4). Rows 1 to 246 and levels 1 to 6, as the AI's SetBuff takes them; the 42 rows after those are effects of their own
 //   kind. The AI's SetBuff sends an event instead (0x53 to the actor's +0x1e0), which a driven character does not act on. The
 //   line looks again ten frames later and logs whether the buff is there.
+// - Starting over: a map jump, also to a place nearby, whose load brings the enemies back at full HP and the party back on
+//   their feet with arts ready and no Overdrive; TP stays as it is (0 after a death). Who is down is left to the game first: with
+//   nobody to help them up it takes them to the last landmark by itself after about three seconds. The jump goes 3 m beside
+//   the place, the last step is a plain warp, so one who stands there already goes through the load too, and a jump the game
+//   dropped shows: the leader is not beside the place after it. A Skell with its weapon drawn comes out of any map jump stuck (it
+//   neither walks nor targets), so that one is refused.
 // - Places: main+0x1ed3f8 (actor, position, s0 = yaw in radians), the call that puts an ally who is left behind next to the
 //   leader (the AI's ExecWarp), and main+0x1f0b40 once after it as the map jump does. It moves the body, not the will: the
 //   enemy goes on flying or walking its way and is put back each frame.
@@ -35,6 +42,7 @@
 
 #include "battle_actors.h"
 #include "cpu.h"
+#include "dev_warp.h"
 #include "host.h"
 #include "platform/platform.h"
 #include "test_hooks.h"
@@ -50,19 +58,19 @@
 #define F_PLACE (MAIN + 0x1ed3f8)
 #define F_PLACED (MAIN + 0x1f0b40)
 #define IN_FIGHT 2ull            // the battle part's third set of values
-#define PLACE_LIMIT 1e5f
+#define PLACE_LIMIT 99990.0f     // dev_warp.h refuses 1e5, and a start over jumps 3 m beside the place
 #define WAIT_FRAMES 300          // the game's frame update did not come by this long: the request is withdrawn
 #define COOL_FRAMES 900          // the arts were not ready by this long: logged. One being performed is not until it ends
 #define SETTLE_FRAMES 10         // a buff that ends goes with the game's next update
 #define HOLD_LOG 1800            // a line about the enemy held, every that many frames
 
-enum { LAB_NONE, LAB_FOEHP, LAB_HP, LAB_TP, LAB_COOL, LAB_BUFF, LAB_UNBUFF, LAB_PUT, LAB_FREE };
+enum { LAB_NONE, LAB_FOEHP, LAB_HP, LAB_TP, LAB_COOL, LAB_BUFF, LAB_UNBUFF, LAB_PUT, LAB_FREE, LAB_AGAIN };
 typedef struct {
     int kind, percent, foe, refused;
     double value;
     uint32_t row, level;
     float at[3];
-    char text[80];
+    char text[80], face[16];   // face: " @<deg>" of again, as the warp line takes it
 } Lab;
 
 // step: the plan's thread moves IDLE -> WAIT (written), the game's WAIT -> BUSY -> DONE, the plan's DONE -> IDLE, or WAIT ->
@@ -122,12 +130,19 @@ static int lab_parse(const char *s, Lab *l) {
         if ((!l->foe && strcmp(who, "me")) || !whole(&s, 246, &l->row) || (on && !whole(&s, 6, &l->level)) || *s) return 0;
         return l->kind = on ? LAB_BUFF : LAB_UNBUFF;
     }
-    if (strcmp(op, "put")) return 0;
-    if (!strcmp(s, "off")) return l->kind = LAB_FREE;
+    const int again = !strcmp(op, "again");
+    if (!again && strcmp(op, "put")) return 0;
+    if (!again && !strcmp(s, "off")) return l->kind = LAB_FREE;
     for (int i = 0; i < 3; i++) {
         double v;
         if (!number(s, -(double)PLACE_LIMIT, (double)PLACE_LIMIT, &v, &end) || (i < 2 && *end != ',')) return 0;
         l->at[i] = (float)v, s = end + (i < 2);
+    }
+    if (again) {
+        double deg = 0;
+        if (*s && (strncmp(s, " @", 2) || !number(s + 2, -360, 360, &deg, &end) || *end)) return 0;
+        if (snprintf(l->face, sizeof l->face, "%s", s) >= (int)sizeof l->face) return 0;
+        return l->kind = LAB_AGAIN;
     }
     if (*s && (!whole(&s, 99999, &l->row) || *s)) return 0;
     return l->kind = LAB_PUT;
@@ -332,6 +347,69 @@ void fight_lab_frame(Cpu *c) {
 
 // ---------------------------------------------------------------- the plan line
 
+// again: 1 on their feet, 2 the map jump, 3 the last step
+static struct { int stage; uint32_t zone; uint64_t since, t0, up; float beside; } over;
+
+static int skell_drawn(uint64_t leader) {   // the leader is a Skell with its weapon drawn
+    BattlePilot p[BATTLE_PARTY];
+    BattleActor a;
+    if (!battle_actor_fights(leader)) return 0;
+    for (int i = battle_actor_pilots(p) - 1; i >= 0; i--)
+        if (p[i].seated && battle_actor_read(p[i].used, ACTOR_SKELL, &a) && a.act == leader) return 1;
+    return 0;
+}
+
+static int start_over(uint64_t frame) {
+    enum { UP = 30 };                          // frames on their feet before the jump
+    static const uint64_t MOST = 60000000000ull;   // ns for the game to get them there
+    const TestPlanOp warp = test_plan_find("warp");
+    const uint64_t leader = battle_actor_leader();
+    uint32_t hp = 0, max = 0, tp = 0;
+    char to[96], zone[16] = "";
+    float p[3];
+    if (!warp) return no("no warp line in this build"), over.stage = 0;
+    // These two are worlds of their own, which a death may leave. Any other zone's id would make the last step a second jump:
+    // the ids change from place to place in the one world.
+    if (over.zone == 6000 || over.zone == 7000) snprintf(zone, sizeof zone, "%u:", over.zone);
+    battle_actor_hp(leader, &hp, &max);
+    if (over.stage == 1) {
+        if (!hp) over.up = 0;
+        else if (!over.up) over.up = frame;
+        if (!over.up || frame - over.up < UP) {
+            if (plat_now_ns() - over.t0 < MOST) return -1;
+            return no("the party did not get back on its feet"), over.stage = 0;
+        }
+        if (skell_drawn(leader))
+            return no("a Skell with its weapon drawn is stuck after the jump: put it away first"), over.stage = 0;
+        rt_log("fight lab: USED %s: starting over", lab.text);
+        over.stage = 2;
+        world_probe_jump_next(1);
+        // beside the place, on the side the leader is not
+        over.beside = dev_warp_player_pos(p) && p[0] > lab.at[0] ? -3 : 3;
+    }
+    if (over.stage == 2) {
+        snprintf(to, sizeof to, "%s%.3f,%.3f,%.3f%s", zone, (double)(lab.at[0] + over.beside),
+                 (double)(lab.at[1] + 1), (double)lab.at[2], lab.face);
+        const int r = warp(to, frame);
+        if (r) return r;
+        // the warp line ends the same way when it was refused or gave up
+        if (world_probe_jump_next(0) || dev_warp_last_move() != DEV_WARP_MAP_JUMP)
+            return no("the map jump was not made"), over.stage = 0;
+        if (!dev_warp_player_pos(p) || hypotf(p[0] - lab.at[0] - over.beside, p[2] - lab.at[2]) > 2)
+            return no("the map jump did not land there: the fight was not started over"), over.stage = 0;
+        over.stage = 3;
+    }
+    snprintf(to, sizeof to, "%s%.3f,%.3f,%.3f%s", zone, (double)lab.at[0], (double)lab.at[1], (double)lab.at[2], lab.face);
+    const int r = warp(to, frame);
+    if (r) return r;
+    if (!dev_warp_player_pos(p) || hypotf(p[0] - lab.at[0], p[2] - lab.at[2]) > 2)
+        return no("the leader did not get there"), over.stage = 0;
+    battle_actor_tp(leader, &tp);
+    rt_log("fight lab: USED %s: there after %llu frames, hp %u of %u, tp %u, %s", lab.text,
+           (unsigned long long)(frame - over.since), hp, max, tp, battle_actor_fights(leader) ? "still in a fight" : "no fight");
+    return over.stage = 0;
+}
+
 // A buff is only asked for: whether it came, or went, is seen a moment later.
 static void buff_came(void) {
     BattleBuff b[BATTLE_BUFFS];
@@ -356,13 +434,18 @@ static int charging(void) {
 
 static int line_lab(const char *args, uint64_t frame) {
     static uint64_t since, look;
+    if (over.stage) return start_over(frame);
     if (!battle_actors_available()) return rt_log("fight lab: NOT done %.80s: the 2.0.0 game only", args), 0;
     int now = __atomic_load_n(&step, __ATOMIC_ACQUIRE);
     if (now == IDLE) {
         if (!lab_parse(args, &lab)) {
             rt_log("fight lab: NOT done %.80s: not foehp|hp <n>|<percent>%%, tp <n>, cool, buff me|foe <row> <level 1 to 6>, "
-                   "unbuff me|foe <row>, put <x>,<y>,<z> [<row>] or put off", args);
+                   "unbuff me|foe <row>, put <x>,<y>,<z> [<row>], put off or again <x>,<y>,<z> [@<deg>]", args);
             return 0;
+        }
+        if (lab.kind == LAB_AGAIN) {
+            over.stage = 1, over.since = frame, over.t0 = plat_now_ns(), over.up = 0, over.zone = dev_warp_zone();
+            return -1;
         }
         since = frame;
         __atomic_store_n(&step, WAIT, __ATOMIC_RELEASE);

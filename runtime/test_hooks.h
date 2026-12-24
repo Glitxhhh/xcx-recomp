@@ -78,6 +78,8 @@ int test_hooks_hide_ui_on(void);
 void test_time_init(void);      // time_of_day.c: XCX_TIME_OF_DAY*, plan line "time"
 void test_weather_init(void);   // weather.c, after rt_patches_init: XCX_WEATHER, plan line "weather"
 void test_world_probe_init(void);   // world_probe.c: the camera, the party leader, warp, jump, spots, turn
+int world_probe_jump_next(int on);  // on: the next warp line's move is a map jump, however near; 0 takes that back. What
+                                    // was set before: still 1 when no such move was asked for
 void test_perf_init(void);          // perf_step.c: the perf stepper, plan lines "perf" and "perfstep"
 void test_avatar_init(void);        // test_avatar.c: plan lines "face" and "facialhair"
 // perf_step.c, for the perf log (ui/menu.cpp perf_log_tick): each perflog line with its numbers; the stepped setting
