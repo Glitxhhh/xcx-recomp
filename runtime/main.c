@@ -8,7 +8,7 @@
 //     --fullscreen, --windowed    --set FULLSCREEN=1, --set FULLSCREEN=0
 //     --help            this list on stdout, exit 0
 //     --selftest        layout, dispatch table and host-function registry; needs no game files
-//     --probe-loader    load and relocate the modules, check them against the measured 1.2.1 values
+//     --probe-loader    load and relocate the modules, check them against the measured XCX 2.0.0 values
 //     --probe-kernel, --probe-ipc, --probe-services, --probe-fs    host probes
 //     --probe-gfx-abi   NVN object layouts against nvn.h's reserved sizes; needs no game files
 //     --probe-nvn, --probe-nvn-tex, --probe-window, --probe-shader, --probe-vkmem, --probe-vkexec    graphics probes
@@ -17,8 +17,8 @@
 //     --probe-mask      the bug report's masking (pii_mask.c) of the file XCX_PROBE_MASK_IN to stdout; the comma-
 //                       separated XCX_PROBE_MASK_NAMES are masked as user names too; needs no game files
 //     --boot            run the game to the first NVN call
-//     --seconds S       run the game (implies --boot's start-up) until the world clock (game time since the loaded
-//                       save's first frame) passed S seconds, then exit 0 at that present
+//     --seconds S       run the game (implies --boot's start-up) until the world clock (game time since the first
+//                       present) passed S seconds, then exit 0 at that present
 //     --shot PNG        with --seconds: save that frame; env XCX_GPU=null|vulkan selects the back end
 //     (no mode)         run the game
 //

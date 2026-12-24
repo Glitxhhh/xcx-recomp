@@ -237,8 +237,8 @@ Setup's look (`installer/theme.py`) takes the colors of the F1 menu (`runtime/ui
 2. **Extract** ExeFS and RomFS into the install folder and verify the hashes.
 3. **Lift** the ExeFS to C (`recomp/gen.py`, `recomp/patches-upd.txt`) into a temp folder next
    to the installer.
-4. **Compile** the generated C, `modules.c`, `romfs.c`, `patches.c` and `ov_zstd.c` (they bake the per-install layout, RomFS
-   hashes and the game version's patch page) and link
+4. **Compile** the generated C, `modules.c`, `romfs.c`, `patches.c` and `mod_menu_adapter.c` (they bake the per-install layout, RomFS
+   hashes, patch page and mod menu capabilities) and link
    them with the prebuilt runtime library into `xcx.exe` (`build_game.py --runtime-lib`; about 3 min on 24 cores).
 5. **Prepare** the shaders in the install folder. The translator goes next to `xcx.exe`; then one of the window's
    three choices (`--prepare-shaders now|background|off`):
