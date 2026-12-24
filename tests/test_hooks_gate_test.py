@@ -37,6 +37,7 @@ HOOK_LOCAL = {
     'time_of_day.c': re.compile(r'^\w+$'),                                      # all of it: XCX_TIME_OF_DAY
     'weather.c': re.compile(r'^\w+$'),                                          # all of it: XCX_WEATHER
     'world_probe.c': re.compile(r'^\w+$'),                                      # all of it: the world probe
+    'plan_challenge.c': re.compile(r'^\w+$'),                                   # all of it: the plan line challenges
     'test_avatar.c': re.compile(r'^\w+$'),                                      # all of it: the plan lines face and facialhair
     'avatar_beard.c': re.compile(r'^(test_note_ctl|avatar_beard_test_\w+)$'),        # the plan line facialhair
     'perf_step.c': re.compile(r'^\w+$'),                                        # all of it: the perf stepper
