@@ -42,6 +42,22 @@ typedef struct {
 int battle_actor_buffs(uint64_t act, BattleBuff out[BATTLE_BUFFS]);
 // The leader's Overdrive: the hits counted (100 at most, shown as MAX) and the seconds left; both 0 without one.
 int battle_overdrive(uint32_t *hits, float *left);
+// The button challenge on the screen: the closing ring with B in it. While one is up the game skips X and Y. The ring's
+// time runs from 30 to 0, and a press of B is judged by it: perfect from 12 to 6.9, good before that from 15 on and after
+// it to the end, missed above 15 and without a press (main+0x5c64c0).
+// The kinds, as far as the code tells: 5 a Soul Challenge, 4 helping a downed member, 3 holding a caught enemy, 2 breaking
+// out of a catch, 1 not identified.
+enum { CHALLENGE_SOUL = 5 };
+enum { CHALLENGE_MISS = 0, CHALLENGE_GOOD = 1, CHALLENGE_PERFECT = 2 };
+typedef struct {
+    int up;        // the game skips X and Y: from the ring's first frame to a moment after the result
+    int kind;      // CHALLENGE_SOUL or 1 to 4; 0: no ring to read (always while up is 0)
+    int closing;   // the time runs (not while the ring comes in) and no result yet
+    int result;    // CHALLENGE_*, -1 none yet
+    float left;    // the ring's time; it stays where it was judged, less that frame's share
+    float step;    // what a 30th of a second takes off it, 1 to 1.7 by morale; a frame at 60 fps takes half
+} BattleChallenge;
+int battle_challenge(BattleChallenge *out);   // 0, and out untouched, when it cannot be read whether one is up
 // A party member with a Skell is two actors, and the game leaves the one they are not in with its target and, in a fight,
 // its fight flag: the pilot inside the Skell, or the Skell they got out of. out: for each such member the handle in use
 // and the one that is not. The count.

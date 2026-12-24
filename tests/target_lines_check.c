@@ -1,7 +1,7 @@
 // runtime/battle_actors.c and runtime/target_lines.c on a fake game memory, for tests/target_lines_test.py: the actor
 // registry's walk, handles with their serials (on foot and the second block), the leader on foot and in a Skell, which
 // arcs each value of the setting gives, fighters that join, fall or change target between two walks, the body part the
-// player goes for, and the arcs' shape and motion (runtime/target_arcs.c). No game files.
+// player goes for, a fight's button challenges, and the arcs' shape and motion (runtime/target_arcs.c). No game files.
 #include <stdio.h>
 #include "../runtime/battle_actors.c"
 #include "../runtime/target_lines.c"
@@ -18,12 +18,14 @@ static int fails, checks;
 enum {
     HEAP_SIZE = 0x200000, TABLE = 0x1000, REG = 0x60000, PARTY_OBJ = 0x61000, GROUP0 = 0x62000, NODES = 0x70000,
     ACTORS = 0x100000, BODIES = 0x180000, PARTS = 0x1c0000, OD_TABLE = 0x1f0000,
+    INPUT = 0x1f3000, SCREENS = 0x80000, RINGS = 0x1f4000,   // SCREENS + 0x94d80 lies in an actor no test makes
 };
 #define HEAP 0x400000000ull
 static uint8_t heap[HEAP_SIZE];
 static uint32_t event_state;
 static int reads, movie, no_slots;
 static int no_table;   // the handle table cannot be read
+static int no_input;   // nor the input object
 static uint64_t now = 1000000000ull;
 static unsigned version;
 static const char *setting = "off";
@@ -40,8 +42,12 @@ int plat_mem_read(uint64_t a, void *out, size_t n) {
     else if (a == MAIN + PARTY_GOT) v = HEAP + PARTY_OBJ;
     else if (a == MAIN + 0x1fefaf4) v = event_state;
     else if (a == MAIN + OVERDRIVE) v = HEAP + OD_TABLE;
+    else if (a == MAIN + INPUT_GOT || a == MAIN + SCREENS_GOT) v = a + 0x100000;   // a variable's address
+    else if (a == MAIN + INPUT_GOT + 0x100000) v = HEAP + INPUT;
+    else if (a == MAIN + SCREENS_GOT + 0x100000) v = HEAP + SCREENS;
     else {
         if (no_slots && a == HEAP + PARTY_OBJ + 0xc && n > 4) return 0;
+        if (no_input && a >= HEAP + INPUT && a < HEAP + RINGS) return 0;
         if (no_table && a >= HEAP + TABLE && a < HEAP + REG) return 0;
         if (a < HEAP || a - HEAP > HEAP_SIZE || n > HEAP_SIZE - (a - HEAP)) return 0;
         memcpy(out, heap + (a - HEAP), n);
@@ -306,8 +312,46 @@ static void shape(void) {
     }
 }
 
+// ---- the button challenges: the flag, the ring found among the listeners, its time and result
+enum { SCREEN = RINGS + 0x1000, RING = SCREEN + 0x78 };
+static void wf(uint32_t o, float v) { memcpy(heap + o, &v, 4); }
+static void challenges(void) {
+    BattleChallenge c = {.left = 7};
+    no_input = 1;
+    WANT(!battle_challenge(&c) && c.left == 7, "the input object cannot be read");
+    no_input = 0;
+    WANT(battle_challenge(&c) && !c.up && !c.kind && !c.closing && c.result == -1, "no challenge yet");
+    const uint32_t list = RINGS + 0x100, other = RINGS + 0x800, hub = SCREENS + 0x94d80;
+    w64(list, HEAP + other + 0x1e0), w64(list + 8, HEAP + SCREEN + 0x1e0), w64(list + 16, HEAP + other + 0x1e0);
+    w64(hub + 8, HEAP + list), w64(hub + 16, HEAP + list + 24), heap[INPUT + 0xb0] = 0x21;
+    WANT(battle_challenge(&c) && c.up && !c.kind, "listeners without a ring");
+    // it comes in: the time stands
+    w64(SCREEN + 0x1d8, HEAP + RING), heap[RING + 0x118] = 1, w32(RING + 0x158, 2);
+    w32(RING + 0x10c, 5), w32(RING + 0x110, 0xffffffffu), wf(RING + 0x11c, 30), wf(RING + 0x120, 1);
+    WANT(battle_challenge(&c) && c.up && c.kind == CHALLENGE_SOUL && !c.closing && c.result == -1 && c.left == 30 && c.step == 1,
+         "coming in: up %d kind %d closing %d", c.up, c.kind, c.closing);
+    w32(RING + 0x158, 0), wf(RING + 0x11c, 9);
+    WANT(battle_challenge(&c) && c.closing && c.left == 9, "closing");
+    w32(RING + 0x110, 2);
+    WANT(battle_challenge(&c) && c.up && !c.closing && c.result == CHALLENGE_PERFECT && c.left == 9, "its result");
+    heap[INPUT + 0xb0] = 1, reads = 0;
+    WANT(battle_challenge(&c) && !c.up && !c.kind && reads <= 3, "the buttons are back: %d reads", reads);
+    heap[INPUT + 0xb0] = 0x21, heap[RING + 0x118] = 0;
+    WANT(battle_challenge(&c) && !c.kind && c.result == -1, "a ring off the screen");
+    heap[RING + 0x118] = 1, w32(RING + 0x10c, 9);
+    WANT(battle_challenge(&c) && !c.kind, "a kind there is not");
+    w32(RING + 0x10c, 5), wf(RING + 0x11c, NAN);
+    WANT(battle_challenge(&c) && !c.kind, "a time that is no number");
+    w64(SCREEN + 0x1d8, HEAP + RING + 0x10), wf(RING + 0x11c, 9);
+    WANT(battle_challenge(&c) && !c.kind, "a pointer to something else");
+    w64(hub + 16, ~0ull), reads = 0;
+    WANT(battle_challenge(&c) && !c.kind && reads < 2000, "a list without an end: %d reads", reads);
+    w64(hub + 16, HEAP + list + 24), w64(SCREEN + 0x1d8, HEAP + RING), heap[INPUT + 0xb0] = 0;
+}
+
 int main(void) {
     shape();
+    challenges();
     const Who cross = actor(2, 0, 1), elma = actor(2, 0, 2), skell = actor(4, 1, 3);
     const Who foe = actor(5, 1, 10), foe2 = actor(5, 1, 20), idle = actor(5, 1, 30), prop = actor(7, 0, 40);
     drive(cross, 1);

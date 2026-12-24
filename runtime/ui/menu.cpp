@@ -518,7 +518,8 @@ extern "C" void menu_vk_release(void) {
 //                                  log:<regex> (until and press: a line written to the log after the wait began
 //                                  matches it; \s for a space, \x7c for '|', \x26 for '&', \x2f for '/'),
 //                                  battle, target, part, dist, hp, foehp, foehpleft, tp, cursor, art:<id>, buff:<row>,
-//                                  decoy, hits, clock (a fight as the leader is in it) or near:<x>,<z> with <op><value>
+//                                  decoy, hits, clock, challenge, ring (a fight as the leader is in it) or
+//                                  near:<x>,<z> with <op><value>
 //                                  (docs/testing.md has each),
 //                                  or several joined by '&' (all hold) and '|' (any holds; '&' binds tighter); a
 //                                  trailing /<n> means it must hold n frames

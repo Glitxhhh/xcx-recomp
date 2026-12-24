@@ -162,6 +162,8 @@ are rounded up, so use `<=` and `>` for a limit: `dist<=8` holds up to 8.0 m, `d
 | `buff:<row>` | The seconds left of that `BTL_BuffList` row on the leader: 0 when it is not there, 9999 without a time limit. |
 | `decoy` | How many hits the leader's Decoy still takes, 0 without one. |
 | `hits`, `clock` | The leader's Overdrive: the hits counted (at most 100, which the screen shows as MAX) and the seconds left, both 0 without one. |
+| `challenge` | 1 while a button challenge is on the screen (the closing ring with B in it, as of a Soul Challenge), until the game takes X and Y again, a moment after its result; else 0. |
+| `ring` | The time left of that ring, from 30 down to 0. Holds for nothing while the ring still comes in, once it has its result, and without one. B is a perfect answer from 12 to 6.9, a good one from 15 to 12 and below 6.9, and a miss above 15. It is judged about a frame after it goes down, and the term is rounded up: `ring>=7` still holds at 6.1. |
 | `near:<x>,<z>` | The meters from the leader to that place, heights left out. Not only in a fight. Plain numbers, at most 100000. |
 
 `press RIGHT 14 cursor==141 120` moves the cursor to art 141 even when a press is lost, `until art:141>=1&dist<=8 900` waits

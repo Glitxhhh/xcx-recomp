@@ -29,6 +29,14 @@
 // its value at +4. A Decoy keeps the hits it still takes there, 6 at level V, counted down.
 // Overdrive: [main+0x1dfc988], four entries of 0x30 bytes from +8 by party position (main+0x8b54c): 1 at +0 while it
 // runs, the hits counted at +4, the seconds left at +0x18.
+// The button challenges: while one is up, bit 0x20 of the byte at +0xb0 of the input object at [[main+0x1d55ec0]] is set,
+// and X and Y do nothing in the fight, while the D-pad and A work (tried in game). The ring is an object of 0x160 bytes
+// inside its screen's, at +0x78, and that screen's +0x1d8 points at it while it exists. Screens are found as the game
+// tells them of a challenge (main+0x50cee4): [[main+0x1d54e40]] +0x94d80 is the hub of the interface's screens, with the
+// list of their listeners at +8 (begin, end), and a listener is at +0x1e0 of its screen (main+0x7871bc, main+0x505f80).
+// The ring (made by main+0x5c56c4, run by main+0x5c6208): the kind at +0x10c, the result at +0x110 (-1 none yet), 1 at
+// +0x118 while it is on the screen, the time left at +0x11c, what a 30th of a second takes off it at +0x120, 2 at +0x158
+// while it comes in (the time stands, B does nothing).
 #include "battle_actors.h"
 #include "host.h"
 #include "platform/platform.h"
@@ -42,6 +50,8 @@ extern const char rt_game_name[];
 #define HANDLES_GOT 0x1d55130u
 #define PARTY_GOT 0x1d55110u
 #define OVERDRIVE 0x1dfc988u
+#define INPUT_GOT 0x1d55ec0u
+#define SCREENS_GOT 0x1d54e40u
 #define GROUPS 32
 #define PER_GROUP 512   // a group's ring is walked this far at most (a torn list mid-change cannot loop)
 
@@ -196,6 +206,42 @@ int battle_overdrive(uint32_t *hits, float *left) {
     struct { uint32_t on, hits, pad[4]; float left; } e;   // the leader's entry, the first
     if (!table || !rd(table + 8, &e, sizeof e)) return 0;
     *hits = e.on ? e.hits : 0, *left = e.on ? e.left : 0;
+    return 1;
+}
+
+// The ring on the screen, 0 without one. The hub has every screen of the interface; only a challenge's points at a ring
+// inside itself.
+static uint64_t challenge_ring(void) {
+    enum { HUB = 0x94d80, SCREEN = 0x1e0, RING = 0x78, RING_AT = 0x1d8, SHOWN = 0x118, MAX = 512 };
+    const uint64_t screens = rd64(rd64(MAIN + SCREENS_GOT));
+    struct { uint64_t begin, end; } list;
+    uint64_t who[MAX];
+    if (!screens || !rd(screens + HUB + 8, &list, sizeof list) || list.begin >= list.end) return 0;
+    uint64_t n = (list.end - list.begin) / 8;
+    if (n > MAX) n = MAX;
+    if (!rd(list.begin, who, n * 8)) return 0;
+    for (uint64_t i = 0; i < n; i++) {
+        const uint64_t screen = who[i] > SCREEN ? who[i] - SCREEN : 0;
+        uint8_t shown = 0;
+        if (screen && rd64(screen + RING_AT) == screen + RING && rd(screen + RING + SHOWN, &shown, 1) && shown)
+            return screen + RING;
+    }
+    return 0;
+}
+
+int battle_challenge(BattleChallenge *out) {
+    const uint64_t input = battle_actors_available() ? rd64(rd64(MAIN + INPUT_GOT)) : 0;
+    uint8_t flags;
+    if (!input || !rd(input + 0xb0, &flags, 1)) return 0;
+    *out = (BattleChallenge){.up = (flags & 0x20) != 0, .result = -1};
+    struct { int32_t kind, result, over, shown; float left, step; uint32_t pad[13], coming; } r;   // +0x10c..+0x15c
+    _Static_assert(sizeof r == 0x50, "the ring from +0x10c to +0x15c");
+    const uint64_t ring = out->up ? challenge_ring() : 0;   // the buttons come back ten updates after the result
+    if (!ring || !rd(ring + 0x10c, &r, sizeof r) || r.kind < 1 || r.kind > CHALLENGE_SOUL || !isfinite(r.left) ||
+        !isfinite(r.step) || r.result > CHALLENGE_PERFECT)
+        return 1;
+    out->kind = r.kind, out->result = r.result < 0 ? -1 : r.result, out->left = r.left, out->step = r.step;
+    out->closing = r.result < 0 && !r.coming && r.left >= 0;
     return 1;
 }
 
