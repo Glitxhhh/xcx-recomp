@@ -579,6 +579,8 @@ void rt_boot(void) {
     mod_capability_set("game-events", dev_warp_available());
     // rules in a mod.json's "logic" (runtime/mod_rules.c): they run on the same events
     mod_capability_set("mod-rules", dev_warp_available());
+    // the questions the game asks mods ("tables" and "answers" in "logic", host.answer.set)
+    mod_rules_capabilities(dev_warp_available());
     // the capabilities registered so far (mod_capability_set), for XCX Setup's Mods window (mods/capabilities.txt)
     mod_capabilities_publish();
     dev_state_start();

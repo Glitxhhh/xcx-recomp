@@ -1,0 +1,30 @@
+{
+  "id": "lucky-streak",
+  "name": "Lucky Streak",
+  "version": "1.0.0",
+  "requires": ["mod-rules", "answer-chest-bonus"],
+  "logic": {
+    "values": {
+      "kind": {},
+      "streak": {"max": 99}
+    },
+    "tables": {
+      "luck": [[0, 0], [3, 5], [6, 10], [10, 20]]
+    },
+    "answers": {
+      "chest-bonus": {"from": "streak", "through": "luck"}
+    },
+    "texts": {
+      "luckier": {"en": "Streak of {n}: better chests", "fr": "Série de {n} : meilleurs coffres"}
+    },
+    "rules": [
+      {"on": "enemy.defeated", "if": ["streak > 0", "kind == event.kind"],
+       "do": ["add streak 1"],
+       "else": ["set kind event.kind", "set streak 1"]},
+      {"on": "enemy.defeated", "if": ["streak == 3"], "do": ["toast luckier streak"]},
+      {"on": "enemy.defeated", "if": ["streak == 6"], "do": ["toast luckier streak"]},
+      {"on": "enemy.defeated", "if": ["streak == 10"], "do": ["toast luckier streak"]},
+      {"on": ["party.wiped", "fast.traveled", "zone.moved", "city.entered"], "do": ["set streak 0"]}
+    ]
+  }
+}
