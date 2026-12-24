@@ -17,7 +17,7 @@ two at once.
 4. Press a button once more. Your game restarts on the top half, and the second one opens below it.
 5. Each player loads their save. You see each other once both are in the world.
 
-![The prompt that asks for the top half's controller, then the bottom half's.](images/split-screen-choose-controllers.webp)
+![The prompt once both halves are chosen: a controller for the top half, the keyboard and mouse for the bottom half.](images/split-screen-choose-controllers.webp)
 
 The entry is gray when a player can't be added, with the reason below it: you are in a co-op room, or the second player is
 there already.
