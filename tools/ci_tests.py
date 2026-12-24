@@ -41,6 +41,8 @@ TESTS = [
     (['tests/xcx_builder_test.py', '-v'], BOTH, [r'no cargo'],
      "tools/xcx_builder: its cargo tests, and the built program merging a made-up base game and update, whole and damaged "
      '(Rust is optional on a PC; on CI the test fails without it)'),
+    (['tests/extract_test.py', '-v'], BOTH, [],
+     "tools/extract.py's XCX manifest loading, base ExeFS-only handling and upd cache discovery"),
     (['tests/wide_fit_test.py', '-v'], BOTH, [], 'Ultrawide interface fit'),
     (['tests/tex_trim_test.py', '-v'], BOTH, [],
      'Texture trim thresholds and headroom'),
