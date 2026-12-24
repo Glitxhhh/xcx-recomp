@@ -230,7 +230,7 @@ static uint64_t store_address(uint64_t main_base) {
 }
 
 // One flag store value (bits 1, 2, 4, 8, 16 or 32 at index), for the test plan's until / press / skipif conditions
-// (ui/menu.cpp plan_term), read as the game holds it now. 1 when read; the 2.0.0 game only, as the store's address is
+// (plan_cond.c), read as the game holds it now. 1 when read; the 2.0.0 game only, as the store's address is
 // that build's.
 int dev_state_flag(uint32_t bits, uint32_t index, uint32_t *out) {
     const Region *r = region_of(bits);
