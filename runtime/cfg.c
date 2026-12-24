@@ -213,7 +213,8 @@ int cfg_load(const char *path) {
         char *s = trim(p);
         char *eq = strchr(s, '=');
         if (*s && *s != '#' && *s != ';' && *s != '[') {
-            if (!eq) rt_log("cfg: xcx.ini line %d: no '=' in '%s'", line, s);
+            // Not the line itself: it may be a private setting's (cfg_each_shown), and players post their logs.
+            if (!eq) rt_log("cfg: xcx.ini line %d: no '='", line);
             else {
                 *eq = 0;
                 add(trim(s), trim(eq + 1), line);
