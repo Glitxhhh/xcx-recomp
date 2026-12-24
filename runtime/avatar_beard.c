@@ -32,6 +32,7 @@
 #define MAIN_BASE 0x7000000000ull
 #define HIGE_CALLER (MAIN_BASE + 0x76d814)   // return address of the creator's category list's HigeType question
 #define UI_TAB 0x5fc          // u16: the creator's tab (below 3: the gender and base selection; 5: Hair)
+#define TAB_AVATAR_DATA 10    // the tab word while the Save/Load Avatar Data window is up (every editing tab opens it)
 #define UI_CATEGORY 0x708     // u32: the category list's cursor
 #define UI_MUSTACHE 0x714     // u32: the Mustache grid's picked item; the record loader sets it to 0 or 1 (record bit 5)
 #define UI_BEARD 0x718        // u32: the Beard grid's picked item (record bit 6)
@@ -463,10 +464,13 @@ void avatar_beard_loaded(uint64_t ui, uint64_t rec) {
     // it, is the preset the player chose: it starts with what the record says, never with what an earlier visit left in
     // the file. Any other record that differs in more bytes is a saved avatar the file may know, or the same avatar with
     // another hairstyle or hair colour, which keeps the picks. While the cursor is on a grid item the game loads preview
-    // records of its own; those are never another avatar.
-    int preset = tab < 3 || !have_rec || preset_pending;
+    // records of its own; those are never another avatar. What the Save/Load Avatar Data window loads is a saved avatar
+    // whatever came before it: the preset before may have been the last record loaded, and a slot with the same face
+    // differs from that preset in no more bytes than an edit does.
+    int saved = tab == TAB_AVATAR_DATA;
+    int preset = !saved && (tab < 3 || !have_rec || preset_pending);
     int hovering = hov[0] >= 0 || hov[1] >= 0;
-    int fresh = !have_rec || (diff > EDIT_BYTES && !hovering);
+    int fresh = saved || !have_rec || (diff > EDIT_BYTES && !hovering);
     int k = fresh && !preset ? side_find(key) : -1;
     uint8_t known[2] = {0, 0};
     int stale = 0;   // the saved avatar's picks are from another list of styles: kept, and nothing is worn
@@ -487,8 +491,8 @@ void avatar_beard_loaded(uint64_t ui, uint64_t rec) {
         if (k != last) side_mark();   // the file keeps the order lines are dropped in
         own_key = 0;
     }
-    if (fresh && diff > EDIT_BYTES && tab >= 3) preset_pending = 0;
-    int keep = fresh && !preset && k < 0 && have_rec;
+    if (saved || (fresh && diff > EDIT_BYTES && tab >= 3)) preset_pending = 0;
+    int keep = fresh && !preset && !saved && k < 0 && have_rec;
     uint64_t prev = last_key;
     if (fresh) {
         for (int i = 0; i < 2; i++) st[i] = k >= 0 ? known[i] : keep ? st[i] : 0;
