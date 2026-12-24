@@ -193,7 +193,7 @@ A mod answers in its rules, with one of its values as it is or through a table:
 - **In co-op** a mod's answer changes only the rolls of the game it runs in.
 
 `examples/mods/kill-chain-rules/mod.json` is the mod above with notices: Kill Chain in its simplest form, with no counter on
-the screen. Copy its folder into `mods/` and turn it on in the Mods tab. A mod of rules alone needs no `romfs` folder.
+the screen. Copy its folder into `mods/` and turn on `kill-chain-rules` in the Mods tab. A mod of rules alone needs no `romfs` folder.
 
 ## What it costs
 
@@ -214,7 +214,7 @@ Per `enemy.defeated`, on the thread that fired it:
 | | Desktop | Steam Deck |
 |---|---|---|
 | no mod listening | 3 ns | 10 ns |
-| a chain of defeats as rules (the 2 rules of the chain above) | 20 ns | 60 ns |
+| a chain of defeats as rules (the 2 rules above, without the answer) | 20 ns | 60 ns |
 | one mod of 64 rules, each with 8 conditions and 8 actions | 2.1 us | 5.7 us |
 | 16 such mods | 34 us | 85-92 us |
 | the most a build takes: 32 such mods | 84-90 us | 190-206 us |

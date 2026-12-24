@@ -716,13 +716,22 @@ static void example(const char *path) {
         top = chain > top ? chain : top;
     }
     WANT(!wrong && top >= 35, "%u of 20000 answers wrong (longest chain %u)", wrong, top);
-    // a toast at 5, 10, 20 and 35 of a run, and no other
+    // a notice with the count at 5, 10, 20 and 35 of a run, and no other; the same in the run after a move
     ModActionStats a, b;
-    loads++, mod_events_update(), mod_actions_frame(&cpu);
-    mod_actions_stats(&a);
-    for (int i = 0; i < 40; i++) fire(MOD_EV_ENEMY_DEFEATED, 1, 9, 9);
-    mod_actions_stats(&b);
-    WANT(b.queued + b.refused - a.queued - a.refused == 4, "four toasts in a run of 40: %u", b.queued + b.refused - a.queued - a.refused);
+    loads++, mod_events_update();
+    for (int i = 1; i <= 80; i++) {
+        const int n = i > 40 ? i - 40 : i;
+        if (i == 41) fire(MOD_EV_FAST_TRAVELED, 0, 0, 0);
+        mod_actions_frame(&cpu), mod_actions_stats(&a);   // room in the queue
+        fire(MOD_EV_ENEMY_DEFEATED, 1, 9, 9);
+        mod_actions_stats(&b);
+        const int level = n == 5 || n == 10 || n == 20 || n == 35;
+        WANT(b.queued - a.queued == (uint32_t)level && b.refused == a.refused, "defeat %d of a run: %u notices", n, b.queued - a.queued);
+        char want[60];
+        snprintf(want, sizeof want, "Kill Chain %d: better chest odds", n);
+        const char *told = queue[(qtail - 1) % MOD_ACT_QUEUE].text;
+        if (level) WANT(!strcmp(told, want), "the notice at %d: %s", n, told);
+    }
     mods_on(0, NULL, NULL);
     WANT(mod_answer(BONUS) == 0, "off: 0");
 }

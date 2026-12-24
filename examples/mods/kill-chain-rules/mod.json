@@ -15,7 +15,7 @@
       "chest-bonus": {"from": "chain", "through": "levels"}
     },
     "texts": {
-      "level": {"en": "Kill Chain {n}: better chests", "fr": "Kill Chain {n} : meilleurs coffres"}
+      "level": {"en": "Kill Chain {n}: better chest odds", "fr": "Kill Chain {n} : plus de chances de meilleurs coffres"}
     },
     "rules": [
       {"on": "enemy.defeated", "if": ["chain > 0", "kind == event.kind"],
