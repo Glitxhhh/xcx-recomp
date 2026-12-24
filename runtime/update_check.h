@@ -27,7 +27,8 @@ typedef struct UpdRelease {
     char name[96];           // release title
     char published[24];      // ISO 8601 UTC
     bool critical;           // the body holds the marker <!-- xcx: critical -->
-    char *notes;             // release body, Markdown, UTF-8, heap; NULL when empty
+    char *notes;             // Markdown, UTF-8, heap; NULL when empty. The release's whole body in the list and the state
+                             // file, only the players' part of it (player_notes) in UpdStatus
     int asset_count;
     UpdAsset *assets;
 } UpdRelease;

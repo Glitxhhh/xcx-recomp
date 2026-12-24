@@ -41,7 +41,7 @@ Only `off` turns the check off; any other word means Daily. The setting applies 
   same key opens the window that offers going back, with the check's status and **Check now** in it ("Going back" below).
 - **The update window**, over the F1 menu: your full version (with the build and the game version, as the F1 menu's
   version line has them), the new one, **Skip this version**, **Release page** (it has the cursor when the window
-  opens), and the notes of every release since the one you have, newest first. When the important fix is not the
+  opens), and the players' notes of every release since the one you have, newest first. When the important fix is not the
   newest release, the window says which one it is. B or Esc closes it. While it is up, the F1 menu behind it is dimmed
   and takes no clicks.
 
@@ -206,6 +206,11 @@ A release whose notes contain the line `<!-- xcx: critical -->` is shown as an i
 is older than it, even after newer releases without the marker. The marker is an HTML comment, so the release page on
 GitHub does not show it. The notes are drawn in the window from their Markdown: headings, lists, bold and the text of
 links. HTML comments and tags are dropped, and anything else shows as plain text.
+
+The window shows the notes down to the line `<!-- xcx: players end -->`; without that line it shows all of them. What is
+below it (the section for contributors, the collapsed list of internal changes and the list of pull requests) is only on
+the release page. `tools/gather_changelog.py` prints the line where it belongs (`changelog/README.md`, "For
+contributors"). An important-fix marker counts wherever it is.
 
 For tests, the environment variable `XCX_UPDATE_FEED` (an https URL or a local file in the shape of GitHub's releases
 API; it is not an `xcx.ini` setting) replaces the GitHub request, and every title screen then checks. The answer, the
