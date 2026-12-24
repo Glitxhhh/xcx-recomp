@@ -478,7 +478,7 @@ extern "C" void menu_vk_release(void) {
 // per line, all in one boot. It starts at presented frame 600 (XCX_MENU_TEST_CAL_AT changes it); after its last line
 // the test's XCX_INI is written (without one, no settings file is: cfg_hold_saves) and the game quits, unless the plan
 // says "stay". The user's input does not reach the menu while a
-// plan runs, unless it presses buttons itself (button, padpress, click: then the fake pad drives the menu). Lines:
+// plan runs, unless it presses buttons itself (button, padpress, enter, click: then the fake pad drives the menu). Lines:
 //   step <name> <what it checks>   a new step: logged ("menu: test step <i>/<n> <name>: <what>"), the menu opens on
 //                                  Controls (not after "nomenu"), and the step shows at the top left (plan_draw)
 //   count <first> <total>          number the steps from <first> out of <total> (one suite over several boots)
@@ -516,6 +516,7 @@ extern "C" void menu_vk_release(void) {
 //   focus <XCX_KEY>                the cursor on that row; a row the open tab lacks is looked for on the next tabs
 //   button <NAME>[+<NAME2>] [n]    Switch button(s) held n frames on the fake pad (default 6)
 //   padpress <label>[ @n]          the cursor steered to the item shown as <label> with the fake pad's D-pad, then A
+//   enter                          a pretend press of the Enter key on the selected item (no controller needed)
 //   click <XCX_KEY> left|right     a pretend mouse click on that row's arrow, where it was drawn (needs XCX_MENU_GEOM=1)
 // Any other line goes to a hook another file added (test_plan_op).
 enum { TAB_DISPLAY, TAB_GRAPHICS, TAB_GAME, TAB_SOUND, TAB_CONTROLS, TAB_ADVANCED, TAB_MODS, TAB_CREDITS, TAB_CHEATS,
@@ -1299,20 +1300,19 @@ static void stick_rows(float scale) {
         g_cal.start = plat_now_ns();
         g_cal.note_until = 0;
     }
-    bool clear_shown = cfg_is_set("XCX_STICK_CENTER_L") || cfg_is_set("XCX_STICK_CENTER_R");
-    if (TEST_HOOKS_ON() && plan_running()) {   // the test plan logs whether the Clear row is there
+    bool can_clear = cfg_is_set("XCX_STICK_CENTER_L") || cfg_is_set("XCX_STICK_CENTER_R");
+    if (TEST_HOOKS_ON() && plan_running()) {   // the test plan logs whether the Clear row can be used
         static int clear_logged = -1;
-        if (clear_logged != (int)clear_shown) {
-            clear_logged = clear_shown;
-            rt_log("menu: test hook: Clear stick calibration %s", clear_shown ? "shown" : "hidden");
+        if (clear_logged != (int)can_clear) {
+            clear_logged = can_clear;
+            rt_log("menu: test hook: Clear stick calibration %s", can_clear ? "usable" : "grayed");
         }
     }
-    if (clear_shown) {
-        if (opt_button("##stick_clear", UI_MENU_STICK_CLEAR, UI_MENU_STICK_CLEAR_DESC)) {
-            static const char *const keys[] = {"STICK_CENTER_L", "STICK_CENTER_R"};   // cfg_reset takes them without XCX_
-            cfg_reset(keys, 2);
-            opt_save_soon();
-        }
+    if (!can_clear) opt_disable_next(UI_MENU_STICK_CLEAR_NONE);
+    if (opt_button("##stick_clear", UI_MENU_STICK_CLEAR, UI_MENU_STICK_CLEAR_DESC)) {
+        static const char *const keys[] = {"STICK_CENTER_L", "STICK_CENTER_R"};   // cfg_reset takes them without XCX_
+        cfg_reset(keys, 2);
+        opt_save_soon();
     }
     stick_view(scale);
 }
@@ -1353,6 +1353,7 @@ static bool ctl_back(void) {
 }
 
 // The page that has the row opt_focus_key asks for (What's new's Try it, a test plan, a cell after its capture), or -1.
+// tests/controls_pages_test.py checks that the pages' rows are in here.
 static int ctl_page_of(const char *key) {
     if (!strncmp(key, "BIND_", 5)) return strstr(key, "#2") ? CTL_PAD : CTL_KEYS;
     static const struct { const char *prefix; int page; } rows[] = {
@@ -3357,7 +3358,7 @@ static void perf_full_draw(const MenuTarget *t, float scale) {
 // ---- the test plan (XCX_MENU_TEST_CAL; test hooks, test_hooks.h; the lines are in the test hooks' comment above)
 // op: s step, k set, p pad, w wobble (ax[0] axis, ax[1] amplitude), c cal (ax[0] 1: nowait), C calwait, l clear,
 // u unplug, g plug, W world, S scriptdone, x close, z wait, r probe, h shot, T tab, F focus, B button, P padpress,
-// q click, Z hideui, 1 until, 2 press, 3 skipif, 4 label, e a line another file handles (run).
+// n enter, q click, Z hideui, 1 until, 2 press, 3 skipif, 4 label, e a line another file handles (run).
 enum { PLAN_MAX = 1024 };
 // How long a plan line waits before it logs that it is stuck and goes on: a calibration, a settings write, a pad
 // plugged back in; and the title and the save's load (a cold shader cache makes that slow).
@@ -3458,7 +3459,7 @@ static struct {
     int nomenu;                     // nomenu: steps leave the menu as it is
     int ftries;                     // focus: tabs tried for the row so far; 0 idle
     int fstart;                     // focus: the tab it started on
-    int pad_input;                  // the plan has button / padpress / click lines: the (fake) pad drives the menu
+    int pad_input;                  // the plan has button / padpress / enter / click lines: the (fake) pad drives the menu
     int padpress;                   // the plan has padpress lines: ImGui's item hooks run (seen_frame) until it ends
     int stay;                       // stay: the game keeps running after the last line (a person plays on)
     int btn_bit;                    // button / padpress: the fake pad button held now
@@ -3687,6 +3688,7 @@ static void plan_parse(void) {
         else if (!strcmp(op, "skipif") && plan_closed_ok('3', rest)) c.op = '3';
         else if (!strcmp(op, "label") && plan_closed_ok('4', rest)) c.op = '4';
         else if (!strcmp(op, "padpress") && *rest) c.op = 'P', g_plan.pad_input = 1, g_plan.padpress = 1;
+        else if (!strcmp(op, "enter") && !*rest) c.op = 'n', g_plan.pad_input = 1;
         else if (!strcmp(op, "click") && sscanf(rest, "%*s %15s", dir) == 1 && (!strcmp(dir, "left") || !strcmp(dir, "right")))
             c.op = 'q', g_plan.pad_input = 1;
         else if (!strcmp(op, "stay")) { g_plan.stay = 1; continue; }   // no command: a flag for the whole plan
@@ -4124,6 +4126,16 @@ static void plan_frame(uint64_t frame) {
         }
         case '4':
             break;
+        case 'n': {   // enter: ImGui takes the press and the release in two frames
+            bool ok = g_open.load() && ImGui::GetCurrentContext();   // else the press would wait for the next opening
+            if (ok) {
+                ImGui::GetIO().AddKeyEvent(ImGuiKey_Enter, true);
+                ImGui::GetIO().AddKeyEvent(ImGuiKey_Enter, false);
+            }
+            rt_log("menu: test step %d/%d: enter: %s", plan_num(), g_plan.total, ok ? "pressed" : "the menu is not open");
+            g_plan.resume = frame + 4;
+            return;
+        }
         case 'B': {   // button <NAME>[+<NAME2>] [frames]: Switch button(s) pressed on the fake pad (default 6 frames);
                       // with +, the second is held together with the first (R+UP: the camera zoom)
             char nm[32] = "", nm2[16] = "";

@@ -180,6 +180,7 @@ static void row_action(int a, const InputMap &m, int layout, bool pad) {
     char key[32];
     snprintf(key, sizeof key, "BIND_%s", input_action_name(a));
     const char *note = g_note_action == a && g_note_pad == pad && plat_now_ns() < g_note_until ? g_note : nullptr;
+    if (pad && input_pad_layout() < 0) opt_disable_next(UI_BINDS_NO_PAD);   // no press could arrive
     int r = opt_bind_row(key, action_label(a), action_desc(a), cells, pad ? 2 : 0, pad ? 2 : 1, note);
     if (g_cap.action >= 0 || r < 0) return;
     if (r < 3) {
@@ -188,6 +189,7 @@ static void row_action(int a, const InputMap &m, int layout, bool pad) {
         g_cap.reset = true;
         g_cap.start = plat_now_ns();
         g_cap.done = 0;
+        rt_log("menu: bind_%s: waiting for a %s", input_action_name(a), pad ? "button" : "key");
     } else {
         change(a, r - 10, 0);   // KEY_NONE / PAD_NONE
     }
@@ -231,6 +233,30 @@ static void capture_window(void) {
 bool binds_modal(void) { return g_cap.action >= 0; }
 
 static int g_reset_asked;   // a reset row was chosen this frame (acted on after the page): 1 the keys', 2 the controller's
+static int g_reset_sure;    // the reset row that was pressed once and asks for the second press, numbered the same
+static uint64_t g_reset_at;   // when it was pressed
+static int g_reset_drawn;     // the frame a reset row was last drawn
+
+// A reset can't be undone, so its row takes two presses, as Remove on the Mods tab: the first turns the label into the
+// question, for five seconds, until the cursor or the mouse leaves it or the row is not drawn (another page or tab, the
+// menu closed). A press right after the first is the second half of a double click and does not count.
+static void reset_row(bool pad) {
+    int which = pad ? 2 : 1, frame = ImGui::GetFrameCount();
+    uint64_t now = plat_now_ns(), since = now - g_reset_at;
+    if (since > 5000000000ull || g_reset_drawn != frame - 1) g_reset_sure = 0;
+    g_reset_drawn = frame;
+    bool sure = g_reset_sure == which, hit;
+    if (pad) hit = opt_button("##binds_reset_pad", sure ? UI_BINDS_RESET_SURE : UI_BINDS_RESET_PAD, UI_BINDS_RESET_PAD_DESC);
+    else hit = opt_button("##binds_reset_keys", sure ? UI_BINDS_RESET_SURE : UI_BINDS_RESET_KEYS, UI_BINDS_RESET_KEYS_DESC);
+    if (hit && !sure) {
+        sure = true;
+        g_reset_at = now;
+    } else if (hit && since > 300000000ull) {
+        sure = false;
+        g_reset_asked = which;
+    }
+    g_reset_sure = sure && opt_row_current() ? which : 0;
+}
 
 void binds_rows(float scale, bool pad) {
     InputMap m;
@@ -239,7 +265,9 @@ void binds_rows(float scale, bool pad) {
     static const UiTextId cols[3] = {UI_BINDS_COL_KEY1, UI_BINDS_COL_KEY2, UI_BINDS_COL_PAD};
     opt_group(pad ? UI_BINDS_GROUP_PAD : UI_BINDS_GROUP_BUTTONS);
     const char *x = pad ? binds_pad_button(B_X) : nullptr;   // the button the menu reads as X, by the pad's own label
-    if (x) {
+    if (pad && input_pad_layout() < 0) {
+        opt_text(UI_BINDS_NO_PAD, true);
+    } else if (x) {
         char t[160];
         snprintf(t, sizeof t, menu_text(UI_BINDS_HELP_PAD), x);
         ImGui::TextWrapped("%s", t);   // as opt_text draws the keyboard page's line
@@ -255,8 +283,7 @@ void binds_rows(float scale, bool pad) {
         for (int a : kCamera) row_action(a, m, layout, pad);
     }
     ImGui::Dummy(ImVec2(0, roundf(6 * scale)));
-    if (pad && opt_button("##binds_reset_pad", UI_BINDS_RESET_PAD, UI_BINDS_RESET_PAD_DESC)) g_reset_asked = 2;
-    if (!pad && opt_button("##binds_reset_keys", UI_BINDS_RESET_KEYS, UI_BINDS_RESET_KEYS_DESC)) g_reset_asked = 1;
+    reset_row(pad);
 }
 
 void binds_after_page(void) {

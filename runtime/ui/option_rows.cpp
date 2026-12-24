@@ -39,6 +39,7 @@ static bool g_held;                      // the last row's left / right has been
 static float g_bottom;                   // opt_reserve_bottom: kept free under the panes
 static bool g_disable_next;              // opt_disable_next: the next row is greyed out with g_disable_note
 static UiTextId g_disable_note;
+static bool g_row_current;               // opt_row_current
 static bool g_indent_next;               // opt_indent_next: the next row is a sub-row
 static bool g_mark_next, g_mark_flip;    // opt_mark_next: the next row takes a mark; X / right-click asked to flip it
 static const char *g_mark_note;          // opt_mark_next: shown under the next row's value (NULL none)
@@ -112,6 +113,8 @@ void opt_disable_next(UiTextId note) {
     g_disable_next = true;
     g_disable_note = note;
 }
+
+bool opt_row_current(void) { return g_row_current; }
 
 void opt_indent_next(void) { g_indent_next = true; }
 
@@ -349,6 +352,7 @@ static int row(const char *key, UiTextId label, UiTextId desc, const RowView &v)
         if (to_key) g_focus_key[0] = 0;
     }
     bool hov = ImGui::IsItemHovered(), foc = ImGui::IsItemFocused() && ImGui::GetCurrentContext()->NavCursorVisible;
+    g_row_current = hov || foc;
     int step = clicked && !off ? 2 : 0;
     bool mark = g_mark_next && !off;
     g_mark_next = false;
@@ -683,13 +687,16 @@ void opt_bind_header(const UiTextId cols[3], int first, int last) {
 
 int opt_bind_row(const char *key, const char *label, UiTextId desc, const char *const cells[3], int first, int last,
                  const char *note) {
+    const char *disabled = g_disable_next ? menu_text(g_disable_note) : NULL;
+    g_disable_next = false;
     ImGui::PushID(key);
     ImVec2 p = ImGui::GetCursorScreenPos();
     float fs = ImGui::GetFontSize(), w = ImGui::GetContentRegionAvail().x, h = floorf(fs * 1.9f), cx[3], cw;
     bind_columns(p.x, w, first, last, cx, &cw);
     ImDrawList *dl = ImGui::GetWindowDrawList();
     float r = look::on() ? roundf(8 * g_scale) : 8 * g_scale, pad = 6 * g_scale;
-    fit_text(dl, p.x + 16 * g_scale, cx[first] - fs * 0.3f, p.y, h, IM_COL32(230, 242, 250, 255), label, false);
+    fit_text(dl, p.x + 16 * g_scale, cx[first] - fs * 0.3f, p.y, h,
+             disabled ? grey() : IM_COL32(230, 242, 250, 255), label, false);
     int result = -1;
     bool row_foc = false, row_hov = false;
     for (int c = first; c <= last; c++) {
@@ -714,24 +721,30 @@ int opt_bind_row(const char *key, const char *label, UiTextId desc, const char *
         bool hov = ImGui::IsItemHovered(), foc = ImGui::IsItemFocused() && ImGui::GetCurrentContext()->NavCursorVisible;
         row_foc |= foc;
         row_hov |= hov;
-        if (clicked) result = c;
-        if (foc && (ImGui::IsKeyPressed(ImGuiKey_Delete, false) || ImGui::IsKeyPressed(ImGuiKey_Backspace, false) ||
-                    ImGui::IsKeyPressed(ImGuiKey_GamepadFaceUp, false)))
+        if (clicked && !disabled) result = c;
+        if (foc && !disabled &&
+            (ImGui::IsKeyPressed(ImGuiKey_Delete, false) || ImGui::IsKeyPressed(ImGuiKey_Backspace, false) ||
+             ImGui::IsKeyPressed(ImGuiKey_GamepadFaceUp, false)))
             result = 10 + c;
-        if (look::on()) {
+        if (look::on() && disabled && (hov || foc)) {   // the rim alone, dimmed, as row() draws it
+            look::plate(dl, a, b, r, look::kPlate);
+            look::rim(dl, a, b, r, IM_COL32(45, 247, 251, 120), fmaxf(roundf(2 * g_scale), 1.5f));
+        } else if (look::on()) {
             look::row_plate(dl, a, b, r, g_scale, foc, hov);
         } else {
             dl->AddRectFilled(a, b, hov || foc ? IM_COL32(255, 255, 255, 22) : IM_COL32(0, 0, 0, 40), r);
-            dl->AddRect(a, b, hov || foc ? accent() : IM_COL32(255, 255, 255, 38), r, 0, hov || foc ? 2.0f : 1.0f);
+            dl->AddRect(a, b, hov || foc ? (disabled ? IM_COL32(90, 220, 245, 120) : accent())
+                                         : IM_COL32(255, 255, 255, disabled ? 18 : 38), r, 0, hov || foc ? 2.0f : 1.0f);
         }
-        fit_text(dl, a.x + pad, b.x - pad, a.y, h, IM_COL32(255, 255, 255, 255), t, true);
+        fit_text(dl, a.x + pad, b.x - pad, a.y, h, disabled ? grey() : IM_COL32(255, 255, 255, 255), t, true);
         ImGui::PopID();
     }
     char k[64];
     snprintf(k, sizeof k, "XCX_%s", key);
-    if (row_foc) desc_set(g_focus, desc, k, NULL, NULL);
-    if (row_hov) desc_set(g_hover, desc, k, NULL, NULL);
-    if (!g_first.text[0]) desc_set(g_first, desc, k, NULL, NULL);
+    g_row_current = row_hov || row_foc;
+    if (row_foc) desc_set(g_focus, desc, k, NULL, disabled);
+    if (row_hov) desc_set(g_hover, desc, k, NULL, disabled);
+    if (!g_first.text[0]) desc_set(g_first, desc, k, NULL, disabled);
     if (note && (row_foc || row_hov)) {   // e.g. what moved here, after the description
         Desc &d = row_hov ? g_hover : g_focus;
         size_t n = strlen(d.text);

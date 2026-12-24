@@ -101,6 +101,7 @@ shot result
 | `pad <lx> <ly> <rx> <ry>`, `wobble <axis> <amp>`, `unplug`, `plug` | The fake pad's sticks, an axis (0 to 3) that jitters every 3 frames, the pad unplugged and back (the plan goes on once the pad reads again). |
 | `button <NAME>[+<NAME2>] [frames]` | Switch button(s) held on the fake pad for that many frames (default 6): A, B, X, Y, L, R, ZL, ZR, PLUS, MINUS, LEFT, UP, RIGHT, DOWN, LCLICK, RCLICK. |
 | `padpress <label>[ @n]` | Press the menu button shown as `<label>` (the n-th from the top when several are) the way a player would: the fake pad's D-pad steers the cursor there, then A. It finds the buttons ImGui draws with that label, such as Continue and Quit game; the settings rows draw their own text, so `focus` reaches those. The cursor has to be able to get there with the D-pad: from the Controls tab's binding table it can't, so open another tab first. |
+| `enter` | The Enter key pressed on the selected item while the menu is open: works without a controller. |
 | `click <XCX_KEY> left\|right` | A mouse click on that row's arrow (needs `XCX_MENU_GEOM=1`). |
 | `tab <name>\|off`, `focus <XCX_KEY>`, `close` | Open the menu on a tab (display, graphics, game, sound, controls, advanced, mods, credits, cheats; another name is logged and opens Controls), put the cursor on a row, close the menu. |
 | `cal [nowait]`, `calwait`, `clear` | The Controls tab's Calibrate and Clear buttons (on its Controller page, which every `step` line opens; `tab controls` opens the tab's two panes); each calibration also saves `menu-cal-<step>-<name>-<n>.png`. |
@@ -287,7 +288,7 @@ need the game, so they run on your machine.
 |---|---|---|
 | `smoke` | new-game, load (smoke); menu, warp | A new game to the first field, kept as `fresh-prologue`; it loads; the menu's tabs; a warp |
 | `stick_cal` | drift (smoke), edges | A drifting stick moves the view and calibration or a deadzone stops it; the sticks as the game reads them; calibration's limits (smallest offset, wobble, unplugged pad, both sticks) |
-| `menu_layout` | layout (smoke) | The rows each settings tab always draws (Display, Graphics, Game, Sound, Controls, Advanced) are on it, and `focus` finds a row from another tab |
+| `menu_layout` | layout (smoke) | The rows each settings tab always draws (Display, Graphics, Game, Sound, Controls, Advanced) are on it, and `focus` finds a row from another tab; the Controls tab's pages open and go back, a reset takes two presses, and a button cell takes one only with a controller |
 | `menu_value_column` | column (smoke), r1080, r720, deck | At 1440p, 1080p, 720p and 1280x800: values in one column, arrows that line up and stay put under clicks, long values shrunk then cut at 75 % |
 | `crash_report` | freeze (smoke) | A 25 s freeze writes `crash.txt` with the threads and the log tail, and the game recovers |
 

@@ -6,7 +6,8 @@ on the open tab first, then on the next tabs in turn, and logs when it found the
 that moved or disappeared fails here. The last case opens a tab that lacks a row and checks that focus still finds it
 on its own tab (a plan written before a row moved keeps working). The Controls tab's rows are on two pages behind its
 Controller and Keyboard and mouse panes: a step goes into each with the fake pad and back out with B, and one
-presses each page's reset after a remapped key and button.
+presses each page's reset (twice, as it asks) after a remapped key and button. Without the pad a button cell is
+grayed: pressing it opens nothing.
 """
 import re
 
@@ -43,7 +44,7 @@ TABS = {
 
 
 def plan():
-    lines = ['title Menu layout test', 'nomenu', f'count 1 {len(TABS) + 3}', 'world 8', 'scriptdone 1', 'wait 120']
+    lines = ['title Menu layout test', 'nomenu', f'count 1 {len(TABS) + 4}', 'world 8', 'scriptdone 1', 'wait 120']
     for tab, keys in TABS.items():
         lines += [f'step {tab} the {tab} tab has its rows', f'tab {tab}', 'wait 20', f'shot {tab}']
         for k in keys:
@@ -52,8 +53,14 @@ def plan():
               'padpress Keyboard and mouse', 'wait 20', 'shot keyboard', 'button B', 'wait 20', 'shot back',
               'padpress Controller', 'wait 20', 'shot controller', 'button B', 'wait 20']
     lines += ['step resets each reset puts back its own device', 'set XCX_BIND_Y=key:g, pad:north', 'wait 20',
-              'focus ##binds_reset_pad', 'wait 20', 'button A', 'wait 20', 'shot reset-controller',
-              'focus ##binds_reset_keys', 'wait 20', 'button A', 'wait 20', 'shot reset-keys']
+              'focus ##binds_reset_pad', 'wait 20', 'button A', 'wait 20', 'shot reset-ask', 'probe pressed-once',
+              'focus BIND_A#2', 'wait 20', 'focus ##binds_reset_pad', 'wait 20', 'button A', 'wait 20',
+              'probe left-and-pressed', 'tab display', 'wait 5', 'focus ##binds_reset_pad', 'wait 20', 'button A',
+              'wait 40', 'probe other-tab-and-pressed', 'button A', 'wait 20', 'shot reset-controller',
+              'focus ##binds_reset_keys', 'wait 20', 'button A', 'wait 40', 'button A', 'wait 20', 'shot reset-keys']
+    lines += ['step no-pad a button cell takes a press only with a controller', 'unplug', 'wait 90', 'focus BIND_X#2',
+              'wait 20', 'shot no-pad', 'enter', 'wait 20', 'probe unplugged', 'plug', 'wait 150', 'focus BIND_X#2',
+              'wait 20', 'enter', 'wait 20', 'shot waiting', 'wait 420']
     lines += ['step moved-row a row looked for on the wrong tab is found on its own', 'tab game', 'wait 20',
               'focus XCX_RAIN_DROPLETS', 'wait 10', 'shot moved-row', 'tab off', 'wait 10']
     return '\n'.join(lines) + '\n'
@@ -90,6 +97,14 @@ def judge(runs):
     lines = [ln.split('menu: bind_Y = ')[1].strip() for ln in steps.get('resets', []) if 'menu: bind_Y = ' in ln]
     if lines != ['key:g, pad:default', '(default)']:
         fails.append(f'layout: resets: bind_Y became {lines}, not the controller button back first and then the key')
+    asks = [m.group(1) for ln in steps.get('resets', [])
+            if (m := re.search(r'menu: (?:test probe )?(pressed-once|left-and-pressed|other-tab-and-pressed|reset the \w+)', ln))]
+    if asks != ['pressed-once', 'left-and-pressed', 'other-tab-and-pressed', 'reset the controller', 'reset the keyboard']:
+        fails.append(f'layout: resets: the order was {asks}: a reset takes two presses in a row')
+    waits = [m.group(1) for ln in steps.get('no-pad', [])
+             if (m := re.search(r'menu: (?:test probe )?(unplugged|bind_X: waiting for a button)', ln))]
+    if waits != ['unplugged', 'bind_X: waiting for a button']:
+        fails.append(f'layout: no-pad: {waits}: the cell must take a press only once the controller is back')
     moved = steps.get('moved-row', [])
     if not any('focus XCX_RAIN_DROPLETS: found on the graphics tab' in ln for ln in moved):
         fails.append('layout: moved-row: focus did not find XCX_RAIN_DROPLETS on the graphics tab from the game tab')
