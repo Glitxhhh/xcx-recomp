@@ -1,7 +1,7 @@
 """runtime/mod_rules.c through tests/mod_rules_check.c, with the real mod_events.c: what a bad "logic" is told, the
 rules' vocabulary, several mods at once and the limit, the Mods tab line of a broken mod.json, and the proof that a
 chain of defeats written as rules counts the same as a small C model of it over a long random run; what mods answer when
-the game asks, and examples/mods/lucky-streak. No game files.
+the game asks, and examples/mods/kill-chain-rules. No game files.
 
     python tests/mod_rules_test.py    (needs clang: MSYS2 UCRT64, or XCX_CLANG=<path to clang>; it skips without one,
                                        unless XCX_REQUIRE_CLANG=1, as on CI, makes that a failure)
@@ -44,7 +44,7 @@ class ModRules(unittest.TestCase):
             print(opt, r.stdout.strip().splitlines()[-1] if r.stdout.strip() else '')
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             # the example mod, the file itself
-            r = subprocess.run([str(exe), 'example', str(ROOT / 'examples' / 'mods' / 'lucky-streak' / 'mod.json')],
+            r = subprocess.run([str(exe), 'example', str(ROOT / 'examples' / 'mods' / 'kill-chain-rules' / 'mod.json')],
                                capture_output=True, text=True, env=env, timeout=60)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 

@@ -687,7 +687,7 @@ static void two_threads(void) {
     WANT(!two.wrong && !two.late, "%u answers of no list of mods, %u of a mod that was off", two.wrong, two.late);
 }
 
-// examples/mods/lucky-streak/mod.json, the file itself, against a model of what its page says (argument "example <file>").
+// examples/mods/kill-chain-rules/mod.json, the file itself, against a model of what its page says (argument "example <file>").
 static void example(const char *path) {
     static char text[8192];
     FILE *f = fopen(path, "rb");
@@ -695,34 +695,34 @@ static void example(const char *path) {
     if (!f) return;
     text[fread(text, 1, sizeof text - 1, f)] = 0;
     fclose(f);
-    mods_on(1, (const char *const[]){"lucky-streak"}, (const char *const[]){text});
+    mods_on(1, (const char *const[]){"kill-chain-rules"}, (const char *const[]){text});
     WANT(nlogics == 1 && !nlines, "the example loads (%d, %d lines)", nlogics, nlines);
     WANT(strstr(text, "\"requires\": [\"mod-rules\", \"answer-chest-bonus\"]"), "it names what it needs");
     uint64_t r = 7;
-    uint32_t streak = 0, kind = 0, top = 0, wrong = 0;
+    uint32_t chain = 0, kind = 0, top = 0, wrong = 0;
     for (int i = 0; i < 20000; i++) {
         r = mix(r);
-        if (r % 30 == 0) {
+        if (r % 100 == 0) {
             static const uint32_t moves[] = {MOD_EV_FAST_TRAVELED, MOD_EV_PARTY_WIPED, MOD_EV_ZONE_MOVED, MOD_EV_CITY_ENTERED};
-            fire(moves[r / 30 % 4], 1, 2, 0), streak = 0;
-        } else if (r % 400 == 1) loads++, mod_events_update(), streak = kind = 0;
+            fire(moves[r / 100 % 4], 1, 2, 0), chain = 0;
+        } else if (r % 400 == 1) loads++, mod_events_update(), chain = kind = 0;
         else {
-            const uint32_t k = (r >> 32) % 8 ? 610 : 611;
+            const uint32_t k = (r >> 32) % 32 ? 610 : 611;
             fire(MOD_EV_ENEMY_DEFEATED, 1, k, k);
-            if (!streak || k != kind) streak = 0, kind = k;
-            streak++;
+            if (!chain || k != kind) chain = 0, kind = k;
+            chain++;
         }
-        wrong += mod_answer(BONUS) != (streak < 3 ? 0u : streak < 6 ? 5u : streak < 10 ? 10u : 20u);
-        top = streak > top ? streak : top;
+        wrong += mod_answer(BONUS) != (chain < 5 ? 0u : chain < 10 ? 5u : chain < 20 ? 10u : chain < 35 ? 15u : 20u);
+        top = chain > top ? chain : top;
     }
-    WANT(!wrong && top >= 10, "%u of 20000 answers wrong (longest streak %u)", wrong, top);
-    // a toast at 3, 6 and 10 of a run, and no other
+    WANT(!wrong && top >= 35, "%u of 20000 answers wrong (longest chain %u)", wrong, top);
+    // a toast at 5, 10, 20 and 35 of a run, and no other
     ModActionStats a, b;
     loads++, mod_events_update(), mod_actions_frame(&cpu);
     mod_actions_stats(&a);
-    for (int i = 0; i < 20; i++) fire(MOD_EV_ENEMY_DEFEATED, 1, 9, 9);
+    for (int i = 0; i < 40; i++) fire(MOD_EV_ENEMY_DEFEATED, 1, 9, 9);
     mod_actions_stats(&b);
-    WANT(b.queued + b.refused - a.queued - a.refused == 3, "three toasts in a run of 20: %u", b.queued + b.refused - a.queued - a.refused);
+    WANT(b.queued + b.refused - a.queued - a.refused == 4, "four toasts in a run of 40: %u", b.queued + b.refused - a.queued - a.refused);
     mods_on(0, NULL, NULL);
     WANT(mod_answer(BONUS) == 0, "off: 0");
 }

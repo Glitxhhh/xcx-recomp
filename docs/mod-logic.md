@@ -163,22 +163,22 @@ A mod answers in its rules, with one of its values as it is or through a table:
 
 ```json
 "logic": {
-  "values":  {"kind": {}, "streak": {"max": 99}},
-  "tables":  {"luck": [[0, 0], [3, 5], [6, 10], [10, 20]]},
-  "answers": {"chest-bonus": {"from": "streak", "through": "luck"}},
+  "values":  {"kind": {}, "chain": {"max": 999}},
+  "tables":  {"levels": [[0, 0], [5, 5], [10, 10], [20, 15], [35, 20]]},
+  "answers": {"chest-bonus": {"from": "chain", "through": "levels"}},
   "rules": [
-    {"on": "enemy.defeated", "if": ["streak > 0", "kind == event.kind"], "do": ["add streak 1"],
-     "else": ["set kind event.kind", "set streak 1"]},
-    {"on": ["party.wiped", "fast.traveled", "zone.moved", "city.entered"], "do": ["set streak 0"]}
+    {"on": "enemy.defeated", "if": ["chain > 0", "kind == event.kind"], "do": ["add chain 1"],
+     "else": ["set kind event.kind", "set chain 1"]},
+    {"on": ["party.wiped", "fast.traveled", "zone.moved", "city.entered"], "do": ["set chain 0"]}
   ]
 }
 ```
 
 - **Tables** turn a value into another number. Each row is `[from, answer]`: the first starts at 0, each `from` is higher
-  than the one before, and a value gets the answer of the last row it reaches. Here a streak of 3 to 5 gives 5, and 10 or
+  than the one before, and a value gets the answer of the last row it reaches. Here a chain of 5 to 9 gives 5, and 35 or
   more gives 20. A table's name follows the rules of a value's.
 - **The answer follows the value.** The rules of a defeat run before the game rolls that enemy's chests, so the defeat
-  that makes a streak 3 already has the better chests.
+  that makes a chain 5 already has the better chests.
 - **`"requires": ["mod-rules", "answer-chest-bonus"]`** in the `mod.json` keeps the mod whole: each question comes with a
   capability of its own, on where the game asks it (the 2.0.0 update). A build without it leaves the mod out. Without the
   line, a build that knows rules but no answers leaves all of the mod's rules out and logs the part it doesn't know; a
@@ -192,8 +192,8 @@ A mod answers in its rules, with one of its values as it is or through a table:
   A script's answer stands until the script changes it.
 - **In co-op** a mod's answer changes only the rolls of the game it runs in.
 
-`examples/mods/lucky-streak/mod.json` is the mod above with notices: copy its folder into `mods/` and turn it on in the
-Mods tab. A mod of rules alone needs no `romfs` folder.
+`examples/mods/kill-chain-rules/mod.json` is the mod above with notices: Kill Chain in its simplest form, with no counter on
+the screen. Copy its folder into `mods/` and turn it on in the Mods tab. A mod of rules alone needs no `romfs` folder.
 
 ## What it costs
 
@@ -214,7 +214,7 @@ Per `enemy.defeated`, on the thread that fired it:
 | | Desktop | Steam Deck |
 |---|---|---|
 | no mod listening | 3 ns | 10 ns |
-| a chain of defeats as rules (the 2 rules of the streak above) | 20 ns | 60 ns |
+| a chain of defeats as rules (the 2 rules of the chain above) | 20 ns | 60 ns |
 | one mod of 64 rules, each with 8 conditions and 8 actions | 2.1 us | 5.7 us |
 | 16 such mods | 34 us | 85-92 us |
 | the most a build takes: 32 such mods | 84-90 us | 190-206 us |
