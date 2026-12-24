@@ -193,7 +193,7 @@ A mod answers in its rules, with one of its values as it is or through a table:
 - **In co-op** a mod's answer changes only the rolls of the game it runs in.
 
 `examples/mods/lucky-streak/mod.json` is the mod above with notices: copy its folder into `mods/` and turn it on in the
-Mods tab.
+Mods tab. A mod of rules alone needs no `romfs` folder.
 
 ## What it costs
 
