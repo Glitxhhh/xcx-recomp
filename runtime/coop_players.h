@@ -31,12 +31,12 @@ int coop_players_leave(Cpu *c, unsigned station, uint64_t actor, int attached, i
 // All of them and this game's own object: 1 once done.
 int coop_players_end(Cpu *c, uint64_t actor, int attached, int late);
 
-unsigned coop_players_shown(void);
+unsigned coop_players_shown(void);   // the stations whose player stands in this world, bit s for station s
 int coop_players_rides(void);           // this game's player rides its Skell
 unsigned coop_players_companions_ride(void);    // on the owner's game: bit e, the companion in party entry e rides
 void coop_players_companion_reports(unsigned station, unsigned entries);   // what station's game reported of those
 // What the other games report: bit s, station s's player is in the world (known) and rides (rides).
-void coop_players_reports(unsigned known, unsigned rides);      // the stations whose player stands in this world, bit s for station s
+void coop_players_reports(unsigned known, unsigned rides);
 
 // After the game read an update of another game's player or companion object (recomp/coop_hooks.py): 1 to leave out
 // the game's own step after the read, which the next read then does.
