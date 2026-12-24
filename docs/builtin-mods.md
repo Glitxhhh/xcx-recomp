@@ -2,7 +2,7 @@
 
 Some mods come with XCX Recomp itself: optional changes that need code in the port as well as data, so they ship with
 the build that has that code. They are game-file mods like any other: each has a row in the F1 menu's Mods tab and in
-XCX Setup's Mods window, with its own switch and description. Two things set them apart:
+XCX Setup's Mods tab, with its own switch and description. Two things set them apart:
 
 - **They can be turned off, not removed.** Remove is grayed, since a built-in mod can't be downloaded again. Turned
   off, it changes nothing in the game. A mod is built in because the build ships it, not because of a line in its

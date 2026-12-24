@@ -27,6 +27,7 @@ FRAGMENTS = {
     '204.md': 'area: Game and menus\n- 30 manual save slots as pages (#204, by WarpedEdge)\n',
     '300.md': 'area: Crashes\n- Crash after landing (#300, #232)\n',
     '301.md': 'area: Internal\n- Faster tests (#301, by Helper)\n',
+    '305.md': 'area: Documentation\n- A page about fog (#305, by Writer)\n',
     '302.md': 'area: Mods\nhighlight: Mod folders\n- Mods load from subfolders (#302, by technooerba, Fainted93)\n',
 }
 
@@ -109,8 +110,8 @@ class NotesTest(unittest.TestCase):
 
     def test_bad_picks_are_refused_before_anything_is_written(self):
         cases = {'204': 'proposes no highlight', '999': 'no changelog/999.md', '301': 'Internal',
-                 '261,261': 'distinct', 'x': 'distinct', '': 'distinct', '0': 'distinct', '261,,302': 'distinct',
-                 '1_0': 'distinct'}
+                 '305': 'Documentation', '261,261': 'distinct', 'x': 'distinct', '': 'distinct', '0': 'distinct',
+                 '261,,302': 'distinct', '1_0': 'distinct'}
         for picks, why in cases.items():
             with Release(FRAGMENTS) as r, self.subTest(picks=picks):
                 err = io.StringIO()
@@ -162,14 +163,17 @@ class NotesTest(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 gc.main(['--dir', str(r.dir), '--highlights', '261'])
 
-    def test_contributors_once_in_order_and_internal_stays_out_of_sections(self):
+    def test_contributors_once_in_order_and_hidden_areas_stay_out_of_sections(self):
         with Release(FRAGMENTS) as r:
             r.release()
             notes = json.loads(r.notes.read_text(encoding='utf-8'))
-        # PR order: 204 WarpedEdge, 261 TechnoOerba (WarpedEdge again), 301 Helper, 302 technooerba (same person), Fainted93
-        self.assertEqual(notes['contributors'], ['WarpedEdge', 'TechnoOerba', 'Helper', 'Fainted93'])
-        self.assertNotIn('Internal', [s['name'] for s in notes['sections']])
-        self.assertFalse(any('Faster tests' in line for s in notes['sections'] for line in s['lines']))
+        # PR order: 204 WarpedEdge, 261 TechnoOerba (WarpedEdge again), 301 Helper, 302 technooerba (same person),
+        # Fainted93, 305 Writer
+        self.assertEqual(notes['contributors'], ['WarpedEdge', 'TechnoOerba', 'Helper', 'Fainted93', 'Writer'])
+        self.assertEqual([s['name'] for s in notes['sections']], ['Crashes', 'Graphics', 'Game and menus', 'Mods'])
+        shown = '\n'.join(line for s in notes['sections'] for line in s['lines'])
+        self.assertNotIn('Faster tests', shown)
+        self.assertNotIn('about fog', shown)
 
     def test_no_fragments_no_notes_no_file(self):
         with Release({}) as r:
@@ -221,9 +225,12 @@ class NotesTest(unittest.TestCase):
                     code = gc.main(['--check', '--dir', str(r.dir)])
                 self.assertEqual(code, 1)
                 self.assertIn(why, err.getvalue())
-        with Release({'9.md': 'area: Internal\nhighlight: T\n- x (#9)\n'}) as r:
-            with redirect_stderr(io.StringIO()), redirect_stdout(io.StringIO()):
-                self.assertEqual(gc.main(['--check', '--dir', str(r.dir)]), 1)
+        for area in gc.HIDDEN_AREAS:
+            with Release({'9.md': f'area: {area}\nhighlight: T\n- x (#9)\n'}) as r, self.subTest(area=area):
+                err = io.StringIO()
+                with redirect_stderr(err), redirect_stdout(io.StringIO()):
+                    self.assertEqual(gc.main(['--check', '--dir', str(r.dir)]), 1)
+                self.assertIn(f'{area} changes cannot be highlights', err.getvalue())
 
     def test_prerelease_notes_match_only_their_own_package(self):
         with Release(FRAGMENTS) as r:

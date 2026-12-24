@@ -20,11 +20,11 @@ MacNativeGames cannot run on x86-64 as is: its CPU path executes ARM64 code nati
 
 ### 1. Input
 
-- Base 1.0.0 (`0100F2C0115B6000`) and one cumulative update (`0100F2C0115B6800`), NSP or XCI, plus the keys of the user's console.
+- Base 1.0.0 (`0100453019AA8000`) and one cumulative update (`0100453019AA8800`), NSP or XCI, plus the keys of the user's console.
 - ExeFS and RomFS extraction: MacNativeGames' Python extractor (Python 3.14 for `compression.zstd`, `.venv-py314`).
 - Update merging: hactool at `1d64a83` with MacNativeGames' BKTR patches, built by `tools/build_hactool.py`.
-- Verification: MacNativeGames' `expected-v*.json` hashes of ExeFS, RomFS and fonts.
-- Primary version: 1.4.3, the last update; performance work targets it. It replaced all three modules of the earlier updates (new SDK 20.5.22, RELR relocations, audio renderer REV15) and builds with `--version v143`, `recomp/patches-v143.txt`. 1.2.1 is a second target on the same build path; 1.0.0, 1.1.2 and 1.2.1 share `sdk`, `subsdk0` and `rtld` byte for byte, so only `main` differs among them. Saves load on either.
+- Verification: `tools/data/expected-xcx-*.json` hashes (1.0.0 base ExeFS and 2.0.0 ExeFS/merged RomFS) and fonts.
+- Supported version: XCX:DE 2.0.0, built with `--version upd` and `recomp/patches-upd.txt` (with the 1.0.0 base ExeFS verified underneath it; `installer/layout.py` keeps the version-check hook for any future update).
 - Windows driver: `tools/extract.py` runs the vendored extractors (`tools/vendor/macnativegames/`) and identifies the update by the SHA-256 of its `main`. hactool has no Darwin `funopen` here, so the base Program NCA is copied out of the NSP before the BKTR merge (about 17 GB of temporary space).
 
 ### 2. CPU: lift ARM64 to C
@@ -52,7 +52,7 @@ MacNativeGames cannot run on x86-64 as is: its CPU path executes ARM64 code nati
     `rt_fpcr_threshold`; `rt_fpcr_sync` does after every FPCR write.
   - a B.cond right after an FCMP compares the FCMP's operands directly (`recomp/flags.py` `fcmp_cond`) instead of
     packing and testing NZCV.
-- Coverage oracle: MacNativeGames' NSO rewriter lists every site where game code touches the OS (SVCs, TLS reads, counter reads, `x18`, exclusive windows, jump tables): 68,968 sites in 1.4.3 `main`. The lifter must handle every one.
+- Coverage oracle: MacNativeGames' NSO rewriter lists every site where game code touches the OS (SVCs, TLS reads, counter reads, `x18`, exclusive windows, jump tables; 68,968 sites in TotK 1.4.3 `main`). The lifter must handle every one.
 - Memory: guest address equals host address, all below 2^39 (IPC encodes 39-bit addresses). The heap, stacks and the alias region are reserved with `MEM_WRITE_WATCH`, so the graphics back end can ask which pages the CPU wrote since the last upload (`runtime/memory.c`).
 - Indirect branches go through `rt_dispatch` (`runtime/dispatch.c`), which looks the target up in the address table and tail-calls it.
 - Testing: LAS Recomp's differential harness, every lifted instruction class checked against Unicorn (test-only, never linked into the game).
@@ -83,8 +83,8 @@ Every guest thread is a host thread. XCX assumes Horizon's scheduler: three appl
   and the switch happens at SVC 0x36. `XCX_ASYNC_PREEMPT=2` keeps those two without interrupting. The interruption is
   Win32 (SuspendThread, SetThreadContext); another host needs a signal handler there, as MacNativeGames has.
 - Host work gives the core back. Queue submits, presents, GPU waits, shader translation, `nn::fs` calls and NVN memory pool setup run without a core (`NVN_BLOCKING`, `kern_core_away`), as the Switch blocks those threads in IPC, so a thread blocked in the driver or on a file does not hold up guest threads.
-- Spin waits. Loops that only another thread can end (857 in 1.4.3, 864 in 1.2.1, found by `tools/spin_waits.py`, the
-  nxnative search) send their back-edges through `rt_spin_gate`, which pauses the core once per pass and hands it to a
+- Spin waits. Loops that only another thread can end (found by `tools/spin_waits.py`, the
+  nxnative search; originally 857 in TotK 1.4.3 and 864 in TotK 1.2.1) send their back-edges through `rt_spin_gate`, which pauses the core once per pass and hands it to a
   waiter after 50 us of polling (`XCX_SPIN`, `XCX_SPIN_HANDOFF_US`).
 - `XCX_FREE_CORES=1` turns the gate off, for experiments.
 - The render job's command lists (`recomp/render_lists.py`, `runtime/render_lists.c`, 2.0.0 only). The game's render

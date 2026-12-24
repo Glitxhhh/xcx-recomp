@@ -1131,7 +1131,7 @@ def status(dest, index, notes=None):
 
 
 def state_text(cat, row):
-    """A row's State column in the Mods window (installer/gui_mods.py); cat looks a text up by its key."""
+    """A row's state on the Mods page (installer/gui_mods.py); cat looks a text up by its key."""
     if not row['installed']:
         return cat('mods.state_available')
     state = cat('mods.state_update' if row.get('update') else 'mods.state_on' if row['enabled'] else 'mods.state_off')

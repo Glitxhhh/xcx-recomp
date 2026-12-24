@@ -17,6 +17,7 @@
 #include "gfx.h"
 #include "host.h"
 #include "input.h"
+#include "input_map.h"
 #include "kernel.h"
 #include "ov.h"
 #include "platform/platform.h"
@@ -806,6 +807,18 @@ static void probe_menu_gate(void) {
     printf("menu gate: Minus alone passes, Minus+Plus is consumed and toggles once per hold, an open menu gives a neutral pad\n");
 }
 
+// ---- the menu keys F2, F3, F5 and F6: free until a button is bound to one, then the game's
+static void probe_menu_keys(void) {
+    static const int keys[] = {KEY_F2, KEY_F3, KEY_F5, KEY_F6};
+    const InputMap keep = input_map;
+    input_map_reset();
+    for (int i = 0; i < 4; i++) CHECK(input_key_free(keys[i]), "menu key %d is taken by the default binds", i);
+    input_map.keys[0].key = KEY_F5;
+    CHECK(!input_key_free(KEY_F5) && input_key_free(KEY_F6), "a bound F5 still counts as a menu key, or F6 went with it");
+    input_map = keep;
+    printf("menu keys: F2, F3, F5 and F6 are free with the default binds, and a bound one is the game's\n");
+}
+
 // ---- the Quit Game prompt's gate: L+R+ZL+ZR held for a second fires once, the game sees none of the four meanwhile
 static void probe_quit_gate(void) {
     const uint64_t l = 1ull << 6, r = 1ull << 7, zl = 1ull << 8, zr = 1ull << 9, a = 1ull, all = l | r | zl | zr;
@@ -915,6 +928,7 @@ static void probe_main(Cpu *c) {
     probe_media_gfx();
     probe_swkbd();
     probe_menu_text();
+    probe_menu_keys();
     probe_menu_gate();
     probe_quit_gate();
     probe_fonts();

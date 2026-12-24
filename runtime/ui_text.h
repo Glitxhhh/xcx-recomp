@@ -46,6 +46,7 @@ typedef enum {
     UI_MENU_ANISO_16X,
     UI_MENU_UPSCALER, UI_MENU_UPSCALER_DESC, UI_MENU_UPSCALER_FSR, UI_MENU_UPSCALER_BILINEAR, UI_MENU_UPSCALER_DLSS,
     UI_MENU_UPSCALER_FSR4, UI_MENU_UPSCALER_FSR3, UI_MENU_UPSCALER_RCAS,
+    UI_MENU_UPSCALER_OFF_NGX, UI_MENU_UPSCALER_OFF_LIBRARY, UI_MENU_UPSCALER_OFF_FOREIGN, UI_MENU_UPSCALER_OFF_LOG,
     UI_MENU_PICTURE_FIT, UI_MENU_PICTURE_FIT_DESC, UI_MENU_PICTURE_FIT_KEEP, UI_MENU_PICTURE_FIT_STRETCH,
     UI_MENU_WORLD_GROUP,      // group heading over the world detail rows of the Graphics tab
     UI_MENU_EFFECTS_GROUP,    // group heading over the effect rows of the Graphics tab
@@ -298,6 +299,10 @@ typedef enum {
     UI_NATIVE_JOIN_CODE_PROMPT,
     // The in-squad details screen's timer label when the add-on sends none (it must fit the label's 13 bytes)
     UI_NATIVE_IN_SQUAD_LABEL,
+    // The co-op add-on's words on the game's squad screens (runtime/coop_addon.c), in the game's language: the failure
+    // window's text, the two toasts, the details screen's label and its field's text for a copied passcode. Each must
+    // fit the row it borrows in that language (runtime/message_text.h; tests/native_ui/message_text_test.c checks it).
+    UI_COOP_SQUAD_FULL, UI_COOP_REMOVED, UI_COOP_ENDED, UI_COOP_PLAYERS, UI_COOP_COPIED,
     UI_MENU_UI_FIT, UI_MENU_UI_FIT_DESC,
     // In-game updates (runtime/ui/update_ui.cpp). Menu text: the title strip's version plate, the update window, the
     // Game tab's row.
