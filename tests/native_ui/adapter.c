@@ -58,7 +58,7 @@ static void stock_table(void){
  uint8_t *mt=fake_heap+16+((nsize+15)&~(size_t)15);build_table(mt,8,4,main_ids,main_strs,off,"neighbour");
  uint32_t str_off=64+8*10;row_pos[MESSAGE_TOAST_ROW]=(uint64_t)(nt+64+6*10+noff[0]);
  for(unsigned i=0;i<4;++i)row_pos[main_rows[i]]=(uint64_t)(mt+str_off+off[i]);}
-static int row_says(unsigned k,const char *text){return message_text_holds((const uint8_t *)(uintptr_t)row_pos[k],fake_original[k],message_text_row(k)->length,text);}
+static int row_says(unsigned k,const char *text){return message_text_holds((const uint8_t *)(uintptr_t)row_pos[k],fake_original[k],message_text_row(k)->lang[0].length,text);}
 int rt_native_ui_capable(void);int rt_native_ui_hook(unsigned,Cpu *);
 // A fake add-on (runtime/online_route.c's online_addon() returns it through tests/native_ui/addon_steps.c). Each handler records its call and
 // returns fake_ret[card] (1 friends, 2 create, 3 join); -1 acts like the real add-on behind the Lua registration: it hands the card to the mod's
@@ -404,7 +404,7 @@ int main(void){
  assert(mod_ui_intent_current(&intent));
  // Confirming found the spare message rows in the (fake) heap without changing them; the string after them is intact.
  for(unsigned k=0;k<MESSAGE_ROWS;++k)assert(row_says(k,NULL));
- assert(!strcmp((char *)(uintptr_t)row_pos[MESSAGE_LABEL_ROW]+message_text_row(MESSAGE_LABEL_ROW)->length+1,"neighbour"));
+ assert(!strcmp((char *)(uintptr_t)row_pos[MESSAGE_LABEL_ROW]+message_text_row(MESSAGE_LABEL_ROW)->lang[0].length+1,"neighbour"));
  assert(region_calls>0&&rows_logs==1&&strstr(rows_log,"label row 0 (not searched")); // an add-on without details: the timer label row is not searched for
  assert(region_calls>0);unsigned searched=region_calls;confirms=1; // the next Confirm finds live copies and does not search again
  assert(state_hook(B+0x71631c)&&view_state()==0xc); // no report yet: keeps waiting
@@ -425,7 +425,7 @@ int main(void){
  assert(fail_with(0xe,"Third test text.")==message_text_row(2)->id&&row_says(2,"Third test text."));
  assert(fail_with(0xb,"Line one\nLine two")==message_text_row(0)->id&&row_says(0,"Line one\nLine two")); // the fourth takes the least recently used row
  assert(fail_with(0xb,"First test text.")==message_text_row(1)->id&&row_says(1,"First test text.")&&row_says(2,"Third test text."));
- assert(!strcmp((char *)(uintptr_t)row_pos[MESSAGE_LABEL_ROW]+message_text_row(MESSAGE_LABEL_ROW)->length+1,"neighbour"));
+ assert(!strcmp((char *)(uintptr_t)row_pos[MESSAGE_LABEL_ROW]+message_text_row(MESSAGE_LABEL_ROW)->lang[0].length+1,"neighbour"));
  assert(region_calls==searched); // every Confirm so far found live copies: no further search
  // The failure text from native code reaches the window the same way: through mod_native_ui_addon_report, with no Lua owner involved.
  assert(confirm_option(0xb)&&online_addon_report(OPEN_WAIT,ONLINE_ADDON_FAILED,"Native text.")&&state_hook(B+0x71631c)&&view_state()==0x17);
@@ -445,7 +445,7 @@ int main(void){
   assert(!state_hook(B+0x71631c)&&!toast_posts&&row_says(MESSAGE_TOAST_ROW,NULL)); // nothing asked: nothing happens
   assert(mod_native_ui_toast("alpha","Starting a squad..."));
   assert(!state_hook(B+0x71631c)&&toast_posts==1&&toast_manager==0x9999&&toast_id==0x241&&row_says(MESSAGE_TOAST_ROW,"Starting a squad..."));
-  assert(!strcmp((char *)(uintptr_t)row_pos[MESSAGE_LABEL_ROW]+message_text_row(MESSAGE_LABEL_ROW)->length+1,"neighbour")); // the neighbour is intact
+  assert(!strcmp((char *)(uintptr_t)row_pos[MESSAGE_LABEL_ROW]+message_text_row(MESSAGE_LABEL_ROW)->lang[0].length+1,"neighbour")); // the neighbour is intact
   assert(mod_native_ui_toast("alpha","Second")&&mod_native_ui_toast("alpha","Third")); // waits for the one on screen; the latest wins
   fake_now+=TOAST_NS-1;assert(!state_hook(B+0x71631c)&&toast_posts==1&&row_says(MESSAGE_TOAST_ROW,"Starting a squad...")); // just short of the hold: still there
   fake_now+=1;assert(!state_hook(B+0x71631c)&&toast_posts==2&&row_says(MESSAGE_TOAST_ROW,"Third")); // put back, and the waiting text takes over
@@ -497,6 +497,27 @@ int main(void){
     assert(hook(7,B+0x715c84,0,0,&r)&&r==1); // fading out: still answered
     assert(!rt_native_ui_hook(9,&c)&&fake_leaves==leaves+1); } // closed: the close hook does nothing more
   assert(!input(2,4,B+0x716338)&&!input(2,0,B+0x716338)&&!hook(7,B+0x715c84,0,0,&r)); // the squad screen runs again: the hooks stand down
+  // The add-on's session ends while the screen is up (the room closed, a kick, a lost link): the query answers no, so the game shows its own window
+  // and then closes the screen itself, from its other call of the close. (0) the session ends before the screen's first query; (1) it begins after the
+  // screen opened; (2) another session is up in its place.
+  { unsigned leaves=fake_leaves,starts=fake_starts,gen=ext_gen_now;const OnlineAddonDetails up={.mode=ONLINE_ADDON_MODE_DEFAULT}; // no code: the cases below keep theirs
+    for(int v=0;v<3;++v){
+     assert(confirm_option_fake(0xb)&&online_addon_report_details(OPEN_WAIT,&up));if(v!=1)session_begins();
+     assert(state_hook(B+0x71631c)&&view_state()==0);
+     if(v==1){assert(hook(7,B+0x715c84,0,0,&r)&&r==1);session_begins();}
+     if(v!=0)assert(hook(7,B+0x715c84,0,0,&r)&&r==1);
+     if(v==2)ext_gen_now++;else ext_on_now=0;
+     assert(hook(7,B+0x715c84,0,0,&r)&&r==0);assert(hook(7,B+0x715c84,0,0,&r)&&r==0);
+     ST8((uint64_t)view_page+0xb2,0);Cpu c={0};c.x[30]=B+0x715c78;unsigned clears=status_clears;
+     assert(!rt_native_ui_hook(9,&c));assert(LD8((uint64_t)view_page+0xb2)==1&&view_state()==0&&status_clears==clears+1); // the squad screen returns
+     assert(fake_leaves==leaves&&fake_starts==starts&&!online_addon_details_status("2 / 4")); // no button was pressed: the add-on is not asked
+     assert(hook(7,B+0x715c84,0,0,&r)&&r==1);assert(!rt_native_ui_hook(9,&c)&&status_clears==clears+1); // fading out: yes again, and closed once
+     assert(!input(2,0,B+0x716338)&&!hook(7,B+0x715c84,0,0,&r));ext_on_now=0; }
+    // Leave with the session up: the add-on's leave ends it while the screen fades out, which keeps the yes (no window after the player's own Leave).
+    assert(confirm_option_fake(0xb)&&online_addon_report_details(OPEN_WAIT,&up));session_begins();assert(state_hook(B+0x71631c)&&view_state()==0);
+    Cpu c={0};ST32((uint64_t)close_page+0x70,1);c.x[19]=(uint64_t)close_page;c.x[30]=B+0x715d78;
+    assert(!rt_native_ui_hook(9,&c)&&fake_leaves==leaves+1);ext_on_now=0;assert(hook(7,B+0x715c84,0,0,&r)&&r==1);
+    assert(!input(2,0,B+0x716338)&&!hook(7,B+0x715c84,0,0,&r));ext_gen_now=gen; }
   // Join reported with the typed text, then Start.
   { unsigned opens=details_opens;fake_ret[3]=1;assert(confirm_option_fake(0xe)&&state_hook(B+0x71631c)&&view_state()==0&&details_opens==opens+1&&open_mode==ONLINE_ADDON_MODE_JOINED&&!strcmp(open_text,"4242"));fake_ret[3]=2;
     Cpu c={0};ST32((uint64_t)close_page+0x70,0);c.x[19]=(uint64_t)close_page;c.x[30]=B+0x715d78;unsigned starts=fake_starts;
@@ -601,8 +622,8 @@ int main(void){
     hook(2,B+0x78bab4,0,0,&r);ST8((uint64_t)view_page+0x94,0);while(mod_ui_intent_pop(&intent)){} }
   // Fields that are not valid refuse the whole report and change nothing.
   { assert(confirm_option_fake(0xb));
-    const OnlineAddonDetails bad[]={{.passcode="bad code",.mode=-1},{.passcode="",.mode=-1},{.mode=3},{.mode=-2},{.field="1234567",.mode=-1},{.label="12345678901234",.mode=-1},{.status="123456789",.mode=-1},
-                                    {.status="caf\xc3\xa9",.mode=-1},{.label="",.mode=-1}};
+    const OnlineAddonDetails bad[]={{.passcode="bad code",.mode=-1},{.passcode="",.mode=-1},{.mode=3},{.mode=-2},{.field="1234567",.mode=-1},{.label="1234567890123456789012345",.mode=-1},{.status="123456789",.mode=-1},
+                                    {.status="caf\xc3\xa9",.mode=-1},{.label="",.mode=-1},{.label="caf\xc3(",.mode=-1},{.field="caf\xc3\xa9!!!",.mode=-1},{.label="a\nb",.mode=-1}};
     for(unsigned i=0;i<sizeof bad/sizeof bad[0];++i)assert(!online_addon_report_details(OPEN_WAIT,&bad[i]));
     assert(!online_addon_report_details(OPEN_WAIT,NULL)&&mod_native_ui_result()==MOD_NATIVE_PENDING);
     const OnlineAddonDetails ok={.passcode="A-1",.mode=-1,.field="123456",.label="1234567890123",.status="12345678"};
@@ -626,7 +647,7 @@ int main(void){
  stock_table();before=region_calls; // the searches are limited: a table that appears later is not searched for again
  assert(fail_with(0xe,"First test text.")==0x156c&&region_calls==before);
  // A label row that cannot be found: nothing is written, and the details screen's label pane is emptied instead, beside the add-on's countdown text.
- memset((void *)(uintptr_t)row_pos[MESSAGE_LABEL_ROW],'z',message_text_row(MESSAGE_LABEL_ROW)->length); // another language: the row holds other text
+ memset((void *)(uintptr_t)row_pos[MESSAGE_LABEL_ROW],'z',message_text_row(MESSAGE_LABEL_ROW)->lang[0].length); // another language: the row holds other text
  {static OnlineAddon dets;dets=fake_addon;dets.flags=ONLINE_ADDON_DETAILS;addon_test_override=&dets;int ret=fake_ret[2];fake_ret[2]=2;uint64_t r=0;unsigned calls=label_calls,shown=status_calls;
   const OnlineAddonDetails d={.passcode="1234",.mode=ONLINE_ADDON_MODE_DEFAULT,.label="Players:",.status="2 / 4"};ST64((uint64_t)view_page+0x88,(uint64_t)view_page);
   assert(confirm_option_fake(0xb)&&online_addon_report_details(OPEN_WAIT,&d)&&state_hook(B+0x71631c));snprintf(label_text,sizeof label_text,"x");
