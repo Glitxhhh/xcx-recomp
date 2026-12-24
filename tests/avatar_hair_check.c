@@ -471,7 +471,7 @@ static void record(uint16_t face, uint16_t hair) {
     put16(gd + 0xf8 + 0x44, face), put16(gd + 0xf8 + 0x46, hair);
     ticks += 30;   // the field reads the record at most once every 30 ticks
 }
-// A model controller with flags (0xc a male avatar, 0x14 a female one, 0x4 another model) whose seven parts, 0x180 bytes
+// A model controller with flags (0xc the player's avatar or a male one, 0x14 another female avatar, 0x4 another model) whose seven parts, 0x180 bytes
 // each, stand at the start of a block of 64: what follows them is another model's, as in the game. Part j holds a skin when
 // its unit (+0xb0) does (+0x3e0).
 typedef struct { uint8_t *ctl, *part, *units; } Ctl;
@@ -887,11 +887,38 @@ static void check_field(void) {
     for (size_t i = 0; i < sizeof more / sizeof *more; i++) free_ctl(&more[i]);
     free(eb), free(real_tbl), free(cut_tbl), free(live_tbl), free(real2_tbl);
 
-    // a female face wearing a male hairstyle: the female avatars are asked, the male ones not
-    q = questions;
+    // a female face wearing a male hairstyle. The controller of a female player reads 0xc, as a male player's does (seen in
+    // the game), so the wearer's body is the record's face's, not the flags'. A companion's controller reads 0x14.
     record(65, 100);
-    loop(&player);
-    CHECK(questions == q, "male hairstyle on a female face: a male avatar was asked");
+    answers_reset();
+    Ctl woman = make_ctl(0xc), friend = make_ctl(0x14);
+    uint8_t *wb = calloc(1, 0x8000), *wtbl, *frtbl;
+    uint8_t *whair = place_skin(wb, 0, &wtbl), *fr_hair = place_skin(wb + 0x4000, 0, &frtbl);
+    other_file(frtbl, 8);
+    answer(A(woman.ctl), PLAYER_MODEL_YES);
+    answer(A(friend.ctl), PLAYER_MODEL_UNKNOWN);
+    hold(&woman, 6, whair);
+    hold(&friend, 6, fr_hair);
+    loop(&woman), loop(&friend);
+    ibind(whair, elem(wtbl, 1), m);
+    CHECK(is_scale_shift(m, 1, 0, -(head_y[1] + 0.10), -0.08), "a female player with a male hairstyle: front bone %f %f %f", m[12], m[13], m[14]);
+    CHECK(unchanged(fr_hair, elem(frtbl, 1)), "the companion's male hair was fitted");
+    // a cutscene's copy of the female avatar (not known) and the equipment screen's preview of it read 0xc too: fitted, as
+    // they wear the file met on the player's model
+    Ctl wcopy = make_ctl(0xc), wprev = make_ctl(0xc);
+    uint8_t *wctbl, *wptbl;
+    uint8_t *wc_hair = place_skin(wb + 0x2000, 0, &wctbl), *wp_hair = place_skin(wb + 0x6000, 0, &wptbl);
+    answer(A(wcopy.ctl), PLAYER_MODEL_UNKNOWN);
+    answer(A(wprev.ctl), PLAYER_MODEL_PREVIEW);
+    hold(&wcopy, 6, wc_hair);
+    hold(&wprev, 6, wp_hair);
+    loop(&wcopy), loop(&wprev);
+    CHECK(!unchanged(wc_hair, elem(wctbl, 1)), "a female avatar's cutscene copy: its male hair not fitted");
+    CHECK(!unchanged(wp_hair, elem(wptbl, 1)), "a female avatar's equipment preview: its male hair not fitted");
+    record(58, 232);
+    q = questions;
+    loop(&friend);
+    CHECK(questions == q, "female hairstyle: a companion's controller (0x14) was asked");
     // no game data (the title screen): no question
     put64((uint8_t *)(uintptr_t)(MAIN_BASE + GAME_DATA), 0);
     ticks += 30;
@@ -900,9 +927,9 @@ static void check_field(void) {
     CHECK(questions == q, "no game data: a question");
     put64((uint8_t *)(uintptr_t)(MAIN_BASE + GAME_DATA), A(gd));
 
-    Ctl ctls[] = {player, hired, copy, unknown, first, npc, late, rebuilt, nine[0], nine[1], nine[2], nine[3], nine[4], nine[5], nine[6], nine[7]};
+    Ctl ctls[] = {woman, friend, wcopy, wprev, player, hired, copy, unknown, first, npc, late, rebuilt, nine[0], nine[1], nine[2], nine[3], nine[4], nine[5], nine[6], nine[7]};
     for (size_t i = 0; i < sizeof ctls / sizeof *ctls; i++) free_ctl(&ctls[i]);
-    void *bufs[] = {big, gtbl, etbl, mtbl2, late_tbl, rq_tbl, rq2_tbl, rb_tbl, vtbl, ctbl_[0], ctbl_[1], ctbl_[2], ctbl_[3], ctbl_[4], rig[0], rig[1], block, far_block, ftbl, ftbl2, mtbl, otbl, btbl, ctbl, ctbl2, ltbl, ntbl, ntbl2, slow_block, stbl, stbl2, stbl3};
+    void *bufs[] = {big, gtbl, etbl, mtbl2, late_tbl, rq_tbl, rq2_tbl, rb_tbl, vtbl, ctbl_[0], ctbl_[1], ctbl_[2], ctbl_[3], ctbl_[4], rig[0], rig[1], block, far_block, ftbl, ftbl2, mtbl, otbl, btbl, ctbl, ctbl2, ltbl, ntbl, ntbl2, slow_block, stbl, stbl2, stbl3, wb, wtbl, frtbl, wctbl, wptbl};
     for (size_t i = 0; i < sizeof bufs / sizeof *bufs; i++) free(bufs[i]);
 }
 
