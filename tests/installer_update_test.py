@@ -431,6 +431,11 @@ class StageTest(Bed):
         self.assertEqual(self.stage(), update.NEEDS_GAME)
         self.assertEqual(self.exe(), 'exe 0.2.0')
 
+    def test_the_stage_holds_a_library_the_player_put_there(self):   # the Fsr3 step sees it there and keeps it
+        (self.game / 'libffx_fsr3_vk.so').write_bytes(b'mine')
+        self.assertEqual(self.stage(), 0)
+        self.assertEqual((self.game / 'update' / 'staged' / 'libffx_fsr3_vk.so').read_bytes(), b'mine')
+
     def test_apply_staged_then_rollback_twice(self):
         self.assertEqual(self.stage(), 0)
         staged = self.game / 'update' / 'staged'

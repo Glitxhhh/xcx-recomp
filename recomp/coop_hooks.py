@@ -10,8 +10,9 @@ joining), the service's configuration (main+0x4df2a0) and "is the network there"
 messages go through the messaging service's three functions on a topic: its allocator (main+0x1017e50), subscribe
 (main+0x1017ce0) and publish (main+0xbef940).
 
-Six more are for the players (runtime/coop_players.c, docs/sim-online/players.md): the step after a player's object was
-read (main+0x43ebbc), where another game's player is given its party entry here; the queue of records for the other
+Seven more are for the players (runtime/coop_players.c, docs/sim-online/players.md): the step after a player's object was
+read (main+0x43ebbc), where another game's player is given its party entry here, and the same step of a Skell's object
+(main+0x438580), where another game's player's Skell is given that entry; the queue of records for the other
 games (main+0x4568d0), which an online mission's own state does not enter; the action pool's discard (main+0x4579b0),
 which hands the batches to the pool's publisher instead, as a mission does; a behaviour task's movement input for an
 actor (main+0x1ee8ec), which a companion's copy on a joined game does without; the function that builds a party
@@ -63,6 +64,7 @@ HOOKS = {
     0x1017ce0: 'if (rt_coop_topic_subscribe(c)) return;',
     0xbef940: 'if (rt_coop_topic_publish(c)) return;',
     0x43ebbc: 'if (rt_coop_player_read(c)) return;',
+    0x438580: 'rt_coop_skell_read(c);',
     0x4568d0: 'if (rt_coop_record_queue(c)) return;',
     0x4579b0: 'if (rt_coop_record_publish(c)) return;',
     0x1ee8ec: 'if (rt_coop_behaviour_move(c)) return;',
@@ -100,6 +102,7 @@ WORDS = {
     0x1017ce0: 0xd10143ff,    # sub sp, sp, #0x50
     0xbef940: 0xd10403ff,     # sub sp, sp, #0x100
     0x43ebbc: 0xd100c3ff,     # sub sp, sp, #0x30
+    0x438580: 0xd100c3ff,     # sub sp, sp, #0x30
     0x4568d0: 0xa9bc7bfd,     # stp x29, x30, [sp, #-0x40]!
     0x4579b0: 0xa9bd7bfd,     # stp x29, x30, [sp, #-0x30]!
     0x1ee8ec: 0xd10183ff,     # sub sp, sp, #0x60
