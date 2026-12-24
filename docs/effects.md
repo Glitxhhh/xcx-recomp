@@ -302,9 +302,10 @@ Medium and Screen-space rays, 44 MB at Strong) and water reflections' (about 10 
 off.
 
 On a Steam Deck ambient occlusion and depth of field cost more of the GPU (Ambient occlusion Strong about +4.4 ms,
-depth of field about +1 ms) but hardly any frames. Water reflections were not measured there. The recommended values
-and the measurements are in the Steam Deck guide: [step 4](steam-deck.md#recommended-setup) and [Graphics
-rows](steam-deck.md#graphics-rows).
+depth of field about +1 ms) but hardly any frames. At the Deck's 40 fps limit, which it held, water reflections took
+0.4 to 0.9 ms at a lake and a river, and *All water* about 1.5 ms at sea. The recommended values and the measurements
+are in the Steam Deck guide: [step 4](steam-deck.md#recommended-setup) and
+[Graphics rows](steam-deck.md#graphics-rows).
 
 ## Limits
 
@@ -316,7 +317,7 @@ rows](steam-deck.md#graphics-rows).
 - **Depth of field** also softens markers the game draws into the scene (not the HUD).
 - **Water reflections** show only what is on screen: a cliff above the top edge or behind the camera does not mirror.
   Lakes and rivers fall back to the game's own reflection there, the sea to the sky.
-- **Some water changes little or not at all.** New Los Angeles' water, which goes with *Lakes and rivers*,
-  looks much the same, and some colored pools keep the game's look.
+- **Some water changes little or not at all.** New Los Angeles' water goes with *Lakes and rivers*: in the city it
+  looks much the same, and the water under the city mirrors the pillars. Some colored pools keep the game's look.
 - **The game's own band of light at the horizon**, on the sea and on lakes, comes and goes as the camera tilts, in
   every setting: it is part of the game's highlight, which this row leaves alone.
