@@ -200,14 +200,14 @@ static void test_json(void) {
     CHECK(!j_parse(deep, 200));                              // deeper than 32
     CHECK(has_critical_marker("x <!-- xcx: critical --> y") && has_critical_marker("<!--xcx:critical-->"));
     CHECK(!has_critical_marker("<!-- xcx: other -->") && !has_critical_marker("critical") && !has_critical_marker(NULL));
-    // the window shows the notes down to the players' end marker, and all of them without one
-    char *pn = player_notes("## New\n- A thing\n\n<!-- xcx: players end -->\n## For contributors\n- CI");
-    CHECK(pn && !strcmp(pn, "## New\n- A thing"));
+    // the window shows the notes down to the window's end marker, and all of them without one
+    char *pn = window_notes("## New\n- A thing\n\n## For contributors\n- CI\n\n<!-- xcx: window end -->\n<details>");
+    CHECK(pn && !strcmp(pn, "## New\n- A thing\n\n## For contributors\n- CI"));
     free(pn);
-    pn = player_notes("- A thing <!-- xcx: critical -->\n");
+    pn = window_notes("- A thing <!-- xcx: critical -->\n");
     CHECK(pn && !strcmp(pn, "- A thing <!-- xcx: critical -->\n"));
     free(pn);
-    CHECK(!player_notes("\n<!--xcx:players end-->\n- CI") && !player_notes("") && !player_notes(NULL));
+    CHECK(!window_notes("\n<!--xcx:window end-->\n- CI") && !window_notes("") && !window_notes(NULL));
     char hex[65];
     digest_hex("sha256:ABCDEF0123456789abcdef0123456789abcdef0123456789abcdef0123456789", hex);
     CHECK(!strcmp(hex, "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"));
@@ -896,10 +896,10 @@ int main(int argc, char **argv) {
         CHECK(st.state == UPD_AVAILABLE && st.count == 2 && !st.newer[0].critical);
         CHECK(st.critical == &st.newer[1] && !strcmp(st.critical->tag, "v0.2.1"));
         CHECK(st.list_gen != gen1);                           // a new list: the notes are laid out again
-        // the part for contributors stays out of the window; a critical marker down there still counts
+        // what is below the window's end marker stays out of the window; a critical marker down there still counts
         b = (Buf){0};
         b_str(&b, "[");
-        rel_json(&b, "v0.2.1", "Save fix.\\n\\n<!-- xcx: players end -->\\nFaster checks.<!-- xcx: critical -->", true);
+        rel_json(&b, "v0.2.1", "Save fix.\\n\\n<!-- xcx: window end -->\\nFaster checks.<!-- xcx: critical -->", true);
         b_str(&b, "]");
         write_text(lp, b.p);
         free(b.p);
@@ -913,9 +913,9 @@ int main(int argc, char **argv) {
         // GitHub's line ends, and a marker in each of several releases: each one's notes end at its own
         b = (Buf){0};
         b_str(&b, "[");
-        rel_json(&b, "v0.2.3", "Three.\\r\\n\\r\\n<!-- xcx: players end -->\\r\\nCI", true);
-        rel_json(&b, "v0.2.2", "<!-- xcx: players end -->CI", false);
-        rel_json(&b, "v0.2.1", "One.<!-- xcx: players end -->CI<!-- xcx: players end -->", false);
+        rel_json(&b, "v0.2.3", "Three.\\r\\n\\r\\n<!-- xcx: window end -->\\r\\nCI", true);
+        rel_json(&b, "v0.2.2", "<!-- xcx: window end -->CI", false);
+        rel_json(&b, "v0.2.1", "One.<!-- xcx: window end -->CI<!-- xcx: window end -->", false);
         b_str(&b, "]");
         write_text(lp, b.p);
         free(b.p);

@@ -34,13 +34,13 @@ CHANGELOG_FILE = ROOT / 'CHANGELOG.md'
 NOTES_FILE = ROOT / 'release-notes.json'   # the release's "What's new" data; the packages carry it (Setup writes whats-new.json)
 
 # The release notes' sections, in their order. The hidden areas (changelog/README.md says what goes in each) are gathered
-# and deleted like the rest; the release page gets them in a collapsed list below the players' part, CHANGELOG.md under
-# their own headings, the game's windows not at all.
+# and deleted like the rest; the release page gets them in a collapsed list at the end, CHANGELOG.md under their own
+# headings, the game's windows not at all.
 VISIBLE_AREAS = ['Crashes', 'Graphics', 'Frame rate and pacing', 'Game and menus', 'Mods', 'Setup and install']
 HIDDEN_AREAS = ['Documentation', 'Internal']
 AREAS = VISIBLE_AREAS + HIDDEN_AREAS
-# The game's update window shows a release's notes down to this line (runtime/update_check.c, player_notes).
-PLAYERS_END = '<!-- xcx: players end -->'
+# The game's update window shows a release's notes down to this line (runtime/update_check.c, window_notes).
+WINDOW_END = '<!-- xcx: window end -->'
 CONTRIBUTORS_HINT = ('<!-- Write "## For contributors" here: three to six points from the list below (changelog/README.md, '
                      '"For contributors"). Leave it out when there is nothing to say. -->')
 MAX_LINES = 2
@@ -267,10 +267,10 @@ def build_notes(version, parsed, picks=()):
 
 def render(entries, hidden='details', hint=True):
     """The release-note body: a bold heading per area in AREAS order, then that area's lines in PR order.
-    The hidden areas go last. For the release page (hidden='details') the players' part ends with PLAYERS_END, and the
-    hidden areas follow in one collapsed list, under a reminder to write the contributors' section (hint). An empty line
-    ends that list: GitHub shows a heading straight under </details> as plain text. For CHANGELOG.md (hidden='heading')
-    each has its own heading and the markers are left out."""
+    The hidden areas go last. For the release page (hidden='details') they are one collapsed list below WINDOW_END, and a
+    reminder to write the contributors' section (hint) is above it, so the game's update window shows that section. An
+    empty line ends the list: GitHub shows a heading straight under </details> as plain text. For CHANGELOG.md
+    (hidden='heading') each has its own heading and the markers are left out."""
     by_area = {a: [] for a in AREAS}
     for _, area, lines in sorted(entries, key=lambda e: e[0]):
         by_area[area].extend(lines)
@@ -279,9 +279,10 @@ def render(entries, hidden='details', hint=True):
     if hidden == 'heading':
         blocks += rest
     elif blocks or rest:
-        blocks.append(PLAYERS_END)
+        if rest and hint:
+            blocks.append(CONTRIBUTORS_HINT)
+        blocks.append(WINDOW_END)
         if rest:
-            blocks += [CONTRIBUTORS_HINT] * hint
             blocks += ['<details>\n<summary>All documentation and internal changes</summary>', *rest,
                        '</details>\n']
     return '\n\n'.join(blocks) + '\n' if blocks else ''

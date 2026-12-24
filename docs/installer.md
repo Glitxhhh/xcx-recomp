@@ -608,7 +608,7 @@ For a release (which branch, and what goes into a patch: [releasing.md](releasin
    creates a draft release with the three packages and generated notes; put the printed notes above them, with an empty
    line between the two, and edit.
    Write the "For contributors" section where the printed notes ask for it
-   ([changelog/README.md](../changelog/README.md), "For contributors"), and keep the `<!-- xcx: players end -->` line above it.
+   ([changelog/README.md](../changelog/README.md), "For contributors"), and keep the `<!-- xcx: window end -->` line below it.
 3. Prove the packages locally. `--prove` reads `generated/upd`, `build/extracted/upd` and `build/upd/shaders`, which are
    game-derived, so it never runs on a runner. It runs the probes, and `--probe-kernel` once more under each mitigation
    `tools/mitigated_run.py` can force (Windows; one the PC cannot enforce, such as shadow

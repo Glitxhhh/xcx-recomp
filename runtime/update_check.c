@@ -265,12 +265,12 @@ static const char *find_marker(const char *body, const char *word) {
 }
 static bool has_critical_marker(const char *body) { return find_marker(body, "critical") != NULL; }
 
-// A copy of the part of a release's notes the window shows: up to <!-- xcx: players end -->, below which the release page
-// is for contributors (tools/gather_changelog.py writes it), without the blank lines above the marker. All of it without
+// A copy of the part of a release's notes the window shows: up to <!-- xcx: window end -->, below which the release page
+// has its long lists (tools/gather_changelog.py writes it), without the blank lines above the marker. All of it without
 // a marker. NULL when nothing is left or without memory.
-static char *player_notes(const char *body) {
+static char *window_notes(const char *body) {
     if (!body) return NULL;
-    const char *end = find_marker(body, "players end");
+    const char *end = find_marker(body, "window end");
     size_t n = end ? (size_t)(end - body) : strlen(body);
     while (end && n && isspace((unsigned char)body[n - 1])) n--;
     char *out = n ? malloc(n + 1) : NULL;
@@ -922,7 +922,7 @@ UpdStatus upd_status(void) {
                 const UpdRelease *s = &g_rel.v[i];
                 UpdRelease *d = &t_snap.v[i];
                 *d = *s;
-                d->notes = player_notes(s->notes);   // the list and the state file keep the whole body
+                d->notes = window_notes(s->notes);   // the list and the state file keep the whole body
                 d->assets = s->asset_count ? malloc((size_t)s->asset_count * sizeof *d->assets) : NULL;
                 if (d->assets) memcpy(d->assets, s->assets, (size_t)s->asset_count * sizeof *d->assets);
                 else d->asset_count = 0;

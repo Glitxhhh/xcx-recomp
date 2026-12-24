@@ -67,8 +67,8 @@ class GatherTest(unittest.TestCase):
             '**Setup and install**\n'
             '- Play from Setup (#212)\n'
             '- A Linux `.tar.gz` next to the AppImage (#212, by A, B)\n\n'
-            '<!-- xcx: players end -->\n\n'
             + gc.CONTRIBUTORS_HINT + '\n\n'
+            '<!-- xcx: window end -->\n\n'
             '<details>\n'
             '<summary>All documentation and internal changes</summary>\n\n'
             '**Documentation**\n'
@@ -81,18 +81,18 @@ class GatherTest(unittest.TestCase):
         # the marker alone: the list of pull requests GitHub adds below it stays out of the game's window too
         with Folder({'5.md': 'area: Mods\n- Five (#5)\n'}) as f:
             _, out, _ = f.run()
-        self.assertEqual(out, '**Mods**\n- Five (#5)\n\n<!-- xcx: players end -->\n')
+        self.assertEqual(out, '**Mods**\n- Five (#5)\n\n<!-- xcx: window end -->\n')
 
     def test_the_game_knows_the_marker(self):
-        word = gc.PLAYERS_END.removeprefix('<!-- xcx: ').removesuffix(' -->')
+        word = gc.WINDOW_END.removeprefix('<!-- xcx: ').removesuffix(' -->')
         self.assertIn(f'find_marker(body, "{word}")', (ROOT / 'runtime/update_check.c').read_text(encoding='utf-8'))
         for page in ('changelog/README.md', 'docs/in-game-updates.md', 'docs/installer.md'):
-            self.assertIn(f'`{gc.PLAYERS_END}`', (ROOT / page).read_text(encoding='utf-8'))
+            self.assertIn(f'`{gc.WINDOW_END}`', (ROOT / page).read_text(encoding='utf-8'))
 
     def test_release_page_with_only_hidden_changes(self):
         with Folder({'6.md': 'area: Internal\n- Six (#6)\n'}) as f:
             _, out, _ = f.run()
-        self.assertTrue(out.startswith(gc.PLAYERS_END + '\n\n' + gc.CONTRIBUTORS_HINT + '\n\n<details>\n'))
+        self.assertTrue(out.startswith(gc.CONTRIBUTORS_HINT + '\n\n' + gc.WINDOW_END + '\n\n<details>\n'))
         self.assertNotIn('**Documentation**', out)
 
     def test_pr_order_is_numeric(self):
@@ -209,7 +209,7 @@ class GatherTest(unittest.TestCase):
             (f.dir / '7.md').write_bytes(('﻿area: Game and menus\r\n' + line + '\r\n').encode('utf-8'))
             code, out, _ = f.run()
         self.assertEqual(code, 0)
-        self.assertEqual(out, '**Game and menus**\n' + line + '\n\n' + gc.PLAYERS_END + '\n')
+        self.assertEqual(out, '**Game and menus**\n' + line + '\n\n' + gc.WINDOW_END + '\n')
 
     def test_release_prepends_and_deletes(self):
         with Folder(self.FILES) as f:
@@ -300,11 +300,12 @@ class SinceTest(unittest.TestCase):
             code, out, _ = f.run('--since', 'test-1')
             self.assertEqual(code, 0)
             self.assertEqual(out, '**Crashes**\n- Committed (#281)\n- Untracked (#282)\n\n'
-                                  f'**Graphics**\n- {self.BLOOM} (#280)\n\n' + gc.PLAYERS_END + '\n')
+                                  f'**Graphics**\n- {self.BLOOM} (#280)\n\n' + gc.WINDOW_END + '\n')
             # a test build's notes list the hidden areas too, without the reminder that is for releases
             (f.dir / '283.md').write_text('area: Internal\n- A hook (#283)\n', encoding='utf-8')
             _, out, _ = f.run('--since', 'test-1')
-            self.assertIn(gc.PLAYERS_END + '\n\n<details>\n', out)
+            self.assertIn(gc.WINDOW_END + '\n\n<details>\n', out)
+            self.assertNotIn(gc.CONTRIBUTORS_HINT, out)
             with self.assertRaises(SystemExit) as cm:
                 f.run('--since', 'no-such-tag')
             self.assertIn('git diff failed', str(cm.exception.code))
