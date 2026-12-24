@@ -158,6 +158,18 @@ int online_addon_details_status(const char *status) {
     tell("S:%s", status);
     return 1;
 }
+// The text catalog (runtime/ui_text.c) in English: the add-on takes its words on the game's screens from it. The catalog's
+// own entries and their fit in each language's rows are checked by tests/native_ui (message_text_test.c).
+const char *ui_text(UiTextId id) {
+    switch (id) {
+    case UI_COOP_SQUAD_FULL: return "The squad is full.";
+    case UI_COOP_REMOVED: return "You were removed from the squad.";
+    case UI_COOP_ENDED: return "The squad has ended.";
+    case UI_COOP_PLAYERS: return "Players:";
+    case UI_COOP_COPIED: return "Copied";
+    default: return "";
+    }
+}
 int online_addon_toast(const char *text) {
     MUST(strlen(text) >= 1 && strlen(text) <= 46, "the toast fits: %s", text);
     tell("T:%s", text);

@@ -37,7 +37,12 @@ WINDOWS = ('win32',)
 TESTS = [
     (['tests/pr_checks_test.py', '-v'], BOTH, [], 'tools/pr_checks.py on a scratch repository'),
     (['tests/ci_tests_test.py', '-v'], BOTH, [], 'which tests this script runs at the same time'),
-    (['tests/hactool_log_test.py', '-v'], BOTH, [], "tools/extract.py's reading of hactool's merge log"),
+    (['tests/hactool_log_test.py', '-v'], BOTH, [], "tools/extract.py's reading of hactool's merge log and of xcx-builder's errors"),
+    (['tests/xcx_builder_test.py', '-v'], BOTH, [r'no cargo'],
+     "tools/xcx_builder: its cargo tests, and the built program merging a made-up base game and update, whole and damaged "
+     '(Rust is optional on a PC; on CI the test fails without it)'),
+    (['tests/extract_test.py', '-v'], BOTH, [],
+     "tools/extract.py's XCX manifest loading, base ExeFS-only handling and upd cache discovery"),
     (['tests/wide_fit_test.py', '-v'], BOTH, [], 'Ultrawide interface fit'),
     (['tests/tex_trim_test.py', '-v'], BOTH, [],
      'Texture trim thresholds and headroom'),
@@ -68,6 +73,8 @@ TESTS = [
      'tools/beard_manifest.py: the manifest text, reading it back with its refusals, writing it in one step'),
     (['tests/beard_mod_test.py', '-v'], BOTH, [],
      'tools/beard_mod.py: counts, checking a finished mod, environment check, archive reader (on a made-up archive), writing a mod'),
+    (['tests/creator_facial_hair_icons_test.py', '-v'], BOTH, [],
+     "tools/creator_facial_hair_icons.py: its plans, cut-out, palette PNGs, margin check and the .bc7 files"),
     (['tests/worktree_test.py', '-v'], BOTH, [], "tools/worktree.py's links and the repository's .gitignore"),
     (['tests/target_lines_test.py', '-v'], BOTH, [], 'the fighter reader and the Target lines arcs on a fake game memory'),
     (['tests/build_game_rules_test.py', '-v'], BOTH, [], "tools/build_game.py's rules that take many files"),
@@ -132,6 +139,8 @@ TESTS = [
      "Copy system info's settings: the co-op room's secret, addresses and start setting are only '(set)'"),
     (['tests/coop_addon_test.py', '-v'], BOTH, [],
      'the built-in co-op add-on: a room from the Create and Join cards and from the settings, by port and by invite'),
+    (['tests/coop_addon_text_test.py', '-v'], BOTH, [],
+     "the co-op add-on's words and the squad screen's \"in squad\" fit the game's rows in every language"),
     (['tests/coop_game_test.py', '-v'], BOTH, [],
      "the co-op provider and players: the session's start, stations, packets and end, party entries, with a stand-in game"),
     (['tests/sim_online_hooks_test.py'], BOTH, [], "simulated online's patch sites and text rows clear of the "
@@ -145,6 +154,8 @@ TESTS = [
     (['tests/headroom_reserve_test.py', '-v'], BOTH, [], 'System memory reserve for spare Vulkan blocks'),
     (['tests/mem_readable_test.py', '-v'], BOTH, [], "plat_mem_readable on the real platform file: owned memory, the null "
      "page, ranges that wrap past the top"),
+    (['tests/kern_prio_test.py', '-v'], BOTH, [],
+     "the virtual cores' priority inheritance table against the wait-list walk it replaces, on random wait lists"),
     (['tests/collectopedia_pictures_test.py', '-v'], BOTH, [],
      "tools/collectopedia_pictures.py's BC7 encoder, DDS files and banner grading, on pictures made in the test"),
     (['tests/grass_bend_test.py', '-v'], BOTH, [],

@@ -2047,6 +2047,12 @@ void *plat_lib_open(const char *name) {
 
 void *plat_lib_sym(void *lib, const char *name) { return lib ? (void *)GetProcAddress((HMODULE)lib, name) : NULL; }
 void plat_lib_close(void *lib) { if (lib) FreeLibrary((HMODULE)lib); }
+int plat_lib_path(void *lib, char *out, size_t cap) {
+    wchar_t w[WPATH];
+    DWORD n = lib ? GetModuleFileNameW((HMODULE)lib, w, WPATH) : 0;
+    if (!n || n >= WPATH) return 0;
+    return WideCharToMultiByte(CP_UTF8, 0, w, -1, out, (int)cap, NULL, NULL) != 0;
+}
 
 // ---- machine load: GetSystemTimes for the CPU, PDH (pdh.dll, loaded on first use) for the thermal zones and the GPU
 // engine and adapter memory counters that Task Manager reads.
