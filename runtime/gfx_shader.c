@@ -43,6 +43,7 @@
 #include "host.h"
 #include "platform/platform.h"
 #include "prof.h"
+#include "water.h"
 
 #define CONTROL_SIZE 0x880
 #define CODE_SKIP 0x30                                     // graphics code starts after the first 0x30 bytes of the program
@@ -88,6 +89,9 @@ struct GfxShader {
     GfxShaderIo in[32], out[32];
     uint32_t local[3];
     uint32_t mvprev_banks;                                 // .res.json "mvprev_banks" (patch 0012), 0 none
+    struct GfxShader *water;                               // gfx_shader_water: the version with reflections, or NULL
+    int water_tried;                                       // it was asked for (render thread)
+    int water_sea;                                         // it draws the open sea
 };
 
 static PlatMutex cache_lock = PLAT_MUTEX_INIT;                  // memory cache
@@ -512,6 +516,7 @@ static GfxShader *mem_find(const uint8_t key[32]) {
 }
 
 static void shader_free(GfxShader *s) {
+    if (s->water) shader_free(s->water);
     for (int k = 0; k < GFX_RES_KINDS; k++) free(s->res[k]);
     free(s->spirv), free(s->reflection), free(s);
 }
@@ -2271,6 +2276,32 @@ int gfx_shader_resources(const GfxShader *s, int kind, const GfxShaderRes **res)
     if (kind < 0 || kind >= GFX_RES_KINDS) return 0;
     if (res) *res = s->res[kind];
     return s->nres[kind];
+}
+
+const GfxShader *gfx_shader_water(const GfxShader *shader, int sea) {
+    GfxShader *s = (GfxShader *)shader;
+    if (s->water_tried) return s->water_sea && !sea ? NULL : s->water;
+    s->water_tried = 1;
+    uint32_t *spv = NULL;
+    uint64_t words = 0, t0 = plat_now_ns();
+    int hist = s->stage == GFX_STAGE_FS ? water_spirv(s->spirv, s->words, &spv, &words, &s->water_sea) : 0;
+    if (!hist) return NULL;
+    static const char what[] = "water reflections";
+    uint8_t key[32], *res = malloc(s->reflection_size + 1);
+    if (!res) return free(spv), NULL;   // the game's shader stays
+    memcpy(res, s->reflection, s->reflection_size), res[s->reflection_size] = 0;
+    rt_sha256(spv, words * 4, key);
+    GfxShader *w = shader_make(key, NULL, (uint8_t *)spv, words * 4, res, s->reflection_size, what);
+    if (!w) return NULL;
+    int nt = w->nres[GFX_RES_TEX];   // the texture the rewrite added: last frame's picture
+    GfxShaderRes *r = realloc(w->res[GFX_RES_TEX], (size_t)(nt + 1) * sizeof *r);
+    if (!r) return shader_free(w), NULL;
+    r[nt] = (GfxShaderRes){.binding = (uint16_t)(hist - 1), .slot = GFX_SLOT_WATER_HIST, .type = 3, .cbuf_slot = -1, .count = 1};
+    w->res[GFX_RES_TEX] = r, w->nres[GFX_RES_TEX] = nt + 1;
+    rt_log("%s: shader %02x%02x%02x%02x rewritten in %.2f ms", what, s->key[0], s->key[1], s->key[2], s->key[3],
+           (double)(plat_now_ns() - t0) / 1e6);
+    s->water = w;
+    return s->water_sea && !sea ? NULL : w;
 }
 
 // The slots of the use mask: answers outside it select the same translation (mask_answers), so a caller may leave

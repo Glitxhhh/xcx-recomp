@@ -2355,12 +2355,11 @@ static VkPipeline graphics(const VkPipeState *s, const VkPipeInfo **info, int as
         if (wait_ms && !p->building) perf_count(PERF_CNT_PIPE_WAIT);
     }
     int wait = p && p->building && !pipe_load(p);
-    if (wait) P.stats.pending_skips++;
+    if (wait && pending) P.stats.pending_skips++;
     VkPipeline pipe = p ? pipe_load(p) : VK_NULL_HANDLE;
     plat_mutex_unlock(&P.lock);
-    if (wait) {
-        perf_count(PERF_CNT_PIPE_SKIP);
-        if (pending) *pending = 1;
+    if (wait) {   // without pending the caller only looks whether it is built, and draws something else (water)
+        if (pending) perf_count(PERF_CNT_PIPE_SKIP), *pending = 1;
         return VK_NULL_HANDLE;
     }
     if (!p) return VK_NULL_HANDLE;

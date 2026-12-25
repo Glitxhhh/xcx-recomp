@@ -127,7 +127,20 @@ the kill, as offline a party member who stood by does, and the enemy can attack 
 such a kill too, so a kill mission can be done on the owner's game without the owner having fought for it. The battle counter is
 left as the game keeps it; it returned to 0 on both games in every run, and the unit test checks that the owner's row
 counts once however often the enemy takes the fight up, and that the counter is 0 once the dead enemy's list is cleared.
-A Skell's row (the owner riding) comes with step 11.
+**The owner's Skell.** Offline the propagation gives each member two rows, its character (main+0x174eec) and its Skell
+(main+0x1751f8). The step does the same for the owner: after the character's row it adds the Skell of party entry 0
+(main+0x1df58d0, +0x10) with the same call, when there is one. The game's append skips a handle that is already there.
+Without that row a joiner fighting from its Skell beside a riding owner had the enemy released on the owner's game. The
+earlier split-screen mod did the same (its V238, played).
+
+In the game (the Skell save on both games, both riding; the owner 80 m from a level 65 tyrant with 923673 HP; the
+joiner warped 22 m from it, fighting alone with its Skell's Arts; a temporary readout every 2 s on the owner of its
+character's and its Skell's battle counters and of its combat manager):
+
+| Run | Owner |
+|---|---|
+| `s11dn4`, without the Skell's row | Skell counter 0 throughout, combat manager 0 throughout; the character's counter 1 now and then |
+| `s11d5`, with it | character and Skell counters 1 and combat manager 1 for 68 s without a break, until the joiner killed the tyrant; the owner's Battle Spoils window lists its drops |
 
 **A world that goes down.** A joiner's battle counter changes only by the owner's records: the joined game never adds
 a row itself, and each of its counter changes comes from the record reader (the call at main+0x441550 of

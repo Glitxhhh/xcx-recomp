@@ -95,10 +95,12 @@ static void sim_logged_in(Cpu *c) {
 //   squad's answer rather than one nobody checked;
 // - the room hears the game's own answer: with no room open (its session at +0x18 is null), no. While an add-on's
 //   session is on or its room still closing (session_answers_on), or in Online mode Co-op, the room hears what the
-//   squad hears instead: what a real room should answer its callers there is not traced yet (two-game runs, host and
-//   joiner);
+//   squad hears instead. In a two-game run in Online mode Co-op (host and joiner, #707) only the two callers in
+//   room_no_callers asked about the room; what its other callers (main+0x45ea58, main+0x167a78) need there is not
+//   traced yet;
 // - the callers in room_no_callers hear no, whatever object they ask about and whatever room is open, matched by their
-//   return address.
+//   return address. With a real room open the game's own answer to both is yes, on the host and on the joiner (the same
+//   run), and a yes is what breaks the barracks and hides mission objects (the rows below say how).
 // While the set is off (Online mode Off, or Co-op with an add-on that serves every option simulated online answers) the
 // hook returns at once and the game's own code answers every caller.
 //

@@ -291,6 +291,15 @@ site uifit main a36200 1e202020 @page:x17 bd40763f 1e3f2020
 site uifit main a3cbe8 1e282000 @page:x17 bd40763f 1e3f2000
 site uifit main a3ccf0 1e282000 @page:x17 bd40763f 1e3f2000
 site uifit main a3ce48 1e282000 @page:x17 bd40763f 1e3f2000
+# - The map's items (segment hexes and their icons) are hidden by the game's own test (main+0x6738d8): an item's box must
+#   overlap 0 to the canvas width. Its two x limits become +0x70 and +0x74 times the width (s9), the range the frame
+#   shows. The map's off-screen marker uses the same test and then keeps its x (main+0x7ac138) from 0 to the width less
+#   its own; those limits move out the same way. x9 and s31 are caller-saved and unused around all five sites.
+site uifit main 673980 1e213804 @page:x9 bd40713f 1e290bff 1e213be4
+site uifit main 673984 1e292821 @page:x9 bd40753f 1f0907e1
+site uifit main 7ac258 1e203920 @page:x9 bd40753f 1f3f8120
+site uifit main 7ac264 1e202048 @page:x9 bd40713f 1e290bff 1e3f2040
+site uifit main 7ac274 1e204c40 @page:x9 bd40713f 1e290bff 1e204fe0
 
 # viewsize (on above the shipped resolution, resolution.c): a menu with a 3D model asks for a second view, and the view
 # setup main+0x972ed0 takes that view's size from the request at +0x1a0, 1920x1080 for the menus, instead of the main

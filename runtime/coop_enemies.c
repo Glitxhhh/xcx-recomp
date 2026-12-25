@@ -447,13 +447,18 @@ static void copies_update(Cpu *c, uint64_t actor) {
 // list has no player of the owner's, its combat manager is not a participant, and the game releases the enemy within
 // seconds (main+0x4c3a8 in world mode 0, run r10a2). On the owner, after the game's call, the same function adds the
 // owner's own player with kind 2 and no propagation, as the propagation does offline; it skips a row that is there and a
-// full list itself. The earlier split-screen mod does the same (its V237, played). The Skell's row waits for step 11.
+// full list itself. The propagation adds two rows for each member, its character (main+0x174eec) and its Skell
+// (main+0x1751f8), so the owner's Skell gets its row the same way: an owner who fights from its Skell is the Skell in the
+// battle, and with the character's row alone its game is still no participant (the earlier split-screen mod, V238,
+// played). A party entry with no Skell (none yet, or destroyed) has 0 there and gets no row. The earlier split-screen
+// mod does the same (its V237 and V238, played).
 int rt_coop_enemy_engage(Cpu *c) {
     if (c->x[30] != COOP_MAIN(0x4cd10) || !here() || !owner()) return 0;
     uint64_t list = c->x[0];
     uint64_t result = coop_call(c, COOP_MAIN(0x52050), list, c->x[1], c->x[2], c->x[3], 0);
-    uint32_t own = coop_u32(COOP_MAIN(0x1df58d0), 0xc);   // party entry 0's character
-    if (own) {
+    for (unsigned k = 0; k < 2; k++) {      // party entry 0's character, then its Skell
+        uint32_t own = coop_u32(COOP_MAIN(0x1df58d0), 0xc + 4 * k);
+        if (!own) continue;
         scratch->handle = own;
         coop_call(c, COOP_MAIN(0x52050), list, coop_address(&scratch->handle), 2, 0, 0);
     }

@@ -62,7 +62,8 @@
       "--dest", "{install}/game",
       "--progress-lines"
     ],
-    "label": "Building the game from your files"
+    "label": "Building the game from your files",
+    "done": ["{install}/game/xcx-install.done"]
   },
   "start": {
     "program": ["game/xcx.exe", "game/xcx"]
@@ -165,8 +166,7 @@
         { "label": "Spanish (Latin America)", "set": { "language/lang": "es-419" } },
         { "label": "Dutch", "set": { "language/lang": "nl" } },
         { "label": "Portuguese", "set": { "language/lang": "pt" } },
-        { "label": "Portuguese (Brazil)", "set": { "language/lang": "pt-BR" } },
-        { "label": "Russian", "set": { "language/lang": "ru" } }
+        { "label": "Portuguese (Brazil)", "set": { "language/lang": "pt-BR" } }
       ],
       "defaults": { "language/lang": "en-US" }
     }

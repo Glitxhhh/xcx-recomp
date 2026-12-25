@@ -523,6 +523,9 @@ int64_t plat_disk_free(const char *path);
 void *plat_lib_open(const char *name);
 void *plat_lib_sym(void *lib, const char *name);
 void plat_lib_close(void *lib);   // NULL: nothing
+// The file the loaded library lib was read from, as the system's loader names it (UTF-8); 0 when it does not say.
+// Not always the name asked for: another program may answer a load with its own library.
+int plat_lib_path(void *lib, char *out, size_t cap);
 
 // ---- machine load for the performance overlay (perfmon.c's sampling thread; each call can take milliseconds). A number
 // the system does not give is -1.

@@ -19,6 +19,7 @@ Versions are the ones the build was verified with; newer patch releases are fine
 | Vulkan SDK | 1.4.363 | winget `KhronosGroup.VulkanSDK` | validation layers, `vulkaninfo` |
 | uv | 0.13 | standalone installer from astral.sh | the two Python environments |
 | hactool | 1.4.0 @ `1d64a83` | `.venv\Scripts\python tools\build_hactool.py`, see below | NCA and update extraction |
+| Rust | stable, optional | rustup.rs, then `python tools/build_builder.py` | `xcx-builder`, which merges the update without copying the base game first, as hactool needs |
 
 MSYS2 packages, after `pacman -Syuu` (run it twice; the first pass updates the core and exits):
 
@@ -221,8 +222,14 @@ tree differs; functions whose generated C changed compile without a profile):
 ```
 
 `llvm-profdata` must come from the toolchain the instrumented build used. `build_game.py --pgo FILE` takes the
-`.profdata` or the shipped `.profdata.xz` and compiles the generated code at -O2; functions the training never entered
-are optimised for size.
+`.profdata` or the shipped `.profdata.xz` and splits each generated chunk in two (`split_chunks`):
+
+- The functions the training ran, with everything they call in the same chunk, compile at -O2 with the profile. The
+  callees stay because clang inlines small ones before it matches a function with the profile; without them the callers
+  compile to different code.
+- The rest, about 80% of the C, compiles at -O1 without the profile, as in a build without `--pgo`. With the profile's
+  zero counts LLVM's register allocator took minutes on a few functions with thousands of labels, and the whole build
+  waited for the last one.
 
 ## Linux (in progress)
 

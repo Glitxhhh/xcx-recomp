@@ -79,7 +79,7 @@ def main(argv=None):
     ap.add_argument('--update', type=Path, help='2.0.0 update NSP')
     ap.add_argument('--dlc', type=Path, nargs='*', help='add-on content NSPs (optional)')
     ap.add_argument('--keys', type=Path, help='prod.keys')
-    ap.add_argument('--lang', help='game language, a Switch language code (en-US, en-GB, ja, de, ru, ...), or auto')
+    ap.add_argument('--lang', help='game language, a Switch language code (en-US, en-GB, ja, de, ...), or auto')
     ap.add_argument('--dest', type=Path, required=True, help='install folder')
     ap.add_argument('--root', type=Path, help='release folder or repository (default: the folder above installer/)')
     ap.add_argument('--temp', type=Path, help='temp folder (default: temp/ of the release on Windows, .setup-temp in '
