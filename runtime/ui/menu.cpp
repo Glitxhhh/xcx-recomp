@@ -4310,8 +4310,10 @@ static void hotkey_tick(uint64_t frame, bool &open, bool text) {
     const int key = g_hotkey.exchange(0);
     if (!key || text || g_failed_flag()) return;
     // a prompt, a list or a key being bound has the input: the press may be the key to bind
-    if (open && (g_quit.load() || g_modal || binds_modal() || popup_open_last || upd_ui_window_up())) return;
-    if (key == MENU_KEY_WINDOW) {
+    if (open && (g_quit.load() || g_pads.load() || g_modal || binds_modal() || popup_open_last || upd_ui_window_up())) return;
+    if (key == MENU_KEY_WINDOW && coop_couch_half()) {   // a half of the split screen keeps its place, as for F11
+        rt_log("menu: key: the display mode stays, the screen is split");
+    } else if (key == MENU_KEY_WINDOW) {
         static const char *const v[] = {"0", "borderless", "1"};
         static const UiTextId n[] = {UI_MENU_MODE_WINDOW, UI_MENU_MODE_BORDERLESS, UI_MENU_MODE_FULLSCREEN};
         hotkey_step("XCX_FULLSCREEN", UI_MENU_FULLSCREEN, v, n);

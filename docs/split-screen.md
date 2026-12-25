@@ -24,7 +24,7 @@ there already.
 
 Closing the top game closes the bottom one too. The next ordinary start is a normal game again, on the whole screen.
 
-While two play, both games keep their place on the screen: F11, the display mode and the window size do nothing in
+While two play, both games keep their place on the screen: F5, F11, the display mode and the window size do nothing in
 either.
 
 ## When something ends

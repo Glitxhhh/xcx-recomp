@@ -41,7 +41,7 @@ Esc is unbound in the game; it opens the settings menu and releases the mouse cu
 | F1 or Esc | Minus and Plus together | open or close the settings menu; the game gets no input while it is open |
 | F2 or F10 | L3 + R3 (both stick clicks) | performance overlay: off, frame rate, full panel |
 | F3 | | the Cheats tab of the settings menu; again closes the menu. While cheats are off, it opens on their switch on the Game tab |
-| F5 | | next display mode: Window, Borderless, Fullscreen, saved to `xcx.ini` |
+| F5 | | next display mode: Window, Borderless, Fullscreen, saved to `xcx.ini`; nothing while [two play on one screen](split-screen.md) |
 | F6 | | next *Presentation* mode: Mailbox, VSync, Immediate, saved to `xcx.ini` |
 | F11 | | between the window and the last full mode (Borderless at first), saved to `xcx.ini`; nothing while [two play on one screen](split-screen.md) |
 | | L + R + ZL + ZR held for a second | Quit Game prompt: No has the cursor first, B or Esc also answer No; Yes closes the game as the window's close button does, without saving. Not while a switched-on cheat uses the four buttons (Custom Augments) |
