@@ -80,7 +80,7 @@ static int log_has(const char *text) { return strstr(logged, text) != NULL; }
 static char clipboard[128];
 int test_clipboard_set(const char *utf8) { return snprintf(clipboard, sizeof clipboard, "%s", utf8) > 0; }
 
-static const char *set_addon, *set_port, *set_start, *set_network, *set_address, *set_secret;
+static const char *set_addon, *set_port, *set_start, *set_network, *set_address, *set_secret, *set_players;
 const char *cfg_get(const char *name) {
     if (!strcmp(name, "XCX_COOP_ADDON")) return set_addon;
     if (!strcmp(name, "XCX_COOP_PORT")) return set_port;
@@ -89,6 +89,11 @@ const char *cfg_get(const char *name) {
     if (!strcmp(name, "XCX_COOP_ADDRESS")) return set_address;
     if (!strcmp(name, "XCX_COOP_SECRET")) return set_secret;
     return NULL;
+}
+// The one setting the add-on reads with its default: NULL here stands for the row's "2".
+const char *cfg_value(const char *name) {
+    MUST(!strcmp(name, "XCX_COOP_PLAYERS"), "cfg_value(%s)", name);
+    return set_players ? set_players : "2";
 }
 
 static OnlineAddon kept;            // the registration, as online_route.c keeps it
@@ -153,6 +158,18 @@ int online_addon_details_status(const char *status) {
     tell("S:%s", status);
     return 1;
 }
+// The text catalog (runtime/ui_text.c) in English: the add-on takes its words on the game's screens from it. The catalog's
+// own entries and their fit in each language's rows are checked by tests/native_ui (message_text_test.c).
+const char *ui_text(UiTextId id) {
+    switch (id) {
+    case UI_COOP_SQUAD_FULL: return "The squad is full.";
+    case UI_COOP_REMOVED: return "You were removed from the squad.";
+    case UI_COOP_ENDED: return "The squad has ended.";
+    case UI_COOP_PLAYERS: return "Players:";
+    case UI_COOP_COPIED: return "Copied";
+    default: return "";
+    }
+}
 int online_addon_toast(const char *text) {
     MUST(strlen(text) >= 1 && strlen(text) <= 46, "the toast fits: %s", text);
     tell("T:%s", text);
@@ -181,6 +198,7 @@ static void new_run(const char *addon, const char *port, const char *start) {
     wait_now = 0;
     details_open = details_later = session_on = sessions_begun = 0;
     set_addon = addon, set_port = port, set_start = start, set_network = set_address = set_secret = NULL;
+    set_players = "4";  // most cases fill a room of four; test_capacity takes the default
     clipboard[0] = 0;
     // short periods, so a member that is lost and a room that never answers are seen in a second
     addon_times = (CoopTpConfig){.alive_ms = 50, .loss_ms = 700, .hold_ms = 100};
@@ -226,6 +244,13 @@ static int other0_active(void) { return coop_session_state(other[0]) == COOP_SES
 static int other0_knows_two(void) { return other0_active() && coop_roster_count(other[0]) == 2; }
 static int two_active(void) { return other0_active() && coop_session_state(other[1]) == COOP_SESSION_ACTIVE; }
 static int count_is(unsigned n) { return want_count = n, until(addon_counts); }
+
+static unsigned third_reason;
+static void third_hears(void *context, int started, unsigned reason) {
+    (void)context;
+    if (!started) third_reason = reason;
+}
+static int third_ended(void) { return third_reason != 0; }
 
 // ---- the cases
 
@@ -458,6 +483,51 @@ static void test_join_fails(void) {
     CHECK(kept.join(passcode) == 2 && until(addon_idle), "a fifth is turned away");
     CHECK(!strcmp(told, "F32:The squad is full. ") && log_has("the room is full (reason 17)"), "%s|%s", told, logged);
     others_free();
+}
+
+// The seats of a room this game creates (coop_players), and the count a joiner reads from the room itself.
+static void test_capacity(void) {
+    new_run("1", NULL, NULL);
+    set_players = NULL;     // the default
+    coop_addon_init();
+    char passcode[ONLINE_ADDON_PASSCODE_MAX + 1];
+    wait_now = 33;
+    CHECK(kept.create(passcode, sizeof passcode) == 2 && until(addon_active), "a room with the default seats");
+    char want[128];
+    snprintf(want, sizeof want, "D33:%s:%d:Players::1 / 2 E1 ", passcode, ONLINE_ADDON_MODE_DEFAULT);
+    CHECK(!strcmp(told, want) && log_has("the owner is peer 1, 2 seats"), "%s|%s", told, logged);
+    CoopTpConfig c = other_config((unsigned)atoi(passcode));
+    CHECK(coop_session_join(other_new(0), &c) && count_is(2) && until(other0_active), "a second player");
+    CHECK(coop_session_capacity(other[0]) == 2, "who reads the room's seats from it, not from its own config");
+    CoopSession *third = other_new(1);
+    coop_on_session(third, third_hears, NULL);
+    third_reason = 0;
+    CHECK(coop_session_join(third, &c) && until(third_ended), "a third is turned away");
+    CHECK(third_reason == COOP_TP_FULL && coop_roster_count(g.session) == 2, "as full (%u)", third_reason);
+    kept.leave();
+    others_free();
+
+    // another game's room of three: the joining add-on shows its seats
+    c = other_config(0);
+    c.capacity = 3;
+    CHECK(coop_session_create(other_new(0), &c) && until(other0_active), "another game's room of three");
+    snprintf(passcode, sizeof passcode, "%u", coop_session_port(other[0]));
+    new_run("1", NULL, NULL);
+    coop_addon_init();
+    wait_now = 34;
+    CHECK(kept.join(passcode) == 2 && until(addon_active) && count_is(2), "the join");
+    CHECK(strstr(told, "Players::1 / 3 ") && strstr(told, "S:2 / 3 "), "%s", told);
+    kept.leave();
+    others_free();
+
+    // a value that is no room size
+    new_run("1", NULL, NULL);
+    set_players = "9";
+    coop_addon_init();
+    wait_now = 35;
+    CHECK(kept.create(passcode, sizeof passcode) == 2 && until(addon_active), "a room all the same");
+    CHECK(log_has("coop_players 9 is not 2 to 4: 2") && coop_session_capacity(g.session) == 2, "%s", logged);
+    kept.leave();
 }
 
 // The card's wait times out (the host calls leave), or the screen closed it: the late outcome reports nothing.
@@ -806,6 +876,7 @@ int main(int argc, char **argv) {
     test_create_port();
     test_join_card();
     test_join_fails();
+    test_capacity();
     test_wait_closed();
     test_start_setting();
     test_invite();

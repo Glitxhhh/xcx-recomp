@@ -33,10 +33,12 @@ CHANGELOG_DIR = ROOT / 'changelog'
 CHANGELOG_FILE = ROOT / 'CHANGELOG.md'
 NOTES_FILE = ROOT / 'release-notes.json'   # the release's "What's new" data; the packages carry it (Setup writes whats-new.json)
 
-# The release notes' sections, in their order. "Internal" (builds, tests, docs, developer tools) is gathered and
-# deleted like the rest; the release page gets it only inside an HTML comment, CHANGELOG.md under its own heading.
-AREAS = ['Crashes', 'Graphics', 'Frame rate and pacing', 'Game and menus', 'Mods', 'Setup and install', 'Internal']
-VISIBLE_AREAS = AREAS[:-1]
+# The release notes' sections, in their order. The hidden areas (changelog/README.md says what goes in each) are gathered
+# and deleted like the rest; the release page gets them only inside HTML comments, CHANGELOG.md under their own
+# headings, the What's new window not at all.
+VISIBLE_AREAS = ['Crashes', 'Graphics', 'Frame rate and pacing', 'Game and menus', 'Mods', 'Setup and install']
+HIDDEN_AREAS = ['Documentation', 'Internal']
+AREAS = VISIBLE_AREAS + HIDDEN_AREAS
 MAX_LINES = 2
 MAX_HIGHLIGHTS = 3   # a release's highlights: the What's new window shows a few, above the lines by area
 
@@ -132,8 +134,8 @@ def parse_full(path):
             raise EntryError(f'{path.name}: "highlight:" needs a title')
         if not meta.get('highlight'):
             raise EntryError(f'{path.name}: "setting:" and "picture:" go with a "highlight: <title>" line')
-        if area == 'Internal':
-            raise EntryError(f'{path.name}: an Internal change cannot be a highlight')
+        if area in HIDDEN_AREAS:
+            raise EntryError(f'{path.name}: {area} changes cannot be highlights')
         if meta.get('setting') and not SETTING_KEY.match(meta['setting']):
             raise EntryError(f'{path.name}: setting: takes a settings key like XCX_BLOOM (got "{meta["setting"]}")')
         if meta.get('picture') and not PICTURE_NAME.match(meta['picture']):
@@ -222,8 +224,8 @@ def pick_problems(parsed, picks):
     for n in picks:
         if n not in areas:
             problems.append(f'#{n}: no changelog/{n}.md in this release')
-        elif areas[n] == 'Internal':
-            problems.append(f'#{n}: an Internal change cannot be a highlight')
+        elif areas[n] in HIDDEN_AREAS:
+            problems.append(f'#{n}: {areas[n]} changes cannot be highlights')
         elif n not in proposed:
             problems.append(f'#{n}: changelog/{n}.md proposes no highlight (add a "highlight: <title>" line)')
     return problems
@@ -244,7 +246,7 @@ def build_notes(version, parsed, picks=()):
     for pr, area, lines, hl in sorted(parsed, key=lambda e: e[0]):
         for line in lines:
             text, names = split_line(line)
-            if area != 'Internal':
+            if area in VISIBLE_AREAS:
                 by_area[area].append(text)
             for n in names:
                 if n.lower() not in seen:
@@ -259,19 +261,21 @@ def build_notes(version, parsed, picks=()):
             'contributors': people}
 
 
-def render(entries, internal='comment'):
+def render(entries, hidden='comment'):
     """The release-note body: a bold heading per area in AREAS order, then that area's lines in PR order.
-    Internal lines go last: inside an HTML comment for the release page (internal='comment': the editor sees them,
-    the page doesn't), or under their own heading (internal='heading', for CHANGELOG.md)."""
+    The hidden areas go last: each inside an HTML comment for the release page (hidden='comment': the editor sees
+    them, the page doesn't), or under its own heading (hidden='heading', for CHANGELOG.md)."""
     by_area = {a: [] for a in AREAS}
     for _, area, lines in sorted(entries, key=lambda e: e[0]):
         by_area[area].extend(lines)
     blocks = [f'**{a}**\n' + '\n'.join(by_area[a]) for a in VISIBLE_AREAS if by_area[a]]
-    if by_area['Internal']:
-        if internal == 'heading':
-            blocks.append('**Internal**\n' + '\n'.join(by_area['Internal']))
+    for a in HIDDEN_AREAS:
+        if not by_area[a]:
+            continue
+        if hidden == 'heading':
+            blocks.append(f'**{a}**\n' + '\n'.join(by_area[a]))
         else:
-            blocks.append('<!-- Internal, not for the release page:\n' + '\n'.join(by_area['Internal']) + '\n-->')
+            blocks.append(f'<!-- {a}, not for the release page:\n' + '\n'.join(by_area[a]) + '\n-->')
     return '\n\n'.join(blocks) + '\n' if blocks else ''
 
 

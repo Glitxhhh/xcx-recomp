@@ -23,7 +23,13 @@ area: Graphics
   or branch credits them (`by m90403, WarpedEdge`). Each name credited here is on the F1 menu's Credits tab
   (`runtime/credits.inc`; `tests/credits_test.py` checks it), so a first contribution adds a
   `CREDIT_CONTRIBUTOR` line in the same pull request.
-- A pull request that changes nothing a player sees (build, tests, docs, developer tools) uses `area: Internal`.
+- A pull request that changes nothing a player or mod author notices in the game or Setup uses one of the last two
+  areas. A feature that comes with its docs keeps the feature's area.
+  - `area: Documentation`: it only changes what `README.md` and the pages under `docs/` say about the game, its features,
+    Setup or modding. Code comments may change with them.
+  - `area: Internal`: everything else, such as code changes nobody notices yet, builds, tests, developer tools and how
+    the project is run (`CONTRIBUTING.md`, `AGENTS.md`, issue and pull request forms, the release process), with the
+    pages under `docs/` about those, like `building.md`, `testing.md` and `releasing.md`.
 
 ## Highlights
 
@@ -45,7 +51,7 @@ picture: bloom.png
 - `setting: <key>` (optional) is the settings key the window offers to open, like `XCX_BLOOM`.
 - `picture: <file>` (optional) is a plain file name: `.png`, `.jpg` or `.jpeg`, since the game has no WebP decoder.
   It is recorded in the notes; the packages do not carry pictures yet.
-- `Internal` changes cannot be highlights.
+- `Documentation` and `Internal` changes cannot be highlights.
 - `python tools/gather_changelog.py --check` checks these lines too.
 
 At release time `--release` also writes `release-notes.json` (the version, the highlights, the lines by area without
@@ -68,7 +74,11 @@ In the order of the release notes:
 | `Game and menus` | gameplay, the F1 menu and the game's own menus, controls, cheats, audio, languages |
 | `Mods` | the mods folder, the Mods tab, mod formats and tools |
 | `Setup and install` | Setup, updates, saves and install folders, Linux packages, RecompLauncher |
-| `Internal` | builds, tests, docs, developer tools: on the release page only inside an HTML comment (seen while editing, not shown), in `CHANGELOG.md` under its own heading |
+| `Documentation` | `README.md` and the pages under `docs/` about the game, its features, Setup and modding |
+| `Internal` | code changes nobody notices yet, builds, tests, developer tools, how the project is run, and the docs on those |
+
+`Documentation` and `Internal` are not for players: on the release page they are only inside HTML comments (seen while
+editing, not shown), in `CHANGELOG.md` under their own headings, and the "What's new" window leaves them out.
 
 ## Release notes
 

@@ -448,6 +448,7 @@ void rt_frame_presented(const tex_t *t, uint64_t n) {
     rt_crowd_update();
     rt_day_length_update();
     rt_dawn_dusk_update();
+    rt_water_clock();
     rt_battle_results_update();
     rt_battle_spoils_update();
     rt_battle_music_update();
@@ -538,6 +539,7 @@ void rt_boot(void) {
         test_traces_init();        // plan lines fnrec and watch
         test_dev_grant_init();     // XCX_DEV_GRANT
         test_save_meta_init();     // XCX_SAVE_META
+        test_game_menu_init();     // the game's main menu: what it shows and where the cursor is
         test_perf_init();          // the perf stepper, plan lines "perf" and "perfstep"
         test_avatar_init();        // plan lines "face" and "facialhair"
     }
@@ -552,6 +554,8 @@ void rt_boot(void) {
     mod_capability_set("game-events", dev_warp_available());
     // rules in a mod.json's "logic" (runtime/mod_rules.c): they run on the same events
     mod_capability_set("mod-rules", dev_warp_available());
+    // the questions the game asks mods ("tables" and "answers" in "logic", host.answer.set)
+    mod_rules_capabilities(dev_warp_available());
     // the capabilities registered so far (mod_capability_set), for XCX Setup's Mods window (mods/capabilities.txt)
     mod_capabilities_publish();
     dev_state_start();

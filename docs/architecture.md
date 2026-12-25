@@ -65,7 +65,7 @@ MacNativeGames cannot run on x86-64 as is: its CPU path executes ARM64 code nati
 - zstd: host `libzstd` (BSD, static) decompresses bundled archives and overlays (`rom_archive.c`, `bdat_merge_serve.c`, `map_overlay.c`, `glyph_art.c`).
 - Settings and menu: every key with its default is in one table (`cfg.c`), collected from one row file per area or
   feature (`runtime/cfg_rows/`, its README; `tools/cfg_rows.py` writes the list of them the build includes), read from `xcx.ini` and `XCX_*` variables and written back when the in-game menu changes it. The menu and the performance overlay are Dear ImGui,
-  drawn into the swapchain image (`runtime/ui/`); their text is in `ui_text.c` (English, Russian).
+  drawn into the swapchain image (`runtime/ui/`); their text is in `ui_text.c` and `runtime/i18n/`.
 - OS calls the host makes go through `runtime/platform/` (`platform.h`, `win32.c`), so a Linux or macOS host adds one file instead of touching the rest. The split is not finished: `tools/check_platform.py` lists the Win32 uses left in the other files.
 
 #### Threads and cores
@@ -187,6 +187,14 @@ Every guest thread is a host thread. XCX assumes Horizon's scheduler: three appl
   sharp unless `bokeh_sky = 1`. The clouds, drawn over it without depth by one program (recognised by its guest code
   hash in `vk_exec_draw.c`), get their own row (`bokeh_clouds`): at their first draw the open render pass is ended and
   the light target copied, and copied again when the next pass begins; the difference is a cloud mask.
+- Water reflections (`water_reflections`, live, off by default; [effects.md](effects.md#water-reflections)). A water
+  shader's first draw while the row is not Off makes a second version of its SPIR-V (`water.c`, `gfx_shader_water`), found by
+  the shader's structure, which marches the mirrored eye ray through the scene depth the shader already samples. The
+  draw takes that version once its pipeline is built and the game's own until then. Its fields follow the support buffer
+  (`WATER_SUPPORT_OFFSET`), in a buffer of the draw's own. `vk_water_hist.c` supplies the colors: last frame's scene at
+  half size, taken as the post passes begin, and in one of its small levels a map of the sky by direction. At `1`
+  (*Lakes and rivers*) the open sea, told by its shader having no cube map, stays the game's and the sky map is not kept;
+  `2` (*All water*) does both.
 - [Target lines](target-lines.md) (`target_lines`, `vk_lines.c`, live, off by default). A few triangles drawn into the
   window image after the draw that brings the scene there and before the interface's, so the interface covers them.
 - HDR (`hdr = 1`, `vk_hdr.c`, after TotK Recomp's). The game's tonemap pass scales its r11g11b10f scene by the

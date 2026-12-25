@@ -51,6 +51,7 @@ class GatherTest(unittest.TestCase):
         '212.md': 'area: Setup and install\n- Play from Setup (#212)\n- A Linux `.tar.gz` next to the AppImage (#212, by A, B)\n',
         '230.md': 'area: Graphics\n- Fullscreen gets the whole monitor (#230, #148, by A and B)\n',
         '276.md': 'area: Internal\n- A dev-only state setter (XCX_DEV_STATE) (#276)\n',
+        '280.md': 'area: Documentation\n- The Bloom page shows each amount (#280, by A)\n',
     }
 
     def test_groups_by_area_in_release_order(self):
@@ -66,6 +67,9 @@ class GatherTest(unittest.TestCase):
             '**Setup and install**\n'
             '- Play from Setup (#212)\n'
             '- A Linux `.tar.gz` next to the AppImage (#212, by A, B)\n\n'
+            '<!-- Documentation, not for the release page:\n'
+            '- The Bloom page shows each amount (#280, by A)\n'
+            '-->\n\n'
             '<!-- Internal, not for the release page:\n'
             '- A dev-only state setter (XCX_DEV_STATE) (#276)\n'
             '-->\n'))
@@ -176,7 +180,7 @@ class GatherTest(unittest.TestCase):
     def test_check_passes_quietly(self):
         with Folder(self.FILES) as f:
             self.assertEqual(f.run('--check'), (0, '', ''))
-            self.assertEqual(len(list(f.dir.glob('*.md'))), 6)
+            self.assertEqual(len(list(f.dir.glob('*.md'))), 7)
 
     def test_bom_crlf_and_other_languages(self):
         line = '- Русский — menu (#7, #58)'
@@ -194,13 +198,14 @@ class GatherTest(unittest.TestCase):
             self.assertEqual(code, 0)
             self.assertIn('**Graphics**', out)
             self.assertIn('<!-- Internal', out)
-            self.assertIn('deleted 5 changelog files', err)
+            self.assertIn('deleted 6 changelog files', err)
             self.assertEqual([p.name for p in f.dir.iterdir()], ['README.md'])
             text = f.changelog.read_text(encoding='utf-8')
         self.assertTrue(text.startswith(gc.CHANGELOG_HEADER))
         self.assertLess(text.index('## 0.1.23 (2026-12-01)'), text.index('## 0.1.22 (2026-11-20)'))
         self.assertIn('- Play from Setup (#212)\n', text)
-        self.assertIn('**Internal**\n- A dev-only state setter (XCX_DEV_STATE) (#276)\n', text)
+        self.assertIn('**Documentation**\n- The Bloom page shows each amount (#280, by A)\n\n'
+                      '**Internal**\n- A dev-only state setter (XCX_DEV_STATE) (#276)\n', text)
         self.assertNotIn('<!--', text)
 
     def test_release_creates_changelog(self):
