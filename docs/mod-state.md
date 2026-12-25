@@ -144,8 +144,10 @@ that a player turns off like any other:
 
   A section without values is written exactly as before. A build without the feature keeps the section as it was.
 - **Loads.** `mod_state_loads()` changes each time the state is replaced: a slot loaded, another save or a New Game,
-  or mods switched. `mod_state_current()` is 1 only while the state belongs to the save the game holds. So a feature
-  reads its values again after each load, and it writes nothing while a load is under way.
+  or mods switched. `mod_state_current()` is 1 only while the state belongs to the save the game holds.
+  `mod_state_same_play()` is also 1 while the game has moved its own save time, as a fast travel does, and the state is
+  about to follow, but not for a time that moved at the title or while the in-game Load screen is up. So a feature reads
+  its values again after each load, and it writes nothing while a load is under way.
 
 ## Mods that need a capability
 
@@ -162,10 +164,10 @@ may lack, or has switched off. Such a mod says so in its `mod.json`:
   the place). The mod loader keeps no list of its own. This build registers these, always on: `row-keys`
   ([mod-ids.md](mod-ids.md), "Row keys"), `flag-answers` ([mod-flag-answers.md](mod-flag-answers.md)),
   `settings-pages`, `setting-flags` and `setting-variants` ([mod-settings.md](mod-settings.md)), and `patch-names`
-  ([file-patches.md](file-patches.md), "Numbers of the mod's own flags"); and `game-events` and `mod-rules`, on for the
-  2.0.0 game only ([mod-logic.md](mod-logic.md)). Capabilities are not other mods: `requires` here names no mod (unlike
-  `requires=` in a Lua mod's `mod.ini`, which lists the mods it needs), and a mod id written
-  there is a capability no build has, so the mod is never loaded.
+  ([file-patches.md](file-patches.md), "Numbers of the mod's own flags"); and `game-events`, `mod-rules` and
+  `answer-chest-bonus`, on for the 2.0.0 game only ([mod-logic.md](mod-logic.md)). Capabilities are not other mods:
+  `requires` here names no mod (unlike `requires=` in a Lua mod's `mod.ini`, which lists the mods it needs), and a mod
+  id written there is a capability no build has, so the mod is never loaded.
 - **A mod whose requirement is unknown to this build, or off, is left out as if it were turned off.** Each time
   `runtime/romfs_mods.c` builds its map of the mods' files (a change of the enabled mods, a mod updated in place, or a
   capability switched), it asks each enabled mod once (`mod_requires_unmet`) and keeps the answer; everything else
@@ -190,11 +192,11 @@ may lack, or has switched off. Such a mod says so in its `mod.json`:
 - Cost: each change of the enabled mods reads each enabled mod's `mod.json` once more. The other readers and the Mods
   tab ask the kept answers (a mod listed since the last change is asked directly until the next one). Nothing per
   frame or per file the game opens.
-- **XCX Setup's Mods window** says the same. Setup can't know what a build has, so the game writes what it
+- **XCX Setup's Mods tab** says the same. Setup can't know what a build has, so the game writes what it
   registered to `mods/capabilities.txt` at boot, after the boot's own registrations (`mod_capabilities_publish`,
   called from `runtime/boot.c`), and again at each later registration or switch. Lines starting with `#` are
   comments; each other line names a capability, then `on` or `off` (a reader ignores any words after those). A build
-  that registers none writes the comments alone. With that file, the window's State column for such a mod reads "On,
+  that registers none writes the comments alone. With that file, the window's Mods tab says for such a mod "On,
   not loaded: needs globe" (or the same words about a `requires` that is not a list of names), and an Off mod reads
   "Off. Needs: globe" while the build lacks it. Without it, or with one older than the game's exe (the game never
   ran, or ran before there was a `mods` folder, a build from before the file, or an update not yet started: the game
