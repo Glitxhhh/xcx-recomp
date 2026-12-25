@@ -199,10 +199,13 @@ what is in `mods/`:
   `romfs` folder from `MOD_ROOT` (`mod.json`, `cheats/`, `minimap/`, `mapscreen/`, `collectopedia/`, in any case) moves
   to `mods/<id>/` first, never over a name already there; when that fails, the `romfs` folder stays where it was (a
   folder named after the mod also keeps its name), the line says so, and the next listing tries again. A mod already in
-  `mods/<id>/romfs/` is left as it is, so there the names must be spelled as the game opens them on Linux; a mod an
-  older Setup or game moved keeps its `mod.json` where that left it (`mods/<id>/<folder>/mod.json`): move it up by hand.
-  A folder neither manager can use (no `romfs` folder, two of them, another game's title ID, a Lua mod with a folder
-  name that is not an id, a zip) gets a line saying why, in the F1 Mods tab and in Setup's Mods page.
+  `mods/<id>/romfs/` is left as it is, and so is a mod with a `mod.json` alone (data or rules, no game files;
+  [mod-logic.md](mod-logic.md)), which is copied into `mods/` by hand: Add archive needs game files. In both the names
+  must be spelled as the game opens them on Linux; a mod an older Setup or game moved keeps its `mod.json` where that
+  left it (`mods/<id>/<folder>/mod.json`): move it up by hand.
+  A folder neither manager can use (no `romfs` folder, `mod.json` or `mod.ini`, two `romfs` folders, another game's
+  title ID, a Lua or `mod.json` mod with a folder name that is not an id, a zip) gets a line saying why, in the F1
+  Mods tab and in Setup's Mods page.
   `installer/mods.py` and `runtime/mod_library.c` both carry these rules (`normalise`); `tests/mods_manager_test.py`
   checks they agree.
 - An enabled game-file mod whose `mod.json` requires a capability the build lacks or has off is not loaded; Setup's Mods
