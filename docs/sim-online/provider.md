@@ -27,8 +27,8 @@ does not read the game's packets, and no size here is smaller than the game's: a
 
 ## Start and end
 
-Each member tells every other one, four times a second, whether its player stands in the world and whether its session
-is up.
+Each member tells every other one, four times a second, whether its player stands in the world, whether its session
+is up and whether its player rides its Skell (the last for [players.md](players.md), "Riding").
 
 1. The creator starts the session once its own player has stood in the world for two seconds and another member's
    world is up.

@@ -104,9 +104,10 @@ The game asks "connected" (`main+0x4dd310`) of two objects of its online manager
 the squad (`*(mgr+0xce0)`) and the co-op room (`*(mgr+0xcf0)`, the 4-player play session). Being in a squad doesn't
 open a room, so `rt_sim_connected` answers yes for the squad (and, logged once, for any object that is neither).
 The room hears the game's own answer, which is no while no room is open. While an add-on's session is on or held
-(`session_answers_on`), or in Online mode Co-op, the room hears what the squad hears (yes while in a squad): what a
-real room should answer its callers there is not traced yet. The log names each object, caller and answer once:
-`sim online: connected? the room from main+0x45ea6c: the game's answer`.
+(`session_answers_on`), or in Online mode Co-op, the room hears what the squad hears (yes while in a squad). In a
+two-game run in Online mode Co-op (jmars125/xcx-recomp#707) only the two callers below asked about the room; what
+its other callers (`main+0x45ea58`, `main+0x167a78`) need there is not traced yet. The log names each object, caller and
+answer once: `sim online: connected? the room from main+0x45ea6c: the game's answer`.
 
 The callers in `room_no_callers` (`runtime/sim_online.c`) hear no in every squad, an add-on's too, whatever room is open. One is the barracks' room
 check, the per-frame update at `main+0x1197ac` of a global state object (its call returns to `main+0x1197c8`). A yes
@@ -114,9 +115,12 @@ there sets the object's online bits, and with them set the BLADE Barracks shows 
 player's own room, and changes made at the Customization Center's console don't show. The other is the Mode condition
 of the game's condition sets (`FLD_GameCondition` type 12, checked in `main+0xc89f0`; its call returns to
 `main+0xc8e40`). A yes there hides the mission objects that ask for "not connected", such as the Skell wreckage of the
-normal mission Data Miner. `rt_sim_connected` matches both callers by their return address; "same user" and the time left
-have no such exceptions. While the patch set is off (Off, or Co-op with an add-on serving all four of simulated online's
-options) the game's own code answers these callers like any other.
+normal mission Data Miner. With a real room open, the game's own answer to both callers is yes, on the host and on the
+joiner (measured in the same run; the barracks and the mission objects themselves were not looked at), so both keep the
+no in Co-op mode too. Any other caller that turns out to need a no there gets its own row in `room_no_callers`.
+`rt_sim_connected` matches both callers by their return address; "same user" and the time left have no such exceptions.
+While the patch set is off (Off, or Co-op with an add-on serving all four of simulated online's options) the game's own
+code answers these callers like any other, so with a room open they are expected to hear yes (not measured).
 
 **The add-on's side of the contract.** Call `online_ext_session(1)` when your session starts (once players can see each
 other, after a pending `join`) and `online_ext_session(0)` when it ends, whichever way it ends. `online_ext_on()` then

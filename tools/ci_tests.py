@@ -37,7 +37,12 @@ WINDOWS = ('win32',)
 TESTS = [
     (['tests/pr_checks_test.py', '-v'], BOTH, [], 'tools/pr_checks.py on a scratch repository'),
     (['tests/ci_tests_test.py', '-v'], BOTH, [], 'which tests this script runs at the same time'),
-    (['tests/hactool_log_test.py', '-v'], BOTH, [], "tools/extract.py's reading of hactool's merge log"),
+    (['tests/hactool_log_test.py', '-v'], BOTH, [], "tools/extract.py's reading of hactool's merge log and of xcx-builder's errors"),
+    (['tests/xcx_builder_test.py', '-v'], BOTH, [r'no cargo'],
+     "tools/xcx_builder: its cargo tests, and the built program merging a made-up base game and update, whole and damaged "
+     '(Rust is optional on a PC; on CI the test fails without it)'),
+    (['tests/extract_test.py', '-v'], BOTH, [],
+     "tools/extract.py's XCX manifest loading, base ExeFS-only handling and upd cache discovery"),
     (['tests/wide_fit_test.py', '-v'], BOTH, [], 'Ultrawide interface fit'),
     (['tests/tex_trim_test.py', '-v'], BOTH, [],
      'Texture trim thresholds and headroom'),
@@ -68,6 +73,8 @@ TESTS = [
      'tools/beard_manifest.py: the manifest text, reading it back with its refusals, writing it in one step'),
     (['tests/beard_mod_test.py', '-v'], BOTH, [],
      'tools/beard_mod.py: counts, checking a finished mod, environment check, archive reader (on a made-up archive), writing a mod'),
+    (['tests/creator_facial_hair_icons_test.py', '-v'], BOTH, [],
+     "tools/creator_facial_hair_icons.py: its plans, cut-out, palette PNGs, margin check and the .bc7 files"),
     (['tests/worktree_test.py', '-v'], BOTH, [], "tools/worktree.py's links and the repository's .gitignore"),
     (['tests/target_lines_test.py', '-v'], BOTH, [], 'the fighter reader and the Target lines arcs on a fake game memory'),
     (['tests/build_game_rules_test.py', '-v'], BOTH, [], "tools/build_game.py's rules that take many files"),
@@ -107,6 +114,7 @@ TESTS = [
     (['tests/native_ui/check.py'], BOTH, [],'the native Online screen hooks: Lua registration and the hook answers'),
     (['tests/menu/check_docs.py'], BOTH, [], "the mod author guides' links and example"),
     (['tests/menu/test_validation.py', '-v'], BOTH, [], 'menu validation rejections'),
+    (['tests/game_menu_test.py', '-v'], BOTH, [], "the test plan's gamemenu lines on a made-up main menu (needs clang)"),
     (['tests/menu/load_menu_check.py'], LINUX, [], "the Load menu hooks on synthetic memory (it maps memory at the "
      "game's addresses: POSIX only)"),
     (['tests/file_cancel_test.py', '-v'], BOTH, [], 'a file holder that may only cancel its own read'),
@@ -134,6 +142,8 @@ TESTS = [
      "Copy system info's settings: the co-op room's secret, addresses and start setting are only '(set)'"),
     (['tests/coop_addon_test.py', '-v'], BOTH, [],
      'the built-in co-op add-on: a room from the Create and Join cards and from the settings, by port and by invite'),
+    (['tests/coop_addon_text_test.py', '-v'], BOTH, [],
+     "the co-op add-on's words and the squad screen's \"in squad\" fit the game's rows in every language"),
     (['tests/coop_game_test.py', '-v'], BOTH, [],
      "the co-op provider and players: the session's start, stations, packets and end, party entries, with a stand-in game"),
     (['tests/sim_online_hooks_test.py'], BOTH, [], "simulated online's patch sites and text rows clear of the "
@@ -147,13 +157,18 @@ TESTS = [
     (['tests/headroom_reserve_test.py', '-v'], BOTH, [], 'System memory reserve for spare Vulkan blocks'),
     (['tests/mem_readable_test.py', '-v'], BOTH, [], "plat_mem_readable on the real platform file: owned memory, the null "
      "page, ranges that wrap past the top"),
+    (['tests/kern_prio_test.py', '-v'], BOTH, [],
+     "the virtual cores' priority inheritance table against the wait-list walk it replaces, on random wait lists"),
     (['tests/collectopedia_pictures_test.py', '-v'], BOTH, [],
      "tools/collectopedia_pictures.py's BC7 encoder, DDS files and banner grading, on pictures made in the test"),
     (['tests/grass_bend_test.py', '-v'], BOTH, [],
      "the trail bent grass keeps, on paths made in the test, and that the grass shaders read it where it is written"),
+    (['tests/water_test.py', '-v'], BOTH, [r'needs spirv-val'],
+     "runtime/water.c: water shaders of the three forms, made in the test, rewritten to mirror the screen"),
     (['tests/mod_events_test.py', '-v'], BOTH, [], "runtime/mod_events.c: mods' events, actions at the safe point, toasts"),
     (['tests/mod_rules_test.py', '-v'], BOTH, [], "runtime/mod_rules.c: a mod.json's rules, their errors, three mods at once, "
-     "the Mods tab line, a chain as rules against a C model"),
+     "the Mods tab line, a chain as rules against a C model, what mods answer when the game asks"),
+    (['tests/chest_roll_test.py', '-v'], BOTH, [], "runtime/chest_roll.c: a chest's rank roll, the game's own with no mod's answer"),
     (['tests/game_watch_test.py', '-v'], BOTH, [], "runtime/game_watch.c: fast travel, wipe, zone move and New LA on a made-up "
      'game memory'),
     (['tests/game_field_test.py', '-v'], BOTH, [], "runtime/game_field.c: the field's HUD, the game's notice, enemy.defeated"),
@@ -164,6 +179,7 @@ TESTS = [
     (['tests/update_get_test.py', '-v'], BOTH, [],
      'the in-game update download: SHA-256 check, unpack (Windows), cancel, offline, no room, the helper at quit, a '
      'failed install that must not run again'),
+    (['tests/dev_state_test.py', '-v'], BOTH, [], 'when XCX_DEV_STATE is applied to a load (needs clang)'),
     (['tests/frame_rate_timers_test.py', '-v'], BOTH, [],
      "runtime/frame_rate.c's shared host 30 Hz sim and render timers on the patch page"),
 ]

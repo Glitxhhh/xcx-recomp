@@ -554,7 +554,9 @@ class Check(Step):
         ctx.host = host
 
     def inputs(self, ctx):
-        """Open both files with the keys as the extraction will. Returns the bytes of both Program NCAs."""
+        """Open both files with the keys as the extraction will. Returns the bytes the extraction copies beside the
+        RomFS: both Program NCAs for hactool, none for xcx-builder. When xcx-builder turns out not to run, the merge
+        checks the space for hactool itself (tools/extract.py merge_update_romfs)."""
         o = ctx.options
         if getattr(o, 'extracted', None):
             return self.extracted_inputs(ctx)
@@ -581,7 +583,7 @@ class Check(Step):
             with path.open('rb') as f:
                 dlc_record(f, path, keys)
         del keys
-        return total
+        return 0 if extract.find_builder(ctx.layout.hactool) else total
 
     @staticmethod
     def open_input(f, path, keys, name, is_update):
@@ -849,11 +851,16 @@ class Extract(Step):
 
     def merge(self, ctx, base, update, keys, romfs, expected):
         dest, logs = ctx.dest, ctx.temp / 'logs'
-        ncas = extract.merge_space(base, update, keys)
         watch = Watch(ctx.reporter, 'extract')
 
         def phase(name):
+            if name == 'builder':   # it reports its own progress
+                ctx.reporter.progress('extract', 'merge', force=True)
+                return
+            if not watch.is_alive():
+                watch.start()
             if name == 'copy':
+                ncas = extract.merge_space(base, update, keys)
                 watch.set('copy', lambda: size_of(dest.glob('update-merge-*/*.nca')), ncas)
             elif name == 'merge':
                 watch.set('merge', lambda: size_of(dest.glob('update-merge-*/result/romfs.bin')),
@@ -861,9 +868,10 @@ class Extract(Step):
             else:
                 watch.set(name)
 
-        watch.start()
         try:
-            extract.merge_update_romfs(base, update, keys, ctx.layout.hactool, romfs, logs, phase=phase)
+            on_prog = lambda d, t: ctx.reporter.progress('extract', 'merge', d, t, 'bytes')
+            extract.merge_update_romfs(base, update, keys, ctx.layout.hactool, romfs, logs,
+                                       phase=phase, progress=on_prog)
         except extract.DamagedFile as e:
             raise InstallError('check.input_damaged', input='base' if e.path == base else 'update', path=str(e.path),
                                detail=e.detail) from None
@@ -918,6 +926,9 @@ class Dlc(Step):
     once every file came out whole: the game mounts any aoc/<index>/ there is, so a failed run must not leave one half
     written, or lose a good one."""
     id = 'dlc'
+
+    def idle(self, ctx, record):
+        return '' if record.get('indices') else 'not_needed'   # no add-on content was given, now or before
 
     def key(self, ctx):
         files, aoc = dlc_inputs(ctx), nup_aoc(ctx)
@@ -1254,6 +1265,11 @@ class Prepare(Step):
     --prepare-again deletes the shader cache and the list on purpose, to prepare everything afresh."""
     id = 'prepare'
 
+    def idle(self, ctx, record):
+        if self.mode(ctx) == 'off':
+            return 'off'
+        return 'failed' if not record.get('seed_sha256') or record.get('prepared') is False else ''
+
     def key(self, ctx):
         layout = ctx.layout
         # dlc: the census reads the add-on content too, so adding some writes the seed again
@@ -1458,6 +1474,10 @@ class Dlss(Step):
 
     id = 'dlss'
 
+    def idle(self, ctx, record):
+        on = getattr(ctx.options, 'dlss', False) or getattr(ctx.options, 'dlss_file', None)
+        return super().idle(ctx, record) if on else 'off'
+
     def key(self, ctx):
         given = getattr(ctx.options, 'dlss_file', None)
         if given:
@@ -1567,6 +1587,10 @@ class Ffx(Step):
         if ffx_windows():
             return list(FFX_PINS)
         return [fsr4up().FSR4UP_SO]
+
+    def idle(self, ctx, record):
+        on = getattr(ctx.options, 'fsr4', False) or getattr(ctx.options, 'fsr4_any_gpu', False)
+        return super().idle(ctx, record) if on else 'off'
 
     def key(self, ctx):   # ffx-2: the record changed ('kept' was True, now the names), so an older one runs again
         o = ctx.options
