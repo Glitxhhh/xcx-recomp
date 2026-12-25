@@ -233,15 +233,56 @@ or none) and back when it has one again, and goes with the companion's object.
 On the other games, a Skell object from the owner that names entry 1 to 3 is that companion's. It is held from its first
 read, given the entry the companion has here, and built as a player's Skell is: after the companion stands there, one
 Skell at a time, after a Skell of this game's own left in that entry has gone. It is let go when the owner's session lets
-go of it, when the owner leaves, and at the end. A companion's riding is not reconciled here: the AI's own Skell events
-reach only its own game's queue, which is step 11f.
+go of it, when the owner leaves, and at the end.
 
 In the game (the owner and the joiner on the two-member Skell save, one companion; the owner travels to FN Site 110 and
 boards, the joiner follows; no cheats): the owner made the companion's Skell object; the joiner built that Skell after
 the companion stood in its entry, and again after the travel (`s11e1`, `s11e2`). From the same place after the travel,
 the joiner shows the companion's parked Skell where the owner shows it; with master (`s11en`) nothing stands there.
 
-## What stays the player's own
+## The AI's Skells
+
+Step 11f. A Skell a person drives posts its events with main+0x1f0650, which puts each one into the Skell's own queue
+(main+0x1fdbfc) and publishes it as an event record (main+0x1f0700), so the Skell's copy on the other games handles the
+same event. For a Skell its AI drives, the game posts four events to the local queue alone: the flight phases 0x29 (the
+behaviour task, from main+0x4805c and main+0x482fc), the attack 2 and the Art start 0x2c (the behaviour script's
+commands, main+0x3c7c40 and main+0x3c78a0) and the stop 1 (main+0x3c7ca4). A person's Skell posts the same events with
+the same payload through main+0x1f0650. An online mission has no AI companion, so nothing in the game publishes them.
+On the owner's game, an event from those five calls to the Skell of one of its companions is also published, with the
+second half of main+0x1f0650: the animation from main+0x1f81a0 and main+0x1f0700 (hook at main+0x1fdbfc). The local
+queue call runs as before; other events and other callers are left alone.
+
+On a joined game, the owner's records carry its companions' behaviour requests (record 0x13). Their receiver
+(main+0x441bc0) sets the copy's target with main+0x1ef3fc for every request (the call at main+0x441c20), and that
+function posts event 0x5d whether the target changed or not. An AI asks for a behaviour right before each Art, so a 0x5d
+waited in the copy's queue when the Art start came, and the Skell's component refuses an Art start while one of 17
+events waits (main+0x195a28). For a companion's Skell here, that call is left out when the target it names is the one the
+copy has (actor +0x138). Another target is set as before, and every request still reaches the copy's agent. The
+split-screen mod measured this (its V454): before, 4 of 15 and 5 of 11 Art starts of the owner's companions' Skells
+reached the copies; after, 29 of 29 and 20 of 20.
+
+A companion's riding. The AI's boarding and getting out reach the other games as records, as a player's do, and pass
+before the copy stands just the same (after a world reset, or while the Skell is built). The owner reports with its
+status which of its companions ride (bits 3 to 5, one per party entry): the entry has its character and its Skell and
+the on-foot byte is 0. A companion's entry never has the byte that says the player's entry is settled (+0x15 stays 0),
+so the player's rule does not apply; a run that read it so (`s11f2`) reported the companion walking while it rode, and
+the joiner then put its copy on foot. The joined game follows the report for a companion's Skell exactly as for a
+player's (`riding()`, 11b).
+
+In the game (both on the two-member Skell save, no cheats; the owner travels to FN Site 110, boards, is put 22 m from a
+level 65 enemy and fights it from its Skell with its companion; the joiner follows):
+- `s11f3`, `s11f4`: the owner reported its companion riding and on foot as it boarded and got out, and the joiner
+  followed: after the travel its copy was built on foot and put on its Skell at once, as the owner's player's is.
+- `s11f4`: in the fight the owner published its companion's Skell's attacks (2), Art starts (0x2c, payload 6 and 7)
+  and stop (1), 14 in all; on the joiner, behaviour requests that named the target the copy had left out their
+  set-target call.
+- `s11f5` against `s11fb` (the same plan on 11e; the joiner is also put by the enemy): with this the joiner's party
+  list shows the owner's companion as its Skell (its name, HP and GP) through the fight, as the owner's does; on 11e it
+  shows the companion on foot (TP) beside its parked Skell. With this, 14 events were published again.
+
+Not shown by a run: the flight phases 0x29 of a companion's Skell (the runs have no flight) and an Art start counted on
+the joiner's copy; the counts above are the mod's.
+
 
 - **The save.** A story member that is away stays in the save's party list. When the Active Members screen closes, the
   game writes that list from who stands in the party; an entry that another player holds gets its member back in the
@@ -258,7 +299,7 @@ member's record is put back without its character. The game shows the member whe
 ## Not in this piece
 
 The rest of a fight (the enemy's list of who fights it, quests) comes with later pieces; travelling with the owner, its
-fast travels and its game over are in [world.md](world.md). A companion's riding on the other games is step 11f. A Skell that is
+fast travels and its game over are in [world.md](world.md). A Skell that is
 destroyed and comes back after a repair is covered by the stand-in tests only. A player's weapon files that the receiving game has never loaded are not loaded ahead:
 the game does that when it loads a mission.
 
@@ -282,7 +323,11 @@ objects let go at the end. For the companions' Skells: on the owner, an object f
 none for one without, its member's record without a new revision, the state it last posted, gone and back, another
 member's record with a new revision, the object going with its member; on a joiner, the object held and the Skell built
 in the companion's entry, a read after the entry was changed, another joiner's object that names an entry, and the
-object let go when the owner lets go of it. For riding: a report that the other player rides, made at once while both actors are free,
+object let go when the owner lets go of it. For the AI's Skells: on the owner, a take-off, an Art start and a stop from the
+AI's calls published with the animation and payload, and nothing from a person's call, another event, another Skell's
+queue or a copy; the companion's riding reported without the player's settled byte, and on foot without a Skell; on a
+joiner, a behaviour request naming the copy's target left out, another target and another caller made, and the
+companion's copy put on its Skell and back on foot as the owner reports. For riding: a report that the other player rides, made at once while both actors are free,
 event records kept for a Skell that does not stand yet and posted in order (one of another object left alone), a ridden
 Skell left parked woken once after 120 updates and three times at most, the getting-out after two seconds, a boarding
 with the boarding's own routines when the Skell's part is busy, and this game's own report, kept while its entry is

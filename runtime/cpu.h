@@ -91,6 +91,8 @@ int rt_coop_player_read(Cpu *c);        // coop_players.c, the players in the wo
 int rt_coop_skell_read(Cpu *c);         // coop_players.c, the players' Skells
 int rt_coop_skell_set(Cpu *c, unsigned at, unsigned n);
 void rt_coop_skell_event(Cpu *c);       // coop_players.c, a Skell's events before it stands
+void rt_coop_skell_ai_event(Cpu *c);    // coop_players.c, an AI-driven Skell's local events (11f)
+int rt_coop_skell_copy_target(Cpu *c);  // coop_players.c, a companion Skell copy's set-target call (11f)
 int rt_coop_record_queue(Cpu *c);
 int rt_coop_behaviour_move(Cpu *c);   // coop_players.c: a behaviour's movement input, left out for a companion's copy
 int rt_coop_record_publish(Cpu *c);   // main+0x4579b0: the action pool's batches go to its publisher (coop_players.c)
