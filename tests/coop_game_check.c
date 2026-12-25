@@ -435,6 +435,7 @@ static struct {
     int companion_made, records;    // companions' Skell objects made; records given with the class's setter
     uint64_t record_from;           // the last one's source
     int pairs, boardings, wakes, switches, standings, posted;
+    int stuck;                      // the entry's body function (main+0x111d68) changes nothing
     uint16_t animation, events[8];
     int published;                  // event records given to the publisher (main+0x1f0700), and the last one
     uint32_t published_event;
@@ -503,6 +504,7 @@ static int skell_call(Cpu *c, uint64_t fn, const uint64_t *a, uint64_t x8, uint6
         unsigned e = (unsigned)a[0];
         uint64_t pilot = coop_actor(in_entry(e)), skell = skell_at(e);
         sk.pairs++;
+        if (sk.stuck) return 1;
         if (!get8(entry_at(e) + 0x16)) {
             if (skell) put32(skell + 0xd0, get32(skell + 0xd0) | 8);
             if (pilot) put32(pilot + 0xd0, get32(pilot + 0xd0) & ~9u);
@@ -1602,11 +1604,13 @@ static void three_players(void) {
     CHECK(strstr(game.told, "-3 "), "its station stays: '%s'", game.told);
     CHECK(!owners(object_at(3)) && party.unregistered == 1, "its object");
 
-    // the room ends
+    // the room ends; the player in the last entry rode
+    put8(entry_at(3) + 0x16, 0);
     coop_game_room(0, 0);
     steps(15);
     CHECK(log_has("has ended after") && !held && !coop_players_shown(), "the end: %s", logged);
     CHECK(in_entry(1) && !holder(1) && !in_entry(3) && !get8(record_at(3) + 0x12), "the party after it");
+    CHECK(get8(entry_at(3) + 0x16) == 1, "an entry left empty is on foot: %u", get8(entry_at(3) + 0x16));
     CHECK(!memcmp(data[1], (void *)(uintptr_t)data_at(1), 0x748), "the first member's record");
     CHECK(!party.parts && !coop_u64(coop_actor(in_entry(0)), 0x1c8) && !owners(object_at(OWN_OBJECT)) &&
           (int64_t)get64(object_at(OWN_OBJECT) - 0x10) < 0, "this game's own object is still there");
@@ -1731,15 +1735,18 @@ static void skells(void) {
     CHECK(blocks == had, "%d blocks left", blocks - had);
 }
 
-// The game's receiver after it looked up an event record's actor (the call at main+0x4413fc): none for that id.
-static void event_arrives(uint64_t id, uint16_t event) {
+// The game's receiver after it looked up an event record's actor (the call at main+0x4413fc): `handle` for that id, 0
+// for none. The handle the game then reads.
+static uint32_t event_to(uint64_t id, uint16_t event, uint32_t handle) {
     uint64_t record = GAME(SKELL_MODELS_AT) + 0x30000, frame = record + 0x100;
     put64(record, id), put16(record + 8, event), put16(record + 0xa, 6), put64(record + 0x10, 0);
     Cpu reader = {0};
     reader.x[19] = record, reader.x[29] = frame;
-    put32(frame - 4, 0);
+    put32(frame - 4, handle);
     rt_coop_skell_event(&reader);
+    return get32(frame - 4);
 }
+static void event_arrives(uint64_t id, uint16_t event) { event_to(id, event, 0); }
 static void riding_check(void) {
     int had = blocks;
     memset(&sk, 0, sizeof sk);
@@ -1761,10 +1768,16 @@ static void riding_check(void) {
     read_skell(2);
     status(2, BOTH | STATUS_RIDES);
     event_arrives(0x1234567, 0x10), event_arrives(0x1234567, 0x29), event_arrives(0x7777, 0x10);
+    // one more comes with an actor while those still wait: kept behind them, and the game is given none for it
+    CHECK(!event_to(0x1234567, 0x2c, 0x10001), "a record behind kept ones goes to the game without an actor");
     steps(2);
     CHECK(sk.built == 1 && coop_u64(skell_at(e), 0x1c8) == o, "its Skell stands: %d", sk.built);
-    CHECK(sk.posted == 2 && sk.events[0] == 0x10 && sk.events[1] == 0x29, "the kept events, in order: %d %x %x",
-          sk.posted, sk.events[0], sk.events[1]);
+    CHECK(sk.posted == 3 && sk.events[0] == 0x10 && sk.events[1] == 0x29 && sk.events[2] == 0x2c,
+          "the kept events, in order: %d %x %x %x", sk.posted, sk.events[0], sk.events[1], sk.events[2]);
+    // nothing waits now: a record for the standing copy is the game's own
+    CHECK(event_to(0x1234567, 0x10, 0x10001) == 0x10001, "a record for a standing copy keeps its actor");
+    steps(2);
+    CHECK(sk.posted == 3, "and is not kept: %d", sk.posted);
     uint64_t skell = skell_at(e), pilot = coop_actor(in_entry(e));
     CHECK(!get8(entry_at(e) + 0x16) && (get32(skell + 0xd0) & 8) && !(get32(pilot + 0xd0) & 1) && sk.pairs >= 1,
           "riding at once, both actors ready: byte %u, Skell %#x, pilot %#x, %d pairs", get8(entry_at(e) + 0x16),
@@ -1778,6 +1791,16 @@ static void riding_check(void) {
     for (int i = 0; i < 500; i++) step(16);
     CHECK(sk.wakes == 3, "at most three times: %d", sk.wakes);
     sk.animation = 0;
+
+    // its getting-out record comes before the status that says so: no boarding at once for a Skell that was ridden here
+    put8(entry_at(e) + 0x16, 1);
+    put32(skell + 0xd0, get32(skell + 0xd0) & ~8u), put32(pilot + 0xd0, get32(pilot + 0xd0) | 9);
+    steps(5);
+    CHECK(get8(entry_at(e) + 0x16) == 1 && !(get32(skell + 0xd0) & 8), "getting out is not undone at once: byte %u",
+          get8(entry_at(e) + 0x16));
+    steps(20);
+    CHECK(!get8(entry_at(e) + 0x16) && (get32(skell + 0xd0) & 8), "ridden again after 2 s, as reported: byte %u",
+          get8(entry_at(e) + 0x16));
 
     // it gets out: after 2 s, the character is the body again
     int pairs = sk.pairs;
@@ -1794,6 +1817,43 @@ static void riding_check(void) {
     steps(25);
     CHECK(sk.boardings >= 1 && sk.wakes >= 4 && !get8(entry_at(e) + 0x16) && (get32(skell + 0xd0) & 8),
           "boarding after a missed record: %d boardings, %d wakes", sk.boardings, sk.wakes);
+
+    // the steps change nothing (the pilot stays aboard its character): 40 attempts, then none; new actors (a fast
+    // travel) begin them again
+    status(2, BOTH);
+    steps(25);
+    sk.stuck = 1;
+    status(2, BOTH | STATUS_RIDES);
+    steps(250);
+    pairs = sk.pairs;
+    steps(20);
+    CHECK(pairs >= 40 && sk.pairs == pairs, "40 attempts, then no more: %d %d", pairs, sk.pairs);
+    put32(skell + 0x130, get32(skell + 0x130) + 0x10000);
+    steps(25);
+    CHECK(sk.pairs > pairs, "a new Skell actor begins the attempts again: %d %d", pairs, sk.pairs);
+    sk.stuck = 0;
+    steps(25);
+    CHECK(!get8(entry_at(e) + 0x16) && (get32(skell + 0xd0) & 8) && !(get32(pilot + 0xd0) & 1), "ridden: byte %u",
+          get8(entry_at(e) + 0x16));
+
+    // more than 48 records come before the copy can take them: the oldest go
+    for (unsigned k = 0; k < 50; k++) event_arrives(0x1234567, (uint16_t)(0x100 + k));
+    sk.posted = 0;
+    steps(2);
+    CHECK(sk.posted == 48 && sk.events[0] == 0x102 && log_has("2 older ones not kept"),
+          "the newest 48 are posted: %d, first %x", sk.posted, sk.events[0]);
+    // its owner reports it gone (destroyed): what was kept goes, nothing more is kept, and the repaired one gets none
+    put16(o + 0x64, 9);
+    event_arrives(0x1234567, 0x10), event_arrives(0x1234567, 0x29), event_arrives(0x1234567, 0x10);
+    put16(o + 0x64, 2);
+    event_arrives(0x1234567, 0x29);
+    int posted = sk.posted;
+    steps(2);
+    CHECK(log_has("3 event records of station 2's Skell are dropped: its owner reports it gone"),
+          "the kept records of a gone Skell are dropped");
+    put16(o + 0x64, 9);
+    steps(2);
+    CHECK(sk.posted == posted, "none posted to the repaired Skell: %d %d", posted, sk.posted);
 
     // this game's own player boards: the status it sends says so
     put8(entry_at(0) + 0x15, 1);

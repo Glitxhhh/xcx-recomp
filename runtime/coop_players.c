@@ -115,6 +115,8 @@ typedef struct {
     // Riding (11b): whether the slot here rides as its player's game reports, and what was done to make it so.
     uint8_t wanted, attempts, woken;
     uint64_t mismatch_ms, next_ms;
+    uint32_t tried_pilot, tried_skell;  // the actors the attempts were made on: new actors begin them again
+    uint32_t settled_skell;             // a Skell actor that was once as reported here: not "just built" any more
     uint32_t parked_handle;             // the Skell actor whose parked animation is counted
     unsigned parked;                    // updates in a row in the parked animation while ridden
     uint32_t seen;                      // what riding() last saw, logged when it changes
@@ -663,6 +665,7 @@ static int leave(Cpu *c, Body *p, uint64_t actor, int attached) {
         return 0;
     }
     rt_log("coop: party entry %u is %s again", p->entry, p->had ? "its member's" : "empty");
+    if (!p->had) coop_call(c, COOP_MAIN(0x1753ec), p->entry, 1, 0, 0, 0);  // the on-foot byte of an empty entry
     done(c, p, attached);
     return 1;
 }
@@ -1158,6 +1161,11 @@ static void skells_update(Cpu *c) {
         int built = actors[s] && coop_u64(actors[s], ACTOR_HOLDER) == object;
         uint16_t state = 0;
         coop_read(object + OBJECT_STATE, &state, sizeof state);
+        if (state == 2 && r->kept_count) {
+            rt_log("coop: %u event records of %s's Skell are dropped: its owner reports it gone", r->kept_count,
+                   skell_of(s));
+            r->kept_count = 0, r->kept_lost = 0;
+        }
         if (!built && state != 2) {
             // A parked Skell sends nothing after its first record, which may have come before its player had an entry
             // here: the entry is given here too, with the same setter as after a read.
@@ -1261,20 +1269,31 @@ static uint16_t u16_at(uint64_t base, unsigned offset) {
 // received Skell is built again after each world reset, and its first events after a fast travel (a jump, a take-off)
 // can come before it stands: its copy then flew with ground animations. The records of a received Skell that has no
 // actor yet are kept in their order and posted to its copy once it stands (kept_post). The game drops them as before.
+//
+// A record that comes while kept ones still wait (the copy stands, its motion part is not ready yet) is kept behind them,
+// and the game is given no actor for it, so that it drops it: otherwise it would reach the copy ahead of older ones.
+// Past KEPT_EVENTS the oldest goes, since the newest (a take-off, a landing) says most about the Skell now. Nothing is
+// kept for a Skell its owner reports gone (object state 2: destroyed, or another world without it): the repaired Skell
+// gets only what comes after it.
 void rt_coop_skell_event(Cpu *c) {
     if (!atomic_load_explicit(&on, memory_order_acquire) || thread != plat_thread_id()) return;
     uint64_t record = c->x[19], frame = c->x[29];
     uint32_t handle = 0;
-    if (!coop_read(frame - 4, &handle, sizeof handle) || (handle & 0x8007ffff)) return;
+    if (!coop_read(frame - 4, &handle, sizeof handle)) return;
     uint64_t id = coop_u64(record, 0);
     for (unsigned s = 1; s < BODIES; s++) {
         Received *r = &received[s];
         if (!id || !r->object.object || coop_u64(r->object.object, 0x20) != id) continue;
-        if (r->kept_count < KEPT_EVENTS)
-            r->kept[r->kept_count++] = (typeof(r->kept[0])){u16_at(record, 8), u16_at(record, 0xa),
-                                                            coop_u64(record, 0x10)};
-        else
-            r->kept_lost++;
+        if ((handle & 0x8007ffff) && !r->kept_count) return;    // the copy stands and nothing waits: the game's own
+        uint16_t state = 0;
+        coop_read(r->object.object + OBJECT_STATE, &state, sizeof state);
+        if (state == 2) return;
+        if (r->kept_count == KEPT_EVENTS) {
+            memmove(r->kept, r->kept + 1, sizeof r->kept[0] * (KEPT_EVENTS - 1));
+            r->kept_count--, r->kept_lost++;
+        }
+        r->kept[r->kept_count++] = (typeof(r->kept[0])){u16_at(record, 8), u16_at(record, 0xa), coop_u64(record, 0x10)};
+        if (handle & 0x8007ffff) *(volatile uint32_t *)(uintptr_t)(frame - 4) = 0;
         return;
     }
 }
@@ -1287,7 +1306,7 @@ static void kept_post(Cpu *c, Received *r, unsigned station, uint64_t actor) {
     unsigned n = r->kept_count;
     for (unsigned k = 0; k < n; k++) event_post(c, actor, r->kept[k].event, r->kept[k].movement, r->kept[k].parameter);
     rt_log("coop: %u event records of %s's Skell came while it was being built: posted to it in their order "
-           "(first %x, last %x; %u not kept)",
+           "(first %x, last %x; %u older ones not kept)",
            n, skell_of(station), r->kept[0].event, r->kept[n - 1].event, r->kept_lost);
     r->kept_count = 0, r->kept_lost = 0;
 }
@@ -1316,8 +1335,9 @@ static int skell_wake(Cpu *c, uint64_t skell) {
 //
 // When the entry here differs from what the player's game reports, the game's own steps are made:
 // - At once while both actors have no unfinished request, the moment the game's world set-up makes that pair (right
-//   after it builds an entry's actors).
-// - Otherwise after 2 s, which leave the boarding or dismount record its turn, every 500 ms, 40 times at most. Toward
+//   after it builds an entry's actors), for a Skell that has not yet been as reported here.
+// - Otherwise after 2 s, which leave the boarding or dismount record its turn, every 500 ms, 40 times at most; new
+//   actors (a world reset, a fast travel) begin the count again. Toward
 //   riding, the boarding's own routine for the pilot first (main+0x1ab580 on the pilot's action component, as event
 //   0x3d makes it on a copy) and the Skell's handler with event 0x3d if its part's object is not enabled yet. A
 //   character left without the active bit on foot gets the function's own call for it (main+0xf94f8), and a Skell whose
@@ -1352,8 +1372,10 @@ static void riding(Cpu *c, Received *r, unsigned index, unsigned entry, uint64_t
     if (!pilot || coop_u8(pilot, ACTOR_TYPE) != TYPE_CHARACTER || (pf & FLAG_GOING) || (sf & FLAG_GOING)) return;
     if (wanted && !skell) return;                   // the Skell is built first
     uint64_t now = plat_now_ms();
+    uint32_t pilot_handle = coop_u32(pilot, ACTOR_HANDLE), skell_handle = skell ? coop_u32(skell, ACTOR_HANDLE) : 0;
     if (wanted ? rides : walks) {
         r->mismatch_ms = 0, r->attempts = 0;
+        if (skell) r->settled_skell = skell_handle;
         if (!wanted) return;
         uint16_t animation = (uint16_t)coop_call(c, COOP_MAIN(0x1f81a0), coop_u64(skell, 0x1f8), 0, 0, 0, 0);
         uint32_t handle = coop_u32(skell, ACTOR_HANDLE);
@@ -1367,8 +1389,13 @@ static void riding(Cpu *c, Received *r, unsigned index, unsigned entry, uint64_t
         }
         return;
     }
-    if (r->wanted != wanted) r->wanted = (uint8_t)wanted, r->mismatch_ms = 0, r->attempts = 0;
-    int early = wanted && actor_ready(skell) && actor_ready(pilot);
+    if (r->wanted != wanted || r->tried_pilot != pilot_handle || r->tried_skell != skell_handle)
+        r->wanted = (uint8_t)wanted, r->tried_pilot = pilot_handle, r->tried_skell = skell_handle, r->mismatch_ms = 0,
+        r->attempts = 0;
+    // "At once" is for a Skell just built (r->settled_skell is another actor): for one that was already as reported, a
+    // difference is a record on its way that the status has not caught up with yet (getting out before "walks"), and
+    // it gets its 2 s.
+    int early = wanted && skell_handle != r->settled_skell && actor_ready(skell) && actor_ready(pilot);
     if (!r->mismatch_ms) {
         r->mismatch_ms = now, r->next_ms = early ? now : now + 2000;
         if (!early) return;

@@ -193,24 +193,35 @@ travel builds the entry again, and the answer from before holds meanwhile.
 On the other games the entry of that player is compared with the report. Ridden here means the on-foot byte 0, the
 Skell the active body (actor flag bit 3) and its pilot aboard (bit 0 clear); on foot, the byte 1 and the character the
 active body. When they differ, the game's own steps make it so: the on-foot setter (main+0x1753ec) and the entry's
-function that applies it (main+0x111d68(entry, 1, 0)), as the game's world setup does. While both actors have no request
-of their own pending this happens at once; otherwise the record the game sends for a boarding or a getting-out has its
+function that applies it (main+0x111d68(entry, 1, 0)), as the game's world setup does. For a Skell just built here (one
+that has not yet been as reported), while both actors have no request of their own pending, this happens at once;
+otherwise the record the game sends for a boarding or a getting-out has its
 turn first, and the steps come after two seconds, for a boarding with the boarding's own routine for the pilot
 (main+0x1ab580) and the Skell's boarding event (0x3d to its handler) before them. A character left without the
 active-body bit gets it from the actor's own switch (main+0xf94f8), a Skell from its own (main+0xfc040). It tries again
-every half second, 40 times at most. A ridden Skell that stays in its parked animation (0x2c) for 120 updates gets the
+every half second, 40 times at most; new actors (a world reset, a fast travel) begin the count again. A Skell that was
+already as reported gets no "at once": a getting-out record that comes before the status saying "walks" would otherwise
+be undone for a moment. A ridden Skell that stays in its parked animation (0x2c) for 120 updates gets the
 boarding event again, three times at most.
 
 The game's receiver drops an event record whose actor it does not find (main+0x441404). After it looked up the actor
 (the call at main+0x4413fc), the records of a received Skell that does not stand yet are kept, 48 at most, and posted to
 the Skell in their order (main+0x1f07dc) once its motion part is ready; a take-off right after a fast travel is such a
-record.
+record. A record that comes while kept ones still wait is kept behind them, and the game is given no actor for it, so
+that it does not reach the copy ahead of them. Past 48 the oldest goes, since the newest (a take-off, a landing) tells
+most about the Skell now. Nothing is kept for a Skell its owner reports gone (object state 2: destroyed, or another
+world without it), and what was kept then is dropped, so a repaired Skell gets only what comes after it. An entry that
+goes back empty when its player leaves is set on foot with the setter.
 
 In the game (owner on the Skell save, joiner on another save riding its own Skell, no cheats): the joiner's ridden
 Skell is ridden on the owner from the join (`r11b`); the owner's boarding and getting out, and the joiner's, are seen
 on the other game through the game's own records (`r11b`, `r11e`); both riding, the owner fast travels to FN Site 110
 (skip travel 94): the joiner follows, each game builds the other's Skell again, it is ridden at once, and three event
-records of the owner's Skell that came before it stood were posted to it (`r11i`).
+records of the owner's Skell that came before it stood were posted to it (`r11i`). The owner gets out and boards again: the joiner shows it on foot, then riding, and the getting out is not undone;
+on the owner the joiner's riding Skell is ridden at the first attempt (`r11bf`). The owner changes its Skell to vehicle
+form (the left stick press), drives about 50 m, changes back and does it again: each change and drive reaches the joiner
+as event records of the Skell's object (0x3, 0xe, 0xd, 0x1, each followed by 0x7b), the game takes every one at once,
+and the joiner shows the owner's Skell in the form and place the owner shows (`sform4`). Nothing is added for this.
 
 What a pair sends: a parked Skell nothing more than its player on foot (3 packets, about 160 bytes a second); a ridden
 Skell driving about 5 KB a second; a ridden Skell standing still about 0.2 to 0.5 KB a second. As the game makes it,
