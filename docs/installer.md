@@ -592,7 +592,8 @@ test-issue123`), or start the Release workflow on a branch from the Actions tab 
 <branch>`). Either only builds and checks: no draft release is made. The packages are the run's artifacts, named
 `XCX-Setup-test-<name>-windows.zip`, `XCX-Setup-test-<name>-linux.AppImage` and `-linux.tar.gz` for a tag (the `VERSION` for a run
 started by hand); link the run in the issue for the reporter. `python tools/gather_changelog.py --since <previous
-test tag>` prints what the build adds since that tag, for its "New since" notes; it changes no files.
+test tag>` prints what the build adds since that tag, for its "New since" notes; it changes no files. The
+contributors' section is only for releases.
 
 For a release (which branch, and what goes into a patch: [releasing.md](releasing.md)):
 
@@ -607,7 +608,10 @@ For a release (which branch, and what goes into a patch: [releasing.md](releasin
    as before: Setup writes no `whats-new.json` for a version the notes do not match. Test builds (`test-*` tags) carry
    no notes.
 2. Tag that commit `v<VERSION>` and push the tag. A tag that differs from `VERSION` stops the run. A passing run
-   creates a draft release with the three packages and generated notes; put the printed notes above them and edit.
+   creates a draft release with the three packages and generated notes; put the printed notes above them, with an empty
+   line between the two, and edit.
+   Write the "For contributors" section where the printed notes ask for it
+   ([changelog/README.md](../changelog/README.md), "For contributors"), and keep the `<!-- xcx: window end -->` line below it.
 3. Prove the packages locally. `--prove` reads `generated/upd`, `build/extracted/upd` and `build/upd/shaders`, which are
    game-derived, so it never runs on a runner. It runs the probes, and `--probe-kernel` once more under each mitigation
    `tools/mitigated_run.py` can force (Windows; one the PC cannot enforce, such as shadow
