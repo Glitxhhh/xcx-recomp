@@ -316,6 +316,14 @@ in a shell or a system setting that a game started by hand also sees, or that ga
   taken), and `accepted=clear` empties the list so the `accept=` lines after it refill it in their order (all three
   2.0.0 only, as the `data:` lines). A file holds up to 16384 settings (comments and blank lines not counted), room for
   a whole save's non-zero values.
+  The accepted list needs its missions' flags set too: the game leaves out a mission that is neither taken nor done.
+  It copies that list once while the save loads, in its load step, and writes the copy back at every save. A thread
+  applies the file once the loaded state has been still for two looks (about 40 ms). In the 2.0.0 game a hook on the
+  load step (`rt_dev_state_load`) then holds the game while the thread is still writing, and applies the file again
+  before the copy, so it is in even when the thread saw no load. When the thread applied the file first, the log shows
+  both passes: `dev_state: applied <file>, <n> of <m> values changed`, then the same with `, before the game copied
+  its accepted list` (normally only what the file itself writes more than once, such as a range it zeroes, changes
+  again), then `dev_state: the game's load step waited <ms> ms for the thread, then <ms> ms`.
 - The barracks network console writes `screen: barracks console opened` to the log once each time it opens (with the
   test hooks on, 2.0.0 only; `runtime/dev_warp.c`, `rt_dev_console_command`), so a run can wait for it with
   `run_game.py --expect`. A refused press (the red toast) writes nothing: no line within the wait means refused.
@@ -536,6 +544,7 @@ function that applies a weather change (a few times per area, not per frame):
 | `fs_host.c`, a save's commit | each save the game writes | before noting it for the save metadata |
 | `ui/menu.cpp`, the overlay's update | every frame | before the perf log (and the stepper's run test that turns it on) |
 | ImGui's item code (`IMGUI_ENABLE_TEST_ENGINE`) | each menu item, while the overlay is drawn | ImGui's own `TestEngineHookItems` flag, which only a plan with `padpress` lines sets |
+| `dev_state.c`, `rt_dev_state_load` (2.0.0 game only) | each time the game's load step runs | a flag of its own, set when dev state runs (`--no-test-hooks` does not remove it) |
 
 The function recorder (`fnrec`) adds no site: `FN_ENTER`, at the entry of every lifted function, tests `g_fnprof`
 (predicted not taken) and calls `fnprof_hit` when it is set. The recorder lives behind that call (`fnprof_hit` in
