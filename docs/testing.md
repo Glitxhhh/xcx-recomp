@@ -127,6 +127,8 @@ shot result
 | `fnrec <label> start\|stop` | Count every lifted game function the game runs between the two lines, written at `stop` to `fnrec-<label>.txt` (see [Debug traces](#debug-traces)). |
 | `watch <hex address>\|alias+<hex offset>\|main+<hex offset>` | Arm the `XCX_WATCH` write watchpoint on an address found while running (Windows; see [Debug traces](#debug-traces)). |
 | `meta <label>` | A dump of the game data object now, as `XCX_SAVE_META`'s, named after the label (letters, digits, `-` and `_`, up to 32; needs `XCX_SAVE_META=1`). |
+| `gamemenu <label>\|0x<id>` | Move the cursor of the game's main menu (Plus) to a row by its label, as the game shows it, or by its message id, which is the same in every language (2.0.0 only; needs `XCX_FAKE_PAD`). It presses Plus when the menu is closed, B when the row is on the main list but a sub-list is open, then Up or Down. Only rows on screen are found: open a sub-list first (`gamemenupick System`). See [The game's main menu](#the-games-main-menu) for what it logs. |
+| `gamemenupick <label>\|0x<id>` | The same, then A. |
 
 A condition (`until`, `press`, `skipif`) is one term or several joined by `|` (any of them holds), with an optional
 `/<n>`: it has to hold n frames in a row (n from 1 to 10000000). A term is `flag:<bits>:<index><op><value>`, a flag
@@ -293,6 +295,30 @@ need the game, so they run on your machine.
 | `crash_report` | freeze (smoke) | A 25 s freeze writes `crash.txt` with the threads and the log tail, and the game recovers |
 
 Every unit here starts from `fresh-prologue`, so the first run makes it (about four minutes) and later runs reuse it.
+
+## The game's main menu
+
+With the test hooks on, `runtime/game_menu.c` reads the main menu (2.0.0 only), through the label setter and the
+per-frame update that `runtime/load_menu.c` hooks ([menu-rows.md](menu-rows.md)). The log gets every slot's message id
+and label when it changes (`game menu: main slot 2: 0x11fc 'Map'`) and every move of the cursor (`game menu: on main row
+2 'Map' (0x11fc)`, `on sub row 0 of 6 ..., under 'System'`, `open`, `closed`). A row whose text one of our hooks writes
+is logged each time the game sets it, first with the game's text, then with `(our text)`; the mod menu's rows have no
+message id, so only their label finds them.
+
+The plan lines `gamemenu` and `gamemenupick` use this, so a test can reach a row without counting presses from wherever
+the menu was left. Each ends with one line in the log:
+
+| Log line | Meaning |
+|---|---|
+| `game menu: gamemenu Map: on 'Map' (0x11fc) after 3 presses` | The cursor is on the row. |
+| `game menu: gamemenupick Map: chose 'Map' (0x11fc) after 4 presses` | A was pressed on the row. On a main row the line first waits up to 90 frames for the sub-list to open or the menu to close. A greyed row logs the same after that wait. |
+| `... not found; seen: ...` | The row did not come on screen within 90 frames; the labels that are there follow. |
+| `... the menu does not open`, `... B does not leave the sub-list`, `... gave up after <n> presses` | The menu did not follow the presses. |
+| `game menu: the fake pad did not take the press (XCX_FAKE_PAD=1)`, `game menu: gamemenu needs a label or an id` | The line could not run. |
+
+The plan goes on with its next line after any of them, so a unit has to `expect` the `on` or `chose` line, and should
+not press a button on the strength of a line that may have failed. The runtime's own F1 menu takes the pad while it is
+open: start such a plan with `nomenu`, or `close` the menu first.
 
 ## Game state
 
@@ -537,10 +563,12 @@ function that applies a weather change (a few times per area, not per frame):
 | `main.c`, `rt_log_raw` | every log write | before the plan's `log:` watch queues its complete lines, with no regex work on that thread (nothing is armed unless a plan line waits on a log term) |
 | `romfs_mods.c`, `romfs_mod_declines` | every file the game looks up | before the romfs trace |
 | `ui/mods_page.cpp`, the Mods tab | twice per frame while the tab is open | before the focus trace |
-| `boot.c`, start-up | once | before the time and weather pins, the world probe, the draw tools, the debug traces, the dev grant, the save metadata and the perf stepper start |
+| `boot.c`, start-up | once | before the time and weather pins, the world probe, the draw tools, the debug traces, the dev grant, the save metadata, the main menu reader and the perf stepper start |
 | `boot.c`, the run's end (`--seconds`, a plan's end) | once | before waiting for the save metadata's dumps |
 | `dev_warp.c`, `rt_dev_warp_frame` (2.0.0 game only) | every game frame update | before the dev grant |
 | `dev_warp.c`, `rt_dev_console_command` (2.0.0 game only) | the barracks console's first script command, a few times per console opened | the function's first statement; the call itself is one `rt_dev_console_command(c)` at the command's entry |
+| `load_menu.c`, `rt_load_menu_update` (2.0.0 game only) | every frame the game's main menu is up | before the menu reader notes the cursor |
+| `load_menu.c`, `rt_load_menu_label`; `mod_menu_adapter.c`, `rt_mod_menu_label` | each row label the game's main menu sets; in the mod menu, only its own rows | before the menu reader notes the label |
 | `fs_host.c`, a save's commit | each save the game writes | before noting it for the save metadata |
 | `ui/menu.cpp`, the overlay's update | every frame | before the perf log (and the stepper's run test that turns it on) |
 | ImGui's item code (`IMGUI_ENABLE_TEST_ENGINE`) | each menu item, while the overlay is drawn | ImGui's own `TestEngineHookItems` flag, which only a plan with `padpress` lines sets |
