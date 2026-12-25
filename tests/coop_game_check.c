@@ -421,12 +421,19 @@ static uint64_t object_new(unsigned station, int mine) {
 }
 static int64_t owners(uint64_t object) { return (int64_t)get64(object - 0x18) + 1; }
 
-// ---- Skells: their objects (type 5) stand at SKELL_OBJECT + the station, and their actors in an entry's +0x10
-enum { SKELL_OBJECT = 50, SKELL_MODELS_AT = 0x5f90000, SKELL_MODEL_BYTES = 0x2000 };
+// ---- Skells: their objects (type 5) stand at SKELL_OBJECT + the station, and their actors in an entry's +0x10; this
+// game's companions' Skells' objects at COMPANION_SKELL + the entry, and another game's companions' at OTHER_COMPANION_SKELL +
+// 4 x its station + the entry
+enum {
+    SKELL_OBJECT = 50, COMPANION_SKELL = 56, OTHER_COMPANION_SKELL = 60, SKELL_MODELS_AT = 0x5f90000,
+    SKELL_MODEL_BYTES = 0x2000,
+};
 static unsigned skell_models;
 static struct {
     int made, built, may_fly, loaded, states, received_quiet;
     uint8_t descriptor_fly;
+    int companion_made, records;    // companions' Skell objects made; records given with the class's setter
+    uint64_t record_from;           // the last one's source
     int pairs, boardings, wakes, switches, standings, posted;
     uint16_t animation, events[8];
 } sk;
@@ -458,15 +465,27 @@ static int skell_call(Cpu *c, uint64_t fn, const uint64_t *a, uint64_t x8, uint6
     *result = 0;
     switch (fn) {
     case 0x446770: {
-        CHECK(a[0] == GAME(INTERFACE_AT) && get32(a[1] + 8) == 0 && get8(a[1] + 0x34) == 1, "the Skell's description");
-        uint64_t o = object_new(SKELL_OBJECT, 1);
-        put64(o, GAME(0x1c553c8)), put8(o + 0x619, get8(a[1] + 0x35)), put8(o + 0x64, 1);
-        sk.made++, sk.descriptor_fly = get8(a[1] + 0x35);
+        unsigned entry = get32(a[1] + 8);
+        CHECK(a[0] == GAME(INTERFACE_AT) && entry < 4 && get8(a[1] + 0x34) == 1, "the Skell's description");
+        uint64_t o = object_new(entry ? COMPANION_SKELL + entry : SKELL_OBJECT, 1);
+        put64(o, GAME(0x1c553c8)), put8(o + 0x619, get8(a[1] + 0x35)), put8(o + 0x64, 1), put8(o + 0x1d8, (uint8_t)entry);
+        if (entry) sk.companion_made++;
+        else sk.made++;
+        sk.descriptor_fly = get8(a[1] + 0x35);
         put64(o - 0x10, 1);
         put64(x8, o), put64(x8 + 8, o - 0x20);
         return 1;
     }
     case 0x173ac4: *result = (uint64_t)sk.may_fly; return 1;
+    case 0x4380b8: {        // the class's record setter: a new appearance revision, unless no record was given yet
+        uint64_t o = a[0];
+        CHECK(get64(o) == GAME(0x1c553c8) && a[2] == get8(o + 0x619), "a record for no Skell object");
+        memcpy((void *)(uintptr_t)(o + 0x218 + 0x24), (void *)(uintptr_t)(a[1] + 0x24), 0x3d8);
+        if (get8(o + 0x622)) put8(o + 0x622, 0);
+        else put8(o + 0x618, (uint8_t)(get8(o + 0x618) + 1));
+        sk.records++, sk.record_from = a[1];
+        return 1;
+    }
     case 0x1fb248: *result = (uint64_t)sk.loaded; return 1;
     case 0x438378: put8(a[0] + 0x1d8, (uint8_t)a[1]); return 1;
     case 0x447610:
@@ -2091,6 +2110,103 @@ static void owner_companions(void) {
     CHECK(log_has("has ended after") && !held, "the end: %s", logged);
 }
 
+// ---- the owner's companions' Skells (11e)
+static void owner_companion_skells(void) {
+    int had = blocks;
+    memset(&sk, 0, sizeof sk);
+    party_reset(1u << 1 | 1u << 2);             // two companions: entry 1's has a Skell, entry 2's none
+    sk.may_fly = 1, sk.loaded = 1;
+    uint64_t first = skell_in(1, 0);
+    players_room(1);
+    steps(2);
+    uint64_t k = object_at(COMPANION_SKELL + 1);
+    CHECK(sk.companion_made == 1 && get8(k + 0x1d8) == 1 && coop_u64(first, 0x1c8) == k,
+          "entry 1's companion's Skell: %d made: %s", sk.companion_made, logged);
+    CHECK(sk.records == 1 && sk.record_from == data_at(1) + 0x348 && !get8(k + 0x618) && !get8(k + 0x622),
+          "its member's record, without a new revision: %d records, revision %u", sk.records, get8(k + 0x618));
+    CHECK(log_has("party entry 1's companion's Skell has its object (may fly: 1)"), "the log: %s", logged);
+    put16(k + 0x64, 5);
+    steps(1);
+    CHECK(get32(k + 0x1bb0) == 5 && sk.companion_made == 1 && sk.records == 1, "the state it last posted follows: %u",
+          get32(k + 0x1bb0));
+
+    // the member's Skell is destroyed, and comes back
+    actor_gone(get32(entry_at(1) + 0x10));
+    steps(1);
+    CHECK(get16(k + 0x64) == 2 && log_has("party entry 1's companion has no Skell"), "gone: state %u", get16(k + 0x64));
+    steps(2);
+    CHECK(sk.states == 1 && get32(k + 0x1bb0) == 2, "told once: %d", sk.states);
+    uint64_t again = skell_in(1, 0);
+    steps(1);
+    CHECK(get16(k + 0x64) == 5 && coop_u64(again, 0x1c8) == k && log_has("party entry 1's companion has its Skell again"),
+          "back: state %u", get16(k + 0x64));
+
+    // another member stands in entry 1: its record, and this time a new revision
+    go(in_entry(1)), steps(3);
+    put8(data_at(1), 77);
+    member_in(1), put8(data_at(1), 77);
+    steps(3);
+    CHECK(sk.records == 2 && get8(k + 0x618) == 1 && sk.companion_made == 1, "the new member's Skell: %d records, "
+          "revision %u", sk.records, get8(k + 0x618));
+
+    // the member leaves the party: its Skell's object goes with its own
+    go(in_entry(1)), steps(3);
+    put8(record_at(1) + 0x12, 0);
+    steps(2);
+    CHECK(!owners(k) && get16(k + 0x64) == 2 && log_has("party entry 1 shows no companion"), "a member that left: %lld: %s",
+          (long long)owners(k), logged);
+
+    coop_game_room(0, 0);
+    steps(15);
+    CHECK(log_has("has ended after"), "the end: %s", logged);
+    CHECK(blocks == had, "%d blocks left", blocks - had);
+}
+
+static uint64_t companion_skell_arrives(unsigned station, unsigned entry) {
+    uint64_t o = object_new(OTHER_COMPANION_SKELL + 4 * station + entry, 0);
+    put64(o, GAME(0x1c553c8)), put64(o + 0x28, station), put8(o + 0x64, 1), put8(o + 0x1d8, (uint8_t)entry);
+    return o;
+}
+static int read_skell_object(uint64_t o) {
+    Cpu reader = {0};
+    reader.x[0] = o;
+    return rt_coop_skell_read(&reader);
+}
+static void joiner_companion_skells(void) {
+    int had = blocks;
+    memset(&sk, 0, sizeof sk);
+    party_reset(1u << 1 | 1u << 2);
+    sk.loaded = 1;
+    joined_room(2, 2);
+    uint64_t c = companion_arrives(1, 1), p1 = arrives(1);
+    for (int i = 0; i < 14; i++) read_object(c), read_player(1), steps(3);
+    CHECK(holder(1) == c, "the owner's companion stands in entry 1: %s", logged);
+    (void)p1;
+    // its Skell's object: held from the first read, built in the companion's entry
+    uint64_t k = companion_skell_arrives(1, 1);
+    CHECK(!read_skell_object(k) && owners(k) == 2, "held: %lld", (long long)owners(k));
+    CHECK(log_has("the Skell of station 1's entry 1 has its object here"), "the log: %s", logged);
+    for (int i = 0; i < 12 && !(skell_at(1) && coop_u64(skell_at(1), 0x1c8) == k); i++) steps(1);
+    steps(1);
+    CHECK(skell_at(1) && coop_u64(skell_at(1), 0x1c8) == k && log_has("the Skell of station 1's entry 1 stands in party "
+          "entry 1"), "built: %s", logged);
+    // a read after the game named another entry in it keeps the same object
+    put8(k + 0x1d8, 3);
+    CHECK(!read_skell_object(k) && owners(k) == 2 && get8(k + 0x1d8) == 1, "read again: entry %u", get8(k + 0x1d8));
+    // another joiner's object that names an entry is no one's
+    uint64_t stray = companion_skell_arrives(3, 1);
+    CHECK(!read_skell_object(stray) && owners(stray) == 1, "another joiner's companion's Skell was taken");
+    // the owner lets go of it: only ours is left, and it goes
+    control_release(&cpu, k - 0x20, 0);
+    steps(2);
+    CHECK(!owners(k) && log_has("the Skell of station 1's entry 1 is no longer shown by its owner"), "let go: %lld: %s",
+          (long long)owners(k), logged);
+    coop_game_room(0, 0);
+    steps(30);
+    CHECK(log_has("has ended after"), "the end: %s", logged);
+    CHECK(blocks == had, "%d blocks left", blocks - had);
+}
+
 // The owner's clock and weather: the owner sends them to every other game in the session, again when they change and
 // once a second; the others take them only from the owner, only once their player stands in the world, with the game's
 // own routines, and only what differs.
@@ -3364,6 +3480,8 @@ int main(void) {
     interrupted();
     companions();
     owner_companions();
+    owner_companion_skells();
+    joiner_companion_skells();
     world_state();
     range();
     travel_with_owner();
