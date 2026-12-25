@@ -233,8 +233,8 @@ python tools/run_suite.py --list
 anyone sharing a save. `new-game` is a profile copy with no saves (the title then offers New Game only); any other
 name is a folder of `build/save-backup` that a unit with `makes` produces, before the units that need it, when it is
 missing, when another build or other inputs made it (`<state>.json` beside it holds the exe's hash and a hash of the
-maker's suite file, plan, input script and settings file), or always with `--fresh`. A folder there without that
-stamp is your own: it is used as it is and never made again or replaced (the runner says so; move it away to have it
+maker's suite file, plan, input script, settings file and `inputs`), or always with `--fresh`. A folder there without
+that stamp is your own: it is used as it is and never made again or replaced (the runner says so; move it away to have it
 made).
 Otherwise the maker is left out and the state is used as it is, unless the maker is named on the command line. A
 maker may start from a state another unit makes; the runner makes them in order and refuses states that go round in
@@ -247,19 +247,20 @@ overlap, whichever build folder each run is in (a run copies the state that is t
 **Picking units.** `--tier smoke` runs the cheap proofs that a feature is alive, `core` (the default) adds the main
 checks, `all` adds `matrix` units (the rest of a grid of cases). With `--changed <ref>` the runner looks at the change
 since that commit (committed and not, new files included) and runs a unit when its `tags` match the changed lines or
-file names, when it failed or never passed, or when its suite file or a plan, script or settings file it names changed
-since its last pass; smoke units also run when shared code changed (`runtime/`, `recomp/`, the runners and their input
-scripts). `--dry-run` prints the choice and the reason. A suite named on the command line runs its units by tier, a
-unit named as `<suite>/<unit>` runs whatever its tier, and both can be given together.
+file names, when it failed or never passed, or when its suite file, a plan, script or settings file it names or one of
+its `inputs` changed since its last pass; smoke units also run when shared code changed (`runtime/`, `recomp/`, the
+runners and their input scripts). `--dry-run` prints the choice and the reason. A suite named on the command line runs
+its units by tier, a unit named as `<suite>/<unit>` runs whatever its tier, and both can be given together.
 
 **Results.** Each run writes `build/test-runs/suites/<time>/`: a folder per unit (`run_game.py`'s run folder: log,
 plan, settings, pictures), the runner's output per unit, and `summary.txt`. Each unit's result is added to
 `build/test-runs/suite-history.jsonl`, which `--changed` reads. `--jobs <n>` runs that many units at once (a unit
 starts only once its start state is there); `run_game.py` still holds at most `XCX_MAX_RUNS` games at once. A unit's
 test keys come from its own `env` alone: `XCX_` variables set in your shell do not reach it (except `XCX_MAX_RUNS`).
-The exit code is 0 when every unit passed, 1 when one failed or was skipped (its start state was not made), 2 when a
-suite file can't be read or two suites disagree (a state made twice, makers in a circle), or the command line is
-wrong; `--list` lists what it can read and exits 1 then.
+The exit code is 0 when every unit passed, 1 when one failed or was skipped (its start state was not made, or its
+`prepare` said it can't run here), 2 when a suite file can't be read or two suites disagree (a state made twice, makers
+in a circle, two units with the same run folder), or the command line is wrong; `--list` lists what it can read and
+exits 1 then.
 
 A unit is a dict in the suite's `UNITS` list:
 
@@ -270,10 +271,12 @@ A unit is a dict in the suite's `UNITS` list:
 | `start`, `makes` | The start state (`new-game`, a state's name, or none) and the state the unit's save becomes when it passes (`run_game.py --keep-save`). |
 | `tier`, `tags` | `smoke`, `core` (default) or `matrix`; a regex matched against the change for `--changed`. |
 | `expect`, `reject` | Log lines that must, or must not, appear (`run_game.py --expect` / `--reject`). |
-| `env` | Test keys for the run; `{run}` in a value is the unit's run folder (`XCX_SAVE_META_DIR` there, say). |
+| `env` | Test keys for the run; `{run}` in a value is the unit's run folder (`XCX_SAVE_META_DIR` there, say), `{prepared}` the folder its `prepare` wrote. |
 | `stop_at`, `timeout`, `script`, `mods` | As `run_game.py`'s `--stop-at`, `--timeout` (default 1200 s), `--script` (default: the fast title script into the first save, or `tools/input/new_game.txt` for `new-game`) and `--mods` (default off). A unit with `makes` whose run leaves no save fails. |
 | `ini` | A settings file under the repository for the run. Default: an empty one, every setting at its default, so the build's own `xcx.ini` never changes a result. |
 | `about` | One line for `--list`. |
+| `prepare` | A function `prepare(folder, exe_dir)` run just before the game starts, in a new empty folder that `env` values name as `{prepared}` (`build/test-runs/suites/<time>/prepared/<suite>-<name>`): it writes files the run needs, such as a dev state file. It raises `run_suite.Skip('why')` when the unit can't run on this machine (the unit, and the units that start from the state it makes, are skipped); any other error fails the unit with its message. |
+| `inputs` | Files or folders under the repository the result depends on besides the plan, script and settings file (what `prepare` runs): they go into the unit's hash, so a change there makes its state again and reruns it for `--changed`. |
 
 A suite may also define `judge(runs)`, for checks the log patterns can't make: it gets `{unit name: run folder}` for
 the units that passed and returns a list of failures, each starting `<unit name>: ` to fail that unit (one that names
