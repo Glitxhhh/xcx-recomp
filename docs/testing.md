@@ -22,7 +22,7 @@ test hooks: on (XCX_FAKE_PAD XCX_MENU_TEST_CAL)
 | Key | What it does |
 |---|---|
 | `XCX_INI=<file>` | Read and write that file instead of `xcx.ini` next to `xcx.exe`, so a test that changes settings leaves the player's file alone. Without it, a run with the test hooks on writes no settings file at all: whatever changes a setting (a plan line, a menu row, F11's window size), the change holds for that run only, and the log says so once. |
-| `XCX_FAKE_PAD=1` | An SDL virtual gamepad stands in for a controller. Real controllers are ignored, and so are the keyboard and the mouse, by the game's controls and by the menu (F1, Esc, F10 and F2 do nothing), so a person at the machine does not steer the run. F11 still switches the window mode, typing still reaches the game's own text entry, and with `XCX_DUMP_HOTKEY` Ctrl+F12 still starts a capture. Its sticks rest until the plan moves them. Its presses and stick moves reach the game without the window focus; the button prompts and the menu's text entry still need the focus. |
+| `XCX_FAKE_PAD=1` | An SDL virtual gamepad stands in for a controller. Real controllers are ignored, and so are the keyboard and the mouse, by the game's controls and by the menu (F1, Esc, F10, F2, F3, F5 and F6 do nothing), so a person at the machine does not steer the run. F11 still switches the window mode, typing still reaches the game's own text entry, and with `XCX_DUMP_HOTKEY` Ctrl+F12 still starts a capture. Its sticks rest until the plan moves them. Its presses and stick moves reach the game without the window focus; the button prompts and the menu's text entry still need the focus. |
 | `XCX_FAKE_PAD=<file>` | The same, with stick positions from a file: lines `<frame> <lx> <ly> <rx> <ry>` (raw SDL axes, -32768..32767, y down), each from that presented frame on, in any order. |
 | `XCX_MENU_TEST_CAL=<file>` | A test plan (below). |
 | `XCX_MENU_TEST_CAL_AT=<frame>` | The presented frame the plan starts at (default 600). |
@@ -43,7 +43,7 @@ test hooks: on (XCX_FAKE_PAD XCX_MENU_TEST_CAL)
 | `XCX_NAV_TRACE=1` | Log the Mods tab's focus around each pad or arrow press (see [Debug traces](#debug-traces)). |
 | `XCX_ROMFS_TRACE=1`, `XCX_ROMFS_TRACE_STACK=<text>` | Write every distinct path the game looks up to `romfs-trace.txt` (see [Debug traces](#debug-traces)); with the second, the guest call chain for paths containing that text. |
 | `XCX_DEV_GRANT=<file>`, `XCX_DEV_GRANT_LOADS=<n>` | Grants, most through the game's own functions, once the field is up after the first save load (or the n-th): a Skell, Skell flight, items, the event scripts' named settings, a ride in the Skell, fuel, gear, a story scene, a chapter title card ([Game state](#game-state)). |
-| `XCX_MOD_EVENTS_TEST=log\|toast\|item:<type>:<id>` | Mod events and actions (`runtime/mod_events.c`): `log` logs every event (`mod events: test: #<seq> <name> <data>`); `toast` also asks for a card on the field for each defeat; `item:<type>:<id>` also asks for one of that item at the first defeat, through the game's own add. Each action done is logged (`mod events: _test: ...`). |
+| `XCX_MOD_EVENTS_TEST=log\|toast\|item:<type>:<id>` | Mod events and actions (`runtime/mod_events.c`): each of the three logs every event (`mod events: test: #<seq> <name> <data>`) and every rank roll of a defeated enemy's chest (`chest roll: test: ...`: the game's bonus, what mods add), and `log` does no more; `toast` also asks for a card on the field for each defeat; `item:<type>:<id>` also asks for one of that item at the first defeat, through the game's own add. Each action done is logged (`mod events: _test: ...`). |
 | `XCX_SAVE_META=1` | Writes the game data object out with a JSON of its known fields (funds, Miranium, Division, the save's place and time, the zone and leader now): 10 s after the party leader is first in the field after a save loaded from the title (`XCX_SAVE_META_SETTLE=<s>`, 0 to 600), after each save the game writes, every `XCX_SAVE_META_EVERY=<s>` seconds (0 to 3600, default 0: none), and at a plan's `meta` line. Into `XCX_SAVE_META_DIR` (default `<profile>/save-meta`; `run_game.py` deletes its profile copy, so give the run a folder); `XCX_SAVE_META_BYTES=<n>` (4096 to 16777216, default 720896: the whole object) and `XCX_SAVE_META_FIELDS=<name:offset:type ...>` ([Game state](#game-state)). |
 | `XCX_RENDER_LIST_WATCH=1` | The slot flip does not wait for the render job; the flips that meet a running job, and lists that close in another slot than they opened in, are logged ([architecture.md](architecture.md), "Threads and cores"). |
 | `XCX_RENDER_LIST_DELAY_MS=<ms>` | Once the render thread has flipped, the first five closes of a command list on another thread wait this long (at most 1500). With `XCX_RENDER_LIST_WATCH=1` it brings out the start-up crash the flip's wait prevents. |
@@ -103,6 +103,7 @@ shot result
 | `padpress <label>[ @n]` | Press the menu button shown as `<label>` (the n-th from the top when several are) the way a player would: the fake pad's D-pad steers the cursor there, then A. It finds the buttons ImGui draws with that label, such as Continue and Quit game; the settings rows draw their own text, so `focus` reaches those. The cursor has to be able to get there with the D-pad: from the Controls tab's binding table it can't, so open another tab first. |
 | `click <XCX_KEY> left\|right` | A mouse click on that row's arrow (needs `XCX_MENU_GEOM=1`). |
 | `tab <name>\|off`, `focus <XCX_KEY>`, `close` | Open the menu on a tab (display, graphics, game, sound, controls, advanced, mods, credits, cheats; another name is logged and opens Controls), put the cursor on a row, close the menu. |
+| `key F3\|F5\|F6` | That menu key (Cheats, display mode, presentation), after the window's own check that no button is bound to it. |
 | `cal [nowait]`, `calwait`, `clear` | The Controls tab's Calibrate and Clear buttons (on its Controller page, which every `step` line opens; `tab controls` opens the tab's two panes); each calibration also saves `menu-cal-<step>-<name>-<n>.png`. |
 | `world <seconds>`, `scriptdone <seconds>`, `wait <frames>` | Wait until that long after the game starts loading a save (the title first), until that long after the input script's last press, or a number of frames. |
 | `probe <label>` | Log the pad's raw and shaped sticks. |
@@ -126,6 +127,8 @@ shot result
 | `fnrec <label> start\|stop` | Count every lifted game function the game runs between the two lines, written at `stop` to `fnrec-<label>.txt` (see [Debug traces](#debug-traces)). |
 | `watch <hex address>\|alias+<hex offset>\|main+<hex offset>` | Arm the `XCX_WATCH` write watchpoint on an address found while running (Windows; see [Debug traces](#debug-traces)). |
 | `meta <label>` | A dump of the game data object now, as `XCX_SAVE_META`'s, named after the label (letters, digits, `-` and `_`, up to 32; needs `XCX_SAVE_META=1`). |
+| `gamemenu <label>\|0x<id>` | Move the cursor of the game's main menu (Plus) to a row by its label, as the game shows it, or by its message id, which is the same in every language (2.0.0 only; needs `XCX_FAKE_PAD`). It presses Plus when the menu is closed, B when the row is on the main list but a sub-list is open, then Up or Down. Only rows on screen are found: open a sub-list first (`gamemenupick System`). See [The game's main menu](#the-games-main-menu) for what it logs. |
+| `gamemenupick <label>\|0x<id>` | The same, then A. |
 
 A condition (`until`, `press`, `skipif`) is one term or several joined by `|` (any of them holds), with an optional
 `/<n>`: it has to hold n frames in a row (n from 1 to 10000000). A term is `flag:<bits>:<index><op><value>`, a flag
@@ -191,7 +194,7 @@ python tools/run_game.py build/upd --plan tools/input/plans/stick_probe.txt --fa
 | `--tag <name>` | Names the run folder and the profile copy (`<build>/prof-<tag>`, deleted after the run). Default: the plan's file name without `.txt`. Letters, digits, `.`, `_` and `-`, starting and ending with a letter or digit. A second run with the same tag on the same build, or the same run folder, is refused while the first runs. The runner keeps that lock in one small `run-<hash>.lock` file in `build/run-slots` per tag and run folder used; the files are harmless and can be deleted when no run is going. |
 | `--out <dir>` | The run folder (default `build/test-runs/<tag>`): `xcx.log`, `plan.txt`, `xcx.ini`, `input.txt` (the input script), the pictures. Emptied first; a folder that is not empty and was not made by `run_game.py` is refused. `--log <file>` puts the log elsewhere. |
 | `--fast-title`, `--script <file>` | The input script that gets from the title into the save: `tools/input/load_save_fast.txt` (as fast as the title allows), or another one. Default `tools/input/load_save.txt` (fixed times). |
-| `--save <backup>`, `--profile <dir>` | A folder of `build/save-backup` to swap into the profile copy, and the profile to copy (default `build/profile`). |
+| `--save <backup>`, `--profile <dir>` | A folder of `build/save-backup` to swap into the profile copy, and the profile to copy (default `build/profile-upd`). |
 | `--no-save` | Start from a profile copy without its saves (the account stays), so the title offers New Game only. Give it an input script or plan that starts New Game: the default script presses into a save slot that is not there. |
 | `--keep-save <name>`, `--state-key <text>` | When the run passes, keep the save it leaves as the folder `build/save-backup/<name>` (an older one is replaced, but never a folder without the stamp below, such as a backup of your own; a failed run keeps nothing, and a passing run that leaves no save fails), so later runs can start there with `--save <name>`. `<name>.json` beside it records the exe's hash and the key, so a caller can tell what made it. Putting a state in place and copying it never overlap, whichever build folder each run is in. |
 | `--stop-at <regex>`, `--stop-delay <s>` | End the run that many seconds (default 3) after a log line matches, for a run that waits for the game to do something (its autosave, say) rather than for its plan to end. A run ended this way counts as ended by its plan, unless the game ends by itself in the delay (a crash keeps its exit code); a plan that ends first fails the check. With `--plan`. |
@@ -230,8 +233,8 @@ python tools/run_suite.py --list
 anyone sharing a save. `new-game` is a profile copy with no saves (the title then offers New Game only); any other
 name is a folder of `build/save-backup` that a unit with `makes` produces, before the units that need it, when it is
 missing, when another build or other inputs made it (`<state>.json` beside it holds the exe's hash and a hash of the
-maker's suite file, plan, input script and settings file), or always with `--fresh`. A folder there without that
-stamp is your own: it is used as it is and never made again or replaced (the runner says so; move it away to have it
+maker's suite file, plan, input script, settings file and `inputs`), or always with `--fresh`. A folder there without
+that stamp is your own: it is used as it is and never made again or replaced (the runner says so; move it away to have it
 made).
 Otherwise the maker is left out and the state is used as it is, unless the maker is named on the command line. A
 maker may start from a state another unit makes; the runner makes them in order and refuses states that go round in
@@ -244,19 +247,20 @@ overlap, whichever build folder each run is in (a run copies the state that is t
 **Picking units.** `--tier smoke` runs the cheap proofs that a feature is alive, `core` (the default) adds the main
 checks, `all` adds `matrix` units (the rest of a grid of cases). With `--changed <ref>` the runner looks at the change
 since that commit (committed and not, new files included) and runs a unit when its `tags` match the changed lines or
-file names, when it failed or never passed, or when its suite file or a plan, script or settings file it names changed
-since its last pass; smoke units also run when shared code changed (`runtime/`, `recomp/`, the runners and their input
-scripts). `--dry-run` prints the choice and the reason. A suite named on the command line runs its units by tier, a
-unit named as `<suite>/<unit>` runs whatever its tier, and both can be given together.
+file names, when it failed or never passed, or when its suite file, a plan, script or settings file it names or one of
+its `inputs` changed since its last pass; smoke units also run when shared code changed (`runtime/`, `recomp/`, the
+runners and their input scripts). `--dry-run` prints the choice and the reason. A suite named on the command line runs
+its units by tier, a unit named as `<suite>/<unit>` runs whatever its tier, and both can be given together.
 
 **Results.** Each run writes `build/test-runs/suites/<time>/`: a folder per unit (`run_game.py`'s run folder: log,
 plan, settings, pictures), the runner's output per unit, and `summary.txt`. Each unit's result is added to
 `build/test-runs/suite-history.jsonl`, which `--changed` reads. `--jobs <n>` runs that many units at once (a unit
 starts only once its start state is there); `run_game.py` still holds at most `XCX_MAX_RUNS` games at once. A unit's
 test keys come from its own `env` alone: `XCX_` variables set in your shell do not reach it (except `XCX_MAX_RUNS`).
-The exit code is 0 when every unit passed, 1 when one failed or was skipped (its start state was not made), 2 when a
-suite file can't be read or two suites disagree (a state made twice, makers in a circle), or the command line is
-wrong; `--list` lists what it can read and exits 1 then.
+The exit code is 0 when every unit passed, 1 when one failed or was skipped (its start state was not made, or its
+`prepare` said it can't run here), 2 when a suite file can't be read or two suites disagree (a state made twice, makers
+in a circle, two units with the same run folder), or the command line is wrong; `--list` lists what it can read and
+exits 1 then.
 
 A unit is a dict in the suite's `UNITS` list:
 
@@ -267,10 +271,12 @@ A unit is a dict in the suite's `UNITS` list:
 | `start`, `makes` | The start state (`new-game`, a state's name, or none) and the state the unit's save becomes when it passes (`run_game.py --keep-save`). |
 | `tier`, `tags` | `smoke`, `core` (default) or `matrix`; a regex matched against the change for `--changed`. |
 | `expect`, `reject` | Log lines that must, or must not, appear (`run_game.py --expect` / `--reject`). |
-| `env` | Test keys for the run; `{run}` in a value is the unit's run folder (`XCX_SAVE_META_DIR` there, say). |
+| `env` | Test keys for the run; `{run}` in a value is the unit's run folder (`XCX_SAVE_META_DIR` there, say), `{prepared}` the folder its `prepare` wrote. |
 | `stop_at`, `timeout`, `script`, `mods` | As `run_game.py`'s `--stop-at`, `--timeout` (default 1200 s), `--script` (default: the fast title script into the first save, or `tools/input/new_game.txt` for `new-game`) and `--mods` (default off). A unit with `makes` whose run leaves no save fails. |
 | `ini` | A settings file under the repository for the run. Default: an empty one, every setting at its default, so the build's own `xcx.ini` never changes a result. |
 | `about` | One line for `--list`. |
+| `prepare` | A function `prepare(folder, exe_dir)` run just before the game starts, in a new empty folder that `env` values name as `{prepared}` (`build/test-runs/suites/<time>/prepared/<suite>-<name>`): it writes files the run needs, such as a dev state file. It raises `run_suite.Skip('why')` when the unit can't run on this machine (the unit, and the units that start from the state it makes, are skipped); any other error fails the unit with its message. |
+| `inputs` | Files or folders under the repository the result depends on besides the plan, script and settings file (what `prepare` runs): they go into the unit's hash, so a change there makes its state again and reruns it for `--changed`. |
 
 A suite may also define `judge(runs)`, for checks the log patterns can't make: it gets `{unit name: run folder}` for
 the units that passed and returns a list of failures, each starting `<unit name>: ` to fail that unit (one that names
@@ -293,6 +299,30 @@ need the game, so they run on your machine.
 
 Every unit here starts from `fresh-prologue`, so the first run makes it (about four minutes) and later runs reuse it.
 
+## The game's main menu
+
+With the test hooks on, `runtime/game_menu.c` reads the main menu (2.0.0 only), through the label setter and the
+per-frame update that `runtime/load_menu.c` hooks ([menu-rows.md](menu-rows.md)). The log gets every slot's message id
+and label when it changes (`game menu: main slot 2: 0x11fc 'Map'`) and every move of the cursor (`game menu: on main row
+2 'Map' (0x11fc)`, `on sub row 0 of 6 ..., under 'System'`, `open`, `closed`). A row whose text one of our hooks writes
+is logged each time the game sets it, first with the game's text, then with `(our text)`; the mod menu's rows have no
+message id, so only their label finds them.
+
+The plan lines `gamemenu` and `gamemenupick` use this, so a test can reach a row without counting presses from wherever
+the menu was left. Each ends with one line in the log:
+
+| Log line | Meaning |
+|---|---|
+| `game menu: gamemenu Map: on 'Map' (0x11fc) after 3 presses` | The cursor is on the row. |
+| `game menu: gamemenupick Map: chose 'Map' (0x11fc) after 4 presses` | A was pressed on the row. On a main row the line first waits up to 90 frames for the sub-list to open or the menu to close. A greyed row logs the same after that wait. |
+| `... not found; seen: ...` | The row did not come on screen within 90 frames; the labels that are there follow. |
+| `... the menu does not open`, `... B does not leave the sub-list`, `... gave up after <n> presses` | The menu did not follow the presses. |
+| `game menu: the fake pad did not take the press (XCX_FAKE_PAD=1)`, `game menu: gamemenu needs a label or an id` | The line could not run. |
+
+The plan goes on with its next line after any of them, so a unit has to `expect` the `on` or `chose` line, and should
+not press a button on the strength of a line that may have failed. The runtime's own F1 menu takes the pad while it is
+open: start such a plan with `nomenu`, or `close` the menu first.
+
 ## Game state
 
 A test often needs a state the save at hand does not have: a Skell, Skell flight, an item, a story step. Two files
@@ -300,7 +330,7 @@ put it into the loaded game, each through what the game itself reads or calls, a
 found afterwards; one key reads the game's state back. They change the running game only and write no file the game
 reads: a grant reaches a save only when the game saves during the run (a plan's save through the game's menu, a
 player, or the game's own autosave), which is how a test makes a save that has it. `run_game.py` runs on a copy of
-the profile that it deletes afterwards, so the saves in `build/profile` and `build/save-backup` are never written
+the profile that it deletes afterwards, so the saves in `build/profile-upd` and `build/save-backup` are never written
 (`--keep-save` adds or replaces only the folder it names, its stamp and their temporary copies beside them).
 The grants run again at every start with the key set: set these keys for a run (as `run_game.py --env` does), never
 in a shell or a system setting that a game started by hand also sees, or that game's saves get them.
@@ -315,6 +345,14 @@ in a shell or a system setting that a game started by hand also sees, or that ga
   taken), and `accepted=clear` empties the list so the `accept=` lines after it refill it in their order (all three
   2.0.0 only, as the `data:` lines). A file holds up to 16384 settings (comments and blank lines not counted), room for
   a whole save's non-zero values.
+  The accepted list needs its missions' flags set too: the game leaves out a mission that is neither taken nor done.
+  It copies that list once while the save loads, in its load step, and writes the copy back at every save. A thread
+  applies the file once the loaded state has been still for two looks (about 40 ms). In the 2.0.0 game a hook on the
+  load step (`rt_dev_state_load`) then holds the game while the thread is still writing, and applies the file again
+  before the copy, so it is in even when the thread saw no load. When the thread applied the file first, the log shows
+  both passes: `dev_state: applied <file>, <n> of <m> values changed`, then the same with `, before the game copied
+  its accepted list` (normally only what the file itself writes more than once, such as a range it zeroes, changes
+  again), then `dev_state: the game's load step waited <ms> ms for the thread, then <ms> ms`.
 - The barracks network console writes `screen: barracks console opened` to the log once each time it opens (with the
   test hooks on, 2.0.0 only; `runtime/dev_warp.c`, `rt_dev_console_command`), so a run can wait for it with
   `run_game.py --expect`. A refused press (the red toast) writes nothing: no line within the wait means refused.
@@ -528,13 +566,16 @@ function that applies a weather change (a few times per area, not per frame):
 | `main.c`, `rt_log_raw` | every log write | before the plan's `log:` watch queues its complete lines, with no regex work on that thread (nothing is armed unless a plan line waits on a log term) |
 | `romfs_mods.c`, `romfs_mod_declines` | every file the game looks up | before the romfs trace |
 | `ui/mods_page.cpp`, the Mods tab | twice per frame while the tab is open | before the focus trace |
-| `boot.c`, start-up | once | before the time and weather pins, the world probe, the draw tools, the debug traces, the dev grant, the save metadata and the perf stepper start |
+| `boot.c`, start-up | once | before the time and weather pins, the world probe, the draw tools, the debug traces, the dev grant, the save metadata, the main menu reader and the perf stepper start |
 | `boot.c`, the run's end (`--seconds`, a plan's end) | once | before waiting for the save metadata's dumps |
 | `dev_warp.c`, `rt_dev_warp_frame` (2.0.0 game only) | every game frame update | before the dev grant |
 | `dev_warp.c`, `rt_dev_console_command` (2.0.0 game only) | the barracks console's first script command, a few times per console opened | the function's first statement; the call itself is one `rt_dev_console_command(c)` at the command's entry |
+| `load_menu.c`, `rt_load_menu_update` (2.0.0 game only) | every frame the game's main menu is up | before the menu reader notes the cursor |
+| `load_menu.c`, `rt_load_menu_label`; `mod_menu_adapter.c`, `rt_mod_menu_label` | each row label the game's main menu sets; in the mod menu, only its own rows | before the menu reader notes the label |
 | `fs_host.c`, a save's commit | each save the game writes | before noting it for the save metadata |
 | `ui/menu.cpp`, the overlay's update | every frame | before the perf log (and the stepper's run test that turns it on) |
 | ImGui's item code (`IMGUI_ENABLE_TEST_ENGINE`) | each menu item, while the overlay is drawn | ImGui's own `TestEngineHookItems` flag, which only a plan with `padpress` lines sets |
+| `dev_state.c`, `rt_dev_state_load` (2.0.0 game only) | each time the game's load step runs | a flag of its own, set when dev state runs (`--no-test-hooks` does not remove it) |
 
 The function recorder (`fnrec`) adds no site: `FN_ENTER`, at the entry of every lifted function, tests `g_fnprof`
 (predicted not taken) and calls `fnprof_hit` when it is set. The recorder lives behind that call (`fnprof_hit` in
