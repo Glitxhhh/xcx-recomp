@@ -145,6 +145,16 @@ posted state follows to 2 as well, so a destroyed Skell sends nothing until it i
 save's record only; the byte is cleared in the object when the Skell is back, because the other games' builder
 (main+0xf44a0) stops at it (main+0x33e598) and would not build the repaired Skell.
 
+Two of the object's setters store a field group and mark the whole record for publishing on every call, without
+comparing: +0x1b5c (three floats, main+0x4384ac) and +0x1b68 (four, main+0x4384fc), once per update each. A Skell that
+stands still so sent its whole record about 30 times a second, 33 to 42 KB/s per other player. The player's own setters
+(main+0x43e4e0, main+0x43e534) mark only a value that moved by more than 1e-6. For this game's own Skell, a call whose
+values are all within 1e-6 of the stored ones is left out (hook at the entry of both setters), store and mark both, so
+the comparison is always with the last value marked and a slow drift is sent once it adds up. The first call of a new
+object always goes through: both setters set +0x1b58 to 1 (main+0x438538 reads it) and nothing else writes it, so it
+is 1 as the game makes it. Movement, turns, flight and fights are published by the record's other fields and are not
+touched. A standing Skell now sends about 0.2 to 0.5 KB/s; hovering stays at about 5 KB/s (another path).
+
 Another game's Skell object names the entry its Skell has in that game, 0 for its player. After each read of such an
 object (hook at main+0x438580) it is given the entry its player has here, with the class's own setter (main+0x438378),
 before the game builds anything from it; a Skell that stands still sends its record once, and that read may come before
@@ -160,6 +170,11 @@ files (main+0x1fb248). A Skell of this game's own that still stands in an entry 
 go first (main+0x1ef7e0), and the build waits for it, 5 s at most: the game would give the new Skell that Skell's heap
 group while it still stands. After a world reset that removed a built Skell, the object asks for it again (bit 3 of
 +0x66).
+
+In the game over a link that loses 10% of datagrams each way (60 ms): the owner boards, fast travels riding, fights from
+its Skell, flies and stands; a joiner leaves and joins again riding. Each copy ends at the owning game's place and
+facing to the tenth of a metre, and the flag at +0x1b58 is 1 throughout (runs `send1`, `send2`; `sbase2` is the same
+route without the rule).
 
 In the game, the owner on foot on a save with two Skells and the joiner on another save, riding its own Skell: on the
 joiner the owner's Skell stands where the owner parked it (`s11d`); without this
@@ -198,9 +213,10 @@ on the other game through the game's own records (`r11b`, `r11e`); both riding, 
 records of the owner's Skell that came before it stood were posted to it (`r11i`).
 
 What a pair sends: a parked Skell nothing more than its player on foot (3 packets, about 160 bytes a second); a ridden
-Skell driving about 5 KB a second; a ridden Skell standing still about 42 KB a second, one whole record of about 1.2 KB
-per update, because the game publishes a ridden Skell on every update and a publish with nothing changed sends the
-whole record (main+0xbb1d70, main+0xbb64a0). That is the game's own rate in a mission too, and it is kept.
+Skell driving about 5 KB a second; a ridden Skell standing still about 0.2 to 0.5 KB a second. As the game makes it,
+a standing Skell sends 33 to 42 KB a second, one whole record of about 1.2 KB per update, because two setters mark the
+record on every update and a publish with nothing changed sends the whole record (main+0xbb1d70, main+0xbb64a0); the
+rule under "The players' Skells" leaves those calls out for this game's own Skell.
 
 ## The companions' Skells
 
@@ -300,7 +316,7 @@ owner leaving with its companion, and one companion that the owner stops showing
 entry a player holds, Active Members free on the owner only and only for an entry another game holds, a member that
 comes back when a player leaves shown as a companion, the first data without a new
 version, the objects updated each frame, another member in an entry, a change of scene, a member that leaves the party,
-and the end. For the Skells: this game's Skell object and its flight flag, the state it last posted, two other players'
+and the end. For the Skells: this game's Skell object and its flight flag, the state it last posted, the two setters' calls left out only for this game's Skell, unchanged within 1e-6 and after its first call, two other players'
 Skell objects given their entries here, a Skell of this game's own asked to go first, one Skell built at a time until
 the first has loaded, a parked Skell read before its player had an entry, this game's Skell destroyed and back, and the
 objects let go at the end. For the companions' Skells: on the owner, an object for the companion that has a Skell and

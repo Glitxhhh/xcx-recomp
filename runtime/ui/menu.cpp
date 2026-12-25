@@ -91,6 +91,7 @@ int sim_online_available(void);   // sim_online.c
 int online_coop_available(void);  // online_route.c: a co-op add-on registered (Co-op and Hybrid)
 int online_addon_serves_squad(void);  // online_route.c: the add-on serves Quick Assignment and squad tasks
 int online_mode_setting(void);  // online_route.c: the Online mode as set (ONLINE_* = the row's order)
+int coop_addon_registered(void);  // coop_addon.c: the built-in co-op add-on is on
 }
 
 // Roboto Medium (Apache-2.0, ui/fonts/LICENSE-Roboto.txt) with Latin and Cyrillic glyphs.
@@ -1019,7 +1020,7 @@ static void tab_graphics(float scale) {
     if (!crowd_ok) opt_disable_next(UI_MENU_NEEDS_GAME_200);
     row_crowd();
     opt_group(UI_MENU_EFFECTS_GROUP);   // the 2.0.0 update's effects (vk_exec_draw.c), in alphabetical order (English)
-    int fx_ok = rt_effects_available();   // the depth of field checks the same in code (vk_bokeh.c read_setting)
+    int fx_ok = rt_effects_available();   // the depth of field and the water check the same in code
     static const UiTextId ao[] = {UI_MENU_AO_ORIGINAL, UI_MENU_AO_LIGHT, UI_MENU_AO_MEDIUM, UI_MENU_AO_STRONG, UI_MENU_AO_RAY};
     if (!fx_ok) opt_disable_next(UI_MENU_NEEDS_GAME_200);
     opt_choice("XCX_AO", UI_MENU_AO, ao, 5, UI_MENU_AO_DESC);
@@ -1032,6 +1033,9 @@ static void tab_graphics(float scale) {
     opt_choice("XCX_RAIN_DROPLETS", UI_MENU_RAIN_DROPLETS, rain, 2, UI_MENU_RAIN_DROPLETS_DESC);
     if (!fx_ok) opt_disable_next(UI_MENU_NEEDS_GAME_200);   // like its neighbours: only 2.0.0 was checked
     row_bokeh();
+    static const UiTextId water[] = {UI_MENU_OFF, UI_MENU_WATER_REFL_INLAND, UI_MENU_WATER_REFL_ALL};
+    if (!fx_ok) opt_disable_next(UI_MENU_NEEDS_GAME_200);   // checked in code too (vk_water_hist.c vk_water_on)
+    opt_choice("XCX_WATER_REFLECTIONS", UI_MENU_WATER_REFL, water, 3, UI_MENU_WATER_REFL_DESC);
     opt_end();
 }
 
@@ -1086,6 +1090,13 @@ static void tab_game(float scale) {
         // only, so neither uses them. Otherwise Co-op routes those to simulated online (online_route_apply). Read
         // again after the row's change this frame.
         mode_cur = online_mode_setting();
+        if (coop_addon_registered()) {   // coop_addon.c reads it when a room is created
+            static const char *const players[] = {"2", "3", "4"};
+            const char *player_names[] = {"2", "3", "4"};
+            if (!sim_online_available()) opt_disable_next(UI_MENU_NEEDS_GAME_200);
+            else if (mode_cur != ONLINE_COOP && mode_cur != ONLINE_HYBRID) opt_disable_next(UI_MENU_COOP_PLAYERS_NOTE);
+            opt_choice_list("XCX_COOP_PLAYERS", UI_MENU_COOP_PLAYERS, players, player_names, 3, UI_MENU_COOP_PLAYERS_DESC);
+        }
         bool coop_real = mode_cur == ONLINE_COOP && online_addon_serves_squad();
         UiTextId sim_unused = !sim_online_available()  ? UI_MENU_NEEDS_GAME_200
                               : mode_cur == ONLINE_OFF ? UI_MENU_SIM_ACTIVITY_OFF

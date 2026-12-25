@@ -71,6 +71,8 @@ HOOKS = {
     0xbef940: 'if (rt_coop_topic_publish(c)) return;',
     0x43ebbc: 'if (rt_coop_player_read(c)) return;',
     0x438580: 'rt_coop_skell_read(c);',
+    0x4384ac: 'if (rt_coop_skell_set(c, 0x1b5c, 3)) return;',
+    0x4384fc: 'if (rt_coop_skell_set(c, 0x1b68, 4)) return;',
     0x4568d0: 'if (rt_coop_record_queue(c)) return;',
     0x4579b0: 'if (rt_coop_record_publish(c)) return;',
     0x1ee8ec: 'if (rt_coop_behaviour_move(c)) return;',
@@ -113,6 +115,8 @@ WORDS = {
     0xbef940: 0xd10403ff,     # sub sp, sp, #0x100
     0x43ebbc: 0xd100c3ff,     # sub sp, sp, #0x30
     0x438580: 0xd100c3ff,     # sub sp, sp, #0x30
+    0x4384ac: 0x52836b08,     # mov w8, #0x1b58
+    0x4384fc: 0x52836b08,     # mov w8, #0x1b58
     0x4568d0: 0xa9bc7bfd,     # stp x29, x30, [sp, #-0x40]!
     0x4579b0: 0xa9bd7bfd,     # stp x29, x30, [sp, #-0x30]!
     0x1ee8ec: 0xd10183ff,     # sub sp, sp, #0x60
