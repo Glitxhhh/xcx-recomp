@@ -476,7 +476,7 @@ static void test_clocks(void) {
           "game_us must keep step_now across reset, got %llu",
           (unsigned long long)atomic_load_explicit(&game_us, memory_order_relaxed));
 
-    // Switch to 60 fps and verify ticks reach 6 after 6 frames (first present contributed 2/360 s).
+    // Switch to 60 fps and verify ticks reach 6 after 6 frames (first two presents contributed 2/360 s).
     test_cfg_fps_limit = "60";
     test_cfg_ver++;
     for (int i = 0; i < 6; i++) {
