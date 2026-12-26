@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tests' / 'diff'))
 from common import MSYS_BIN, compiler  # noqa: E402
 
-MODES = ('main', 'full', 'skip', 'header', 'toolong', 'field', 'write', 'styles', 'plan', 'pictures')
+MODES = ('main', 'full', 'skip', 'header', 'toolong', 'window', 'field', 'write', 'styles', 'plan', 'pictures')
 IOERR_MODES = ('ioerr',)
 
 

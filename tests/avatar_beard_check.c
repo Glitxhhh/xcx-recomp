@@ -9,6 +9,7 @@
 //     skip     lines that are not ours are dropped at the next write
 //     header   a picks file with another first line is left as it is
 //     toolong  a picks file with more lines than this build keeps is left as it is
+//     window   loading a slot of the Save/Load Avatar Data window after another preset, and a slot without a line
 //     field    the player's own avatar in the field: the picks of the game data's record, which models are asked about
 //              (the answers of runtime/player_model.c are stood in for)
 //     styles   the manifest's styles line against each line's: the same, another (kept, nothing worn), none, and a
@@ -621,6 +622,95 @@ static void check_main(void) {
     CHECK(comp(C_UA) == UNSET && comp(C_U2) == 0.0f, "mod removed: the head's numbered components not off");
 }
 
+// ---- the Save/Load Avatar Data window (the creator's tab 10)
+
+#define RECORD_PICKS 0x10   // a byte of the record that picking a style changes, besides the two on/off bits
+
+// Back at the base selection, the preset whose record is rec_fill(seed) is picked, and the editing tabs come up: the
+// preset loads at the base selection and nothing loads after it (as in the game).
+static void from_base_selection(uint32_t face, uint8_t seed) {
+    set_tab(2);
+    tick();
+    set_face(face);
+    rec_fill(seed);
+    rec_flags(0, 0);
+    loaded();
+    set_tab(3);
+    tick();
+}
+// The window loads the record given: the game's loader runs twice with it.
+static void window_load(uint32_t face, const uint8_t *record) {
+    set_tab(10);
+    tick();
+    set_face(face);
+    memcpy(ui + UI_RECORD, record, RECORD_BYTES);
+    loaded();
+    loaded();
+    set_tab(3);
+    tick();
+    settle();
+}
+static int line_is(uint64_t key, unsigned mustache, unsigned beard) {
+    static uint64_t keys[600];
+    static unsigned st[600][2];
+    int n = side_lines(keys, st, 600);
+    for (int i = 0; i < n; i++)
+        if (keys[i] == key) return st[i][0] == mustache && st[i][1] == beard;
+    return 0;
+}
+
+static void check_window(void) {
+    creator_up();
+    manifest("xcx-facial-hair-styles 1\nupper 4\nlower 8\n");
+
+    // face 3's preset gets Mustache 2 and Beard 5 and is saved to a slot
+    from_base_selection(3, 1);
+    set_tab(5);
+    rec_flags(1, 1);
+    ui[UI_RECORD + RECORD_PICKS]++;
+    loaded();
+    pick(1, 2);
+    pick(0, 5);
+    settle();
+    uint8_t saved[RECORD_BYTES];
+    memcpy(saved, ui + UI_RECORD, sizeof saved);
+    uint64_t key = rec_key();
+    CHECK(line_is(key, 2, 5), "saved: no line");
+
+    // another face's preset, then the slot
+    from_base_selection(4, 60);
+    window_load(3, saved);
+    CHECK(mustache_word() == 2 && beard_word() == 5, "another face, then the slot: words %u, %u", mustache_word(), beard_word());
+    CHECK(line_is(key, 2, 5), "another face, then the slot: the line changed");
+
+    // the same face's preset: the slot differs from it in no more bytes than an edit does
+    from_base_selection(3, 1);
+    window_load(3, saved);
+    CHECK(mustache_word() == 2 && beard_word() == 5, "same face, then the slot: words %u, %u", mustache_word(), beard_word());
+    CHECK(line_is(key, 2, 5), "same face, then the slot: the line changed");
+
+    // a female preset first (nothing is noted for it), then the male slot
+    from_base_selection(9, 120);
+    window_load(3, saved);
+    CHECK(mustache_word() == 2 && beard_word() == 5, "female, then the slot: words %u, %u", mustache_word(), beard_word());
+    CHECK(line_is(key, 2, 5), "female, then the slot: the line changed");
+
+    // a slot without a line (saved without the mod) over one with picks: the record's own, face 3's styles 1 and 3
+    uint8_t plain[RECORD_BYTES];
+    memcpy(plain, saved, sizeof plain);
+    plain[RECORD_PICKS] += 3;
+    window_load(3, plain);
+    CHECK(mustache_word() == 1 && beard_word() == 3, "a slot without a line: words %u, %u", mustache_word(), beard_word());
+    CHECK(line_is(key, 2, 5), "a slot without a line: the other slot's line changed");
+
+    // a preset still starts with what its record says, not with a line
+    set_tab(2);
+    tick();
+    memcpy(ui + UI_RECORD, saved, sizeof saved);
+    loaded();
+    CHECK(mustache_word() == 1 && beard_word() == 3, "the saved record as a preset: words %u, %u", mustache_word(), beard_word());
+}
+
 // ---- the picks file read whole, or left alone
 
 static char head_text[1 << 15];
@@ -1180,7 +1270,7 @@ static void check_pictures(void) {
 
 int main(int argc, char **argv) {
     if (argc != 3) {
-        printf("usage: avatar_beard_check main|full|skip|header|toolong|field|write|styles|plan|pictures|ioerr <folder>\n");
+        printf("usage: avatar_beard_check main|full|skip|header|toolong|window|field|write|styles|plan|pictures|ioerr <folder>\n");
         return 2;
     }
     snprintf(folder, sizeof folder, "%s", argv[2]);
@@ -1197,6 +1287,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(mode, "header")) check_left_alone("xcx-facial-hair-sidecar 3", 3, "another first line");
     else if (!strcmp(mode, "toolong")) check_left_alone("xcx-facial-hair-sidecar 1", 513, "513 lines");
     else if (!strcmp(mode, "field")) check_field();
+    else if (!strcmp(mode, "window")) check_window();
     else if (!strcmp(mode, "write")) check_write();
     else if (!strcmp(mode, "plan")) check_plan();
     else if (!strcmp(mode, "pictures")) check_pictures();
