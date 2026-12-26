@@ -615,7 +615,7 @@ static int fit_one_bone(Cpu *c, uint64_t skin, uint64_t elem, uint64_t w, int fe
 // fits it; every other model, and the player's while it wears a hairstyle of its own gender, keeps the game's bind.
 //
 // Which model is the player's: the model controller's facial-hair loop (avatar_hair_field_ctl, the game's thread) asks
-// runtime/player_model.c about an avatar controller of the record's gender, and the answer is kept in a short list of
+// runtime/player_model.c about an avatar controller that may be the record's wearer, and the answer is kept in a short list of
 // controllers. A cutscene builds a copy of the avatar that has no holder record (not known to player_model.c), and the
 // equipment screen a preview of the player or of a party member; they are kept as copies, and their hair is fitted when it
 // is a file met on the player's model (own_hair). A copy is kept as the player's model once player_model.c knows it: the
@@ -652,8 +652,9 @@ static int hair_res_gender(uint32_t res) {
 }
 static int face_res_gender(uint32_t res) { return res >= 58 && res <= 64 ? 0 : res >= 65 && res <= 71 ? 1 : -1; }
 
+// female: the wearer's gender (the record's face). avatar: the controller's avatar flags, to see that it still is that model.
 // kept, due: for a copy, the tick it was kept at and the age at which the present asks about it next (COPY_DONE: never)
-typedef struct { uint64_t ctl; uint64_t seq; int female, copy; uint64_t kept, due; } FieldCtl;
+typedef struct { uint64_t ctl; uint64_t seq; int female, copy; uint32_t avatar; uint64_t kept, due; } FieldCtl;
 #define COPY_DONE UINT64_MAX
 static PlatMutex field_lock = PLAT_MUTEX_INIT;
 static FieldCtl field_ctls[FIELD_CTLS];   // under field_lock
@@ -734,16 +735,11 @@ static int field_cross_gender(void) {
     return cross;
 }
 
-static int ctl_gender(uint64_t ctl) {
-    uint32_t f = LD32(ctl + CTL_FLAGS) & AVATAR_MASK;
-    return f == AVATAR_MALE ? 0 : f == AVATAR_FEMALE ? 1 : -1;
-}
-
-// Whether the controller ctl still reads as an avatar of gender g: its pages are mapped and its flags say so. The game frees
+// Whether the controller ctl still reads with the avatar flags avatar: its pages are mapped and its flags say so. The game frees
 // the player's model at every map jump and builds a new one, and a freed controller's pages unmap or its flags change.
-static int ctl_alive(uint64_t ctl, int g) {
+static int ctl_alive(uint64_t ctl, uint32_t avatar) {
     uint32_t flags;
-    return mem_alias_read(ctl + CTL_FLAGS, &flags, sizeof flags) && (flags & AVATAR_MASK) == (g ? AVATAR_FEMALE : AVATAR_MALE);
+    return mem_alias_read(ctl + CTL_FLAGS, &flags, sizeof flags) && (flags & AVATAR_MASK) == avatar;
 }
 
 // The skin of the controller's part k, 0 for none.
@@ -755,9 +751,9 @@ static uint64_t part_skin(uint64_t ctl, int k) {
 }
 
 // How many skins the controller ctl holds in its parts: -1 when it is not alive.
-static int ctl_skins(uint64_t ctl, int g) {
+static int ctl_skins(uint64_t ctl, uint32_t avatar) {
     int skins = 0;
-    if (!ctl_alive(ctl, g)) return -1;
+    if (!ctl_alive(ctl, avatar)) return -1;
     for (int k = 0; k < CTL_PARTS; k++) skins += part_skin(ctl, k) != 0;
     return skins;
 }
@@ -789,7 +785,7 @@ void avatar_hair_present(void) {
     if (asked_at && now + 1 - asked_at < FIELD_READ_GAP) return;
     asked_at = now + 1;
     if (!fit_on()) return;
-    struct { uint64_t ctl; int female, ask; } copies[FIELD_CTLS];
+    struct { uint64_t ctl; uint32_t avatar; int ask; } copies[FIELD_CTLS];
     int n = 0;
     plat_mutex_lock(&field_lock);
     for (int i = 0; i < FIELD_CTLS; i++)
@@ -798,11 +794,11 @@ void avatar_hair_present(void) {
             if (ask)   // the next ask: the gap doubles, and the last one falls on the give-up tick
                 field_ctls[i].due = field_ctls[i].due >= SKIN_GIVE_UP ? COPY_DONE
                                   : field_ctls[i].due * 2 < SKIN_GIVE_UP ? field_ctls[i].due * 2 : SKIN_GIVE_UP;
-            copies[n].ctl = field_ctls[i].ctl, copies[n].female = field_ctls[i].female, copies[n++].ask = ask;
+            copies[n].ctl = field_ctls[i].ctl, copies[n].avatar = field_ctls[i].avatar, copies[n++].ask = ask;
         }
     plat_mutex_unlock(&field_lock);
     for (int k = 0; k < n; k++) {
-        if (!ctl_alive(copies[k].ctl, copies[k].female)) {   // a copy the game freed: no question makes it the player's model
+        if (!ctl_alive(copies[k].ctl, copies[k].avatar)) {   // a copy the game freed: no question makes it the player's model
             field_forget(copies[k].ctl);
             continue;
         }
@@ -833,13 +829,13 @@ typedef struct { uint64_t ctl; int skins; } Probe;
 // Looks at every kept controller but skip, outside the lock (the reads go to game memory): it is done only when every place is
 // taken and another controller wants one. Returns how many it looked at.
 static int field_probe(Probe pr[FIELD_CTLS], uint64_t skip) {
-    struct { uint64_t ctl; int female; } at[FIELD_CTLS];
+    struct { uint64_t ctl; uint32_t avatar; } at[FIELD_CTLS];
     int n = 0;
     plat_mutex_lock(&field_lock);
     for (int i = 0; i < FIELD_CTLS; i++)
-        if (field_ctls[i].ctl && field_ctls[i].ctl != skip) at[n].ctl = field_ctls[i].ctl, at[n++].female = field_ctls[i].female;
+        if (field_ctls[i].ctl && field_ctls[i].ctl != skip) at[n].ctl = field_ctls[i].ctl, at[n++].avatar = field_ctls[i].avatar;
     plat_mutex_unlock(&field_lock);
-    for (int i = 0; i < n; i++) pr[i] = (Probe){at[i].ctl, ctl_skins(at[i].ctl, at[i].female)};
+    for (int i = 0; i < n; i++) pr[i] = (Probe){at[i].ctl, ctl_skins(at[i].ctl, at[i].avatar)};
     return n;
 }
 
@@ -871,8 +867,12 @@ void avatar_hair_field_ctl(uint64_t ctl) {
     int hg = field_cross_gender();
     if (hg < 0) return;
     if (trace_on()) tr_count(&tr.ctls, 1);
-    int g = ctl_gender(ctl), answer = g >= 0 && g != hg ? player_model_is_players(ctl) : PLAYER_MODEL_NO;
-    if (trace_on() && g >= 0 && g != hg) tr_count(&tr.questions, 1);
+    // The player's controller reads AVATAR_MALE with a female body too, so the flags do not give the wearer's gender: it is
+    // the record's face's, the one the hair is not. AVATAR_FEMALE is asked about only while the wearer is female.
+    uint32_t avatar = LD32(ctl + CTL_FLAGS) & AVATAR_MASK;
+    int g = !hg, ask = avatar == AVATAR_MALE || (avatar == AVATAR_FEMALE && g);
+    int answer = ask ? player_model_is_players(ctl) : PLAYER_MODEL_NO;
+    if (trace_on() && ask) tr_count(&tr.questions, 1);
     // With every place taken, what the places hold decides which one this controller gets (the game frees the player's model
     // at every map jump and nothing else clears a place, so most of the eight are gone controllers after a few jumps).
     Probe pr[FIELD_CTLS];
@@ -888,7 +888,7 @@ void avatar_hair_field_ctl(uint64_t ctl) {
             memset(&field_ctls[at], 0, sizeof field_ctls[at]);
             field_bump();
         }
-    } else if (at < 0 || field_ctls[at].female != g || field_ctls[at].copy != copy) {
+    } else if (at < 0 || field_ctls[at].female != g || field_ctls[at].avatar != avatar || field_ctls[at].copy != copy) {
         if (at < 0) {
             int gone = 0, taken = 0;
             for (int i = 0; i < FIELD_CTLS; i++) {
@@ -908,7 +908,7 @@ void avatar_hair_field_ctl(uint64_t ctl) {
                 rt_log("avatar hair: %d controllers are kept, the %s %#llx is dropped for %#llx", FIELD_CTLS, field_ctls[at].copy ? "copy" : "model",
                        (unsigned long long)field_ctls[at].ctl, (unsigned long long)ctl);
         }
-        field_ctls[at] = (FieldCtl){ctl, ++field_seq, g, copy, frame_step_ticks(), SKIN_RECHECK};
+        field_ctls[at] = (FieldCtl){ctl, ++field_seq, g, copy, avatar, frame_step_ticks(), SKIN_RECHECK};
         field_bump();
         if (trace_on())
             rt_log("avatar hair: controller %#llx (%s) kept as the player's %s", (unsigned long long)ctl, g ? "female" : "male", copy ? "copy" : "model");
@@ -917,12 +917,12 @@ void avatar_hair_field_ctl(uint64_t ctl) {
     plat_mutex_unlock(&field_lock);
 }
 
-// Whether the controller ctl, still an avatar of gender g, holds skin. Every read goes through mem_alias_read, which
+// Whether the controller ctl, its avatar flags still avatar, holds skin. Every read goes through mem_alias_read, which
 // holds the memory lock and reads only mapped pages: the controller may have been freed, and the palette builder's thread
 // must not read a page the game is unmapping.
-static int ctl_holds(uint64_t ctl, int g, uint64_t skin) {
+static int ctl_holds(uint64_t ctl, uint32_t avatar, uint64_t skin) {
     if (trace_on()) tr_count(&tr.reads, 1);
-    if (!ctl_alive(ctl, g)) return 0;
+    if (!ctl_alive(ctl, avatar)) return 0;
     for (int k = 0; k < CTL_PARTS; k++)
         if (part_skin(ctl, k) == skin) return 1;
     return 0;
@@ -977,7 +977,7 @@ static int skin_decide(uint64_t skin, uint64_t tbl) {
     if (trace_on()) tr_count(&tr.decisions, 1);
     uint32_t res = __atomic_load_n(&field_res, __ATOMIC_RELAXED), print = table_print(tbl);
     for (int i = 0; i < FIELD_CTLS; i++)
-        if (ctls[i].ctl && ctls[i].copy && ctl_holds(ctls[i].ctl, g, skin)) {
+        if (ctls[i].ctl && ctls[i].copy && ctl_holds(ctls[i].ctl, ctls[i].avatar, skin)) {
             plat_mutex_lock(&fit_lock);
             int own = own_hair_known(res, print);
             plat_mutex_unlock(&fit_lock);
@@ -986,7 +986,7 @@ static int skin_decide(uint64_t skin, uint64_t tbl) {
         }
     int held = 0;
     for (int i = 0; i < FIELD_CTLS && !held; i++)   // the copies were looked at above
-        held = ctls[i].ctl && !ctls[i].copy && ctl_holds(ctls[i].ctl, g, skin);
+        held = ctls[i].ctl && !ctls[i].copy && ctl_holds(ctls[i].ctl, ctls[i].avatar, skin);
     if (!held) return SKIN_OTHERS;
     plat_mutex_lock(&fit_lock);
     if (!own_hair_known(res, print)) {
