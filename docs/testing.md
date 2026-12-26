@@ -104,7 +104,7 @@ shot result
 | `click <XCX_KEY> left\|right` | A mouse click on that row's arrow (needs `XCX_MENU_GEOM=1`). |
 | `tab <name>\|off`, `focus <XCX_KEY>`, `close` | Open the menu on a tab (display, graphics, game, sound, controls, advanced, mods, credits, cheats; another name is logged and opens Controls), put the cursor on a row, close the menu. |
 | `key F3\|F5\|F6` | That menu key (Cheats, display mode, presentation), after the window's own check that no button is bound to it. |
-| `cal [nowait]`, `calwait`, `clear` | The Controls tab's Calibrate and Clear buttons; each calibration also saves `menu-cal-<step>-<name>-<n>.png`. |
+| `cal [nowait]`, `calwait`, `clear` | The Controls tab's Calibrate and Clear buttons (on its Controller page, which every `step` line opens; `tab controls` opens the tab's two panes); each calibration also saves `menu-cal-<step>-<name>-<n>.png`. |
 | `world <seconds>`, `scriptdone <seconds>`, `wait <frames>` | Wait until that long after the game starts loading a save (the title first), until that long after the input script's last press, or a number of frames. |
 | `probe <label>` | Log the pad's raw and shaped sticks. |
 | `until <cond> [<frames>]` | Wait until the condition holds, at most that many frames (default 600), then go on either way; logged as `menu: test until <cond>: met after N frames` or `timed out after N frames`. |

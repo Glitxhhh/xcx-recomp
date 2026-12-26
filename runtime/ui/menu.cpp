@@ -1234,7 +1234,7 @@ static void stick_view(float scale) {
     int16_t raw[4];
     int32_t shaped[4];
     if (!input_pad_sticks(raw, shaped)) return;
-    float r = 52 * scale, gap = 40 * scale, pad = 8 * scale;
+    float r = roundf(52 * scale), gap = 40 * scale, pad = roundf(8 * scale);   // whole pixels, as every row
     ImVec2 p = ImGui::GetCursorScreenPos();
     ImDrawList *dl = ImGui::GetWindowDrawList();
     static const char *const dead_keys[2] = {"XCX_STICK_DEADZONE_L", "XCX_STICK_DEADZONE_R"};
@@ -1353,8 +1353,127 @@ static const char *pad_layout_note(void) {
     return note;
 }
 
-static void tab_controls(float scale) {
+// The Controls tab opens on two panes, Controller and Keyboard and mouse; each leads to a page with that device's
+// settings and bindings only. What both share (the button icons) is on the first page, under the panes.
+enum { CTL_HOME, CTL_PAD, CTL_KEYS };
+static int g_ctl_page;           // the page shown; the first one again whenever the player comes from another tab
+static int g_ctl_want = -1;      // a test plan's page for the next layout, -1 none
+static int g_ctl_focus = -1;     // the first page's pane that takes the cursor (back from its page), -1 none
+
+static void ctl_open(int page) {
+    if (page == g_ctl_page) return;
+    if (TEST_HOOKS_ON())
+        rt_log("menu: test hook: Controls page: %s", page == CTL_PAD ? "controller" : page == CTL_KEYS ? "keyboard" : "panes");
+    g_ctl_page = page;
+}
+
+// B or Esc on a device's page: back to the panes, the cursor on the one it came from. False on the first page.
+static bool ctl_back(void) {
+    if (g_ctl_page == CTL_HOME) return false;
+    g_ctl_focus = g_ctl_page;
+    ctl_open(CTL_HOME);
+    return true;
+}
+
+// The page that has the row opt_focus_key asks for (What's new's Try it, a test plan, a cell after its capture), or -1.
+static int ctl_page_of(const char *key) {
+    if (!strncmp(key, "BIND_", 5)) return strstr(key, "#2") ? CTL_PAD : CTL_KEYS;
+    static const struct { const char *prefix; int page; } rows[] = {
+        {"XCX_GLYPH_", CTL_HOME}, {"XCX_PAD_LAYOUT", CTL_PAD}, {"XCX_MOTION", CTL_PAD}, {"XCX_RUMBLE_", CTL_PAD},
+        {"XCX_STICK_", CTL_PAD}, {"##stick_", CTL_PAD}, {"##binds_reset_pad", CTL_PAD}, {"XCX_MOUSE_SENS", CTL_KEYS},
+        {"XCX_WALK_", CTL_KEYS}, {"##binds_reset_keys", CTL_KEYS},
+    };
+    for (const auto &r : rows)
+        if (!strncmp(key, r.prefix, strlen(r.prefix))) return r.page;
+    return -1;
+}
+
+// The panes' pictures, lines only, 150 x 100 units at p, k pixels a unit.
+static void ctl_art(ImDrawList *dl, ImVec2 p, float k, bool pad, ImU32 col) {
+    auto at = [&](float x, float y) { return ImVec2(p.x + x * k, p.y + y * k); };
+    float th = 2.4f * k;
+    if (pad) {
+        dl->PathLineTo(at(40, 22));
+        dl->PathLineTo(at(110, 22));
+        dl->PathBezierCubicCurveTo(at(132, 22), at(142, 80), at(130, 86));
+        dl->PathBezierCubicCurveTo(at(118, 91), at(108, 68), at(98, 68));
+        dl->PathLineTo(at(52, 68));
+        dl->PathBezierCubicCurveTo(at(42, 68), at(32, 91), at(20, 86));
+        dl->PathBezierCubicCurveTo(at(8, 80), at(18, 22), at(40, 22));
+        dl->PathStroke(col, ImDrawFlags_Closed, th);
+        dl->AddCircle(at(50, 44), 8 * k, col, 32, th);
+        dl->AddCircle(at(92, 54), 8 * k, col, 32, th);
+        for (int i = 0; i < 4; i++)
+            dl->AddCircleFilled(at(108 + (i == 1 ? 6.0f : i == 3 ? -6.0f : 0), 39 + (i == 0 ? -6.0f : i == 2 ? 6.0f : 0)), 2.2f * k, col);
+        return;
+    }
+    dl->AddRect(at(6, 30), at(102, 76), col, 5 * k, 0, th);
+    for (int r = 0; r < 2; r++)
+        for (int c = 0; c < 5; c++) dl->AddLine(at(18 + c * 16.0f, 43 + r * 11.0f), at(26 + c * 16.0f, 43 + r * 11.0f), col, th);
+    dl->AddLine(at(34, 65), at(74, 65), col, th);
+    dl->AddRect(at(114, 28), at(144, 76), col, 15 * k, 0, th);
+    dl->AddLine(at(129, 28), at(129, 46), col, th);
+}
+
+// One line of text centred on x, at most room wide (drawn smaller when it is longer).
+static void ctl_line(ImDrawList *dl, float x, float y, float room, float size, ImU32 col, const char *t) {
+    float w = ImGui::GetFont()->CalcTextSizeA(size, FLT_MAX, 0, t).x;
+    if (w > room) size *= room / w, w = room;
+    dl->AddText(ImGui::GetFont(), size, ImVec2(roundf(x - w * 0.5f), roundf(y)), col, t);
+}
+
+// One pane of the first page: a nav item, true on A, Enter or a click.
+static bool ctl_pane(int page, ImVec2 size, float scale, bool focus) {
+    const bool pad = page == CTL_PAD, in_use = g_pad_last == pad;
+    char label[160];
+    snprintf(label, sizeof label, "%s###ctl%d", menu_text(pad ? UI_MENU_PAD_GROUP : UI_MENU_KEYBOARD_GROUP), page);
+    ImVec2 a = ImGui::GetCursorScreenPos(), b(a.x + size.x, a.y + size.y);
+    ImGui::PushStyleColor(ImGuiCol_NavCursor, ImVec4(0, 0, 0, 0));   // the pane itself shows the selection
+    bool clicked = ImGui::InvisibleButton(label, size, ImGuiButtonFlags_EnableNav);
+    ImGui::PopStyleColor();
+    if (focus) {
+        ImGui::SetFocusID(ImGui::GetItemID(), ImGui::GetCurrentWindow());
+        ImGui::SetNavCursorVisible(true);
+    }
+    bool hov = ImGui::IsItemHovered(), foc = ImGui::IsItemFocused() && ImGui::GetCurrentContext()->NavCursorVisible;
+    if (hov || foc) opt_desc(pad ? UI_MENU_PAD_DESC : UI_MENU_KEYBOARD_DESC, hov);
+    ImDrawList *dl = ImGui::GetWindowDrawList();
+    if (look::on()) {
+        look::row_plate(dl, a, b, roundf(14 * scale), scale, foc, hov);
+    } else {
+        dl->AddRectFilled(a, b, hov || foc ? IM_COL32(255, 255, 255, 22) : IM_COL32(0, 0, 0, 40), 8 * scale);
+        dl->AddRect(a, b, hov || foc ? IM_COL32(90, 220, 245, 255) : IM_COL32(255, 255, 255, 38), 8 * scale, 0,
+                    hov || foc ? 2.0f : 1.0f);
+    }
+    // the picture, the name, what is on the page and one line of state, as a block in the middle of the pane
+    float fs = ImGui::GetFontSize(), art = fminf(size.y * 0.42f, 150 * scale), k = art / 100, room = size.x - 32 * scale;
+    float x = (a.x + b.x) * 0.5f, y = a.y + (size.y - art - fs * 4.1f) * 0.5f;
+    ctl_art(dl, ImVec2(x - 75 * k, y), k, pad, look::kLabel);
+    y += art + fs * 0.3f;
+    ctl_line(dl, x, y, room, fs * 1.3f, look::kText, menu_text(pad ? UI_MENU_PAD_GROUP : UI_MENU_KEYBOARD_GROUP));
+    y += fs * 1.65f;
+    ctl_line(dl, x, y, room, fs * 0.9f, look::kTabText, menu_text(pad ? UI_MENU_PAD_ABOUT : UI_MENU_KEYBOARD_ABOUT));
+    y += fs * 1.25f;
+    if (pad && input_pad_layout() < 0)
+        ctl_line(dl, x, y, room, fs * 0.8f, look::kDisabled, menu_text(UI_MENU_STICK_NO_PAD));
+    else if (in_use)
+        ctl_line(dl, x, y, room, fs * 0.8f, IM_COL32(242, 168, 102, 255), menu_text(UI_MENU_DEVICE_IN_USE));
+    return clicked;
+}
+
+static void ctl_home(float scale) {
+    int focus = g_ctl_focus;
+    g_ctl_focus = -1;
+    if (opt_take_focus_first() && focus < 0) focus = g_pad_last ? CTL_PAD : CTL_KEYS;   // the device in use
+    const float gap = roundf(14 * scale), w = floorf((ImGui::GetContentRegionAvail().x - gap) * 0.5f);
+    const ImVec2 size(w, floorf(ImGui::GetContentRegionAvail().y * 0.56f));
+    int open = -1;
+    if (ctl_pane(CTL_PAD, size, scale, focus == CTL_PAD)) open = CTL_PAD;
+    ImGui::SameLine(0, gap);
+    if (ctl_pane(CTL_KEYS, size, scale, focus == CTL_KEYS)) open = CTL_KEYS;
+
     opt_begin("##controls", scale);
+    opt_group(UI_MENU_GLYPH_GROUP);
     static const char *const glyph_values[] = {"auto","original","playstation","xbox","steam","keyboard"};
     const char *glyph_names[] = {menu_text(UI_MENU_GLYPH_AUTOMATIC), "Nintendo Switch", "PlayStation", "Xbox",
                                  menu_text(UI_MENU_GLYPH_STEAM), menu_text(UI_MENU_GLYPH_KEYBOARD)};
@@ -1366,20 +1485,67 @@ static void tab_controls(float scale) {
     if (!glyph_build_supported()) opt_disable_next(UI_MENU_GLYPH_UNSUPPORTED);
     opt_choice_list("XCX_GLYPH_APPEARANCE", UI_MENU_GLYPH_APPEARANCE, appearance_values, appearance_names, 2,
                     UI_MENU_GLYPH_APPEARANCE_DESC);
+    opt_end();
+    if (open >= 0) {
+        ctl_open(open);
+        opt_focus_first();   // the page's first row, at the next frame
+    }
+}
+
+// "Controls > Controller" over a device's page. Its first word goes back for the mouse; the cursor skips it, as B and Esc
+// go back from anywhere on the page.
+static void ctl_crumb(const char *page, float scale) {
+    const char *home = menu_text(UI_MENU_TAB_CONTROLS);
+    ImVec2 p = ImGui::GetCursorScreenPos(), ts = ImGui::CalcTextSize(home);
+    bool back = ImGui::InvisibleButton("##ctl_home", ts), hov = ImGui::IsItemHovered();
+    ImDrawList *dl = ImGui::GetWindowDrawList();
+    dl->AddText(p, hov ? look::kRim : look::kLabel, home);
+    if (hov) dl->AddLine(ImVec2(p.x, p.y + ts.y), ImVec2(p.x + ts.x, p.y + ts.y), look::kRim, 1.0f * scale);
+    char rest[128];
+    snprintf(rest, sizeof rest, "  >  %s", page);
+    dl->AddText(ImVec2(p.x + ts.x, p.y), look::kTabText, rest);
+    if (back) ctl_back();
+}
+
+static void ctl_pad_page(float scale) {
+    ctl_crumb(menu_text(UI_MENU_PAD_GROUP), scale);
+    opt_begin("##controls_pad", scale);
+    opt_group(UI_MENU_PAD_GROUP);
     static const UiTextId layout[] = {UI_MENU_PAD_LAYOUT_AUTO, UI_MENU_PAD_LAYOUT_NINTENDO, UI_MENU_PAD_LAYOUT_XBOX};
     opt_choice("XCX_PAD_LAYOUT", UI_MENU_PAD_LAYOUT, layout, 3, UI_MENU_PAD_LAYOUT_DESC, pad_layout_note());
     opt_toggle("XCX_MOTION", UI_MENU_MOTION, UI_MENU_MOTION_DESC);
     opt_slider("XCX_RUMBLE_STRENGTH", UI_MENU_RUMBLE_STRENGTH, 0, 300, UI_MENU_RUMBLE_STRENGTH_DESC, 10, "%.0f %%");
     opt_slider("XCX_RUMBLE_CURVE", UI_MENU_RUMBLE_CURVE, 0.2f, 1.5f, UI_MENU_RUMBLE_CURVE_DESC, 0.05f, "%.2f");
     opt_toggle("XCX_RUMBLE_TRIGGERS", UI_MENU_RUMBLE_TRIGGERS, UI_MENU_RUMBLE_TRIGGERS_DESC);
+    stick_rows(scale);
+    binds_rows(scale, true);
+    opt_end();
+}
+
+static void ctl_keys_page(float scale) {
+    ctl_crumb(menu_text(UI_MENU_KEYBOARD_GROUP), scale);
+    opt_begin("##controls_keys", scale);
+    opt_group(UI_MENU_WALK_GROUP);
     opt_slider("XCX_MOUSE_SENS", UI_MENU_MOUSE_SENS, 0, 10, UI_MENU_MOUSE_SENS_DESC, 0.1f, "%.1f");
     static const char *const walk_values[] = {"none", "lalt", "rshift", "rctrl", "capslock"};
     const char *walk_names[] = {menu_text(UI_MENU_OFF), "L Alt", "R Shift", "R Ctrl", "Caps Lock"};
     opt_choice_list("XCX_WALK_KEY", UI_MENU_WALK_KEY, walk_values, walk_names, 5, UI_MENU_WALK_KEY_DESC);
     opt_slider("XCX_WALK_SCALE", UI_MENU_WALK_SCALE, 0.2f, 0.9f, UI_MENU_WALK_SCALE_DESC, 0.01f, "%.2f");
-    stick_rows(scale);
-    binds_rows(scale);
+    binds_rows(scale, false);
     opt_end();
+}
+
+// entered: another tab was shown before this one.
+static void tab_controls(float scale, bool entered) {
+    if (entered) ctl_open(CTL_HOME), g_ctl_focus = -1;
+    if (g_ctl_want >= 0) ctl_open(g_ctl_want);
+    g_ctl_want = -1;
+    if (int page = ctl_page_of(opt_focus_wanted()); page >= 0) ctl_open(page);
+    switch (g_ctl_page) {
+    case CTL_PAD: ctl_pad_page(scale); break;
+    case CTL_KEYS: ctl_keys_page(scale); break;
+    default: ctl_home(scale); break;
+    }
     binds_after_page();
 }
 
@@ -2504,12 +2670,15 @@ static int layout_text(uint32_t w, uint32_t h, float scale, int pad) {
 
 // One tab's page, under the tab bar or band.
 static void draw_page(int k, float scale, float bottom, bool focus_page) {
+    static int last = -1;   // kept while the menu is closed, so it opens again on the page it was closed on
+    const bool entered = last != k;
+    last = k;
     switch (k) {
     case TAB_DISPLAY: tab_display(scale); break;
     case TAB_GRAPHICS: tab_graphics(scale); break;
     case TAB_GAME: tab_game(scale); break;
     case TAB_SOUND: tab_sound(scale); break;
-    case TAB_CONTROLS: tab_controls(scale); break;
+    case TAB_CONTROLS: tab_controls(scale, entered); break;
     case TAB_ADVANCED: tab_advanced(scale); break;
     case TAB_MODS: mods_page(scale,bottom,focus_page); break;
     case TAB_CREDITS: tab_credits(scale, bottom); break;
@@ -2570,7 +2739,8 @@ static bool menu_save_failed(float y) {
     return true;
 }
 
-// Esc or B closes the menu, unless a prompt or popup had the input when the frame began.
+// Esc or B closes the menu (a device's page of the Controls tab goes back to the panes first), unless a prompt or popup
+// had the input when the frame began.
 static bool popup_open_last;
 static void menu_close_keys(bool popup_was_open) {
     // A list that B shuts (a settings page's choice, ui/mods_page.cpp) is closed by ImGui's NewFrame before the menu
@@ -2580,7 +2750,7 @@ static void menu_close_keys(bool popup_was_open) {
     if (g_tab != TAB_ADVANCED) g_modal = false;
     if (!was_modal) upd_ui_keys(ImGui::GetIO().WantTextInput);   // Y or U: the update window, the status, or What's new
     if (!was_modal && (ImGui::IsKeyPressed(ImGuiKey_Escape, false) || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false)))
-        set_open(0);
+        if (g_tab != TAB_CONTROLS || !ctl_back()) set_open(0);
 }
 
 // Menu style Classic: the menu's earlier window, ImGui's tab bar and buttons.
@@ -3600,6 +3770,7 @@ static void plan_calibrate(uint64_t frame) {
     g_plan.cals++;
     rt_log("menu: test hook: frame %llu: Calibrate on the Controls tab", (unsigned long long)frame);
     g_tab_request = TAB_CONTROLS;
+    g_ctl_want = CTL_PAD;
     if (!g_open.load()) set_open(1);
     // what the Calibrate button does (stick_rows)
     g_cal.state = CAL_WAIT;
@@ -3745,6 +3916,7 @@ static void plan_step_begin(const char *text, uint64_t frame, int done = 1) {
     rt_log("menu: test step %d/%d %s: %s", plan_num(), g_plan.total, g_plan.name, g_plan.what);
     if (!g_plan.nomenu) {
         g_tab_request = TAB_CONTROLS;   // the step box and the stick rows from its start
+        g_ctl_want = CTL_PAD;
         if (!g_open.load()) set_open(1);
     }
     g_plan.resume = frame + 15;
@@ -4044,6 +4216,7 @@ static void plan_frame(uint64_t frame) {
                 for (int k = 0; k < TAB_COUNT; k++) if (!strcmp(c.text, kTabIds[k])) want = k;
                 if (want < 0) rt_log("menu: test hook: tab %s: no such tab; Controls instead", c.text);
                 g_tab_request = want < 0 ? TAB_CONTROLS : want;
+                g_ctl_want = g_tab_request == TAB_CONTROLS ? CTL_HOME : -1;   // as a player coming to the tab sees it
                 if (!g_open.load()) set_open(1);
             }
             g_plan.resume = frame + 10;

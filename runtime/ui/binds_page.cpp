@@ -1,6 +1,7 @@
 // The remapping rows of the Controls tab (binds_page.h): edits a copy of the input tables (input_map.h), writes the XCX_BIND_* lines that
 // give the copy, and input_win.c applies them at its next poll; xcx.ini follows a moment later (opt_save_soon). The
 // gamepad cells show and change the table of the button layout in use (XCX_PAD_LAYOUT).
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -40,6 +41,7 @@ static struct {
 } g_cap;
 static char g_note[160];     // what the last change took or swapped, after its row's description
 static int g_note_action = -1;
+static bool g_note_pad;      // the note is about the controller button, else about a key
 static uint64_t g_note_until;
 
 static const char *action_label(int a) { return menu_text((UiTextId)(UI_BIND_A + a)); }
@@ -115,10 +117,12 @@ const char *binds_pad_button(int action) {
 }
 
 // Writes the bind_ line of every action whose line for m differs from the one set; a line at the defaults goes away.
+// The lines the environment sets stay as they are, as with cfg_reset, so none of them ends up in xcx.ini.
 static void write_lines(const InputMap *m) {
     for (int a = 0; a < ACTION_COUNT; a++) {
         char var[40], line[256];
         snprintf(var, sizeof var, "XCX_BIND_%s", input_action_name(a));
+        if (cfg_from_env(var)) continue;
         input_map_line(m, a, line, sizeof line);
         const char *now = cfg_get(var);
         if (!strcmp(line, now ? now : "")) continue;
@@ -133,9 +137,10 @@ static void write_lines(const InputMap *m) {
     opt_save_soon();
 }
 
-static void set_note(int action, UiTextId fmt, const char *a, const char *b) {
+static void set_note(int action, bool pad, UiTextId fmt, const char *a, const char *b) {
     snprintf(g_note, sizeof g_note, menu_text(fmt), a, b);
     g_note_action = action;
+    g_note_pad = pad;
     g_note_until = plat_now_ns() + 5000000000ull;
 }
 
@@ -146,41 +151,36 @@ static void change(int action, int cell, int id) {
     char buf[48];
     if (cell < 2) {
         int lost = input_map_set_key(&m, action, cell, id);
-        if (lost >= 0) set_note(action, UI_BINDS_TAKEN, key_label(id, buf, sizeof buf), action_label(lost));
+        if (lost >= 0) set_note(action, false, UI_BINDS_TAKEN, key_label(id, buf, sizeof buf), action_label(lost));
     } else {
         int other = input_map_set_pad(&m, action, shown_layout(), id);
-        if (other >= 0) set_note(action, UI_BINDS_SWAPPED, action_label(action), action_label(other));
+        if (other >= 0) set_note(action, true, UI_BINDS_SWAPPED, action_label(action), action_label(other));
     }
     write_lines(&m);
 }
 
-static void reset_binds(void) {
-    char names[ACTION_COUNT][32];
-    const char *keys[ACTION_COUNT];
-    for (int a = 0; a < ACTION_COUNT; a++) {
-        snprintf(names[a], sizeof names[a], "BIND_%s", input_action_name(a));
-        keys[a] = names[a];
-    }
-    int n = cfg_reset(keys, ACTION_COUNT);
-    opt_save_soon();
+// One device's bindings back at their defaults; the other's stay.
+static void reset_binds(bool pad) {
+    InputMap m;
+    input_map_snapshot(&m);
+    if (pad) input_map_reset_pads(&m);
+    else input_map_reset_keys(&m);
     g_note_action = -1;
-    rt_log("menu: reset %d button bindings", n);
+    rt_log("menu: reset the %s bindings", pad ? "controller" : "keyboard and mouse");
+    write_lines(&m);
 }
 
-static void row_action(int a, const InputMap &m, int layout) {
+static void row_action(int a, const InputMap &m, int layout, bool pad) {
     uint8_t k[INPUT_BINDING_MAX], p[INPUT_PAD_BINDING_MAX];
     int nk = input_map_keys_of(&m, a, k, INPUT_BINDING_MAX);
     int np = a < B_SL_LEFT ? input_map_pads_of(&m, a, layout, p, INPUT_PAD_BINDING_MAX) : 0;
     char b0[48], b1[48];
     const char *cells[3] = {nk > 0 ? key_label(k[0], b0, sizeof b0) : "", nk > 1 ? key_label(k[1], b1, sizeof b1) : "",
-                            a >= B_SL_LEFT ? menu_text(a <= B_SL_DOWN ? UI_PAD_LSTICK : UI_PAD_RSTICK)
-                            : np           ? pad_label(p[0])
-                                           : ""};
-    const bool enabled[3] = {true, true, a < B_SL_LEFT};   // the sticks stay sticks
+                            np ? pad_label(p[0]) : ""};
     char key[32];
     snprintf(key, sizeof key, "BIND_%s", input_action_name(a));
-    const char *note = g_note_action == a && plat_now_ns() < g_note_until ? g_note : nullptr;
-    int r = opt_bind_row(key, action_label(a), action_desc(a), cells, enabled, note);
+    const char *note = g_note_action == a && g_note_pad == pad && plat_now_ns() < g_note_until ? g_note : nullptr;
+    int r = opt_bind_row(key, action_label(a), action_desc(a), cells, pad ? 2 : 0, pad ? 2 : 1, note);
     if (g_cap.action >= 0 || r < 0) return;
     if (r < 3) {
         g_cap.action = a;
@@ -230,26 +230,37 @@ static void capture_window(void) {
 
 bool binds_modal(void) { return g_cap.action >= 0; }
 
-static bool g_reset_asked;   // the reset row was chosen this frame (acted on after the page)
+static int g_reset_asked;   // a reset row was chosen this frame (acted on after the page): 1 the keys', 2 the controller's
 
-void binds_rows(float scale) {
+void binds_rows(float scale, bool pad) {
     InputMap m;
     input_map_snapshot(&m);
     int layout = shown_layout();
-    opt_group(UI_BINDS_GROUP_BUTTONS);
-    opt_text(UI_BINDS_HELP);
-    opt_bind_header(UI_BINDS_COL_KEY1, UI_BINDS_COL_KEY2, UI_BINDS_COL_PAD);
-    for (int a : kButtons) row_action(a, m, layout);
-    opt_group(UI_BINDS_GROUP_MOVE);
-    for (int a : kMove) row_action(a, m, layout);
-    opt_group(UI_BINDS_GROUP_CAMERA);
-    for (int a : kCamera) row_action(a, m, layout);
-    ImGui::Dummy(ImVec2(0, 6 * scale));
-    g_reset_asked = opt_button("##binds_reset", UI_BINDS_RESET, UI_BINDS_RESET_DESC);
+    static const UiTextId cols[3] = {UI_BINDS_COL_KEY1, UI_BINDS_COL_KEY2, UI_BINDS_COL_PAD};
+    opt_group(pad ? UI_BINDS_GROUP_PAD : UI_BINDS_GROUP_BUTTONS);
+    const char *x = pad ? binds_pad_button(B_X) : nullptr;   // the button the menu reads as X, by the pad's own label
+    if (x) {
+        char t[160];
+        snprintf(t, sizeof t, menu_text(UI_BINDS_HELP_PAD), x);
+        ImGui::TextWrapped("%s", t);   // as opt_text draws the keyboard page's line
+    } else {
+        opt_text(UI_BINDS_HELP);
+    }
+    opt_bind_header(cols, pad ? 2 : 0, pad ? 2 : 1);
+    for (int a : kButtons) row_action(a, m, layout, pad);
+    if (!pad) {   // the controller's sticks stay sticks: only the keys have rows for the directions
+        opt_group(UI_BINDS_GROUP_MOVE);
+        for (int a : kMove) row_action(a, m, layout, pad);
+        opt_group(UI_BINDS_GROUP_CAMERA);
+        for (int a : kCamera) row_action(a, m, layout, pad);
+    }
+    ImGui::Dummy(ImVec2(0, roundf(6 * scale)));
+    if (pad && opt_button("##binds_reset_pad", UI_BINDS_RESET_PAD, UI_BINDS_RESET_PAD_DESC)) g_reset_asked = 2;
+    if (!pad && opt_button("##binds_reset_keys", UI_BINDS_RESET_KEYS, UI_BINDS_RESET_KEYS_DESC)) g_reset_asked = 1;
 }
 
 void binds_after_page(void) {
-    if (g_reset_asked && g_cap.action < 0) reset_binds();
-    g_reset_asked = false;
+    if (g_reset_asked && g_cap.action < 0) reset_binds(g_reset_asked == 2);
+    g_reset_asked = 0;
     capture_window();
 }
