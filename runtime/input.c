@@ -60,10 +60,9 @@ static const SDL_GamepadButton pad_sdl[PAD_COUNT] = {
 // XCX_INPUT_SCRIPT=<file>: lines "<frame> <button> [hold]" or "<frame> LSTICK|RSTICK <x> <y> [hold]", ORed into the real input.
 // <frame> and its hold are 60 Hz ticks of game time since the first present (frame_step_ticks: presents at 60 fps), so
 // the title menus get the presses at the same game time at any frame limit. A line "@<ms> ..." is timed instead: <ms>
-// and its hold are milliseconds of the world clock (frame_step_world_us, game time since the loaded save's first
-// frame), so it lands at the same game time at any frame rate and load length. A timed event shorter than a frame is
-// applied once. In a script with timed lines (a recording) the untimed ones belong before the world clock: they stop
-// when it starts, as the load ends at another tick in each run.
+// and its hold are milliseconds of the world clock (frame_step_world_us, display-interval game time since the first
+// present), so it lands at the same game time at any frame rate. A timed event shorter than a frame is applied once.
+// In a script with timed lines (a recording) the untimed ones stop once the world clock starts (w >= 0).
 // A button line may end in "every <ticks> until world" (test boots: tools/input/load_save_fast.txt): the press
 // repeats every <ticks> from <frame> until the game starts reading the world's files (test_world_loaded, which turns
 // on when the save load begins), like a player pressing A through the title until it loads; presses the title isn't
