@@ -650,13 +650,13 @@ class OurSuites(unittest.TestCase):
         s = stick_cal.read_step([
             'menu: test step 2/10 drift-walk: x', 'menu: test hook: frame 9: Calibrate',
             'menu: stick centers calibrated over 30 samples: left 8000,0, right none (inside the deadzone)',
-            'menu: test hook: calibration ended: calibrated', 'menu: test hook: Clear stick calibration shown',
+            'menu: test hook: calibration ended: calibrated', 'menu: test hook: Clear stick calibration usable',
             'menu: test probe back: pad 1 raw 3000,0,-20,15 shaped 2900,0,0,0',
             'menu: test step 2/10 drift-walk: done: stick_center_l=8000,0 stick_center_r=none'])
-        self.assertEqual(s['cals'], [dict(end='calibrated', left='8000,0', right='none', n=30, clear='shown')])
+        self.assertEqual(s['cals'], [dict(end='calibrated', left='8000,0', right='none', n=30, clear='usable')])
         self.assertEqual(s['probes']['back']['lx'], 2900)
         self.assertEqual(s['done'], ('8000,0', 'none'))
-        c = dict(cal=[stick_cal.cal('calibrated', '8000,0', 'none', 'shown')], probe={'back': ['lx>0', 'pad=1']},
+        c = dict(cal=[stick_cal.cal('calibrated', '8000,0', 'none', 'usable')], probe={'back': ['lx>0', 'pad=1']},
                  final=('8000,0', 'none'))
         self.assertEqual(stick_cal.check_case('drift-walk', c, s, self.dir), [])
         c['probe'] = {'back': ['lx=0']}
@@ -667,10 +667,10 @@ class OurSuites(unittest.TestCase):
         import stick_cal
         run = self.dir / 'edges'
         run.mkdir()
-        log = ['input: gamepad "XCX fake pad"', 'menu: test hook: Clear stick calibration hidden']
+        log = ['input: gamepad "XCX fake pad"', 'menu: test hook: Clear stick calibration grayed']
         for n in stick_cal.UNIT_CASES['edges']:
             log.append(f'menu: test step 1/1 {n}: x')
-            if n == 'edge-nopad':   # no Clear line in this step: it stays hidden from before
+            if n == 'edge-nopad':   # no Clear line in this step: it stays grayed from before
                 log += ['menu: test hook: frame 1: Calibrate', 'menu: test hook: calibration ended: no pad',
                         'menu: test probe back: pad 1 raw 0,0,0,0 shaped 0,0,0,0']
         (run / 'xcx.log').write_text('\n'.join(log) + '\n', encoding='utf-8')
