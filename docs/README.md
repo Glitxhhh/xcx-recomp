@@ -66,6 +66,7 @@ Each page covers one group of settings in the F1 menu: what each option does and
 
 | Page | What it covers |
 |---|---|
+| [Installing a mod](installing-a-mod.md) | adding a mod step by step, turning it on and off, and what to try when it doesn't work |
 | [Installer](installer.md) | how XCX-Setup builds the game from your own copy |
 | [Controls](controls.md) | gamepad, keyboard and mouse, and which button confirms |
 | [Split screen](split-screen.md) | two players on one PC: a second game on the bottom half, with its own controller and save |
