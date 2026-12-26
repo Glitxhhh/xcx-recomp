@@ -37,7 +37,7 @@ extern "C" {
 #include "cfg.h"
 #include "clipboard_text.h"
 #include "coop_couch.h"
-#include "dev_state.h"   // the test plan's until / press / skipif conditions
+#include "plan_cond.h"   // the test plan's until / press / skipif / again conditions
 #include "plan_log.h"    // ... and the log: condition
 #include "cheats.h"
 #include "credits.h"
@@ -531,12 +531,18 @@ extern "C" void menu_vk_release(void) {
 //                                  condition holds (checked every frame), at most <frames> (default 600); no press
 //                                  while it holds but waits out its /n frames; logs as until with the press count
 //   skipif <cond> <label>          when the condition holds now, go on after "label <label>" (forward only)
-//   label <name>                   a place skipif can go to; does nothing itself
+//   again <cond> <label> [<times>]  when the condition holds now, go back to after the nearest "label <label>" above in
+//                                  this step, at most <times> times (default 200); a shot done again gets "-2", "-3"...
+//   label <name>                   a place skipif and again can go to; does nothing itself
 //                                  Conditions: flag:<bits>:<index><op><value> (op = == != >= <= > <; '=' is ==),
 //                                  event<op><value> (the game's event state: 0 normal play, 1 field talk, 2+ cutscene),
 //                                  log:<regex> (until and press: a line written to the log after the wait began
-//                                  matches it; \s for a space, \x7c for '|', \x2f for '/'),
-//                                  or several joined by '|' (any holds); a trailing /<n> means it must hold n frames
+//                                  matches it; \s for a space, \x7c for '|', \x26 for '&', \x2f for '/'),
+//                                  battle, target, part, dist, hp, foehp, foehpleft, tp, cursor, art:<id>, buff:<row>,
+//                                  decoy, hits, clock (a fight as the leader is in it) or near:<x>,<z> with <op><value>
+//                                  (docs/testing.md has each),
+//                                  or several joined by '&' (all hold) and '|' (any holds; '&' binds tighter); a
+//                                  trailing /<n> means it must hold n frames
 //                                  in a row (event==0/90: no talk for 1.5 s at 60 fps). A line that is not one of
 //                                  these shapes is refused at the start, as any line not understood
 //   tab <name>|off                 open the menu on that tab (kTabIds), or close it
@@ -3501,12 +3507,12 @@ static void perf_full_draw(const MenuTarget *t, float scale) {
 // ---- the test plan (XCX_MENU_TEST_CAL; test hooks, test_hooks.h; the lines are in the test hooks' comment above)
 // op: s step, k set, p pad, w wobble (ax[0] axis, ax[1] amplitude), c cal (ax[0] 1: nowait), C calwait, l clear,
 // u unplug, g plug, W world, S scriptdone, x close, z wait, r probe, h shot, T tab, F focus, B button, P padpress,
-// n enter, q click, Z hideui, 1 until, 2 press, 3 skipif, 4 label, e a line another file handles (run).
+// n enter, q click, Z hideui, 1 until, 2 press, 3 skipif, 4 label, 5 again, e a line another file handles (run).
 enum { PLAN_MAX = 1024 };
 // How long a plan line waits before it logs that it is stuck and goes on: a calibration, a settings write, a pad
 // plugged back in; and the title and the save's load (a cold shader cache makes that slow).
 static const uint64_t PLAN_WAIT_NS = 120ull * 1000000000ull, PLAN_LOAD_NS = 900ull * 1000000000ull;
-struct PlanCmd { char op; char text[160]; int16_t ax[4]; TestPlanOp run; };
+struct PlanCmd { char op; char text[160]; int16_t ax[4]; TestPlanOp run; int went; };   // went: an again line's jumps, a shot's pictures so far
 
 // The items ImGui laid out, by label and box (its test engine hooks: IMGUI_ENABLE_TEST_ENGINE, which
 // tools/build_game.py sets unless --no-test-hooks), so the plan's padpress can find a button by its label and steer
@@ -3586,6 +3592,7 @@ static const SeenItem *seen_by_id(ImGuiID id) {
 static struct {
     PlanCmd *cmd;   // PLAN_MAX lines, allocated by plan_parse
     int n, pc, steps, step, cals;   // cals: calibrations so far in this step
+    int pass;                       // how often an again line went back, all of them together
     int first, total;               // the box and the log number the steps first.. of total (count line)
     uint64_t start, resume;         // the frame the plan starts; the frame it may go on
     int done, block;                // block: the plan waits for a calibration or a Clear and its write
@@ -3629,74 +3636,6 @@ static double plan_secs(const char *s) {
     return end != s && !*end && v >= 0 && v <= 86400 ? v : -1;
 }
 
-// until / press / skipif conditions. One term: flag:<bits>:<index><op><value> (a flag store value, dev_state.c
-// dev_state_flag), event<op><value> (the game's event state, dev_state_event) or log:<regex> (a line written to the
-// log since the wait began, plan_log.cpp; until and press only); terms joined by '|' hold when any does; a trailing
-// /<n> asks for n frames in a row. With check set, only whether the text is one (the plan's parse);
-// otherwise whether it holds now, a value that cannot be read counting as not holding.
-static int plan_term(const char *t, int check) {
-    uint32_t have = 0, bits = 0, index = 0;
-    const char *p;
-    if (!strncmp(t, "log:", 4)) return check ? plan_log_term_check(t) : plan_log_hit(t + 4);
-    if (!strncmp(t, "flag:", 5)) {
-        char *e;
-        if (!isdigit((unsigned char)t[5])) return 0;
-        bits = (uint32_t)strtoul(t + 5, &e, 10);
-        if (*e != ':' || !(bits == 1 || bits == 2 || bits == 4 || bits == 8 || bits == 16 || bits == 32)) return 0;
-        const char *d = e + 1;
-        if (!isdigit((unsigned char)*d)) return 0;
-        unsigned long long ix = strtoull(d, &e, 10);
-        if (ix > 0xFFFFFFFFull) return 0;
-        index = (uint32_t)ix;
-        p = e;
-        if (!check && !dev_state_flag(bits, index, &have)) return 0;
-    } else if (!strncmp(t, "event", 5)) {
-        p = t + 5;
-        if (!check && !dev_state_event(&have)) return 0;
-    } else return 0;
-    static const char *const ops[] = {"==", "!=", ">=", "<=", "=", ">", "<"};   // two-character ones first
-    int k = 0, n = 0;
-    for (; k < 7; k++)
-        if (!strncmp(p, ops[k], n = (int)strlen(ops[k]))) break;
-    if (k == 7 || !isdigit((unsigned char)p[n])) return 0;   // a whole number: no sign, no space
-    char *e;
-    unsigned long long vv = strtoull(p + n, &e, 10);
-    if (*e || vv > 0xFFFFFFFFull) return 0;
-    uint32_t v = (uint32_t)vv;
-    if (check) return !bits || dev_state_flag_ok(bits, index, v);   // the index and the value fit the width
-    const char *op = ops[k];
-    if (!strcmp(op, "=") || !strcmp(op, "==")) return have == v;
-    if (!strcmp(op, "!=")) return have != v;
-    if (!strcmp(op, ">=")) return have >= v;
-    if (!strcmp(op, "<=")) return have <= v;
-    if (!strcmp(op, ">")) return have > v;
-    if (!strcmp(op, "<")) return have < v;
-    return 0;
-}
-
-static int plan_count_ok(const char *w);
-
-// Any term holds now (check: every term is well formed, and the /<n> too).
-static int plan_cond_now(const char *cond, int check = 0) {
-    char buf[160];
-    if (snprintf(buf, sizeof buf, "%s", cond) >= (int)sizeof buf) return 0;
-    char *slash = strrchr(buf, '/');
-    if (slash) {
-        if (check && !plan_count_ok(slash + 1)) return 0;
-        *slash = 0;
-    }
-    if (check && (!*buf || plan_log_terms(buf) > PLAN_LOG_TERMS)) return 0;
-    for (char *t = buf; t;) {   // terms joined by '|'
-        char *bar = strchr(t, '|');
-        if (bar) *bar = 0;
-        int ok = plan_term(t, check);
-        if (check && !ok) return 0;
-        if (!check && ok) return 1;
-        t = bar ? bar + 1 : NULL;
-    }
-    return check;
-}
-
 // The condition has held for its /n frames (1 without one); tracks the run in g_plan.cl_held.
 static int plan_cond(const char *cond, uint64_t frame) {
     const char *slash = strrchr(cond, '/');
@@ -3708,18 +3647,10 @@ static int plan_cond(const char *cond, uint64_t frame) {
 
 static int plan_button_bit(const char *name);
 
-// A frame count in a plan line: digits only, 1 to 10000000 (about 46 hours at 60 fps)
-static int plan_count_ok(const char *w) {
-    if (!*w || strlen(w) > 12) return 0;
-    for (const char *c = w; *c; c++)
-        if (!isdigit((unsigned char)*c)) return 0;
-    long v = atol(w);
-    return v >= 1 && v <= 10000000;
-}
-
-// until / press / skipif / label lines whose words make sense, so a typo is refused at the start (logged with its line)
-// instead of a wait that only times out. The same shapes plan_frame reads: until <cond> [<frames>], press <BUTTON>
-// <every> <cond> [<frames>], skipif <cond> <label> (a condition held now, so no /<n>), label <name>.
+// until / press / skipif / again / label lines whose words make sense, so a typo is refused at the start (logged with its
+// line) instead of a wait that only times out. The same shapes plan_frame reads: until <cond> [<frames>], press <BUTTON>
+// <every> <cond> [<frames>], skipif <cond> <label> and again <cond> <label> [<times>] (a condition held now, so no /<n>),
+// label <name>.
 static int plan_closed_ok(char op, const char *rest) {
     char buf[200], *w[6];
     int n = 0;
@@ -3730,13 +3661,14 @@ static int plan_closed_ok(char op, const char *rest) {
         w[n++] = t;
         t += strcspn(t, " \t");
     }
-    if (op == '1') return (n == 1 || (n == 2 && plan_count_ok(w[1]))) && plan_cond_now(w[0], 1);
+    if (op == '1') return (n == 1 || (n == 2 && plan_count_ok(w[1]))) && plan_cond_ok(w[0]);
     if (op == '2')
         return (n == 3 || (n == 4 && plan_count_ok(w[3]))) && plan_button_bit(w[0]) >= 0 && plan_count_ok(w[1]) &&
-               plan_cond_now(w[2], 1);
-    // skipif looks once, at a moment, so a log line "since the wait began" has nothing to be: no log terms there
-    if (op == '3')
-        return n == 2 && !strchr(w[0], '/') && strlen(w[1]) < 64 && !plan_log_terms(w[0]) && plan_cond_now(w[0], 1);
+               plan_cond_ok(w[2]);
+    // skipif and again look once, at a moment, so a log line "since the wait began" has nothing to be: no log terms there
+    if (op == '3' || op == '5')
+        return (n == 2 || (op == '5' && n == 3 && plan_count_ok(w[2]))) && !strchr(w[0], '/') &&
+               strlen(w[1]) < 64 && !plan_log_terms(w[0]) && plan_cond_ok(w[0]);
     return n == 1 && strlen(w[0]) < 64;   // label <name>
 }
 
@@ -3831,6 +3763,7 @@ static void plan_parse(void) {
         else if (!strcmp(op, "press") && plan_closed_ok('2', rest)) c.op = '2', g_plan.pad_input = 1;
         else if (!strcmp(op, "skipif") && plan_closed_ok('3', rest)) c.op = '3';
         else if (!strcmp(op, "label") && plan_closed_ok('4', rest)) c.op = '4';
+        else if (!strcmp(op, "again") && plan_closed_ok('5', rest)) c.op = '5';
         else if (!strcmp(op, "padpress") && *rest) c.op = 'P', g_plan.pad_input = 1, g_plan.padpress = 1;
         else if (!strcmp(op, "enter") && !*rest) c.op = 'n', g_plan.pad_input = 1;
         else if (!strcmp(op, "click") && sscanf(rest, "%*s %15s", dir) == 1 && (!strcmp(dir, "left") || !strcmp(dir, "right")))
@@ -4182,6 +4115,12 @@ static void plan_frame(uint64_t frame) {
         case 'h':   // the label is part of a file name: characters no file system takes become _
             snprintf(g_plan.shot_label, sizeof g_plan.shot_label, "%s", c.text);
             for (char *p = g_plan.shot_label; *p; p++) if (strchr("/\\:*?\"<>| ", *p)) *p = '_';
+            if (int &went = g_plan.cmd[g_plan.pc - 1].went; ++went > 1) {   // again came back: not over its first picture
+                char pass[16];
+                const size_t n = (size_t)snprintf(pass, sizeof pass, "-%d", went), room = sizeof g_plan.shot_label - 1 - n;
+                const size_t at = strlen(g_plan.shot_label);
+                memcpy(g_plan.shot_label + (at < room ? at : room), pass, n + 1);
+            }
             return;
         case 'Z':   // hideui on|off: from the frames recorded after this one, so the plan waits for them (a "shot"
                     // right after would show the frame already drawn)
@@ -4229,7 +4168,7 @@ static void plan_frame(uint64_t frame) {
             }
             // no press while the condition holds and only waits out its /n frames: a press then would reopen the
             // talk that just closed (press A 45 event==0/30)
-            if (c.op == '2' && frame >= g_plan.cl_next && !g_plan.btn_up && !plan_cond_now(cond)) {
+            if (c.op == '2' && frame >= g_plan.cl_next && !g_plan.btn_up && !g_plan.cl_held) {   // as plan_cond has just seen it
                 int bit = plan_button_bit(nm);
                 if (bit >= 0 && plan_hold(bit, frame + 6)) g_plan.cl_presses++;
                 else if (!g_plan.cl_nopad++) rt_log("menu: test press %s: no fake pad button gives it", nm);
@@ -4270,6 +4209,19 @@ static void plan_frame(uint64_t frame) {
         }
         case '4':
             break;
+        case '5': {   // again <cond> <label> [<times>]: back to the line after the nearest "label <label>" above
+            const char *why;
+            const int to = plan_again([](int i) { PlanCmd &l = g_plan.cmd[i]; return PlanLine{l.op, l.text, &l.went}; },
+                                      g_plan.pc - 1, &why);
+            if (to < 0) {
+                rt_log("menu: test again %s: %s, after %d times", c.text, why, c.went);
+                break;
+            }
+            rt_log("menu: test again %s: pass %d", c.text, ++g_plan.pass);
+            g_plan.pc = to;
+            g_plan.resume = frame + 1;   // a pass takes a frame at least, so a loop of nothing can't hang the game
+            return;
+        }
         case 'n': {   // enter: ImGui takes the press and the release in two frames
             bool ok = g_open.load() && ImGui::GetCurrentContext();   // else the press would wait for the next opening
             if (ok) {

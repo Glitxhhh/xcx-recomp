@@ -111,13 +111,16 @@ shot result
 | `until <cond> [<frames>]` | Wait until the condition holds, at most that many frames (default 600), then go on either way; logged as `menu: test until <cond>: met after N frames` or `timed out after N frames`. |
 | `press <BUTTON> <every> <cond> [<frames>]` | Press the fake pad button (as `button`, 6 frames) every `<every>` frames (8 at least) until the condition holds, at most that many frames (default 600); no press while the condition already holds and only waits out its `/<n>`, so a talk that just closed is not opened again. Logged as `until`, with the presses. |
 | `skipif <cond> <label>`, `label <name>` | When the condition holds now (no `/<n>`), go on after the next `label <name>` further down (a step passed over still counts in the box, and the last one passed over is the step from there, its box shown first as its step line would); a label does nothing itself. Logged when it holds, with `no such label ahead` when the label is missing. |
-| `shot <label>` | This frame as `menu-shot-<step>-<name>-<label>.png` in `XCX_MENU_TEST_DIR` (characters a file name can't hold become `_`). |
+| `again <cond> <label> [<times>]` | When the condition holds now (no `/<n>`), go back to after the nearest `label <name>` above it, at most that many times (default 200) and never across a `step` line, so a fight can go on art by art until it is over. A pass takes at least a frame and is logged with its number, counted over the whole plan. Logged too when it goes on instead: the condition does not hold (or can't be read), the limit, or no such label. |
+| `shot <label>` | This frame as `menu-shot-<step>-<name>-<label>.png` in `XCX_MENU_TEST_DIR` (characters a file name can't hold become `_`). A `shot` line that `again` comes back to adds `-2`, `-3` and so on. |
 | `hideui on\|off` | As `XCX_HIDE_UI`, from this point (the plan waits 3 frames for it to reach the picture). |
 | `cam <label>`, `pos <label>` | Log the camera, or the party leader's position, zone and facing. |
+| `fight <label>` | Log the fight as text: the HP, TP and buffs (`<BTL_BuffList row>:<level>:<seconds left>`, `inf` without a time limit) of the leader (on foot or in a Skell) and of their target, with its row, the part they go for and the distance, the art under the palette's cursor, and the leader's Overdrive. A `?` stands for what can't be read. |
+| `foes <label> [<row>]` | Log where the loaded enemies are, how far from the leader and how much higher, and their HP: those of that `CHR_EnList` row, or without one those within 300 m. After 32 only how many more there are. `?` as for `fight`. |
 | `warp [<zone>:]<x>,<y>,<z> [@<degrees>]`, `warp +<dx>,<dy>,<dz> [@<degrees>]` | Move the party there with `runtime/dev_warp.c` (within 250 units at once, farther by the game's map jump with its load), facing as the leader faces now or the way given (0 is +z, 90 is +x). The plan waits until the leader stands within 2 units of x,z and the new place is drawn (up to 60 s), logging `arrived` or `NOT moved`, then half a second (a map jump: 1.5 s, its fade-in). A zone is needed only for a target in zones 6000 and 7000; each coordinate is at most 100000. A target the leader already stands on is no move, and its `@` facing is not applied. |
 | `jump <id>` | The game's own fast travel to a jump (skip travel) id, 1 to 65535 (fade, load, the party placed as the game does it); the plan goes on at once. The id is not checked against the game's table: 60000, past its end, put the party below the ground at (0, 0, 0) of Sylvalum. |
 | `spotsave <name> [note]`, `spot <name>` | Save the place and view as they are now, with a picture (`<name>`: letters, digits, `-` and `_`, up to 48, not a Windows device name such as `CON`; matched without regard to case; default `spot-<date>-<time>`; saved again, the last line wins); go back to a saved one (warp, 2.5 s for the world to stream in, zoom, then the camera turned to its yaw and pitch with the fake pad's right stick). |
-| `turn <degrees>\|@<yaw> [pitch]`, `turn relearn` | Turn the camera by an angle or to a yaw (pitch -90 to 90) with the fake pad's right stick; learn its stick directions again. `turn` and `spot` need `XCX_FAKE_PAD`. |
+| `turn <degrees>\|@<yaw>\|to:<x>,<z>\|target [pitch]`, `turn relearn` | Turn the camera by an angle, to a yaw, toward a place or toward the enemy the leader targets (pitch -90 to 90) with the fake pad's right stick; learn its stick directions again. `target` follows an enemy that moves and is done within 6 degrees, or after 150 frames, so a fight goes on. Walking goes by the camera: `turn to:<x>,<z>`, `pad 0 -32000 0 0` (the leader only walks at 30000), then `until near:<x>,<z><=2 600` and `pad 0 0 0 0` walks to a place. A `turn` lets go of the left stick too, so walk on with another `pad`. `turn` and `spot` need `XCX_FAKE_PAD`. |
 | `time HH:MM` | Move the clock there (forward only, as `XCX_TIME_OF_DAY`). The plan goes on once the set holds and the light has followed (1.5 s after the write), or once it was logged `MISSED`, so a picture after it shows the new light; after 120 s without a usable clock the line is withdrawn (logged) and never applied later. |
 | `weather <row>\|clear\|game` | The next weather change applies that row (needs `XCX_WEATHER` set, which arms the weather patch). |
 | `face <0..6>` | The player's record names that base face of the player's gender, and the game copies the record into the player's party member, as when the world starts (2.0.0 only). The head on screen stays as it was until the model is built again: `warp` to another zone and back before the picture. Nothing is saved unless the plan saves the game. |
@@ -131,23 +134,49 @@ shot result
 | `gamemenu <label>\|0x<id>` | Move the cursor of the game's main menu (Plus) to a row by its label, as the game shows it, or by its message id, which is the same in every language (2.0.0 only; needs `XCX_FAKE_PAD`). It presses Plus when the menu is closed, B when the row is on the main list but a sub-list is open, then Up or Down. Only rows on screen are found: open a sub-list first (`gamemenupick System`). See [The game's main menu](#the-games-main-menu) for what it logs. |
 | `gamemenupick <label>\|0x<id>` | The same, then A. |
 
-A condition (`until`, `press`, `skipif`) is one term or several joined by `|` (any of them holds), with an optional
+A condition (`until`, `press`, `skipif`, `again`) is one term or several joined by `&` (all of them hold) and `|` (any of them
+holds; `a&b|c` is a and b, or c), with an optional
 `/<n>`: it has to hold n frames in a row (n from 1 to 10000000). A term is `flag:<bits>:<index><op><value>`, a flag
 store value as `XCX_DEV_STATE` writes it (bits 1, 2, 4, 8, 16 or 32; a mission's state is `flag:2:<its index>`), or
 `event<op><value>`, the game's event state (0 in normal play, 1 in a field talk, 2 or more in a cutscene); `<op>` is
-`==` (or `=`), `!=`, `>=`, `<=`, `>` or `<`, and the value a whole number that fits the width. A third term, for
-`until` and `press` only, is `log:<regex>`, below. So
+`==` (or `=`), `!=`, `>=`, `<=`, `>` or `<`, and the value a whole number that fits the width. Below are the
+terms about a fight, written the same way, and `log:<regex>`, for `until` and `press` only. So
 `press A 45 event==0/40 2700` presses A through a talk until it has been closed for 40 frames, and
 `until flag:2:1234>=2 1800` waits for a mission step to be done. A value that cannot be read (another build than 2.0.0,
 the store not there yet) counts as not holding; a line whose words do not fit these shapes (a frame count is 1 to
 10000000) is refused when the plan is read, as any line not understood. Frames are the frames the game presents, so 600
 is 10 s at 60 fps. The presses go to the game only while our menu is closed: use `nomenu`, or `tab off` after a `step`.
 
+The terms about a fight read the game's memory each time they are asked and change nothing (2.0.0 only;
+`runtime/battle_actors.c`). The leader is the character the player drives, on foot or in a Skell. Values that are not whole
+are rounded up, so use `<=` and `>` for a limit: `dist<=8` holds up to 8.0 m, `dist<8` only up to 7.0.
+
+| Term | The value |
+|---|---|
+| `battle` | 1 while the leader is in a fight, else 0. |
+| `target` | The `CHR_EnList` row of the enemy they target, 0 without one. |
+| `part` | The part of it they go for, from 1 in the enemy's part list; 0 the body, or no target. R+A and R+Y switch it. |
+| `dist` | The meters to that enemy, heights left out. Holds for nothing without a target. |
+| `hp`, `foehp` | The HP of the leader and of that enemy, in percent. |
+| `foehpleft` | That enemy's HP itself. Like `foehp`, it holds for nothing without a target. |
+| `tp` | The leader's TP (GP in a Skell). |
+| `cursor` | The art under the palette's cursor, 0 on the ring in the middle or an empty slot. |
+| `art:<id>` | How far that art of the leader's palette is charged: 0 recharging, 1 ready, 2 and 3 its further cooldowns. Holds for nothing when it is not on the palette. |
+| `buff:<row>` | The seconds left of that `BTL_BuffList` row on the leader: 0 when it is not there, 9999 without a time limit. |
+| `decoy` | How many hits the leader's Decoy still takes, 0 without one. |
+| `hits`, `clock` | The leader's Overdrive: the hits counted (at most 100, which the screen shows as MAX) and the seconds left, both 0 without one. |
+| `near:<x>,<z>` | The meters from the leader to that place, heights left out. Not only in a fight. Plain numbers, at most 100000. |
+
+`press RIGHT 14 cursor==141 120` moves the cursor to art 141 even when a press is lost, `until art:141>=1&dist<=8 900` waits
+until it is ready and the enemy in reach, and `press A 10 art:141==0 120` uses it and stops when it went off. Being out of
+reach does not show in `art`. Ids and rows are 1 to 65535. The game goes on while a condition is read, so before a `skipif` that
+much depends on, let an `until` with a `/<n>` see the same values settle.
+
 A log term, `log:<regex>`, holds once the game has written a log line that matches the regex, which takes the guesswork
 out of a press timed by frame counts: `press A 45 log:^\[host\]\sexample:\sready 900` presses A every 45 frames until
 a line that starts `[host] example: ready` is written, or gives up after 900 frames as any `press` does (the plan then
-goes on, and the line is logged as `timed out`). It is for `until` and `press`; `skipif` looks once and has no wait for
-a line to come after, so it refuses a log term.
+goes on, and the line is logged as `timed out`). It is for `until` and `press`; `skipif` and `again` look once and have no wait for
+a line to come after, so they refuse a log term.
 
 Only lines written after the `until` or `press` line began waiting count, so a line from before it can never satisfy it.
 That also means a line an earlier plan line causes in the very frame it ends is missed: start the action in the waiting
@@ -163,11 +192,11 @@ from that match.
 
 The regex is ECMAScript syntax, case sensitive, searched anywhere in the line. The line is matched whole as written,
 with the `[host] ` start that most log lines carry and without its newline. The regex is 1 to 100 characters and has to compile, or the plan
-line is refused when the plan is read. A plan line is split at spaces, `|` and `/`, so write `\s` for a space, `\x7c`
-for a literal `|` and `\x2f` for a `/`. To wait for one of several lines, join log terms with `|` like any other
-terms (at most 8 log terms in a condition).
+line is refused when the plan is read. A plan line is split at spaces, `|`, `&` and `/`, so write `\s` for a space, `\x7c`
+for a literal `|`, `\x26` for a `&` and `\x2f` for a `/`. To wait for one of several lines, join log terms with `|` like any other
+terms, and for all of them with `&` (at most 8 log terms in a condition).
 
-The party lines (`pos`, `warp`, `jump`, `spot`) work on the 2.0.0 game only, and the moves not together with
+The party lines (`pos`, `fight`, `foes`, `warp`, `jump`, `spot`, `turn to:`, `turn target`) work on the 2.0.0 game only, and the moves not together with
 `XCX_DEV_WARP`, whose warp after every load would undo theirs. `warp`, `jump` and `spot` first wait, up to 60 s, until the field is ready:
 the world loaded, the party leader there for a second, the camera (when captured) drawn near them, and a `jump` asked
 for before has landed; the game drops a move asked for during a load. Moves and jumps discover landmarks as the
