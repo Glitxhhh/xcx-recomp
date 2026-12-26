@@ -2714,8 +2714,20 @@ static void world_state(void) {
         CHECK((int32_t)change.x[2] == -1, "a row was left out after the owner's world went down");
         put32(me + 0x2c0, 0);
     }
+    // the room ends while this game's player and its Skell are in the owner's battles: the owner's releases never
+    // come, so the counts left go at the end, by the game's own change, not published
+    uint64_t me_end = coop_actor(get32(GAME(0x1df58d0) + 0xc)), sk_end;
+    uint32_t sk_was = get32(GAME(0x1df58d0) + 0x10);
+    put32(GAME(0x1df58d0) + 0x10, actor_new(&sk_end));
+    put32(me_end + 0x2c0, 2), put32(sk_end + 0x2c0, 2);
+    unsigned counted_end = counted;
     coop_game_room(0, 0);
     steps(30);
+    CHECK(counted == counted_end + 2 && !get32(me_end + 0x2c0) && !get32(sk_end + 0x2c0) &&
+          !counted_published && log_has("left the owner's battles: the session ended (4)"),
+          "the battles after the room ended: %u calls, %u %u", counted - counted_end, get32(me_end + 0x2c0),
+          get32(sk_end + 0x2c0));
+    put32(GAME(0x1df58d0) + 0x10, sk_was);
     int at_end = sky.clock_sets + sky.weather_sets;
     world_says(1, 10, 3 * 60, 6), steps(20);
     CHECK(sky.clock_sets + sky.weather_sets == at_end && log_has("has ended after"), "taken after the end");
