@@ -25,6 +25,7 @@ SKIP = {'test_hooks.c', 'test_hooks.h'}
 # (static functions, so the names count only in their file).
 HOOK_API = re.compile(r'^(test_hooks_\w+|test_plan_\w+|test_world_loaded|input_fake_pad_\w+|input_script_done'
                       r'|opt_row_arrow|test_time_init|test_weather_init|test_world_probe_init|world_probe_\w+|test_draw_\w+'
+                      r'|test_fight_lab_init|fight_lab_frame'
                       r'|vk_dump_poll|test_perf_init|rt_perf_step_\w+'
                       r'|test_traces_init|test_fnrec_hit|test_romfs_trace|rt_watch_arm'
                       r'|test_avatar_init|test_avatar_frame|avatar_beard_test_\w+'
@@ -47,6 +48,7 @@ HOOK_LOCAL = {
     'test_traces.c': re.compile(r'^\w+$'),                                      # all of it: the debug traces
     'mods_page.cpp': re.compile(r'^nav_trace$'),                                # XCX_NAV_TRACE
     'dev_grant.c': re.compile(r'^\w+$'),                                        # all of it: XCX_DEV_GRANT
+    'fight_lab.c': re.compile(r'^\w+$'),                                        # all of it: the plan line lab
     'save_meta.c': re.compile(r'^\w+$'),                                        # all of it: XCX_SAVE_META
     'game_menu.c': re.compile(r'^\w+$'),                                        # all of it: the game's main menu
 }
@@ -153,6 +155,7 @@ class TestHooksGate(unittest.TestCase):
             ('ui/menu.cpp', 'plan_frame'),                # per menu frame
             ('ui/option_rows.cpp', 'geom_page'),          # per menu page drawn
             ('dev_warp.c', 'dev_grant_frame'),            # per game frame update
+            ('dev_warp.c', 'fight_lab_frame'),            # per game frame update: the plan line "lab"
             ('dev_warp.c', 'test_avatar_frame'),          # per game frame update: the plan line "face"
             ('load_menu.c', 'game_menu_update'),          # per frame the game's main menu is up
             ('fs_host.c', 'save_meta_committed'),         # per save the game writes

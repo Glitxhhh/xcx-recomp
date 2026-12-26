@@ -574,6 +574,12 @@ static int line_foes(const char *args, uint64_t frame) {
 #define SETTLE_JUMP_NS 1500000000ull // after a map jump, which fades in from black after its load
 static struct { int on, moved; uint64_t t0, cam_frame; float want[3], from[3]; } MV;
 
+static int jump_next;
+int world_probe_jump_next(int on) {
+    const int was = jump_next;
+    return jump_next = on, was;
+}
+
 static float xz_off(const float a[3], const float b[3]) {
     return sqrtf((a[0] - b[0]) * (a[0] - b[0]) + (a[2] - b[2]) * (a[2] - b[2]));
 }
@@ -590,10 +596,11 @@ static int move_start(const char *what, uint32_t zone, const float to[3], float 
         MV.on = 0;
         return 1;
     }
-    if (!dev_warp_request(zone, to, rot)) {
+    if (!(jump_next ? dev_warp_request_jump(zone, to, rot) : dev_warp_request(zone, to, rot))) {
         rt_log("menu: test %s: NOT moved (the warp was refused)", what);
         return 0;
     }
+    jump_next = 0;
     memcpy(MV.want, to, sizeof MV.want), memcpy(MV.from, at, sizeof MV.from);
     MV.on = 1, MV.moved = 0, MV.t0 = plat_now_ns(), MV.cam_frame = cam_frame();
     return 1;
@@ -932,10 +939,11 @@ void test_world_probe_init(void) {
     const char *plan = test_key("XCX_MENU_TEST_CAL");
     FILE *f = plan && *plan ? fopen(plan, "r") : NULL;
     if (!f) return;
-    char line[600], op[24];
+    char line[600], op[24], sub[8];
     for (int ln = 1; fgets(line, sizeof line, f); ln++) {   // a line's first word, as ui/menu.cpp plan_parse reads it
         const char *s = ln == 1 && !memcmp(line, "\xEF\xBB\xBF", 3) ? line + 3 : line;   // UTF-8 BOM
         if (sscanf(s, "%23s", op) != 1) continue;
+        if (!strcmp(op, "lab") && sscanf(s, "%*s %7s", sub) == 1 && !strcmp(sub, "again")) cam_enable();   // it warps
         for (size_t i = 0; i < sizeof OPS / sizeof OPS[0]; i++)
             if (OPS[i].camera && !strcmp(op, OPS[i].name)) cam_enable();
     }

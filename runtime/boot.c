@@ -539,6 +539,7 @@ void rt_boot(void) {
         test_draw_init();          // what a draw is: XCX_DRAW_HIDE, XCX_DRAW_CALLERS, the plan's framedump
         test_traces_init();        // plan lines fnrec and watch
         test_dev_grant_init();     // XCX_DEV_GRANT
+        test_fight_lab_init();     // the plan line "lab": HP, TP, arts, buffs, an enemy's place, a fight started over
         test_save_meta_init();     // XCX_SAVE_META
         test_game_menu_init();     // the game's main menu: what it shows and where the cursor is
         test_perf_init();          // the perf stepper, plan lines "perf" and "perfstep"
