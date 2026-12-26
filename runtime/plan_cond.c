@@ -23,10 +23,11 @@ int plan_count_ok(const char *w) {
 }
 
 // The terms of a fight that are a name alone. The leader is the character the player drives, on foot or in a Skell.
-enum { BATTLE, TARGET, PART, DIST, HP, FOE_HP, FOE_HP_LEFT, TP, DECOY, HITS, CLOCK, CURSOR };
+enum { BATTLE, TARGET, PART, DIST, HP, FOE_HP, FOE_HP_LEFT, TP, DECOY, HITS, CLOCK, CURSOR, CHALLENGE, RING };
 static const char *const kFightTerms[] = {
     [BATTLE] = "battle", [TARGET] = "target", [PART] = "part", [DIST] = "dist", [HP] = "hp", [FOE_HP] = "foehp",
     [FOE_HP_LEFT] = "foehpleft", [TP] = "tp", [DECOY] = "decoy", [HITS] = "hits", [CLOCK] = "clock", [CURSOR] = "cursor",
+    [CHALLENGE] = "challenge", [RING] = "ring",
 };
 enum { DECOY_BUFF = 46, NO_LIMIT = 9999 };   // Decoy's BTL_BuffList row; the seconds left of a buff that does not run out
 
@@ -38,6 +39,11 @@ static int up(float v, uint32_t *out) {
 }
 
 static int fight_value(int what, uint32_t *out) {
+    if (what == CHALLENGE || what == RING) {
+        BattleChallenge c;
+        if (!battle_challenge(&c)) return 0;
+        return what == CHALLENGE ? (*out = c.up != 0, 1) : c.closing && up(c.left, out);
+    }
     const uint64_t leader = battle_actor_leader();
     uint64_t target;
     if (what == BATTLE) return battle_actor_fighting(leader, out);

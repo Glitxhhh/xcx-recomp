@@ -40,6 +40,8 @@ int battle_actor_art(uint64_t a, uint32_t art, uint32_t *out) { return a == ME &
 int battle_actor_cursor(uint64_t a, uint32_t *out) { return a == ME ? (*out = cursor, 1) : 0; }
 int battle_actor_buffs(uint64_t a, BattleBuff *out) { return a == ME && readable ? (memcpy(out, buffs, sizeof buffs), n_buffs) : -1; }
 int battle_overdrive(uint32_t *hits, float *left) { return *hits = od_hits, *left = od_left, readable; }
+static BattleChallenge ring = {.result = -1};
+int battle_challenge(BattleChallenge *out) { return readable ? (*out = ring, 1) : 0; }
 int dev_warp_player_pos(float p[3]) { return memcpy(p, place, sizeof place), standing; }
 
 static int asked;   // log terms looked at
@@ -104,6 +106,14 @@ static void fight(void) {
     HOLDS("art:141>=1&dist<=8&tp>2000|battle==0");
     NO("hpx==1"), NO("h==1"), NO("foe==1"), NO("battle"), NO("battle=="), NO("art:==1"), NO("art:0==1"), NO("art:65536==1"), NO("buff:x==1");
     NO("near:1==1"), NO("near:1,==1"), NO("near:1, 2==1"), NO("near:nan,1==1"), NO("near:1,100001==1"), NO("near:1,2,3==1"), NO("near:0x10,1==1"), NO("near:1,1e3==1"), NO("near:-,1==1"), NO("near:1-2,1==1"), NO("dist==1.5");
+    HOLDS("challenge==0"), FALSE("ring>=0");   // no challenge
+    ring = (BattleChallenge){.up = 1, .kind = CHALLENGE_SOUL, .result = -1, .left = 30, .step = 1};
+    HOLDS("challenge==1"), FALSE("ring>=0");   // its ring comes in
+    ring.closing = 1, ring.left = 11.2f;
+    HOLDS("ring==12"), HOLDS("challenge==1&ring<=12"), FALSE("ring<=11");
+    ring.closing = 0, ring.result = CHALLENGE_PERFECT;
+    HOLDS("challenge==1"), FALSE("ring>=0");   // it has its result
+    NO("challenge"), NO("challenges==1"), NO("rin==1");
     n_buffs = 1, hp[0] = 0, od_hits = 0, od_left = 0;
     HOLDS("decoy==0"), HOLDS("hp==0"), HOLDS("hits==0"), HOLDS("clock==0");
     dist = od_left = place[0] = buffs[0].left = NAN;   // not a number: not read
@@ -115,7 +125,8 @@ static void fight(void) {
     HOLDS("target==0"), HOLDS("part==0"), FALSE("dist<=1000"), FALSE("foehp<=100"), FALSE("foehpleft>=0");
     target = FOE, row = 0;
     FALSE("target==0");   // there is one, but not to be read
-    static const char *const all[] = {"battle==0", "battle==1", "target==0", "target!=0", "part>=0", "hp>=0", "foehp>=0", "buff:30>=0", "decoy>=0", "hits>=0", "clock>=0"};
+    static const char *const all[] = {"battle==0", "battle==1", "target==0", "target!=0", "part>=0", "hp>=0", "foehp>=0", "buff:30>=0", "decoy>=0", "hits>=0", "clock>=0",
+                                      "challenge==0", "challenge==1", "ring>=0"};
     readable = 0;
     for (size_t i = 0; i < sizeof all / sizeof *all; i++) FALSE(all[i]);
     readable = 1, leader = 0, standing = 0;   // the title, a load

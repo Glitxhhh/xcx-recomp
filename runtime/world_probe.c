@@ -17,7 +17,8 @@
 // world loaded, the leader present for a second and, with the capture on, the camera drawn near them, and a jump
 // asked for before has landed. A move asked for during a load is dropped by the game.
 //   pos <label>        log the leader's position, zone and facing
-//   fight <label>      log the fight: the leader's and their target's HP, TP and buffs, the cursor, the Overdrive
+//   fight <label>      log the fight: the leader's and their target's HP, TP and buffs, the cursor, the Overdrive, the
+//                      squad's morale and the leader's soul voice
 //   foes <label> [<row>]   log where the loaded enemies are
 //   warp [<zone>:]<x>,<y>,<z> [@<deg>], warp +<dx>,<dy>,<dz> [@<deg>]   move the party there: within 250 units at once,
 //                      farther by the game's map jump (fade, load), facing as now or <deg> (0 +z, 90 +x). The line
@@ -491,7 +492,8 @@ static void put_fighter(char *s, int size, uint64_t act) {
 }
 
 // fight <label>: what the battle screen shows, as text: the leader's and their target's HP, TP and buffs
-// (<row>:<level>:<seconds left>), the art under the palette's cursor, the leader's Overdrive. "?" is what can't be read.
+// (<row>:<level>:<seconds left>), the art under the palette's cursor, the leader's Overdrive, the squad's morale, the
+// cue of the leader's soul voice. "?" is what can't be read.
 static int line_fight(const char *label, uint64_t frame) {
     const uint64_t leader = battle_actor_leader();
     uint64_t foe = 0;
@@ -515,6 +517,11 @@ static int line_fight(const char *label, uint64_t frame) {
     if (!battle_overdrive(&hits, &left)) rt_log("menu: test fight %s: overdrive ?", label);
     else if (left > 0) rt_log("menu: test fight %s: overdrive %u hits, %.1f s left", label, hits, (double)left);
     else rt_log("menu: test fight %s: overdrive none", label);
+    char m[40] = "?", v[16] = "?";
+    uint32_t level, cue;
+    if (battle_morale(&level, &left)) level ? snprintf(m, sizeof m, "%u, %.1f s left", level, (double)left) : snprintf(m, sizeof m, "0");
+    if (battle_soul_cue(leader, &cue)) cue ? snprintf(v, sizeof v, "cue %u", cue) : snprintf(v, sizeof v, "none");
+    rt_log("menu: test fight %s: morale %s, soul voice %s", label, m, v);
     return 0;
 }
 

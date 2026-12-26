@@ -112,10 +112,11 @@ shot result
 | `press <BUTTON> <every> <cond> [<frames>]` | Press the fake pad button (as `button`, 6 frames) every `<every>` frames (8 at least) until the condition holds, at most that many frames (default 600); no press while the condition already holds and only waits out its `/<n>`, so a talk that just closed is not opened again. Logged as `until`, with the presses. |
 | `skipif <cond> <label>`, `label <name>` | When the condition holds now (no `/<n>`), go on after the next `label <name>` further down (a step passed over still counts in the box, and the last one passed over is the step from there, its box shown first as its step line would); a label does nothing itself. Logged when it holds, with `no such label ahead` when the label is missing. |
 | `again <cond> <label> [<times>]` | When the condition holds now (no `/<n>`), go back to after the nearest `label <name>` above it, at most that many times (default 200) and never across a `step` line, so a fight can go on art by art until it is over. A pass takes at least a frame and is logged with its number, counted over the whole plan. Logged too when it goes on instead: the condition does not hold (or can't be read), the limit, or no such label. |
+| `challenges perfect\|good\|miss\|off` | From here on, answer a fight's button challenges (a Soul Challenge's closing ring) by itself, whatever line the plan is on: B at the time that gives a perfect or a good one, or no press for `miss`. Meanwhile `button` and `press` lines with A or the D-pad go on, so arts do too. Those with another button wait for the challenge's end: the game skips X and Y, a B would be the answer, and the rest wait to be safe. A `press` line gets those frames back. They wait at most 180 frames, or 60 in a row in which no ring can be read; at 60 fps a whole challenge takes about 90. `off` stops answering and waiting. While our menu is open nothing is answered and no line waits. From the first such line on every challenge is logged, `off` or not; see below. Needs `XCX_FAKE_PAD` and game version 2.0.0. |
 | `shot <label>` | This frame as `menu-shot-<step>-<name>-<label>.png` in `XCX_MENU_TEST_DIR` (characters a file name can't hold become `_`). A `shot` line that `again` comes back to adds `-2`, `-3` and so on. |
 | `hideui on\|off` | As `XCX_HIDE_UI`, from this point (the plan waits 3 frames for it to reach the picture). |
 | `cam <label>`, `pos <label>` | Log the camera, or the party leader's position, zone and facing. |
-| `fight <label>` | Log the fight as text: the HP, TP and buffs (`<BTL_BuffList row>:<level>:<seconds left>`, `inf` without a time limit) of the leader (on foot or in a Skell) and of their target, with its row, the part they go for and the distance, the art under the palette's cursor, and the leader's Overdrive. A `?` stands for what can't be read. |
+| `fight <label>` | Log the fight as text: the HP, TP and buffs (`<BTL_BuffList row>:<level>:<seconds left>`, `inf` without a time limit) of the leader (on foot or in a Skell) and of their target, with its row, the part they go for and the distance, the art under the palette's cursor, the leader's Overdrive, the squad's morale (0 to 3 and its seconds left), and the cue (`BTL_SoulTrigger` row) of the leader's soul voice while one is out. A `?` stands for what can't be read. |
 | `foes <label> [<row>]` | Log where the loaded enemies are, how far from the leader and how much higher, and their HP: those of that `CHR_EnList` row, or without one those within 300 m. After 32 only how many more there are. `?` as for `fight`. |
 | `warp [<zone>:]<x>,<y>,<z> [@<degrees>]`, `warp +<dx>,<dy>,<dz> [@<degrees>]` | Move the party there with `runtime/dev_warp.c` (within 250 units at once, farther by the game's map jump with its load), facing as the leader faces now or the way given (0 is +z, 90 is +x). The plan waits until the leader stands within 2 units of x,z and the new place is drawn (up to 60 s), logging `arrived` or `NOT moved`, then half a second (a map jump: 1.5 s, its fade-in). A zone is needed only for a target in zones 6000 and 7000; each coordinate is at most 100000. A target the leader already stands on is no move, and its `@` facing is not applied. |
 | `jump <id>` | The game's own fast travel to a jump (skip travel) id, 1 to 65535 (fade, load, the party placed as the game does it); the plan goes on at once. The id is not checked against the game's table: 60000, past its end, put the party below the ground at (0, 0, 0) of Sylvalum. |
@@ -165,12 +166,22 @@ are rounded up, so use `<=` and `>` for a limit: `dist<=8` holds up to 8.0 m, `d
 | `buff:<row>` | The seconds left of that `BTL_BuffList` row on the leader: 0 when it is not there, 9999 without a time limit. |
 | `decoy` | How many hits the leader's Decoy still takes, 0 without one. |
 | `hits`, `clock` | The leader's Overdrive: the hits counted (at most 100, which the screen shows as MAX) and the seconds left, both 0 without one. |
+| `challenge` | 1 while a button challenge is on the screen (the closing ring with B in it, as of a Soul Challenge), until the game takes X and Y again, a moment after its result; else 0. |
+| `ring` | The time left of that ring, from 30 down to 0. Holds for nothing while the ring still comes in, once it has its result, and without one. B is a perfect answer from 12 to 6.9, a good one from 15 to 12 and below 6.9, and a miss above 15. It is judged about a frame after it goes down, and the term is rounded up: `ring>=7` still holds at 6.1. |
 | `near:<x>,<z>` | The meters from the leader to that place, heights left out. Not only in a fight. Plain numbers, at most 100000. |
 
 `press RIGHT 14 cursor==141 120` moves the cursor to art 141 even when a press is lost, `until art:141>=1&dist<=8 900` waits
 until it is ready and the enemy in reach, and `press A 10 art:141==0 120` uses it and stops when it went off. Being out of
 reach does not show in `art`. Ids and rows are 1 to 65535. The game goes on while a condition is read, so before a `skipif` that
 much depends on, let an `until` with a `/<n>` see the same values settle.
+
+A `challenges` line logs each challenge from its start: `menu: test challenge <n>: up`, with the cue that brought a Soul
+Challenge (the `BTL_SoulTrigger` row of the leader's own soul voice); its result (`perfect`, `good` or `missed`), with the ring's
+time when B went down and when it was judged, or why B was not pressed; and in the 45 frames after it, each time the
+leader's HP goes up or their TP or the squad's morale changes, those three before and after. Arts change the TP too. At the
+plan's end comes the count of each result. The log's `kind` is 5 for a Soul Challenge. Four other prompts use the same ring and
+are answered the same way: by the game's code 4 is helping a downed member, 3 holding a caught enemy, 2 breaking out of a
+catch, and 1 is not identified.
 
 A log term, `log:<regex>`, holds once the game has written a log line that matches the regex, which takes the guesswork
 out of a press timed by frame counts: `press A 45 log:^\[host\]\sexample:\sready 900` presses A every 45 frames until

@@ -1,11 +1,13 @@
-// runtime/battle_actors.c and runtime/target_lines.c on a fake game memory, for tests/target_lines_test.py: the actor
+// runtime/battle_actors.c, target_lines.c and plan_challenge.c on a fake game memory, for tests/target_lines_test.py: the actor
 // registry's walk, handles with their serials (on foot and the second block), the leader on foot and in a Skell, which
 // arcs each value of the setting gives, fighters that join, fall or change target between two walks, the body part the
-// player goes for, and the arcs' shape and motion (runtime/target_arcs.c). No game files.
+// player goes for, a fight's morale, soul voices and button challenges, a test plan's answers to them, and the arcs' shape and motion (runtime/target_arcs.c). No game files.
+#include <stdarg.h>
 #include <stdio.h>
 #include "../runtime/battle_actors.c"
 #include "../runtime/target_lines.c"
 #include "../runtime/target_arcs.c"
+#include "../runtime/plan_challenge.c"
 
 static int fails, checks;
 #define WANT(cond, ...)                                                                                               \
@@ -18,12 +20,15 @@ static int fails, checks;
 enum {
     HEAP_SIZE = 0x200000, TABLE = 0x1000, REG = 0x60000, PARTY_OBJ = 0x61000, GROUP0 = 0x62000, NODES = 0x70000,
     ACTORS = 0x100000, BODIES = 0x180000, PARTS = 0x1c0000, OD_TABLE = 0x1f0000,
+    SOUL = 0x1f1000, INPUT = 0x1f3000, SCREENS = 0x80000, RINGS = 0x1f4000,   // SCREENS + 0x94d80 lies in an actor no test makes
 };
 #define HEAP 0x400000000ull
 static uint8_t heap[HEAP_SIZE];
 static uint32_t event_state;
 static int reads, movie, no_slots;
 static int no_table;   // the handle table cannot be read
+static int no_input;   // nor the input object
+static int no_soul;    // no soul voices' object yet
 static uint64_t now = 1000000000ull;
 static unsigned version;
 static const char *setting = "off";
@@ -40,8 +45,13 @@ int plat_mem_read(uint64_t a, void *out, size_t n) {
     else if (a == MAIN + PARTY_GOT) v = HEAP + PARTY_OBJ;
     else if (a == MAIN + 0x1fefaf4) v = event_state;
     else if (a == MAIN + OVERDRIVE) v = HEAP + OD_TABLE;
+    else if (a == MAIN + SOUL_GOT || a == MAIN + INPUT_GOT || a == MAIN + SCREENS_GOT) v = a + 0x100000;   // a variable's address
+    else if (a == MAIN + SOUL_GOT + 0x100000) v = no_soul ? 0 : HEAP + SOUL;
+    else if (a == MAIN + INPUT_GOT + 0x100000) v = HEAP + INPUT;
+    else if (a == MAIN + SCREENS_GOT + 0x100000) v = HEAP + SCREENS;
     else {
         if (no_slots && a == HEAP + PARTY_OBJ + 0xc && n > 4) return 0;
+        if (no_input && a >= HEAP + INPUT && a < HEAP + RINGS) return 0;
         if (no_table && a >= HEAP + TABLE && a < HEAP + REG) return 0;
         if (a < HEAP || a - HEAP > HEAP_SIZE || n > HEAP_SIZE - (a - HEAP)) return 0;
         memcpy(out, heap + (a - HEAP), n);
@@ -54,7 +64,21 @@ uint64_t plat_now_ns(void) { return now; }
 int movie_playing(void) { return movie; }
 unsigned cfg_version(void) { return version; }
 const char *cfg_value(const char *name) { return !strcmp(name, "XCX_TARGET_LINES") ? setting : ""; }
-void rt_log(const char *fmt, ...) { (void)fmt; }
+static char logged[4000];   // the test plan's lines since it was emptied
+void rt_log(const char *fmt, ...) {
+    const size_t at = strlen(logged);
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(logged + at, sizeof logged - at, fmt, ap);
+    va_end(ap);
+    strncat(logged, "\n", sizeof logged - strlen(logged) - 1);
+}
+static int no_pad, b_down, b_presses;   // the fake pad's B
+int input_fake_pad_button(int bit, int down) {
+    if (bit != B_B || no_pad) return 0;
+    b_presses += down && !b_down, b_down = down;
+    return 1;
+}
 
 // ---- actors: index i lives at ACTORS + i * 0x400; block: the handle table's second block (bit 31 set)
 typedef struct { uint32_t h, at; } Who;
@@ -306,8 +330,228 @@ static void shape(void) {
     }
 }
 
+// ---- the button challenges: the flag, the ring found among the listeners, its time and result
+enum { SCREEN = RINGS + 0x1000, RING = SCREEN + 0x78 };
+static void wf(uint32_t o, float v) { memcpy(heap + o, &v, 4); }
+static void soul(void) {
+    uint32_t level = 7, cue = 7;
+    float secs = 7;
+    const uint32_t me = ACTORS + 0x7f000, voice = SOUL + 8 + 2 * 0x410 + 0x3c;   // an actor no test makes, third in the party
+    no_soul = 1;
+    WANT(!battle_morale(&level, &secs) && !battle_soul_cue(HEAP + me, &cue) && level == 7 && secs == 7 && cue == 7, "no soul voices to read");
+    no_soul = 0;
+    w32(SOUL + 0x10a8, 2), wf(SOUL + 0x10ac, 31.5f);
+    WANT(battle_morale(&level, &secs) && level == 2 && secs == 31.5f, "morale %u for %g s", level, secs);
+    w32(SOUL + 0x10a8, 0);
+    WANT(battle_morale(&level, &secs) && level == 0 && secs == 0, "no morale, an old time in its place");
+    w32(SOUL + 0x10a8, 4);
+    WANT(!battle_morale(&level, &secs), "a level there is not");
+    w32(SOUL + 0x10a8, 1), wf(SOUL + 0x10ac, NAN);
+    WANT(!battle_morale(&level, &secs), "a time that is no number");
+    heap[me + 0x28e] = 2, heap[voice] = 1, heap[voice + 15 * 0x28] = 15, w32(voice + 0x20, 4);
+    WANT(battle_soul_cue(HEAP + me, &cue) && !cue, "voices that wait: cue %u", cue);
+    w32(voice + 15 * 0x28 + 0x20, 1);
+    WANT(battle_soul_cue(HEAP + me, &cue) && cue == 15 && !battle_soul_cue(0, &cue), "the voice out: cue %u", cue);
+    heap[me + 0x28e] = 4;
+    WANT(!battle_soul_cue(HEAP + me, &cue) && cue == 15, "a place there is not");
+    heap[me + 0x28e] = 0;
+}
+static void challenges(void) {
+    BattleChallenge c = {.left = 7};
+    no_input = 1;
+    WANT(!battle_challenge(&c) && c.left == 7, "the input object cannot be read");
+    no_input = 0;
+    WANT(battle_challenge(&c) && !c.up && !c.kind && !c.closing && c.result == -1, "no challenge yet");
+    const uint32_t list = RINGS + 0x100, other = RINGS + 0x800, hub = SCREENS + 0x94d80;
+    w64(list, HEAP + other + 0x1e0), w64(list + 8, HEAP + SCREEN + 0x1e0), w64(list + 16, HEAP + other + 0x1e0);
+    w64(hub + 8, HEAP + list), w64(hub + 16, HEAP + list + 24), heap[INPUT + 0xb0] = 0x21;
+    WANT(battle_challenge(&c) && c.up && !c.kind, "listeners without a ring");
+    // it comes in: the time stands
+    w64(SCREEN + 0x1d8, HEAP + RING), heap[RING + 0x118] = 1, w32(RING + 0x158, 2);
+    w32(RING + 0x10c, 5), w32(RING + 0x110, 0xffffffffu), wf(RING + 0x11c, 30), wf(RING + 0x120, 1);
+    WANT(battle_challenge(&c) && c.up && c.kind == CHALLENGE_SOUL && !c.closing && c.result == -1 && c.left == 30 && c.step == 1,
+         "coming in: up %d kind %d closing %d", c.up, c.kind, c.closing);
+    w32(RING + 0x158, 0), wf(RING + 0x11c, 9);
+    WANT(battle_challenge(&c) && c.closing && c.left == 9, "closing");
+    w32(RING + 0x110, 2);
+    WANT(battle_challenge(&c) && c.up && !c.closing && c.result == CHALLENGE_PERFECT && c.left == 9, "its result");
+    heap[INPUT + 0xb0] = 1, reads = 0;
+    WANT(battle_challenge(&c) && !c.up && !c.kind && reads <= 3, "the buttons are back: %d reads", reads);
+    heap[INPUT + 0xb0] = 0x21, heap[RING + 0x118] = 0;
+    WANT(battle_challenge(&c) && !c.kind && c.result == -1, "a ring off the screen");
+    heap[RING + 0x118] = 1, w32(RING + 0x10c, 9);
+    WANT(battle_challenge(&c) && !c.kind, "a kind there is not");
+    w32(RING + 0x10c, 5), wf(RING + 0x11c, NAN);
+    WANT(battle_challenge(&c) && !c.kind, "a time that is no number");
+    w64(SCREEN + 0x1d8, HEAP + RING + 0x10), wf(RING + 0x11c, 9);
+    WANT(battle_challenge(&c) && !c.kind, "a pointer to something else");
+    w64(hub + 16, ~0ull), reads = 0;
+    WANT(battle_challenge(&c) && !c.kind && reads < 2000, "a list without an end: %d reads", reads);
+    w64(hub + 16, HEAP + list + 24), w64(SCREEN + 0x1d8, HEAP + RING), heap[INPUT + 0xb0] = 0;
+}
+
+static int times(const char *what) {
+    int n = 0;
+    for (const char *p = logged; (p = strstr(p, what)); p++) n++;
+    return n;
+}
+// ---- the test plan's challenges line: the game's side of a ring, run frame by frame
+static uint64_t at_frame;
+static int blink, long_at = -1, long_for, press_at;   // now and then no ring to read; the first of `long_for` long frames; the press's
+static int waited;   // frames a line's Y waited, of the last challenge
+static float judged_at;
+// main+0x5c64c0: what a press at that time gives
+static int judge(float left) {
+    if (!(left >= 0 && left <= 15)) return CHALLENGE_MISS;
+    return left >= 6.9f && left <= 12 ? CHALLENGE_PERFECT : CHALLENGE_GOOD;
+}
+// One challenge from its first frame until the buttons are back: 5 frames to come in, then a ring that loses `fall` a
+// frame, `step` in a 30th of a second. As measured in the game, a B that goes down is judged two updates later, by the time
+// left before that update takes its share. Its result.
+static int challenge(float step, float fall, const char *no_press) {
+    float left = 30;
+    int result = -1, b = 0, seen = 0;
+    waited = press_at = 0;
+    heap[INPUT + 0xb0] = 0x20, heap[RING + 0x118] = 1, w32(RING + 0x158, 2), w32(RING + 0x110, 0xffffffffu);
+    w64(SCREEN + 0x1d8, HEAP + RING), wf(RING + 0x11c, left), wf(RING + 0x120, step);
+    for (int i = 0, after = 0; after < 20; i++) {
+        if (i == 5) w32(RING + 0x158, 0);
+        if (i > 5 && result < 0) {
+            if (left < 0 || seen) result = judge(judged_at = left);
+            left -= i >= long_at && i < long_at + long_for ? (long_for == 1 ? 5 : 3) * fall : fall;
+            wf(RING + 0x11c, left), w32(RING + 0x110, (uint32_t)result);
+        }
+        after += result >= 0, seen = b;
+        plan_challenge_frame(++at_frame, no_press);
+        if (b_down && !b) press_at = i;
+        heap[RING + 0x118] = !(blink && (i == 19 || (press_at && i == press_at)));   // next frame; also between press and result
+        b = b_down;
+        waited += plan_challenge_keeps(B_Y);
+        WANT(!plan_challenge_keeps(B_A) && !plan_challenge_keeps(B_LEFT), "arts wait");
+    }
+    heap[INPUT + 0xb0] = 0, heap[RING + 0x118] = 0;
+    for (int i = 0; i < 10; i++) plan_challenge_frame(++at_frame, no_press);
+    WANT(!b_down && !plan_challenge_keeps(B_Y), "over: B %d", b_down);
+    return result;
+}
+static void answers(void) {
+    const Who me = {0x80000000u | 0x50u << 19 | 0x99, ACTORS + 0x7f000};
+    const uint32_t part = PARTS + 0x18000;
+    w64(entry_of(me.h) + 0x10, HEAP + me.at), w32(entry_of(me.h) + 0x20, 0x99), drive(me, 1);
+    w64(me.at + 0x200, HEAP + part), w32(part + 0x250, 500), w32(part + 0x254, 1000), w32(part + 0x268, 3000);
+    w32(SOUL + 0x10a8, 0), wf(SOUL + 0x10ac, 0);
+    WANT(plan_challenge_word("off") == OFF && plan_challenge_word("perfect") == PERFECT && plan_challenge_word("Good") == -1 &&
+         plan_challenge_word("") == -1 && plan_challenge_word("perfect now") == -1, "the line's words");
+
+    logged[0] = 0, reads = 0;
+    WANT(challenge(1, 0.5f, NULL) == CHALLENGE_MISS && !reads && !*logged && !waited, "no challenges line: %d reads", reads);
+
+    // each speed of the game's table (30, 26, 22 and 18 updates), at 60 fps, at 30, faster and in between
+    static const int updates[] = {30, 26, 22, 18};
+    static const float share[] = {0.5f, 1, 0.25f, 0.61f};
+    static const int gives[] = {[MISS] = CHALLENGE_MISS, [GOOD] = CHALLENGE_GOOD, [PERFECT] = CHALLENGE_PERFECT};
+    for (int u = 0; u < 4; u++)
+        for (int f = 0; f < 4; f++)
+            for (int want = MISS; want <= PERFECT; want++) {
+                const float step = 30.0f / (float)updates[u];
+                char at[32];
+                logged[0] = 0, plan_challenge_set(want), b_presses = 0;
+                const int got = challenge(step, step * share[f], NULL);
+                WANT(got == gives[want] && b_presses == (want != MISS), "%s with %d updates, %g of a step a frame: %d at %g, %d presses",
+                     kWords[want], updates[u], (double)share[f], got, (double)judged_at, b_presses);
+                snprintf(at, sizeof at, "judged at %.1f\n", (double)judged_at);
+                WANT(want == MISS || times(at) == 1, "not %s%s", at, logged);
+                WANT(waited > 20 && (f == 2 || waited < WAIT_MOST), "waited %d", waited);
+            }
+    logged[0] = 0, plan_challenge_end();
+    WANT(times("48 in all: 16 perfect, 16 good, 16 missed") == 1, "%s", logged);
+
+    plan_challenge_set(OFF), b_presses = 0, logged[0] = 0;
+    WANT(challenge(1, 0.5f, NULL) == CHALLENGE_MISS && !b_presses && !waited && times(": up at") == 1 && times("missed") == 1 &&
+         times("no press,") == 1, "off: %s", logged);
+    plan_challenge_set(PERFECT), logged[0] = 0;
+    WANT(challenge(1, 0.5f, "our menu is open") == CHALLENGE_MISS && !b_presses && times("no press: our menu is open") == 1, "%s", logged);
+    no_pad = 1, logged[0] = 0;
+    WANT(challenge(1, 0.5f, NULL) == CHALLENGE_MISS && times("no press: no fake pad") == 1, "%s", logged);
+    no_pad = 0;
+
+    // what a result gives, and a value that cannot be read
+    logged[0] = 0, challenge(1, 0.5f, NULL);
+    WANT(times("kind 5, a Soul Challenge\n") == 1 && !times("frames after its result"), "no voice out, nothing changed: %s", logged);
+    heap[me.at + 0x28e] = 0, heap[SOUL + 8 + 0x3c] = 14, w32(SOUL + 8 + 0x3c + 0x20, 1), logged[0] = 0, challenge(1, 0.5f, NULL);
+    WANT(times("kind 5, a Soul Challenge by cue 14\n") == 1, "%s", logged);
+    w32(SOUL + 8 + 0x3c + 0x20, 0);
+
+    // a ring that can't be read for a few frames is the same challenge, with one answer
+    logged[0] = 0, b_presses = 0, blink = 1;
+    WANT(challenge(1, 0.5f, NULL) == CHALLENGE_PERFECT && b_presses == 1 && times(": up at") == 1 && !times("gone"), "%s", logged);
+    // one frame of five shares, or two of three in a row, at any point of the ring's fastest close
+    blink = 0;
+    for (int want = GOOD; want <= PERFECT; want++)
+        for (long_for = 1; long_for <= 2; long_for++)
+            for (long_at = 6; long_at < 60; long_at++) {
+                plan_challenge_set(want);
+                const int got = challenge(30.0f / 18, 15.0f / 18, NULL);
+                WANT(got == gives[want], "%s, %d long from %d, pressed at %d: %d at %g", kWords[want], long_for, long_at,
+                     press_at, got, (double)judged_at);
+            }
+    long_for = 0;
+    heap[INPUT + 0xb0] = 0x20, heap[RING + 0x118] = 1, w32(RING + 0x110, 0xffffffffu), wf(RING + 0x11c, 30);
+    plan_challenge_frame(++at_frame, NULL), w32(RING + 0x110, 2), logged[0] = 0, plan_challenge_frame(++at_frame, NULL);
+    w32(part + 0x250, 400), plan_challenge_frame(++at_frame, NULL);
+    WANT(!times("after its result"), "a hit taken: %s", logged);
+    w32(part + 0x254, 0), plan_challenge_frame(++at_frame, NULL);   // HP not read in this frame
+    WANT(!times("after its result"), "HP not read for a frame: %s", logged);
+    w32(part + 0x254, 1000), w32(part + 0x250, 500), w32(part + 0x268, 3100), w32(SOUL + 0x10a8, 1), wf(SOUL + 0x10ac, 100), plan_challenge_frame(++at_frame, NULL);
+    WANT(times("3 frames after its result hp 400 to 500 of 1000, tp 3000 to 3100, morale 0 to 1 (100 s)") == 1, "%s", logged);
+    at_frame += REWARD, w32(part + 0x268, 3200), logged[0] = 0, plan_challenge_frame(++at_frame, NULL);
+    WANT(!*logged, "long after it: %s", logged);
+
+    // the next one right behind it waits in full; one that stays, comes and goes, or has no ring never holds a plan for good
+    w32(RING + 0x110, 0xffffffffu), waited = 0, logged[0] = 0, plan_challenge_set(MISS);
+    for (int i = 0; i < 1000; i++) plan_challenge_frame(++at_frame, NULL), waited += plan_challenge_keeps(B_Y);
+    WANT(waited == WAIT_MOST && times("over 180 frames") == 1 && times(": up at") == 1, "a ring that stays: %d frames, %s", waited, logged);
+    heap[INPUT + 0xb0] = 0, plan_challenge_frame(++at_frame, NULL);
+    WANT(times("gone without a result") == 1, "%s", logged);
+    heap[INPUT + 0xb0] = 0x20, heap[RING + 0x118] = 0, waited = 0, logged[0] = 0;
+    for (int i = 0; i < 1000; i++) plan_challenge_frame(++at_frame, NULL), waited += plan_challenge_keeps(B_Y);
+    WANT(waited == WAIT_BLIND && times("no ring can be read for 60 frames") == 1, "no ring to read: %d frames, %s", waited, logged);
+    heap[INPUT + 0xb0] = 0, plan_challenge_frame(++at_frame, NULL), heap[INPUT + 0xb0] = 0x20, waited = 0;
+    for (int i = 0; i < 1000; i++)
+        heap[RING + 0x118] = i % 50 == 0, plan_challenge_frame(++at_frame, NULL), waited += plan_challenge_keeps(B_Y);
+    WANT(waited == WAIT_MOST, "a ring that comes and goes: %d frames", waited);
+    heap[INPUT + 0xb0] = 0, plan_challenge_frame(++at_frame, NULL);
+
+    // a line's B waits while the answer's is down, also after off
+    plan_challenge_set(PERFECT), heap[INPUT + 0xb0] = 0x20, heap[RING + 0x118] = 1, wf(RING + 0x11c, 9.5f), plan_challenge_frame(++at_frame, NULL);
+    plan_challenge_set(OFF), plan_challenge_frame(++at_frame, NULL);
+    WANT(b_down && plan_challenge_keeps(B_B) && !plan_challenge_keeps(B_Y), "the answer's B");
+    at_frame += B_DOWN_FOR, plan_challenge_frame(++at_frame, NULL);
+    WANT(!b_down && plan_challenge_keeps(B_B), "let go in this frame");
+    plan_challenge_frame(++at_frame, NULL);
+    WANT(!plan_challenge_keeps(B_B), "a frame later");
+    heap[INPUT + 0xb0] = 0, plan_challenge_frame(++at_frame, NULL);
+
+    // it cannot be read whether one is up, with the answer's B down
+    plan_challenge_set(PERFECT), heap[INPUT + 0xb0] = 0x20, heap[RING + 0x118] = 1, wf(RING + 0x11c, 9.5f), plan_challenge_frame(++at_frame, NULL);
+    WANT(b_down && plan_challenge_keeps(B_B), "the answer");
+    no_input = 1;
+    for (int i = 0; i <= B_DOWN_FOR; i++) plan_challenge_frame(++at_frame, NULL);
+    WANT(!b_down && !plan_challenge_keeps(B_B), "nothing to read");
+    no_input = 0, heap[INPUT + 0xb0] = 0, plan_challenge_frame(++at_frame, NULL);
+    heap[INPUT + 0xb0] = 0x20, plan_challenge_frame(++at_frame, NULL), b_presses = 0;
+    WANT(b_down, "the next answer");
+    plan_challenge_end();
+    WANT(!b_down, "the plan's end lets go of B");
+    w64(SCREEN + 0x1d8, 0), heap[INPUT + 0xb0] = 0, w64(entry_of(me.h) + 0x10, 0), w32(entry_of(me.h) + 0x20, 0);
+    w32(PARTY_OBJ + 0xc, 0), heap[PARTY_OBJ + 0x16] = 0;
+}
+
 int main(void) {
     shape();
+    soul();
+    challenges();
+    answers();
     const Who cross = actor(2, 0, 1), elma = actor(2, 0, 2), skell = actor(4, 1, 3);
     const Who foe = actor(5, 1, 10), foe2 = actor(5, 1, 20), idle = actor(5, 1, 30), prop = actor(7, 0, 40);
     drive(cross, 1);
