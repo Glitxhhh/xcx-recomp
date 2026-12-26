@@ -414,6 +414,20 @@ static int apply_tree(const char *src, const char *dst) {
     return bad;
 }
 
+int fs_host_copy_folder(const char *src, const char *dst) {
+    int n = 0, linked = 0;
+    uint64_t bytes = 0;
+    fs_save_flush();
+    plat_mutex_lock(&tx_lock);   // src may be the committed save: not while a commit swaps it
+    int ok = !copy_tree(src, dst, NULL, 1, &n, &linked, &bytes);
+    plat_mutex_unlock(&tx_lock);
+    return ok;
+}
+
+void fs_host_remove_folder(const char *path) { remove_tree(path); }
+int fs_host_move_folder(const char *from, const char *to) { return !move_dir(from, to); }
+int fs_host_same_file(const char *a, const char *b) { return same_id(a, b); }
+
 // The mark that new is complete on disk (save-tx/new-ready), and its removal. 0 on success.
 static int mark_ready(void) {
     PlatFile *f = plat_fs_create(ready_path, NULL);
