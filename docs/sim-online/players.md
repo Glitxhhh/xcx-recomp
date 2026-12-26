@@ -181,6 +181,24 @@ joiner the owner's Skell stands where the owner parked it (`s11d`); without this
 piece nothing stands there (`s11n`). With the same save on both games (`s11c`) every game built the other's Skell, also
 when the joiner left and joined again.
 
+The Skell's looks (its parts, gear and colours, chosen in the Barracks hangar) are a record the object keeps from +0x218
+and gets from the creation. The game builds the Skell actor again when they change; in a mission the owner's refresh
+(main+0x462d80) then makes the record anew from the save (main+0xd75c, main+0x34a830) and gives it to the object with
+its setter (main+0x4380b8), which raises the object's appearance revision (+0x618), and the other games build their copy
+again. That refresh finds the object by the session member's index as party entry, which outside a mission is not entry
+0, so each time this game's Skell is tied to a new actor after its object was made, the record is made the same way and
+given to the object only when the comparison the receiving game makes before it builds a Skell again calls the two
+different (parts main+0x461ad0, gear main+0x461bc0, colours main+0x461cac, and +0x3f4 and +0x3f6). A record compared
+byte by byte also differs in values a fight changes, and a revision raised for those would build the other games' copy
+again, on foot, before its riding is restored.
+
+In the game, two copies on one PC, the joiner went to the Barracks hangar and back while the owner watched: a new colour
+(Customize Colors, All Armor, red) and two weapons set there (a railgun on the left back, a missile pod on the left
+shoulder) were drawn on both games. The joiner told the others once, and the owner's game built its copy again once. A
+second visit without a change told nothing, nor did opening Customize Colors and backing out. A fast travel and a join
+tell nothing either (`s11cr`). The hangar writes the six colours at +0x364 of the record as hue, saturation, value and
+alpha.
+
 ## Riding
 
 The game carries "rides or not" between games only in the boarding and getting-out records of a Skell's object, which
@@ -311,8 +329,8 @@ member's record is put back without its character. The game shows the member whe
 
 The rest of a fight (the enemy's list of who fights it, quests) comes with later pieces; travelling with the owner, its
 fast travels and its game over are in [world.md](world.md). A Skell that is
-destroyed and comes back after a repair is covered by the stand-in tests only. A player's weapon files that the receiving game has never loaded are not loaded ahead:
-the game does that when it loads a mission.
+destroyed and comes back after a repair is covered by the stand-in tests only. A player's
+weapon files that the receiving game has never loaded are not loaded ahead: the game does that when it loads a mission.
 
 ## What is tested
 
@@ -330,7 +348,9 @@ version, the objects updated each frame, another member in an entry, a change of
 and the end. For the Skells: this game's Skell object and its flight flag, the state it last posted, the two setters' calls left out only for this game's Skell, unchanged within 1e-6 and after its first call, two other players'
 Skell objects given their entries here, a Skell of this game's own asked to go first, one Skell built at a time until
 the first has loaded, a parked Skell read before its player had an entry, this game's Skell destroyed and back, and the
-objects let go at the end. For the companions' Skells: on the owner, an object for the companion that has a Skell and
+objects let go at the end. For the looks: a Skell built again with the same record, or one that differs only outside the
+receiver's comparison, is not told; a change in the parts, the gear, the colours, +0x3f4 or +0x3f6 is told once, with
+the record given and the revision raised. For the companions' Skells: on the owner, an object for the companion that has a Skell and
 none for one without, its member's record without a new revision, the state it last posted, gone and back, another
 member's record with a new revision, the object going with its member; on a joiner, the object held and the Skell built
 in the companion's entry, a read after the entry was changed, another joiner's object that names an entry, and the
