@@ -33,6 +33,8 @@ bool opt_focus_pending(void);   // opt_focus_key's row has not been drawn yet
 const char *opt_focus_wanted(void);   // that row's key, "" when none is pending
 // The next row is greyed out like one the environment fixes, with note under its label and in its description.
 void opt_disable_next(UiTextId note);
+// The last opt_* row drawn has the cursor or the mouse on it.
+bool opt_row_current(void);
 // The next row is a sub-row of the one above: indented, with a connector from the row above to its left edge.
 void opt_indent_next(void);
 
@@ -82,7 +84,7 @@ bool opt_slider(const char *key, UiTextId label, float lo, float hi, UiTextId de
 // opt_bind_row: key is the setting's name without XCX_ (BIND_A; the description names it when the environment sets it);
 // cells is indexed by the cell's number; note (NULL none) follows the description. Returns the cell A / Enter / a click
 // activated (0..2), 10 + the cell Delete, Backspace or X cleared, or -1. opt_focus_key("<key>#<cell>") puts the cursor
-// on a cell.
+// on a cell. opt_disable_next grays the row out: its cells only show their description.
 void opt_bind_header(const UiTextId cols[3], int first, int last);
 int opt_bind_row(const char *key, const char *label, UiTextId desc, const char *const cells[3], int first, int last,
                  const char *note = nullptr);

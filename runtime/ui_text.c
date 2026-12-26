@@ -556,6 +556,7 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_MENU_STICK_MOVED] = "a stick moved, try again", [UI_MENU_STICK_NO_PAD] = "no controller",
     [UI_MENU_STICK_CLEAR] = "Clear stick calibration",
     [UI_MENU_STICK_CLEAR_DESC] = "Forget the measured centers: each stick's center is where the controller reports it.",
+    [UI_MENU_STICK_CLEAR_NONE] = "no calibration to clear",
     [UI_MENU_STICK_LEGEND] = "Grey dot: the stick. Cyan dot: what the game sees. Ring or square: the deadzone. "
                              "Cross: the calibrated center.",
 
@@ -566,6 +567,8 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_BINDS_RESET_KEYS_DESC] = "Back to the default keys and mouse buttons. The controller's buttons stay as they are.",
     [UI_BINDS_RESET_PAD] = "Reset controller buttons",
     [UI_BINDS_RESET_PAD_DESC] = "Back to the default controller buttons; the keys stay as they are. The Confirm button setting applies again: remapped buttons stay where you put them until this reset.",
+    [UI_BINDS_RESET_SURE] = "Press again to reset",
+    [UI_BINDS_NO_PAD] = "No controller connected. Connect one to change its buttons.",
     [UI_BINDS_COL_KEY1] = "Key 1", [UI_BINDS_COL_KEY2] = "Key 2", [UI_BINDS_COL_PAD] = "Controller",
     [UI_BINDS_GROUP_BUTTONS] = "Keybindings", [UI_BINDS_GROUP_MOVE] = "Movement", [UI_BINDS_GROUP_CAMERA] = "Camera",
     [UI_BINDS_PRESS_KEY] = "Press a key or mouse button for %s",
