@@ -154,7 +154,7 @@ uint64_t asset_size(const UpdRelease *r) {
     return 0;
 }
 
-// The notes of every release since the installed one, as one Markdown text: the newest's body, then under "Also
+// The notes of every release since the installed one, as one Markdown text: the newest's, then under "Also
 // since your version" each older one's under its version.
 std::string notes_of(const UpdStatus &st) {
     std::string md;
